@@ -774,6 +774,14 @@ export async function runTurnWithLibrary(
       return withSkippedNotice(reply);
     }
 
+    // Subtract any previously deferred calls the model retried in this step so retries don't double-count.
+    for (const call of toolCalls) {
+      if (CLOUD_LIBRARY_TOOL_NAMES.has(call.name)) continue;
+      const cur = pendingLocalTools.get(call.name) ?? 0;
+      if (cur <= 1) pendingLocalTools.delete(call.name);
+      else pendingLocalTools.set(call.name, cur - 1);
+    }
+
     const toolResults: z.infer<typeof block>[] = [];
     for (const call of toolCalls) {
       if (CLOUD_LIBRARY_TOOL_NAMES.has(call.name)) {

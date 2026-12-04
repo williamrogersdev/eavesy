@@ -336,7 +336,7 @@ describe('memory', () => {
     );
     expect(executed).toEqual(['list_recordings']);
     expect(olderCalls).toHaveLength(2);
-    expect(olderSignals.every((sig) => sig instanceof AbortSignal)).toBe(true);
+    expect(olderSignals.every((sig) => sig instanceof AbortSignal && !sig.aborted)).toBe(true);
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).toContain('list_recordings');
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).not.toContain('search_briefs');
     const secondAssistantBlocks = olderCalls[1].messages.at(-2)?.content as { type: string; id?: string; name?: string }[];
@@ -351,8 +351,8 @@ describe('memory', () => {
       { type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild. (Skipped Mac action: machine_overview.)' },
     ]);
 
-    // When a deferred Mac tool is re-issued on the next step, no skipped notice is appended,
-    // and duplicate deferred calls to the same tool are counted and pluralized accurately.
+    // When a deferred Mac tool is re-issued on the next step (both with and without a library call),
+    // counts do not inflate, and duplicate deferred calls to the same tool are counted accurately.
     let reissueTurn = 0;
     const reissueClient: AssistantClient = {
       messages: {
@@ -366,6 +366,15 @@ describe('memory', () => {
                 { type: 'tool_use', id: 'r2', name: 'read_local_file', input: { path: '~/a' } },
                 { type: 'tool_use', id: 'r3', name: 'read_local_file', input: { path: '~/b' } },
                 { type: 'tool_use', id: 'r4', name: 'machine_overview', input: {} },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          if (reissueTurn === 2) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'r4b', name: 'get_recording', input: { id: 'm1' } },
+                { type: 'tool_use', id: 'r4c', name: 'read_local_file', input: { path: '~/a' } },
               ],
             } as unknown as Anthropic.Message;
           }
@@ -411,9 +420,11 @@ describe('memory', () => {
     expect((gated.content[0] as { text: string }).text).toContain('Skipped Mac action: machine_overview');
 
     // Deadline abort via signal stops cleanly instead of rejecting, and slow library tools are bounded too.
+    let turnSignal: AbortSignal | undefined;
     const abortClient: AssistantClient = {
       messages: {
         create: async (_params, options) => new Promise((_resolve, reject) => {
+          turnSignal = options?.signal;
           const onAbort = () => reject(options?.signal?.reason ?? new Error('aborted'));
           if (options?.signal?.aborted) {
             onAbort();
@@ -434,6 +445,8 @@ describe('memory', () => {
     );
     expect(timedOut.stopReason).toBe('end_turn');
     expect((timedOut.content[0] as { text: string }).text).toContain('took too long');
+    expect(turnSignal?.aborted).toBe(true);
+    expect((turnSignal?.reason as { name?: string } | undefined)?.name).toBe('TimeoutError');
 
     let toolSignal: AbortSignal | undefined;
     const slowToolClient: AssistantClient = {
