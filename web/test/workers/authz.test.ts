@@ -263,6 +263,9 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: { call: { path: `/api/devices/captures/${CAPTURE}`, params: { id: CAPTURE } }, status: 404 },
     },
   },
+  '/api/devices/captures/context': {
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'uploads a screen context capture owned by the calling device’s user' },
+  },
   '/api/devices/live': {
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'mints a live-sync ticket for the calling device’s own user’s hub' },
   },

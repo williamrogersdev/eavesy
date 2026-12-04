@@ -1246,7 +1246,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (query.length > 1000) throw new UserFacingError('query must be at most 1000 characters');
       const filter = await itemFilter(db, userId, args);
       const limit = clampLimit(args.limit);
-      const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation') || captureKinds(filter).length > 0;
+      const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation');
       const semantic = byMeaning ? await semanticMatches(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX)) : [];
       const excerpts = await vectorExcerpts(db, userId, semantic);
       const [meetings, dictations, captures] = await Promise.all([
@@ -1833,14 +1833,14 @@ async function captureHits(
   excerpts: Map<string, string | null>,
 ): Promise<ScoredItem[]> {
   const q = containsPattern(query);
-  const text = sql<string>`coalesce(${schema.captures.userNote}, ${schema.captures.selectedText}, ${schema.captures.transcript}, ${schema.captures.axText}, ${schema.captures.contextMd}, '')`;
+  const text = sql<string>`coalesce(${schema.captures.userNote}, ${schema.captures.selectedText}, ${schema.captures.transcript}, '')`;
   const best = bestBySource(semantic, 'capture');
   const [wordRows, semanticRows] = await Promise.all([
     db
       .select({
         ...CAPTURE_COLUMNS,
         // From a little before the first match. instr is 0 when only metadata matched, which starts at the top.
-        text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), substr(${text}, max(1, instr(lower(${text}), lower(${query})) - 80), ${EXCERPT_CHARS * 2}))`,
+        text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), substr(${schema.captures.transcript}, max(1, instr(lower(${schema.captures.transcript}), lower(${query})) - 80), ${EXCERPT_CHARS * 2}), substr(${text}, 1, ${EXCERPT_CHARS * 2}))`,
       })
       .from(schema.captures)
       .where(
@@ -1854,8 +1854,6 @@ async function captureHits(
             contains(schema.captures.pageUrl, q),
             contains(schema.captures.userNote, q),
             contains(schema.captures.selectedText, q),
-            contains(schema.captures.axText, q),
-            contains(schema.captures.contextMd, q),
           ),
         ),
       )

@@ -45,7 +45,7 @@ import {
 
 export { SHORTCUT_LABELS, talkHint } from './shortcut-keys';
 
-const FALLBACK_DEFAULTS: HotkeyBindings = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Cmd+Shift+S' };
+const FALLBACK_DEFAULTS: HotkeyBindings = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C' };
 const NOTHING_HELD: HeldModifiers = { meta: false, ctrl: false, alt: false, shift: false };
 /**
  * How long a key the Mac app may report as an fn chord waits for that report:

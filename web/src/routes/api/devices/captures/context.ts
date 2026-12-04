@@ -26,21 +26,24 @@ const IMAGE_EXT_BY_TYPE: Record<string, string> = {
   'image/webp': 'webp',
 };
 
+const MAX_TEXT_FIELD_BYTES = 262_144;
+
 const contextPayloadSchema = z.object({
-  appName: z.string().max(256).nullable().optional(),
-  bundleId: z.string().max(256).nullable().optional(),
-  windowTitle: z.string().max(1024).nullable().optional(),
-  pageUrl: z.string().max(4096).nullable().optional(),
-  userNote: z.string().max(16_384).nullable().optional(),
-  selectedText: z.string().max(65_536).nullable().optional(),
-  axText: z.string().max(65_536).nullable().optional(),
+  appName: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  bundleId: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  windowTitle: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  pageUrl: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  userNote: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  selectedText: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
+  axText: z.string().max(MAX_TEXT_FIELD_BYTES).nullable().optional(),
   width: z.number().int().positive().max(16_384).nullable().optional(),
   height: z.number().int().positive().max(16_384).nullable().optional(),
 });
 
-function trimOrNull(value: string | null | undefined): string | null {
+function trimOrNull(value: string | null | undefined, maxLen: number): string | null {
   const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
+  if (!trimmed) return null;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
 
 /**
@@ -121,13 +124,13 @@ export const Route = createFileRoute('/api/devices/captures/context')({
             ? Math.floor(rawCapturedAt)
             : Date.now();
 
-        const appName = trimOrNull(parsedContext.appName);
-        const bundleId = trimOrNull(parsedContext.bundleId);
-        const windowTitle = trimOrNull(parsedContext.windowTitle);
-        const pageUrl = trimOrNull(parsedContext.pageUrl);
-        const userNote = trimOrNull(parsedContext.userNote);
-        const selectedText = trimOrNull(parsedContext.selectedText);
-        const axText = trimOrNull(parsedContext.axText);
+        const appName = trimOrNull(parsedContext.appName, 256);
+        const bundleId = trimOrNull(parsedContext.bundleId, 256);
+        const windowTitle = trimOrNull(parsedContext.windowTitle, 1024);
+        const pageUrl = trimOrNull(parsedContext.pageUrl, 4096);
+        const userNote = trimOrNull(parsedContext.userNote, 16_384);
+        const selectedText = trimOrNull(parsedContext.selectedText, 65_536);
+        const axText = trimOrNull(parsedContext.axText, 65_536);
 
         const rawTitle = form.get('title');
         const title = (typeof rawTitle === 'string' ? rawTitle.trim() : '').slice(0, 200) || appName || 'Screen Context';
@@ -209,8 +212,9 @@ export const Route = createFileRoute('/api/devices/captures/context')({
           );
         };
 
+        let savedId: string;
         try {
-          const id = await capturesRepo.create(db, {
+          savedId = await capturesRepo.create(db, {
             id: captureId,
             userId: actor.userId,
             kind,
@@ -236,25 +240,6 @@ export const Route = createFileRoute('/api/devices/captures/context')({
             deviceId: actor.deviceId ?? null,
             createdAt,
           });
-
-          await indexCaptureEmbeddings(db, {
-            captureId: id,
-            userId: actor.userId,
-            createdAt,
-            text: buildCaptureEmbeddingText({
-              title,
-              appName,
-              windowTitle,
-              pageUrl,
-              userNote,
-              selectedText,
-              axText,
-              transcript,
-            }),
-          });
-
-          await onCreated(id);
-          return Response.json({ id }, { status: 201 });
         } catch (error) {
           const winner = await capturesRepo.getByClientId(db, {
             userId: actor.userId,
@@ -271,6 +256,24 @@ export const Route = createFileRoute('/api/devices/captures/context')({
           if (winner) return Response.json({ id: winner.id, idempotent: true });
           throw error;
         }
+
+        await indexCaptureEmbeddings(db, {
+          captureId: savedId,
+          userId: actor.userId,
+          createdAt,
+          text: buildCaptureEmbeddingText({
+            title,
+            appName,
+            windowTitle,
+            pageUrl,
+            userNote,
+            selectedText,
+            axText,
+            transcript,
+          }),
+        });
+        await onCreated(savedId);
+        return Response.json({ id: savedId }, { status: 201 });
       },
     },
   },

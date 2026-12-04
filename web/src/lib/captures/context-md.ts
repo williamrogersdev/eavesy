@@ -11,26 +11,40 @@ export interface CaptureContextFields {
   transcript?: string | null;
 }
 
+function oneLine(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function codeFenceFor(content: string): string {
+  let longest = 2;
+  const matches = content.match(/`+/g);
+  if (matches) {
+    for (const run of matches) {
+      if (run.length > longest) longest = run.length;
+    }
+  }
+  return '`'.repeat(longest + 1);
+}
+
 /** Build structured Markdown for AI agents from a screen context capture. */
 export function buildCaptureContextMd(input: CaptureContextFields): string {
-  const lines: string[] = [`# ${input.title.trim() || 'Screen Context'}`];
+  const title = oneLine(input.title) || 'Screen Context';
+  const lines: string[] = [`# ${title}`];
 
   const meta: string[] = [];
   if (input.capturedAt) {
     meta.push(`- **Captured**: ${new Date(input.capturedAt).toISOString()}`);
   }
   if (input.appName) {
-    meta.push(
-      input.bundleId
-        ? `- **App**: ${input.appName} (\`${input.bundleId}\`)`
-        : `- **App**: ${input.appName}`,
-    );
+    const app = oneLine(input.appName);
+    const bundle = input.bundleId ? oneLine(input.bundleId) : '';
+    meta.push(bundle ? `- **App**: ${app} (\`${bundle}\`)` : `- **App**: ${app}`);
   }
   if (input.windowTitle) {
-    meta.push(`- **Window**: ${input.windowTitle}`);
+    meta.push(`- **Window**: ${oneLine(input.windowTitle)}`);
   }
   if (input.pageUrl) {
-    meta.push(`- **URL**: ${input.pageUrl}`);
+    meta.push(`- **URL**: ${oneLine(input.pageUrl)}`);
   }
   if (meta.length > 0) {
     lines.push('', ...meta);
@@ -40,7 +54,9 @@ export function buildCaptureContextMd(input: CaptureContextFields): string {
     lines.push('', '## Note', '', input.userNote.trim());
   }
   if (input.selectedText?.trim()) {
-    lines.push('', '## Selected Text', '', '```', input.selectedText.trim(), '```');
+    const sel = input.selectedText.trim();
+    const fence = codeFenceFor(sel);
+    lines.push('', '## Selected Text', '', fence, sel, fence);
   }
   if (input.axText?.trim()) {
     lines.push('', '## Visible UI Text', '', input.axText.trim());

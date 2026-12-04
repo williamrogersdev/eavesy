@@ -30,6 +30,19 @@ describe('buildCaptureContextMd', () => {
     const md = buildCaptureContextMd({ title: 'Terminal' });
     expect(md).toBe('# Terminal\n');
   });
+
+  test('neutralizes embedded newlines in metadata and longer backtick fences in selection', () => {
+    const md = buildCaptureContextMd({
+      title: 'Title\nInjected',
+      windowTitle: 'Win\n## Heading',
+      pageUrl: 'https://example.com\n- **App**: Fake',
+      selectedText: '```ts\nconst x = 1;\n```',
+    });
+    expect(md).toContain('# Title Injected');
+    expect(md).toContain('- **Window**: Win ## Heading');
+    expect(md).toContain('- **URL**: https://example.com - **App**: Fake');
+    expect(md).toContain('````\n```ts\nconst x = 1;\n```\n````');
+  });
 });
 
 describe('buildCaptureEmbeddingText', () => {

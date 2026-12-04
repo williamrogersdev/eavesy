@@ -7,12 +7,56 @@
 //! optionally uploads to `/api/devices/captures/context` for MCP sync.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{audio, base_url, fs_writer, panel, settings, store};
+
+static CAPTURE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+pub struct CaptureFlightGuard;
+
+impl CaptureFlightGuard {
+    pub fn try_acquire() -> Option<Self> {
+        CAPTURE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for CaptureFlightGuard {
+    fn drop(&mut self) {
+        CAPTURE_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+/// Hide Eavesy's panel synchronously on the main thread so the prior app's window
+/// becomes frontmost before `SwiftAudio --snapshot` captures it.
+pub fn hide_panel_and_wait(app: &AppHandle) -> bool {
+    let was_visible = panel::is_visible(app);
+    if !was_visible {
+        return false;
+    }
+    let (tx, rx) = mpsc::sync_channel::<()>(1);
+    let handle = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            let _ = panel::hide(&handle);
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+        // Brief yield so WindowServer finishes activating the underlying app window.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SnapshotPermissions {
@@ -166,16 +210,9 @@ pub fn capture_screen_context_inner(app: &AppHandle) -> Result<ScreenContextDraf
 /// so macOS returns focus to the user's prior window, captures it, then re-shows.
 #[tauri::command(async)]
 pub fn capture_screen_context(app: AppHandle) -> Result<ScreenContextDraft, String> {
-    let was_visible = panel::is_visible(&app);
-    if was_visible {
-        let _ = app.run_on_main_thread({
-            let handle = app.clone();
-            move || {
-                let _ = panel::hide(&handle);
-            }
-        });
-        std::thread::sleep(std::time::Duration::from_millis(140));
-    }
+    let _guard = CaptureFlightGuard::try_acquire()
+        .ok_or_else(|| "a screen context capture is already in progress".to_string())?;
+    let was_visible = hide_panel_and_wait(&app);
     let result = capture_screen_context_inner(&app);
     if was_visible {
         let _ = app.run_on_main_thread({

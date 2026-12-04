@@ -61,13 +61,31 @@ private final class ResultBox<T>: @unchecked Sendable {
 }
 
 enum ContextCapture {
+    // Best-effort denylist of credential managers & password apps. Users can also
+    // toggle off screenshot/selection/UI text per capture in ScreenContextView.
     private static let sensitiveBundlePrefixes = [
         "com.1password.",
         "com.bitwarden.",
         "com.apple.keychainaccess",
+        "com.apple.passwords",
         "com.agilebits.",
         "com.dashlane.",
         "com.lastpass.",
+        "com.callsign.",
+        "com.keepersecurity.",
+        "org.keepassx.",
+        "org.keepassxc.",
+        "in.sinew.enpass",
+        "com.siber.roboform",
+        "com.nordpass.",
+    ]
+
+    private static let privateWindowMarkers = [
+        "incognito",
+        "inprivate",
+        "private browsing",
+        "(private)",
+        "— private",
     ]
 
     private static let textRoles: Set<String> = [
@@ -83,9 +101,18 @@ enum ContextCapture {
         "AXTabGroup",
     ]
 
-    static func isSensitiveApp(bundleId: String?) -> Bool {
-        guard let bundleId = bundleId?.lowercased(), !bundleId.isEmpty else { return false }
-        return sensitiveBundlePrefixes.contains { bundleId.hasPrefix($0) }
+    static func isSensitiveApp(bundleId: String?, windowTitle: String? = nil) -> Bool {
+        if let bundleId = bundleId?.lowercased(), !bundleId.isEmpty,
+            sensitiveBundlePrefixes.contains(where: { bundleId.hasPrefix($0) })
+        {
+            return true
+        }
+        if let title = windowTitle?.lowercased(), !title.isEmpty,
+            privateWindowMarkers.contains(where: { title.contains($0) })
+        {
+            return true
+        }
+        return false
     }
 
     static func frontmostWindowInfo() -> FrontmostWindowInfo? {
@@ -155,7 +182,7 @@ enum ContextCapture {
                 pid: nil)
         }
 
-        if isSensitiveApp(bundleId: front.bundleId) {
+        if isSensitiveApp(bundleId: front.bundleId, windowTitle: front.windowTitle) {
             return CapturedContextMetadata(
                 appName: front.appName,
                 bundleId: front.bundleId,
@@ -172,6 +199,19 @@ enum ContextCapture {
         let (selectedText, axText, axTitle) = extractAccessibility(
             pid: front.pid, maxChars: axMaxChars)
         let resolvedTitle = front.windowTitle ?? axTitle
+        if isSensitiveApp(bundleId: front.bundleId, windowTitle: resolvedTitle) {
+            return CapturedContextMetadata(
+                appName: front.appName,
+                bundleId: front.bundleId,
+                windowTitle: nil,
+                url: nil,
+                selectedText: nil,
+                axText: nil,
+                redacted: true,
+                permissions: perms,
+                windowId: front.windowId,
+                pid: front.pid)
+        }
         let url = extractBrowserUrl(bundleId: front.bundleId)
 
         return CapturedContextMetadata(
@@ -201,8 +241,7 @@ enum ContextCapture {
 
         var selectedText: String?
         if let focused = axElementAttr(appEl, kAXFocusedUIElementAttribute as CFString) {
-            let role = axStringAttr(focused, kAXRoleAttribute as CFString)
-            if role != "AXSecureTextField",
+            if !isSecureElement(focused),
                 let rawSel = axStringAttr(focused, kAXSelectedTextAttribute as CFString)
             {
                 let trimmed = rawSel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -238,10 +277,10 @@ enum ContextCapture {
                 head += 1
                 visited += 1
 
-                let role = axStringAttr(current.el, kAXRoleAttribute as CFString) ?? ""
-                if role == "AXSecureTextField" {
+                if isSecureElement(current.el) {
                     continue
                 }
+                let role = axStringAttr(current.el, kAXRoleAttribute as CFString) ?? ""
 
                 if textRoles.contains(role) {
                     let candidates = [
@@ -309,18 +348,45 @@ enum ContextCapture {
         }
 
         guard let source = scriptSource else { return nil }
-        guard let script = NSAppleScript(source: source) else { return nil }
-        var errInfo: NSDictionary?
-        let descriptor = script.executeAndReturnError(&errInfo)
-        if errInfo != nil {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", source]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+
+        let done = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in done.signal() }
+        do {
+            try proc.run()
+        } catch {
             return nil
         }
-        guard let url = descriptor.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+
+        if done.wait(timeout: .now() + 0.8) == .timedOut {
+            proc.terminate()
+            return nil
+        }
+        guard proc.terminationStatus == 0 else { return nil }
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        guard
+            let url = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
             !url.isEmpty
         else {
             return nil
         }
         return url
+    }
+
+    private static func isSecureElement(_ el: AXUIElement) -> Bool {
+        if axStringAttr(el, kAXRoleAttribute as CFString) == "AXSecureTextField" {
+            return true
+        }
+        if axStringAttr(el, kAXSubroleAttribute as CFString) == "AXSecureTextField" {
+            return true
+        }
+        return false
     }
 
     static func captureWindowScreenshot(

@@ -25,9 +25,10 @@ export function ScreenContextView({
 }) {
   const [note, setNote] = useState('');
   const [includeScreenshot, setIncludeScreenshot] = useState(Boolean(draft.screenshot_path) && !draft.redacted);
-  const [includeSelection, setIncludeSelection] = useState(Boolean(draft.selected_text?.trim()));
-  const [includeAxText, setIncludeAxText] = useState(Boolean(draft.ax_text?.trim()));
-  const [syncToCloud, setSyncToCloud] = useState(signedIn !== false);
+  const [includeSelection, setIncludeSelection] = useState(Boolean(draft.selected_text?.trim()) && !draft.redacted);
+  const [includeAxText, setIncludeAxText] = useState(false);
+  const [syncToCloud, setSyncToCloud] = useState(false);
+  const [savedDraft, setSavedDraft] = useState<SavedScreenContext | null>(null);
   const [saving, setSaving] = useState<'copied' | 'pasted' | 'saved' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -57,16 +58,24 @@ export function ScreenContextView({
         include_screenshot: includeScreenshot,
         include_selection: includeSelection,
         include_ax_text: includeAxText,
-        sync_to_cloud: syncToCloud && signedIn !== false,
+        sync_to_cloud: syncToCloud && signedIn === true,
       });
-      if (mode === 'copied') {
-        await copyText(saved.context_md);
-      } else if (mode === 'pasted') {
-        await pasteToFrontmost(saved.context_md, false);
+      setSavedDraft(saved);
+      try {
+        if (mode === 'copied') {
+          await copyText(saved.context_md);
+        } else if (mode === 'pasted') {
+          await pasteToFrontmost(saved.context_md, false);
+        }
+      } catch (followUpErr) {
+        onSaved(saved, 'saved');
+        setError(errMsg(followUpErr, 'Saved locally, but clipboard handoff failed'));
+        setSaving(null);
+        return;
       }
       onSaved(saved, mode);
     } catch (err) {
-      setError(errMsg(err, 'Couldn’t save screen context'));
+      setError(errMsg(err, savedDraft ? 'Clipboard handoff failed' : 'Couldn’t save screen context'));
       setSaving(null);
     }
   }
@@ -176,11 +185,11 @@ export function ScreenContextView({
           />
         )}
         <Switch
-          checked={syncToCloud && signedIn !== false}
+          checked={syncToCloud && signedIn === true}
           onCheckedChange={setSyncToCloud}
           label="Sync to Eavesy Cloud & MCP"
-          hint={signedIn === false ? 'Sign in to sync captures to MCP agents' : 'Makes this capture searchable via your hosted MCP server'}
-          disabled={!!saving || signedIn === false}
+          hint={signedIn === true ? 'Opt in to upload and make this capture searchable via MCP' : signedIn === false ? 'Sign in to sync captures to MCP agents' : 'Checking account sign-in…'}
+          disabled={!!saving || signedIn !== true}
         />
       </div>
 

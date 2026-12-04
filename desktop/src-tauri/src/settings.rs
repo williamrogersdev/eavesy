@@ -25,8 +25,8 @@ pub const DEFAULT_FILL_HOTKEY: &str = "Alt+Shift+F";
 pub const DEFAULT_NOTE_HOTKEY: &str = "Alt+Shift+N";
 /// Sessions & activity overview drawer: O, in the same ⌥⇧ family.
 pub const DEFAULT_OVERVIEW_HOTKEY: &str = "Alt+Shift+O";
-/// Focused-window screen context capture for AI agents.
-pub const DEFAULT_SCREEN_CONTEXT_HOTKEY: &str = "Cmd+Shift+S";
+/// Focused-window screen context capture for AI agents (`Alt+Shift+C`).
+pub const DEFAULT_SCREEN_CONTEXT_HOTKEY: &str = "Alt+Shift+C";
 /// What Talk to Eavesy defaulted to before; `hotkeys::migrate_assistant_default`
 /// moves it when another app also uses it.
 pub const OLD_ASSISTANT_HOTKEY: &str = "Alt+Space";
