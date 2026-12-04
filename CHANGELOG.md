@@ -6,6 +6,19 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04 - desktop
+
+### Added
+
+- Mac app: redesign floating bar into command bar with sessions overview ([#439](https://github.com/williamrogersdev/eavesy/pull/439))
+- Mac app: drag-to-allow card beside System Settings for permissions ([#435](https://github.com/williamrogersdev/eavesy/pull/435))
+- Mac app: badge the Dock icon while recording, add bottom corner positions ([#434](https://github.com/williamrogersdev/eavesy/pull/434))
+- Mac app: voice snippets and a Fill field shortcut ([#429](https://github.com/williamrogersdev/eavesy/pull/429))
+
+### Fixed
+
+- Mac app: stop the Mac and iPhone waiting when approving sign-in fails ([#430](https://github.com/williamrogersdev/eavesy/pull/430))
+
 ## [0.13.0] - 2026-11-18 - desktop
 
 ### Added
