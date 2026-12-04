@@ -227,7 +227,7 @@ pub fn has_image_magic(bytes: &[u8]) -> bool {
         );
     let is_bmp = bytes.len() >= 26
         && &bytes[0..2] == b"BM"
-        && &bytes[6..10] == &[0, 0, 0, 0]
+        && bytes[6..10] == [0, 0, 0, 0]
         && u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize == bytes.len()
         && {
             let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
