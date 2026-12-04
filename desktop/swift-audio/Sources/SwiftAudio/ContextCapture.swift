@@ -202,7 +202,9 @@ enum ContextCapture {
             frontWindowTitle: front.windowTitle,
             maxChars: axMaxChars)
         let resolvedTitle = front.windowTitle ?? axTitle
-        if isSensitiveApp(bundleId: front.bundleId, windowTitle: resolvedTitle) {
+        if isSensitiveApp(bundleId: front.bundleId, windowTitle: front.windowTitle)
+            || isSensitiveApp(bundleId: front.bundleId, windowTitle: resolvedTitle)
+        {
             return CapturedContextMetadata(
                 appName: front.appName,
                 bundleId: front.bundleId,
@@ -258,12 +260,11 @@ enum ContextCapture {
         }
 
         // Check window title before enabling Chromium AXManualAccessibility or walking the AX tree.
-        if isSensitiveApp(bundleId: bundleId, windowTitle: frontWindowTitle ?? windowTitle) {
+        if isSensitiveApp(bundleId: bundleId, windowTitle: frontWindowTitle)
+            || isSensitiveApp(bundleId: bundleId, windowTitle: windowTitle)
+        {
             return (nil, nil, nil)
         }
-
-        // Unlock Chromium/Electron accessibility trees (Chrome, Arc, Cursor, Slack, VS Code).
-        AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
         var selectedText: String?
         if let focused = axElementAttr(appEl, kAXFocusedUIElementAttribute as CFString) {
@@ -279,6 +280,20 @@ enum ContextCapture {
 
         var axText: String?
         if let focusedWindow {
+            var priorManualAx: CFTypeRef?
+            let hadPrior = AXUIElementCopyAttributeValue(
+                appEl, "AXManualAccessibility" as CFString, &priorManualAx) == .success
+            let wasAlreadyManual = (priorManualAx as? Bool) == true
+            // Temporarily unlock Chromium/Electron accessibility trees, then restore.
+            let enabledManualAx = !wasAlreadyManual
+                && AXUIElementSetAttributeValue(
+                    appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+            defer {
+                if enabledManualAx, !hadPrior || !wasAlreadyManual {
+                    AXUIElementSetAttributeValue(
+                        appEl, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+                }
+            }
 
             var lines: [String] = []
             var totalChars = 0
@@ -293,6 +308,7 @@ enum ContextCapture {
                 let current = queue[head]
                 head += 1
                 visited += 1
+                AXUIElementSetMessagingTimeout(current.el, 0.3)
 
                 if isSecureElement(current.el) {
                     continue
@@ -598,7 +614,9 @@ enum ContextCapture {
         else {
             return nil
         }
-        return (ref as! AXUIElement)
+        let child = (ref as! AXUIElement)
+        AXUIElementSetMessagingTimeout(child, 0.3)
+        return child
     }
 
     private static func axStringAttr(_ el: AXUIElement, _ attr: CFString) -> String? {

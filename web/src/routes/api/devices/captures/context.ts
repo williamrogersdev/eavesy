@@ -212,6 +212,34 @@ export const Route = createFileRoute('/api/devices/captures/context')({
           );
         };
 
+        const embedText = buildCaptureEmbeddingText({
+          title,
+          appName,
+          windowTitle,
+          pageUrl,
+          userNote,
+          selectedText,
+          axText,
+          transcript,
+        });
+        const finishPostCreate = async (id: string) => {
+          try {
+            await indexCaptureEmbeddings(db, {
+              captureId: id,
+              userId: actor.userId,
+              createdAt,
+              text: embedText,
+            });
+          } catch (err) {
+            console.warn('[screen-context] indexing error ignored', id, err);
+          }
+          try {
+            await onCreated(id);
+          } catch (err) {
+            console.warn('[screen-context] post-create notification failed', id, err);
+          }
+        };
+
         let savedId: string;
         try {
           savedId = await capturesRepo.create(db, {
@@ -246,7 +274,7 @@ export const Route = createFileRoute('/api/devices/captures/context')({
             clientCaptureId: clientId.data,
           });
           if (winner?.id === captureId) {
-            await onCreated(captureId);
+            await finishPostCreate(captureId);
             return Response.json({ id: captureId }, { status: 201 });
           }
           await deleteObject(r2Key).catch((cause: unknown) =>
@@ -257,26 +285,7 @@ export const Route = createFileRoute('/api/devices/captures/context')({
           throw error;
         }
 
-        await indexCaptureEmbeddings(db, {
-          captureId: savedId,
-          userId: actor.userId,
-          createdAt,
-          text: buildCaptureEmbeddingText({
-            title,
-            appName,
-            windowTitle,
-            pageUrl,
-            userNote,
-            selectedText,
-            axText,
-            transcript,
-          }),
-        });
-        try {
-          await onCreated(savedId);
-        } catch (err) {
-          console.warn('[screen-context] post-create notification failed', savedId, err);
-        }
+        await finishPostCreate(savedId);
         return Response.json({ id: savedId }, { status: 201 });
       },
     },

@@ -538,11 +538,12 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
         }),
         Action::ScreenContext => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
+                let Some(guard) = crate::screen_context::CaptureFlightGuard::try_acquire() else {
+                    return;
+                };
                 let handle = app.clone();
                 std::thread::spawn(move || {
-                    let Some(_guard) = crate::screen_context::CaptureFlightGuard::try_acquire() else {
-                        return;
-                    };
+                    let _guard = guard;
                     if let Err(err) = crate::screen_context::hide_panel_and_wait(&handle) {
                         tracing::warn!("screen context aborted: {err}");
                         show_launcher(&handle);

@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -37,15 +37,20 @@ impl Drop for CaptureFlightGuard {
 
 /// Hide Eavesy's panel synchronously on the main thread so the prior app's window
 /// becomes frontmost before `SwiftAudio --snapshot` captures it.
-/// Returns `Ok(was_visible)` when safe to capture, or `Err` if hiding timed out.
+/// Cancels the queued hide if the 500 ms wait times out so a late hide never dismisses a restored panel.
 pub fn hide_panel_and_wait(app: &AppHandle) -> Result<bool, String> {
     let was_visible = panel::is_visible(app);
     if !was_visible {
         return Ok(false);
     }
     let (tx, rx) = mpsc::sync_channel::<()>(1);
+    let aborted = Arc::new(AtomicBool::new(false));
+    let aborted_closure = Arc::clone(&aborted);
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        if aborted_closure.load(Ordering::Acquire) {
+            return;
+        }
         let _ = panel::hide(&handle);
         let _ = tx.send(());
     })
@@ -55,6 +60,7 @@ pub fn hide_panel_and_wait(app: &AppHandle) -> Result<bool, String> {
         .recv_timeout(std::time::Duration::from_millis(500))
         .is_err()
     {
+        aborted.store(true, Ordering::Release);
         return Err("panel did not hide in time".to_string());
     }
     // Brief yield so WindowServer finishes activating the underlying app window.
@@ -210,23 +216,33 @@ pub fn capture_screen_context_inner(app: &AppHandle) -> Result<ScreenContextDraf
     })
 }
 
+fn show_panel_on_main(app: &AppHandle) {
+    let _ = app.run_on_main_thread({
+        let handle = app.clone();
+        move || {
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = panel::show(&handle, &window);
+            }
+        }
+    });
+}
+
 /// Trigger a focused-window snapshot from the launcher UI. Hides Eavesy briefly
 /// so macOS returns focus to the user's prior window, captures it, then re-shows.
 #[tauri::command(async)]
 pub fn capture_screen_context(app: AppHandle) -> Result<ScreenContextDraft, String> {
     let _guard = CaptureFlightGuard::try_acquire()
         .ok_or_else(|| "a screen context capture is already in progress".to_string())?;
-    let was_visible = hide_panel_and_wait(&app)?;
+    let was_visible = match hide_panel_and_wait(&app) {
+        Ok(v) => v,
+        Err(err) => {
+            show_panel_on_main(&app);
+            return Err(err);
+        }
+    };
     let result = capture_screen_context_inner(&app);
     if was_visible {
-        let _ = app.run_on_main_thread({
-            let handle = app.clone();
-            move || {
-                if let Some(window) = handle.get_webview_window("main") {
-                    let _ = panel::show(&handle, &window);
-                }
-            }
-        });
+        show_panel_on_main(&app);
     }
     result
 }
@@ -239,6 +255,23 @@ pub fn save_screen_context(
     args: SaveScreenContextArgs,
 ) -> Result<SavedScreenContext, String> {
     let captures_root = captures_root_folder(&app)?;
+    if let Ok(Some(existing)) = store::get(&app, &args.id) {
+        let folder = existing.folder_path.unwrap_or_default();
+        let folder_path_buf = PathBuf::from(&folder);
+        let context_md_path = folder_path_buf.join("context.md");
+        let screenshot = folder_path_buf.join("screenshot.jpg");
+        return Ok(SavedScreenContext {
+            id: existing.id,
+            title: existing.title,
+            folder_path: folder,
+            context_md_path: context_md_path.to_string_lossy().to_string(),
+            context_md: existing.transcript.unwrap_or_default(),
+            latest_md_path: captures_root.join("latest.md").to_string_lossy().to_string(),
+            screenshot_path: screenshot
+                .exists()
+                .then(|| screenshot.to_string_lossy().to_string()),
+        });
+    }
     std::fs::create_dir_all(&captures_root)
         .map_err(|e| format!("could not create Captures folder: {e}"))?;
 

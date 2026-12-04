@@ -668,7 +668,8 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       "Search everything in the user's Eavesy library: recordings (meetings, calls, videos), dictations, notes, and " +
       'screenshots, images, video and audio captures. Matches titles and text, including text read from screenshots; ' +
-      'recordings and dictations also match by meaning, and a call that includes them counts against the user\'s daily search quota. ' +
+      'recordings and dictations (and default all-kind searches) also match captures and recordings by meaning via embeddings, ' +
+      'while capture-only searches (kinds containing only image/video/audio/note) run keyword matching without an AI embedding call or search quota charge. ' +
       'Filter by kinds, project and a since/until range. Returns {items}, best match first. Pass an item\'s id to get for the whole thing.',
     inputSchema: {
       type: 'object',

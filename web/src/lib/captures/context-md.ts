@@ -12,7 +12,25 @@ export interface CaptureContextFields {
 }
 
 function oneLine(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim();
+  return value.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
+}
+
+function sanitizeHeading(value: string): string {
+  return oneLine(value).replace(/^([#>*+-]+|\d+\.)\s*/g, '').trim();
+}
+
+function inlineCode(value: string): string {
+  const flat = oneLine(value);
+  let longest = 0;
+  const matches = flat.match(/`+/g);
+  if (matches) {
+    for (const run of matches) {
+      if (run.length > longest) longest = run.length;
+    }
+  }
+  const fence = '`'.repeat(longest + 1);
+  const pad = flat.startsWith('`') || flat.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
 function codeFenceFor(content: string): string {
@@ -28,7 +46,7 @@ function codeFenceFor(content: string): string {
 
 /** Build structured Markdown for AI agents from a screen context capture. */
 export function buildCaptureContextMd(input: CaptureContextFields): string {
-  const title = oneLine(input.title) || 'Screen Context';
+  const title = sanitizeHeading(input.title) || 'Screen Context';
   const lines: string[] = [`# ${title}`];
 
   const meta: string[] = [];
@@ -36,15 +54,15 @@ export function buildCaptureContextMd(input: CaptureContextFields): string {
     meta.push(`- **Captured**: ${new Date(input.capturedAt).toISOString()}`);
   }
   if (input.appName) {
-    const app = oneLine(input.appName);
-    const bundle = input.bundleId ? oneLine(input.bundleId) : '';
-    meta.push(bundle ? `- **App**: ${app} (\`${bundle}\`)` : `- **App**: ${app}`);
+    const app = inlineCode(input.appName);
+    const bundle = input.bundleId ? inlineCode(input.bundleId) : '';
+    meta.push(bundle ? `- **App**: ${app} (${bundle})` : `- **App**: ${app}`);
   }
   if (input.windowTitle) {
-    meta.push(`- **Window**: ${oneLine(input.windowTitle)}`);
+    meta.push(`- **Window**: ${inlineCode(input.windowTitle)}`);
   }
   if (input.pageUrl) {
-    meta.push(`- **URL**: ${oneLine(input.pageUrl)}`);
+    meta.push(`- **URL**: ${inlineCode(input.pageUrl)}`);
   }
   if (meta.length > 0) {
     lines.push('', ...meta);

@@ -17,9 +17,9 @@ describe('buildCaptureContextMd', () => {
     });
 
     expect(md).toContain('# Cursor — auth.ts');
-    expect(md).toContain('- **App**: Cursor (`com.todesktop.230313mzl4w4u92`)');
-    expect(md).toContain('- **Window**: auth.ts — eavesy');
-    expect(md).toContain('- **URL**: https://github.com/org/repo/pull/42');
+    expect(md).toContain('- **App**: `Cursor` (`com.todesktop.230313mzl4w4u92`)');
+    expect(md).toContain('- **Window**: `auth.ts — eavesy`');
+    expect(md).toContain('- **URL**: `https://github.com/org/repo/pull/42`');
     expect(md).toContain('## Note\n\nCheck why token refresh loops here');
     expect(md).toContain('## Selected Text\n\n```\nif (!session) return redirect();\n```');
     expect(md).toContain('## Visible UI Text\n\n```\nExplorer\nauth.ts\nTerminal\n```');
@@ -31,16 +31,17 @@ describe('buildCaptureContextMd', () => {
     expect(md).toBe('# Terminal\n');
   });
 
-  test('neutralizes embedded newlines in metadata and longer backtick fences in selection', () => {
+  test('neutralizes embedded newlines and Markdown structure in metadata and uses longer fences', () => {
     const md = buildCaptureContextMd({
-      title: 'Title\nInjected',
+      title: '## Fake Heading\nInjected',
+      appName: 'App',
       windowTitle: 'Win\n## Heading',
       pageUrl: 'https://example.com\n- **App**: Fake',
       selectedText: '```ts\nconst x = 1;\n```',
     });
-    expect(md).toContain('# Title Injected');
-    expect(md).toContain('- **Window**: Win ## Heading');
-    expect(md).toContain('- **URL**: https://example.com - **App**: Fake');
+    expect(md).toContain('# Fake Heading Injected');
+    expect(md).toContain('- **Window**: `Win ## Heading`');
+    expect(md).toContain('- **URL**: `https://example.com - **App**: Fake`');
     expect(md).toContain('````\n```ts\nconst x = 1;\n```\n````');
   });
 });
