@@ -220,7 +220,7 @@ export const Route = createFileRoute('/api/search')({
                   and(
                     eq(meetings.userId, actor.userId),
                     isNull(meetings.deletedAt),
-              or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
+                    or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
                     inArray(meetings.id, [...meetingIds]),
                   ),
                 )
@@ -286,9 +286,9 @@ export const Route = createFileRoute('/api/search')({
             return null;
           }).filter((item): item is SearchItem => item !== null) ?? [];
 
-        // Dedup semantic chunks by recording in rank order, then fuse lexical + semantic via RRF.
+        // Dedup semantic chunks by recording in descending score order, then fuse lexical + semantic via RRF.
         const semanticByKey = new Map<string, SearchItem>();
-        for (const item of items) {
+        for (const item of [...items].sort((a, b) => b.score - a.score)) {
           const key = searchItemKey(item);
           if (!semanticByKey.has(key)) {
             semanticByKey.set(key, item);
@@ -297,7 +297,7 @@ export const Route = createFileRoute('/api/search')({
         const semanticRanked = [...semanticByKey.values()];
 
         const fused = new Map<string, SearchItem>();
-        const addRrf = (list: readonly SearchItem[], preferExcerpt: boolean) => {
+        const addRrf = (list: readonly SearchItem[]) => {
           list.forEach((item, rank) => {
             const key = searchItemKey(item);
             const rrf = 1 / (60 + rank + 1);
@@ -307,15 +307,20 @@ export const Route = createFileRoute('/api/search')({
               return;
             }
             existing.score += rrf;
-            if (preferExcerpt ? item.excerpt : !existing.excerpt && item.excerpt) {
+            if (!existing.excerpt && item.excerpt) {
               existing.excerpt = item.excerpt;
             }
           });
         };
-        addRrf(semanticRanked, false);
-        addRrf(lexicalItems, true);
+        addRrf(semanticRanked);
+        addRrf(lexicalItems);
 
-        const combined = [...fused.values()].sort((a, b) => b.score - a.score);
+        const combined = [...fused.values()].sort(
+          (a, b) =>
+            b.score - a.score
+            || searchItemTime(b) - searchItemTime(a)
+            || searchItemKey(a).localeCompare(searchItemKey(b)),
+        );
         return Response.json({ items: combined.slice(0, limit) });
       },
     },
@@ -348,4 +353,8 @@ function matchingExcerpt(content: string, query: string): string | undefined {
 
 function searchItemKey(item: SearchItem): string {
   return item.kind === 'meeting' ? `meeting:${item.meeting.id}` : `dictation:${item.dictation.id}`;
+}
+
+function searchItemTime(item: SearchItem): number {
+  return item.kind === 'meeting' ? item.meeting.startedAt : item.dictation.createdAt;
 }

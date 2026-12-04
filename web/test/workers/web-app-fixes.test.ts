@@ -18,6 +18,7 @@ const cfOverride = vi.hoisted(() => ({ extra: null as Record<string, unknown> | 
 vi.mock('../../src/server/cloudflare-context', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/server/cloudflare-context')>();
   return {
+    ...original,
     getCloudflareContext: () => {
       const ctx = original.getCloudflareContext();
       return cfOverride.extra ? { ...ctx, env: { ...ctx.env, ...cfOverride.extra } } : ctx;

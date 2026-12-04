@@ -654,11 +654,13 @@ export async function runTurnWithLibrary(
     /** Called before each extra server-side model step (`step > 0`); returning `false` stops the loop cleanly. */
     admitExtraStep?: () => Promise<boolean>;
     nowMs?: number;
+    deadlineMs?: number;
   },
 ): Promise<TurnReply> {
   if (input.features.includes('library')) {
     return runTurn(client, input, opts.model);
   }
+  const deadlineMs = opts.deadlineMs ?? SERVER_LIBRARY_DEADLINE_MS;
   const startedAt = Date.now();
   const clock: AssistantClock = input.clock ?? { nowMs: opts.nowMs ?? startedAt, tzOffsetMin: 0, tzName: 'UTC' };
   const serverFeatures = [...input.features.filter((f) => f !== 'cloud_library'), 'cloud_library'];
@@ -673,7 +675,7 @@ export async function runTurnWithLibrary(
   };
 
   const runBoundedTurn = async (turnMessages: TurnInput['messages']): Promise<TurnReply | null> => {
-    const remainingMs = SERVER_LIBRARY_DEADLINE_MS - (Date.now() - startedAt);
+    const remainingMs = deadlineMs - (Date.now() - startedAt);
     if (remainingMs <= 0) return null;
     const signal = AbortSignal.timeout(remainingMs);
     try {
@@ -684,16 +686,33 @@ export async function runTurnWithLibrary(
         { signal },
       );
     } catch (error) {
-      if (signal.aborted || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) {
+      if (signal.aborted) {
         return null;
       }
       throw error;
     }
   };
 
+  const TIMED_OUT = Symbol('timed_out');
+  const runBoundedTool = async (name: string, toolInput: unknown): Promise<{ content: string; isError?: boolean } | typeof TIMED_OUT> => {
+    const remainingMs = deadlineMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) return TIMED_OUT;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        opts.executeLibraryTool(name, toolInput),
+        new Promise<typeof TIMED_OUT>((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), remainingMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+
   for (let step = 0; step < MAX_SERVER_LIBRARY_STEPS; step++) {
     if (step > 0) {
-      if (Date.now() - startedAt >= SERVER_LIBRARY_DEADLINE_MS) {
+      if (Date.now() - startedAt >= deadlineMs) {
         return stopNotice('That took too long while searching your recordings. Try a narrower question.');
       }
       if (opts.admitExtraStep && !(await opts.admitExtraStep())) {
@@ -713,7 +732,10 @@ export async function runTurnWithLibrary(
     const toolResults: z.infer<typeof block>[] = [];
     for (const call of toolCalls) {
       if (CLOUD_LIBRARY_TOOL_NAMES.has(call.name)) {
-        const result = await opts.executeLibraryTool(call.name, call.input);
+        const result = await runBoundedTool(call.name, call.input);
+        if (result === TIMED_OUT) {
+          return stopNotice('That took too long while searching your recordings. Try a narrower question.');
+        }
         toolResults.push({
           type: 'tool_result',
           tool_use_id: call.id,
@@ -740,7 +762,7 @@ export async function runTurnWithLibrary(
     );
   }
 
-  if (Date.now() - startedAt >= SERVER_LIBRARY_DEADLINE_MS || (opts.admitExtraStep && !(await opts.admitExtraStep()))) {
+  if (Date.now() - startedAt >= deadlineMs || (opts.admitExtraStep && !(await opts.admitExtraStep()))) {
     return stopNotice('I checked several recordings and hit the step limit. Ask a narrower question if you need more detail.');
   }
   // Keep `serverFeatures` so tool definitions match the history; strip any unexecuted library calls from the final reply.

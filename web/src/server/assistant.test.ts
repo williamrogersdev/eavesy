@@ -373,23 +373,49 @@ describe('memory', () => {
     expect(gated.content).toEqual([{ type: 'text', text: expect.stringContaining('request limit') as string }]);
     expect((gated.content[0] as { text: string }).text).toContain('Skipped Mac action: machine_overview');
 
-    // TimeoutError / AbortError stops cleanly instead of rejecting.
+    // Deadline abort via signal stops cleanly instead of rejecting, and slow library tools are bounded too.
     const abortClient: AssistantClient = {
       messages: {
-        create: async () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          throw err;
-        },
+        create: async (_params, options) => new Promise((_resolve, reject) => {
+          const onAbort = () => reject(options?.signal?.reason ?? new Error('aborted'));
+          if (options?.signal?.aborted) {
+            onAbort();
+          } else {
+            options?.signal?.addEventListener('abort', onAbort, { once: true });
+          }
+        }),
       },
     };
     const timedOut = await runTurnWithLibrary(
       abortClient,
       turnInput.parse({ features: ['security'], messages }),
-      { executeLibraryTool: async () => ({ content: '1 recording' }) },
+      {
+        deadlineMs: 15,
+        nowMs: Date.UTC(2026, 11, 4, 17, 0, 0),
+        executeLibraryTool: async () => ({ content: '1 recording' }),
+      },
     );
     expect(timedOut.stopReason).toBe('end_turn');
     expect((timedOut.content[0] as { text: string }).text).toContain('took too long');
+
+    const slowToolClient: AssistantClient = {
+      messages: {
+        create: async () => ({
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 's1', name: 'list_recordings', input: {} }],
+        }) as unknown as Anthropic.Message,
+      },
+    };
+    const slowToolReply = await runTurnWithLibrary(
+      slowToolClient,
+      turnInput.parse({ features: ['security'], messages }),
+      {
+        deadlineMs: 25,
+        executeLibraryTool: () => new Promise(() => undefined),
+      },
+    );
+    expect(slowToolReply.stopReason).toBe('end_turn');
+    expect((slowToolReply.content[0] as { text: string }).text).toContain('took too long');
   });
 
   test('awareness and computer tools are gated by feature flags and keep limits last', () => {
