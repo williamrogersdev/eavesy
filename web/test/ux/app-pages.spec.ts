@@ -49,3 +49,24 @@ test('library shows the seeded recordings and captures', async ({ page }) => {
   await expect(page.getByRole('link', { name: /Checkout error/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Launch review with Sarah/ })).toHaveCount(0);
 });
+
+test('signed-in connect/mac renders pairing prompt without runtime errors', async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', (error) => runtimeErrors.push(error.message));
+  await page.goto('/connect/mac?code=TESTCODE1', { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { name: 'Sign in to Eavesy for Mac' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('connect/mac redirects to sign-in with clean redirect_url when pair check returns 401', async ({ page }) => {
+  await page.route('**/api/devices/pair*', async (route) => {
+    await route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'unauthenticated' }),
+    });
+  });
+  await page.goto('/connect/mac?code=TESTCODE1', { waitUntil: 'networkidle' });
+  await expect(page).toHaveURL(/\/sign-in\?redirect_url=%2Fconnect%2Fmac%3Fcode%3DTESTCODE1$/);
+});

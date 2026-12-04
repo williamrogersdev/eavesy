@@ -1,29 +1,19 @@
-import { createFileRoute, redirect } from '@tanstack/react-router';
-import { createServerFn } from '@tanstack/react-start';
+import { createFileRoute } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
+import { fetchWithSessionRefresh } from '@/lib/auth-fetch';
+import { requireConnectAuth, signInRedirectHref } from '@/lib/connect-auth';
 import { isRecord, optionalNumber, optionalString } from '@/lib/json';
 import { useSignOut } from '@/lib/use-sign-out';
-import { resolveActor } from '@/server/auth';
-
-const isSignedIn = createServerFn({ method: 'GET' }).handler(async () => {
-  try {
-    await resolveActor();
-    return true;
-  } catch {
-    return false;
-  }
-});
 
 export const Route = createFileRoute('/connect/mac')({
   validateSearch: (search: Record<string, unknown>) => ({
     code: typeof search.code === 'string' ? search.code : '',
   }),
-  beforeLoad: async ({ location }) => {
-    if (!(await isSignedIn())) {
-      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(location.href)}` });
-    }
+  beforeLoad: async ({ search }) => {
+    const returnTo = search.code ? `/connect/mac?code=${encodeURIComponent(search.code)}` : '/connect/mac';
+    await requireConnectAuth(returnTo, 'eavesy:connect-mac-reload');
   },
   head: () => ({
     meta: [
@@ -44,17 +34,40 @@ function ConnectMacPage() {
   const [phase, setPhase] = useState<Phase>(code ? 'ready' : 'error');
   const [error, setError] = useState<string | null>(code ? null : 'This link is missing its code. Click Sign in in the Eavesy app again.');
 
+  const returnTo = code ? `/connect/mac?code=${encodeURIComponent(code)}` : '/connect/mac';
+  const redirectToSignIn = useCallback(() => {
+    window.location.assign(signInRedirectHref(returnTo));
+  }, [returnTo]);
+
   useEffect(() => {
-    void fetch('/api/me')
+    setRequest(null);
+    setPhase(code ? 'ready' : 'error');
+    setError(code ? null : 'This link is missing its code. Click Sign in in the Eavesy app again.');
+  }, [code]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchWithSessionRefresh('/api/me')
       .then(async (response): Promise<unknown> => (response.ok ? response.json() : null))
-      .then((value) => { if (isRecord(value)) setEmail(optionalString(value.email) ?? null); })
+      .then((value) => {
+        if (!cancelled && isRecord(value)) setEmail(optionalString(value.email) ?? null);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     if (!code) return;
-    void fetch(`/api/devices/pair?code=${encodeURIComponent(code)}`)
+    let cancelled = false;
+    void fetchWithSessionRefresh(`/api/devices/pair?code=${encodeURIComponent(code)}`)
       .then(async (response): Promise<unknown> => {
+        if (cancelled) return null;
+        if (response.status === 401) {
+          redirectToSignIn();
+          return null;
+        }
         if (response.status === 409) {
           setError('This device is still signed in to another Eavesy account. In the Eavesy app, click Sign in again and use that account.');
           setPhase('error');
@@ -62,6 +75,7 @@ function ConnectMacPage() {
         return response.ok ? response.json() : null;
       })
       .then((value) => {
+        if (cancelled) return;
         const requestedAt = isRecord(value) ? optionalNumber(value.requestedAt) : undefined;
         if (!isRecord(value) || requestedAt === undefined) return;
         setRequest({
@@ -71,7 +85,10 @@ function ConnectMacPage() {
         });
       })
       .catch(() => {});
-  }, [code]);
+    return () => {
+      cancelled = true;
+    };
+  }, [code, redirectToSignIn]);
 
   // The same page signs a phone in; only the names change.
   const app = request?.phone ? 'Eavesy for iPhone' : 'Eavesy for Mac';
@@ -81,11 +98,15 @@ function ConnectMacPage() {
     setPhase('connecting');
     setError(null);
     try {
-      const response = await fetch('/api/devices/pair', {
+      const response = await fetchWithSessionRefresh('/api/devices/pair', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code }),
       });
+      if (response.status === 401) {
+        redirectToSignIn();
+        return;
+      }
       if (response.status === 404) throw new Error('This sign-in link expired. Click Sign in in the Eavesy app to get a new one.');
       if (response.status === 409) throw new Error(`This ${device} is still signed in to another Eavesy account. In the Eavesy app, click Sign in again and use that account.`);
       if (!response.ok) throw new Error('Something went wrong. Please try again.');
@@ -97,7 +118,7 @@ function ConnectMacPage() {
   };
 
   const switchAccount = () => {
-    void signOut({ redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(`/connect/mac?code=${encodeURIComponent(code)}`)}` });
+    void signOut({ redirectUrl: signInRedirectHref(returnTo) });
   };
 
   return (
