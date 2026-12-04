@@ -329,19 +329,19 @@ pub fn save_screen_context(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let context_md = build_snapshot_markdown(
-        &args.id,
-        &title,
-        args.captured_at_ms,
-        &args.app_name,
-        args.bundle_id.as_deref(),
-        args.window_title.as_deref(),
-        args.url.as_deref(),
-        user_note.as_deref(),
-        selected_text.as_deref(),
-        ax_text.as_deref(),
-        final_screenshot_path.as_deref(),
-    );
+    let context_md = build_snapshot_markdown(&SnapshotMarkdownInput {
+        id: &args.id,
+        title: &title,
+        captured_at_ms: args.captured_at_ms,
+        app_name: &args.app_name,
+        bundle_id: args.bundle_id.as_deref(),
+        window_title: args.window_title.as_deref(),
+        url: args.url.as_deref(),
+        user_note: user_note.as_deref(),
+        selected_text: selected_text.as_deref(),
+        ax_text: ax_text.as_deref(),
+        screenshot_path: final_screenshot_path.as_deref(),
+    });
 
     let context_md_path = folder.join("context.md");
     fs_writer::atomic_write(&context_md_path, context_md.as_bytes())?;
@@ -496,63 +496,82 @@ async fn upload_context_with_retries(payload: CloudUploadPayload) {
     }
 }
 
-pub fn build_snapshot_markdown(
-    id: &str,
-    title: &str,
-    captured_at_ms: i64,
-    app_name: &str,
-    bundle_id: Option<&str>,
-    window_title: Option<&str>,
-    url: Option<&str>,
-    user_note: Option<&str>,
-    selected_text: Option<&str>,
-    ax_text: Option<&str>,
-    screenshot_path: Option<&Path>,
-) -> String {
-    let iso = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(captured_at_ms)
+pub struct SnapshotMarkdownInput<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub captured_at_ms: i64,
+    pub app_name: &'a str,
+    pub bundle_id: Option<&'a str>,
+    pub window_title: Option<&'a str>,
+    pub url: Option<&'a str>,
+    pub user_note: Option<&'a str>,
+    pub selected_text: Option<&'a str>,
+    pub ax_text: Option<&'a str>,
+    pub screenshot_path: Option<&'a Path>,
+}
+
+fn fence_for(text: &str) -> String {
+    let mut max_run = 2usize;
+    let mut run = 0usize;
+    for ch in text.chars() {
+        if ch == '`' {
+            run += 1;
+            if run > max_run {
+                max_run = run;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    "`".repeat(max_run + 1)
+}
+
+pub fn build_snapshot_markdown(input: &SnapshotMarkdownInput<'_>) -> String {
+    let iso = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(input.captured_at_ms)
         .unwrap_or_else(chrono::Utc::now)
         .to_rfc3339();
 
     let mut md = String::new();
     md.push_str("---\n");
-    md.push_str(&format!("id: {id}\n"));
+    md.push_str(&format!("id: {}\n", input.id));
     md.push_str("mode: context_snapshot\n");
     md.push_str(&format!("captured_at: {iso}\n"));
-    md.push_str(&format!("app: {}\n", yaml_quote(app_name)));
-    if let Some(b) = bundle_id.filter(|s| !s.is_empty()) {
+    md.push_str(&format!("app: {}\n", yaml_quote(input.app_name)));
+    if let Some(b) = input.bundle_id.filter(|s| !s.is_empty()) {
         md.push_str(&format!("bundle_id: {}\n", yaml_quote(b)));
     }
-    if let Some(w) = window_title.filter(|s| !s.is_empty()) {
+    if let Some(w) = input.window_title.filter(|s| !s.is_empty()) {
         md.push_str(&format!("window: {}\n", yaml_quote(w)));
     }
-    if let Some(u) = url.filter(|s| !s.is_empty()) {
+    if let Some(u) = input.url.filter(|s| !s.is_empty()) {
         md.push_str(&format!("url: {}\n", yaml_quote(u)));
     }
-    if let Some(p) = screenshot_path {
+    if let Some(p) = input.screenshot_path {
         md.push_str(&format!(
             "screenshot: {}\n",
             yaml_quote(&p.to_string_lossy())
         ));
     }
     md.push_str("---\n\n");
-    md.push_str(&format!("# {title}\n\n"));
+    let clean_title = input.title.replace(['\r', '\n'], " ");
+    md.push_str(&format!("# {}\n\n", clean_title.trim()));
 
-    if let Some(note) = user_note.filter(|s| !s.is_empty()) {
+    if let Some(note) = input.user_note.filter(|s| !s.is_empty()) {
         md.push_str("## Note\n\n");
         md.push_str(note);
         md.push_str("\n\n");
     }
-    if let Some(sel) = selected_text.filter(|s| !s.is_empty()) {
-        md.push_str("## Selected Text\n\n```\n");
-        md.push_str(sel);
-        md.push_str("\n```\n\n");
+    if let Some(sel) = input.selected_text.filter(|s| !s.is_empty()) {
+        let fence = fence_for(sel);
+        md.push_str(&format!("## Selected Text\n\n{fence}\n{sel}\n{fence}\n\n"));
     }
-    if let Some(ax) = ax_text.filter(|s| !s.is_empty()) {
-        md.push_str("## Visible Screen Content\n\n```\n");
-        md.push_str(ax);
-        md.push_str("\n```\n\n");
+    if let Some(ax) = input.ax_text.filter(|s| !s.is_empty()) {
+        let fence = fence_for(ax);
+        md.push_str(&format!(
+            "## Visible Screen Content\n\n{fence}\n{ax}\n{fence}\n\n"
+        ));
     }
-    if let Some(p) = screenshot_path {
+    if let Some(p) = input.screenshot_path {
         md.push_str(&format!("## Screenshot\n\n`{}`\n", p.to_string_lossy()));
     }
     md
@@ -616,19 +635,19 @@ mod tests {
 
     #[test]
     fn snapshot_markdown_includes_frontmatter_and_sections() {
-        let md = build_snapshot_markdown(
-            "cap_123",
-            "Chrome — Pull Request #42",
-            1_700_000_000_000,
-            "Google Chrome",
-            Some("com.google.Chrome"),
-            Some("Pull Request #42"),
-            Some("https://github.com/org/repo/pull/42"),
-            Some("Check why CI failed"),
-            Some("TypeError: undefined is not a function"),
-            Some("Run tests failed at step 3"),
-            Some(Path::new("/Users/test/Eavesy/Captures/x/screenshot.jpg")),
-        );
+        let md = build_snapshot_markdown(&SnapshotMarkdownInput {
+            id: "cap_123",
+            title: "Chrome — Pull Request #42",
+            captured_at_ms: 1_700_000_000_000,
+            app_name: "Google Chrome",
+            bundle_id: Some("com.google.Chrome"),
+            window_title: Some("Pull Request #42"),
+            url: Some("https://github.com/org/repo/pull/42"),
+            user_note: Some("Check why CI failed"),
+            selected_text: Some("TypeError: undefined is not a function"),
+            ax_text: Some("Run tests failed at step 3"),
+            screenshot_path: Some(Path::new("/Users/test/Eavesy/Captures/x/screenshot.jpg")),
+        });
         assert!(md.contains("mode: context_snapshot"));
         assert!(md.contains("url: \"https://github.com/org/repo/pull/42\""));
         assert!(md.contains("## Note\n\nCheck why CI failed"));
