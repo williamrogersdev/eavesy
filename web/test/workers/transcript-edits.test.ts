@@ -212,4 +212,18 @@ describe('a burst of edits embeds once', () => {
     expect(e.vectorize.deleteByIds).toHaveBeenCalledTimes(1);
     expect(await row('SELECT count(*) AS n FROM embeddings WHERE source_id = ?', 'meet_empty')).toEqual({ n: 0 });
   });
+
+  it('never embeds private user_notes into shared embeddings', async () => {
+    await insertMeeting({ id: 'meet_priv', userId: USER, status: 'complete' });
+    await addLine('meet_priv', 'line_p', 'Public meeting discussion');
+    await testEnv.DB.prepare("INSERT INTO user_notes (meeting_id, content_md, updated_at) VALUES ('meet_priv', 'PRIVATE_USER_NOTE_XYZ', ?)").bind(Date.now()).run();
+    const db = drizzle(testEnv.DB, { schema });
+    const e = env();
+    await handleEmbedMeeting('meet_priv', db, e);
+    const embeddedChunks = (e.ai.run.mock.calls[0]?.[1] as { text?: string[] } | undefined)?.text ?? [];
+    expect(embeddedChunks.join('\n')).toContain('Public meeting discussion');
+    expect(embeddedChunks.join('\n')).not.toContain('PRIVATE_USER_NOTE_XYZ');
+    const excerptRow = await row<{ content_excerpt: string }>('SELECT content_excerpt FROM embeddings WHERE source_id = ?', 'meet_priv');
+    expect(excerptRow?.content_excerpt).not.toContain('PRIVATE_USER_NOTE_XYZ');
+  });
 });

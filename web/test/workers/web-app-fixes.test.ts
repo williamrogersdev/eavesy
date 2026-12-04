@@ -210,6 +210,21 @@ describe('search', () => {
       expect(response.status).toBe(200);
       expect(((await response.json()) as { items: unknown[] }).items).toHaveLength(2);
     }
+
+    await insertMeeting({ id: 'meet_seg_only', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare("UPDATE meetings SET title = 'Weekly Sync' WHERE id = 'meet_seg_only'").run();
+    await testEnv.DB.prepare("INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('seg_search', 'meet_seg_only', 0, 1000, 'you', 'Platform rebuild cutover checklist')").run();
+    const segRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('platform rebuild')}&limit=1`);
+    expect(segRes.status).toBe(200);
+    expect(((await segRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toEqual(['meet_seg_only']);
+
+    await insertMeeting({ id: 'meet_decision', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare(
+      "INSERT INTO summaries (id, meeting_id, tldr, decisions_json, topics_json, generated_by_model, generated_at) VALUES ('sum_dec', 'meet_decision', 'Short sync', ?, ?, 'claude-sonnet-5-5', ?)",
+    ).bind(JSON.stringify([{ text: 'Adopt GraphQL federation for leads' }]), JSON.stringify(['leads-federation']), Date.now()).run();
+    const decRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('GraphQL federation')}&limit=5`);
+    expect(decRes.status).toBe(200);
+    expect(((await decRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toContain('meet_decision');
   });
 });
 

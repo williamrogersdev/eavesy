@@ -11,6 +11,7 @@ pub mod activity;
 pub mod brief;
 pub mod cards;
 mod check;
+mod library;
 pub mod memory;
 pub mod voice;
 pub mod policy;
