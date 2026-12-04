@@ -225,11 +225,17 @@ pub fn has_image_magic(bytes: &[u8]) -> bool {
             &bytes[8..12],
             b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis"
         );
+    let is_bmp = bytes.len() >= 18
+        && &bytes[0..2] == b"BM"
+        && matches!(
+            u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]),
+            12 | 40 | 52 | 56 | 108 | 124
+        );
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
-        || (bytes.len() >= 14 && &bytes[0..2] == b"BM")
+        || is_bmp
         || bytes.starts_with(b"II*\0")
         || bytes.starts_with(b"MM\0*")
         || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
@@ -572,6 +578,11 @@ mod tests {
         assert!(has_image_magic(b"\x00\x00\x00\x18ftypheic"));
         assert!(!has_image_magic(b"\x00\x00\x00\x18ftypmp42"));
         assert!(!has_image_magic(b"BM"));
+        assert!(!has_image_magic(b"BM0123456789ab"));
+        let mut valid_bmp = [0u8; 18];
+        valid_bmp[..2].copy_from_slice(b"BM");
+        valid_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        assert!(has_image_magic(&valid_bmp));
         assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
         assert!(!has_image_magic(b"plain text"));
         assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");

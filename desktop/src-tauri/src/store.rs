@@ -165,6 +165,26 @@ pub fn page<R: Runtime>(
     }
 }
 
+pub fn query_for_assistant<R: Runtime>(
+    app: &AppHandle<R>,
+    query: Option<&str>,
+    since_ms: Option<i64>,
+    until_ms: Option<i64>,
+    categories: &[&str],
+    limit: usize,
+) -> Result<Vec<crate::history::AssistantRecordingHit>, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let path = dir.join("history.sqlite3");
+    let reader = match History::read_only(&path) {
+        Ok(reader) if reader.import_complete()? => reader,
+        _ => {
+            initialize(app)?;
+            History::read_only(&path)?
+        }
+    };
+    reader.query_for_assistant(query, since_ms, until_ms, categories, limit)
+}
+
 pub fn details<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,

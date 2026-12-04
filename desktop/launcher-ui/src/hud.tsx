@@ -1670,10 +1670,11 @@ function Hud() {
     }
     let savedCount = 0;
     for (const img of images) {
+      const label = img.name ? `${img.name}: ` : '';
       try {
         const buf = await img.arrayBuffer();
         if (buf.byteLength > 25 * 1024 * 1024) {
-          setActionError('That image is too large to keep (over 25 MB).');
+          setActionError(`${label}That image is too large to keep (over 25 MB).`);
           continue;
         }
         await core.invoke('save_image_bytes', new Uint8Array(buf), {
@@ -1684,7 +1685,7 @@ function Hud() {
         });
         savedCount += 1;
       } catch (error) {
-        setActionError(hudError(error, 'Couldn’t save that image.'));
+        setActionError(`${label}${hudError(error, 'Couldn’t save that image.')}`);
       }
     }
     if (savedCount > 0) {

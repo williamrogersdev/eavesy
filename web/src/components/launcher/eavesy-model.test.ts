@@ -29,6 +29,13 @@ describe('eavesy model', () => {
 
   test('tools get plain names', () => {
     expect(toolLabel('machine_overview')).toBe('Looked at this Mac');
+    expect(toolLabel('search_recordings')).toBe('Searched your recordings');
+    expect(toolLabel('list_recordings')).toBe('Checked your recordings');
+    expect(toolLabel('get_recording')).toBe('Read a recording');
+    expect(toolLabel('list_action_items')).toBe('Checked action items');
+    expect(toolLabel('list_projects')).toBe('Checked your projects');
+    expect(toolLabel('search_briefs')).toBe('Checked past conversations');
+    expect(toolLabel('library.search')).toBe('Searched your recordings');
     expect(toolLabel('something_new')).toBe('something_new');
   });
 });

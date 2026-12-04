@@ -59,7 +59,7 @@
   transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out);
 }
 .ev-tb-tab:hover { color: var(--ev-ink); }
-.ev-tb-tab[aria-selected='true'] {
+.ev-tb-tab[aria-pressed='true'] {
   background: var(--ev-raised);
   box-shadow: inset 0 0 0 1px var(--ev-line);
   color: var(--ev-ink);
@@ -464,7 +464,7 @@
 .ev-thumb video { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .ev-thumb video { background: #000; object-fit: contain; }
 .ev-thumb[data-loading='true'] { background: var(--ev-well); animation: ev-shimmer 1.4s ease-in-out infinite; }
-/* Screenshots render cleanly as compact 112x72 horizontal thumbnails; click to inspect full size. */
+/* Compact 112x72 cropped thumbnail previews; click to inspect the full capture in the viewer. */
 .ev-thumb[data-kind='image'] {
   display: flex;
   width: fit-content;

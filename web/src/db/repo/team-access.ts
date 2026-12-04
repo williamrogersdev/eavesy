@@ -36,6 +36,21 @@ function teamReadable(viewerId: string) {
   );
 }
 
+/** Subquery predicate matching `meetings` rows the viewer may read as a team owner or admin. */
+export function teamReadableExists(viewerId: string) {
+  return sql`EXISTS (
+    SELECT 1 FROM team_members author
+    INNER JOIN team_members viewer ON viewer.team_id = author.team_id
+    WHERE author.user_id = ${meetings.userId}
+      AND viewer.user_id = ${viewerId}
+      AND viewer.role IN ('owner', 'admin')
+      AND ${meetings.userId} <> ${viewerId}
+      AND ${meetings.deletedAt} IS NULL
+      AND ${meetings.source} <> 'import'
+      AND coalesce(${meetings.recordedAt}, ${meetings.startedAt}) >= author.created_at
+  )`;
+}
+
 /** The recording's author if `viewerId` may read it as their team's owner or admin, else null. */
 export async function teamReadableMeeting(db: AppDb, args: { viewerId: string; meetingId: string }) {
   const rows = await db

@@ -382,14 +382,19 @@ export function DesktopPanel() {
       const inMenu = !!target?.closest('[role="menu"]') || !!document.querySelector('[role="menu"][data-state="open"]');
       if (inMenu || document.querySelector('[role="dialog"][data-state="open"]')) return;
       const meta = e.metaKey || e.ctrlKey;
-      // Works from the ask bar too, so you can flip between the two while typing.
+      // Intentionally active from inputs/ask bar too so users can switch views without leaving typing focus.
       if (meta && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'j' || e.key === '1' || e.key === '2')) {
         e.preventDefault();
         const key = e.key.toLowerCase();
-        if (key === '1') closeConversation();
-        else if (key === '2') openConversation();
-        else if (conversation) closeConversation();
-        else openConversation();
+        if (key === '1') {
+          if (conversation) closeConversation();
+        } else if (key === '2') {
+          if (!conversation) openConversation();
+        } else if (conversation) {
+          closeConversation();
+        } else {
+          openConversation();
+        }
         return;
       }
       if (isTyping(target)) {

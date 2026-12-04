@@ -107,11 +107,10 @@ export function TitleBar({
         </div>
       </div>
       {!setup && onTabChange ? (
-        <div className="ev-tb-nav" role="tablist" aria-label="Panel view">
+        <div className="ev-tb-nav" role="group" aria-label="Panel view">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'captures'}
+            aria-pressed={activeTab === 'captures'}
             className="ev-tb-tab"
             title="Captures (⌘1)"
             onClick={() => onTabChange('captures')}
@@ -120,8 +119,7 @@ export function TitleBar({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'ask'}
+            aria-pressed={activeTab === 'ask'}
             className="ev-tb-tab"
             title="Ask Eavesy (⌘2 or ⌘J)"
             onClick={() => onTabChange('ask')}
