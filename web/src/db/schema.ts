@@ -400,7 +400,7 @@ export const captures = sqliteTable(
       .references(() => users.id),
     kind: text('kind', { enum: ['image', 'video', 'audio', 'note'] }).notNull(),
     captureMode: text('capture_mode', {
-      enum: ['screenshot', 'webcam', 'screen', 'audio', 'note'],
+      enum: ['screenshot', 'webcam', 'screen', 'audio', 'note', 'context_snapshot'],
     }).notNull(),
     source: text('source', { enum: ['web', 'desktop', 'extension'] })
       .notNull()
@@ -419,6 +419,14 @@ export const captures = sqliteTable(
       .notNull()
       .default('none'),
     transcriptError: text('transcript_error'),
+    appName: text('app_name'),
+    bundleId: text('bundle_id'),
+    windowTitle: text('window_title'),
+    pageUrl: text('page_url'),
+    selectedText: text('selected_text'),
+    axText: text('ax_text'),
+    userNote: text('user_note'),
+    contextMd: text('context_md'),
     folderId: text('folder_id'),
     // Desktop uploads: the Mac's own id for the capture (so retries don't
     // duplicate it and other Macs file it under the same id) and the device it came from.
@@ -867,7 +875,7 @@ export const embeddings = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id),
-    sourceType: text('source_type', { enum: ['meeting', 'dictation'] }).notNull(),
+    sourceType: text('source_type', { enum: ['meeting', 'dictation', 'capture'] }).notNull(),
     sourceId: text('source_id').notNull(),
     chunkIdx: integer('chunk_idx').notNull(),
     contentExcerpt: text('content_excerpt').notNull(),

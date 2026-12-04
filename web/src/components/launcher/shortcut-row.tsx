@@ -45,7 +45,7 @@ import {
 
 export { SHORTCUT_LABELS, talkHint } from './shortcut-keys';
 
-const FALLBACK_DEFAULTS: HotkeyBindings = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
+const FALLBACK_DEFAULTS: HotkeyBindings = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Cmd+Shift+S' };
 const NOTHING_HELD: HeldModifiers = { meta: false, ctrl: false, alt: false, shift: false };
 /**
  * How long a key the Mac app may report as an fn chord waits for that report:
@@ -93,7 +93,7 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
 
   const reload = useCallback(async () => {
     const settings = await getSettings().catch(() => null);
-    const next = settings ? { toggle: settings.toggle_hotkey ?? '', dictation: settings.dictation_hotkey ?? '', assistant: settings.assistant_hotkey ?? '', screen: settings.screen_hotkey ?? '', control: settings.control_hotkey ?? '', clipboard: settings.clipboard_hotkey ?? '', screenshots: settings.screenshots_hotkey ?? '', fill: settings.fill_hotkey ?? '', note: settings.note_hotkey ?? '', overview: settings.overview_hotkey ?? '' } : FALLBACK_DEFAULTS;
+    const next = settings ? { toggle: settings.toggle_hotkey ?? '', dictation: settings.dictation_hotkey ?? '', assistant: settings.assistant_hotkey ?? '', screen: settings.screen_hotkey ?? '', control: settings.control_hotkey ?? '', clipboard: settings.clipboard_hotkey ?? '', screenshots: settings.screenshots_hotkey ?? '', fill: settings.fill_hotkey ?? '', note: settings.note_hotkey ?? '', overview: settings.overview_hotkey ?? '', screen_context: settings.screen_context_hotkey ?? '' } : FALLBACK_DEFAULTS;
     bindingsRef.current = next;
     setBindings(next);
     // Shells out in the Mac app, so it never holds up the rows; only the latest check counts.

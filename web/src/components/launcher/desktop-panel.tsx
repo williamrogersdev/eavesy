@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ChevronRight, Mic, Square, X } from 'lucide-react';
 import {
+  captureScreenContext,
   completeSetup,
   errMsg,
   getSettings,
@@ -17,6 +18,7 @@ import {
   onLauncherSearch,
   onLauncherSetup,
   onRecordingsUpdated,
+  onScreenContextCaptured,
   openSettingsWindow,
   pasteToComposer,
   pickAndImportFiles,
@@ -28,12 +30,14 @@ import {
   toggleOverview,
   type ImportResult,
   type PrivacyPane,
+  type ScreenContextDraft,
 } from '@/lib/desktop/bridge';
 import { learnedLabel } from '@/lib/desktop/learning';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { CaptureHistory, focusSearch, focusSearchQuietly, type AskAbout } from './capture-history';
 import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
+import { ScreenContextView } from './screen-context-view';
 import { ASK_CAPTURES, askMessage, peekLine, waitingLabel, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
 import { usesFnKey } from './permission-checklist';
@@ -83,6 +87,7 @@ export function DesktopPanel() {
   const [dragging, setDragging] = useState(false);
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
   const [dictationHotkey, setDictationHotkey] = useState('');
+  const [contextDraft, setContextDraft] = useState<ScreenContextDraft | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Search lives in the history's list bar, which owns its state; the panel only focuses it.
@@ -266,10 +271,36 @@ export function DesktopPanel() {
     }, 'Couldn’t paste that');
   }, [landed, runTask]);
 
-  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting;
+  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
   useEffect(() => {
     runTask(() => setPanelPinned(keepPinned), 'Couldn’t keep the panel open');
   }, [keepPinned, runTask]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    runTask(async () => {
+      const stop = await onScreenContextCaptured((draft) => {
+        setView((v) => (v === 'setup' ? v : 'list'));
+        setConversation(false);
+        setContextDraft(draft);
+      });
+      if (disposed) stop(); else unlisten = stop;
+    }, 'Couldn’t watch screen context captures');
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [runTask]);
+
+  const triggerScreenContext = useCallback(() => {
+    runTask(async () => {
+      const draft = await captureScreenContext();
+      setView((v) => (v === 'setup' ? v : 'list'));
+      setConversation(false);
+      setContextDraft(draft);
+    }, 'Couldn’t capture screen context');
+  }, [runTask]);
 
   // The tray's "Recordings" and "Set up" items.
   useEffect(() => {
@@ -377,6 +408,13 @@ export function DesktopPanel() {
     if (view !== 'list') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
+      if (contextDraft) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setContextDraft(null);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       // A menu handles its own keys, even when focus has left it for the body.
       const inMenu = !!target?.closest('[role="menu"]') || !!document.querySelector('[role="menu"][data-state="open"]');
@@ -426,7 +464,7 @@ export function DesktopPanel() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [view, conversation, openConversation, closeConversation, pasteFromClipboard, goSettings, runTask]);
+  }, [view, conversation, contextDraft, openConversation, closeConversation, pasteFromClipboard, goSettings, runTask]);
 
   // Keys while focus is in the panel itself: ⌘, opens Settings, and Esc closes setup.
   const onPanelKeyDown = useCallback((e: ReactKeyboardEvent) => {
@@ -512,7 +550,7 @@ export function DesktopPanel() {
           waitingCount={eavesy.state?.cards.length ?? 0}
           onOpenSessions={() => runTask(toggleOverview, 'Couldn’t open Sessions')}
         />
-        {view === 'list' && !conversation && (
+        {view === 'list' && !conversation && !contextDraft && (
           <CaptureToolbar
             live={live}
             busy={capture.starting || capture.shooting}
@@ -522,6 +560,7 @@ export function DesktopPanel() {
             onMeeting={() => runTask(() => capture.begin('audio', { source: 'mixed' }))}
             onVideo={() => runTask(() => capture.begin('screen', { mic: true }))}
             onScreenshot={capture.screenshot}
+            onScreenContext={triggerScreenContext}
             onStop={() => runTask(capture.stop, 'Couldn’t stop the recording')}
             onCancel={() => runTask(capture.cancel, 'Couldn’t cancel the recording')}
           />
@@ -570,6 +609,18 @@ export function DesktopPanel() {
               if (!(await finishSetup())) return;
               flash(!dictationHotkey ? 'You’re set. Give Talk a shortcut in Settings to dictate anywhere.' : usesFnKey(dictationHotkey) ? 'You’re set. Tap fn anywhere to talk.' : `You’re set. Press ${dictationHotkey} anywhere to talk.`, 5000);
             }, 'Couldn’t finish setup')}
+          />
+        ) : contextDraft ? (
+          <ScreenContextView
+            draft={contextDraft}
+            signedIn={account === undefined ? undefined : account !== null}
+            onSaved={(_saved, mode) => {
+              setContextDraft(null);
+              historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              if (mode === 'copied') flash('Copied context & updated ~/Eavesy/Captures/latest.md');
+              else if (mode === 'saved') flash('Saved to ~/Eavesy/Captures/latest.md');
+            }}
+            onCancel={() => setContextDraft(null)}
           />
         ) : (
           <div className="ev-history" data-bar-top={!!askBarTop || undefined}>

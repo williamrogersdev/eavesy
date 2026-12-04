@@ -1018,6 +1018,7 @@ export interface Settings {
   fill_hotkey?: string;
   note_hotkey?: string;
   overview_hotkey?: string;
+  screen_context_hotkey?: string;
   device_id: string;
   setup_completed: boolean;
   recordings_root?: string | null;
@@ -1146,7 +1147,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview';
+export type HotkeyAction = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1189,7 +1190,7 @@ export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, Ho
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
+  const fallback = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Cmd+Shift+S' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }
@@ -1419,4 +1420,71 @@ export async function recordingMoments(id: string): Promise<RecordingMoment[]> {
 }
 export async function retryWalkthrough(id: string): Promise<void> {
   await invoke('retry_walkthrough', { id });
+}
+
+export interface SnapshotPermissions {
+  screen: boolean;
+  accessibility: boolean;
+}
+
+export interface ScreenContextDraft {
+  id: string;
+  captured_at_ms: number;
+  app_name: string;
+  bundle_id: string | null;
+  window_title: string | null;
+  url: string | null;
+  selected_text: string | null;
+  ax_text: string | null;
+  screenshot_path: string | null;
+  screenshot_data_url: string | null;
+  width: number | null;
+  height: number | null;
+  redacted: boolean;
+  permissions: SnapshotPermissions;
+}
+
+export interface SaveScreenContextArgs {
+  id: string;
+  captured_at_ms: number;
+  app_name: string;
+  bundle_id: string | null;
+  window_title: string | null;
+  url: string | null;
+  selected_text: string | null;
+  ax_text: string | null;
+  user_note: string | null;
+  screenshot_path: string | null;
+  width: number | null;
+  height: number | null;
+  include_screenshot?: boolean;
+  include_selection?: boolean;
+  include_ax_text?: boolean;
+  sync_to_cloud?: boolean;
+}
+
+export interface SavedScreenContext {
+  id: string;
+  title: string;
+  folder_path: string;
+  context_md_path: string;
+  context_md: string;
+  latest_md_path: string;
+  screenshot_path: string | null;
+}
+
+export async function captureScreenContext(): Promise<ScreenContextDraft> {
+  return invoke<ScreenContextDraft>('capture_screen_context');
+}
+
+export async function saveScreenContext(args: SaveScreenContextArgs): Promise<SavedScreenContext> {
+  return invoke<SavedScreenContext>('save_screen_context', { args });
+}
+
+export async function onScreenContextCaptured(cb: (draft: ScreenContextDraft) => void): Promise<UnlistenFn> {
+  const t = tauri();
+  if (!t) return () => {};
+  return t.event.listen<ScreenContextDraft>('launcher:screen-context', (event) => {
+    if (event.payload) cb(event.payload);
+  });
 }

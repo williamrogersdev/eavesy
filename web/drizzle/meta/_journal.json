@@ -435,6 +435,13 @@
       "when": 1795036750114,
       "tag": "0061_pairing_failure",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1796413097662,
+      "tag": "0062_screen_context_captures",
+      "breakpoints": true
     }
   ]
 }

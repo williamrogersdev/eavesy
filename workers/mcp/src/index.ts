@@ -578,6 +578,10 @@ const ITEM_LIST_OUTPUT = {
           created_at: { type: 'string', description: 'When it was recorded or captured (ISO 8601).' },
           duration_sec: { type: ['number', 'null'] },
           url: { type: ['string', 'null'] },
+          capture_mode: { type: 'string' },
+          app_name: { type: ['string', 'null'] },
+          window_title: { type: ['string', 'null'] },
+          page_url: { type: ['string', 'null'] },
           score: { type: 'number', description: 'search only: 1 for a word match, lower for a match by meaning.' },
         },
         required: ['id', 'kind', 'title', 'excerpt', 'project', 'created_at', 'duration_sec', 'url'],
@@ -691,13 +695,14 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       'Get one item by the id search or recent returned. A recording comes with its summary, the user\'s own notes and the full ' +
       'transcript (cleaned up for an agent unless transcript_format is "raw"); a dictation with its text; a note with its Markdown; ' +
-      `a screenshot or image with any text read from it and the image itself (up to ${IMAGE_ATTACH_MAX_BYTES / 1024 / 1024} MB); ` +
+      `a screenshot or screen context capture with its app/window/URL/selection metadata, UI text, OCR text, and image (up to ${IMAGE_ATTACH_MAX_BYTES / 1024 / 1024} MB unless include_images is false); ` +
       'a video or audio capture with its transcript.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
         transcript_format: { type: 'string', enum: ['agent', 'raw'], default: 'agent' },
+        include_images: { type: 'boolean', default: true, description: 'Attach image bytes for image captures (default true).' },
       },
       required: ['id'],
     },
@@ -1241,13 +1246,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (query.length > 1000) throw new UserFacingError('query must be at most 1000 characters');
       const filter = await itemFilter(db, userId, args);
       const limit = clampLimit(args.limit);
-      const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation');
+      const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation') || captureKinds(filter).length > 0;
       const semantic = byMeaning ? await semanticMatches(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX)) : [];
       const excerpts = await vectorExcerpts(db, userId, semantic);
       const [meetings, dictations, captures] = await Promise.all([
         filter.kinds.includes('meeting') ? meetingHits(db, userId, query, limit, filter, semantic, excerpts) : [],
         filter.kinds.includes('dictation') && !filter.project ? dictationHits(db, userId, query, limit, filter, semantic, excerpts) : [],
-        captureKinds(filter).length ? captureHits(db, userId, query, limit, filter) : [],
+        captureKinds(filter).length ? captureHits(db, userId, query, limit, filter, semantic, excerpts) : [],
       ]);
       const hits: ScoredItem[] = [
         ...meetings.map(({ meeting, score, excerpt }) => ({ ...meetingItem(meeting, filter.projects, excerpt), score })),
@@ -1507,6 +1512,10 @@ interface ItemListing {
   created_at: string;
   duration_sec: number | null;
   url: string | null;
+  capture_mode?: string;
+  app_name?: string | null;
+  window_title?: string | null;
+  page_url?: string | null;
 }
 
 interface ScoredItem extends ItemListing {
@@ -1522,7 +1531,10 @@ interface VectorMatch {
 
 type MeetingRow = Pick<typeof schema.meetings.$inferSelect, 'id' | 'title' | 'description' | 'startedAt' | 'durationSec' | 'folderId'>;
 type DictationRow = Pick<typeof schema.dictations.$inferSelect, 'id' | 'title' | 'transcript' | 'cleanedText' | 'durationSec' | 'createdAt'>;
-type CaptureRow = Pick<typeof schema.captures.$inferSelect, 'id' | 'kind' | 'title' | 'durationSec' | 'folderId' | 'createdAt'> & {
+type CaptureRow = Pick<
+  typeof schema.captures.$inferSelect,
+  'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl'
+> & {
   text: string | null;
 };
 
@@ -1538,15 +1550,19 @@ const DICTATION_LISTING = {
 const CAPTURE_COLUMNS = {
   id: schema.captures.id,
   kind: schema.captures.kind,
+  captureMode: schema.captures.captureMode,
   title: schema.captures.title,
   durationSec: schema.captures.durationSec,
   folderId: schema.captures.folderId,
   createdAt: schema.captures.createdAt,
+  appName: schema.captures.appName,
+  windowTitle: schema.captures.windowTitle,
+  pageUrl: schema.captures.pageUrl,
 };
-/** A note's text can run to a megabyte, so a listing reads only its start. */
+/** A note or context capture's text can run long, so a listing reads only an excerpt. */
 const CAPTURE_LISTING = {
   ...CAPTURE_COLUMNS,
-  text: sql<string | null>`substr(${schema.captures.transcript}, 1, ${EXCERPT_CHARS * 2})`,
+  text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), nullif(trim(${schema.captures.transcript}), ''), substr(${schema.captures.contextMd}, 1, ${EXCERPT_CHARS * 2}))`,
 };
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
@@ -1659,8 +1675,11 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     project: projectName(projects, c.folderId),
     created_at: iso(c.createdAt),
     duration_sec: c.durationSec,
-    // The web app has no page for a note yet.
-    url: c.kind === 'note' ? null : `https://eavesy.com/app/captures/${c.id}`,
+    url: c.kind === 'note' && c.captureMode !== 'context_snapshot' ? null : `https://eavesy.com/app/captures/${c.id}`,
+    capture_mode: c.captureMode,
+    ...(c.appName ? { app_name: c.appName } : {}),
+    ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
+    ...(c.pageUrl ? { page_url: c.pageUrl } : {}),
   };
 }
 
@@ -1803,21 +1822,61 @@ async function dictationHits(
   ];
 }
 
-/** Notes and captures whose title or text (a note's Markdown, text read from a screenshot, a transcript) has the query. */
-async function captureHits(db: Db, userId: string, query: string, limit: number, filter: ItemFilter): Promise<ScoredItem[]> {
+/** Notes and captures whose title, context metadata, or text has the query, merged with semantic matches. */
+async function captureHits(
+  db: Db,
+  userId: string,
+  query: string,
+  limit: number,
+  filter: ItemFilter,
+  semantic: VectorMatch[],
+  excerpts: Map<string, string | null>,
+): Promise<ScoredItem[]> {
   const q = containsPattern(query);
-  const text = schema.captures.transcript;
-  const rows = await db
-    .select({
-      ...CAPTURE_COLUMNS,
-      // From a little before the first match. instr is 0 when only the title matched, which starts at the top.
-      text: sql<string | null>`substr(${text}, max(1, instr(lower(${text}), lower(${query})) - 80), ${EXCERPT_CHARS * 2})`,
-    })
-    .from(schema.captures)
-    .where(and(captureScope(userId, filter), or(contains(schema.captures.title, q), contains(text, q))))
-    .orderBy(desc(schema.captures.createdAt))
-    .limit(limit);
-  return rows.map((c) => ({ ...captureItem(c, filter.projects, c.text), score: 1 }));
+  const text = sql<string>`coalesce(${schema.captures.userNote}, ${schema.captures.selectedText}, ${schema.captures.transcript}, ${schema.captures.axText}, ${schema.captures.contextMd}, '')`;
+  const best = bestBySource(semantic, 'capture');
+  const [wordRows, semanticRows] = await Promise.all([
+    db
+      .select({
+        ...CAPTURE_COLUMNS,
+        // From a little before the first match. instr is 0 when only metadata matched, which starts at the top.
+        text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), substr(${text}, max(1, instr(lower(${text}), lower(${query})) - 80), ${EXCERPT_CHARS * 2}))`,
+      })
+      .from(schema.captures)
+      .where(
+        and(
+          captureScope(userId, filter),
+          or(
+            contains(schema.captures.title, q),
+            contains(schema.captures.transcript, q),
+            contains(schema.captures.appName, q),
+            contains(schema.captures.windowTitle, q),
+            contains(schema.captures.pageUrl, q),
+            contains(schema.captures.userNote, q),
+            contains(schema.captures.selectedText, q),
+            contains(schema.captures.axText, q),
+            contains(schema.captures.contextMd, q),
+          ),
+        ),
+      )
+      .orderBy(desc(schema.captures.createdAt))
+      .limit(limit),
+    best.size
+      ? db
+          .select(CAPTURE_LISTING)
+          .from(schema.captures)
+          .where(and(captureScope(userId, filter), inArray(schema.captures.id, [...best.keys()])))
+      : Promise.resolve([]),
+  ]);
+  const byWord = new Set(wordRows.map((c) => c.id));
+  return [
+    ...wordRows.map((c) => ({ ...captureItem(c, filter.projects, c.text), score: 1 })),
+    ...semanticRows.flatMap((c) => {
+      const match = best.get(c.id);
+      if (!match || byWord.has(c.id)) return [];
+      return [{ ...captureItem(c, filter.projects, excerpts.get(match.vectorId) ?? c.text), score: match.score }];
+    }),
+  ];
 }
 
 async function folderName(db: Db, userId: string, folderId: string | null): Promise<string | null> {
@@ -1912,7 +1971,7 @@ async function getDictation(_env: Env, db: Db, userId: string, id: string, _args
   };
 }
 
-async function getCapture(env: Env, db: Db, userId: string, id: string, _args: Record<string, unknown>) {
+async function getCapture(env: Env, db: Db, userId: string, id: string, args: Record<string, unknown>) {
   const c = (
     await db
       .select()
@@ -1927,7 +1986,11 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, _args: R
     const object = await env.AUDIO_BUCKET.get(c.r2Key);
     text = object ? await object.text() : null;
   }
-  const attach = c.kind === 'image' && c.bytes <= IMAGE_ATTACH_MAX_BYTES && ATTACHABLE_IMAGE_TYPES.includes(c.contentType);
+  const attach =
+    args.include_images !== false &&
+    c.kind === 'image' &&
+    c.bytes <= IMAGE_ATTACH_MAX_BYTES &&
+    ATTACHABLE_IMAGE_TYPES.includes(c.contentType);
   const image = attach ? await env.AUDIO_BUCKET.get(c.r2Key) : null;
   const { excerpt: _excerpt, ...listing } = captureItem({ ...c, text: null }, [], null);
   const value = {
@@ -1942,6 +2005,14 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, _args: R
     /** A note's Markdown, text read from a screenshot or image, or a video or audio transcript. */
     text,
     text_status: c.transcriptStatus,
+    app_name: c.appName,
+    bundle_id: c.bundleId,
+    window_title: c.windowTitle,
+    page_url: c.pageUrl,
+    user_note: c.userNote,
+    selected_text: c.selectedText,
+    ax_text: c.axText,
+    context_md: c.contextMd,
     image_attached: image !== null,
   };
   if (!image) return value;

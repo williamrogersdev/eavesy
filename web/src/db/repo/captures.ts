@@ -49,6 +49,14 @@ export async function create(
     transcript?: string | null;
     transcriptStatus?: TranscriptStatus;
     transcriptError?: string | null;
+    appName?: string | null;
+    bundleId?: string | null;
+    windowTitle?: string | null;
+    pageUrl?: string | null;
+    selectedText?: string | null;
+    axText?: string | null;
+    userNote?: string | null;
+    contextMd?: string | null;
     clientCaptureId?: string | null;
     deviceId?: string | null;
     createdAt?: number;
@@ -72,6 +80,14 @@ export async function create(
     transcript: args.transcript ?? null,
     transcriptStatus: args.transcriptStatus ?? 'none',
     transcriptError: args.transcriptError ?? null,
+    appName: args.appName ?? null,
+    bundleId: args.bundleId ?? null,
+    windowTitle: args.windowTitle ?? null,
+    pageUrl: args.pageUrl ?? null,
+    selectedText: args.selectedText ?? null,
+    axText: args.axText ?? null,
+    userNote: args.userNote ?? null,
+    contextMd: args.contextMd ?? null,
     folderId: args.folderId ?? null,
     clientCaptureId: args.clientCaptureId ?? null,
     deviceId: args.deviceId ?? null,

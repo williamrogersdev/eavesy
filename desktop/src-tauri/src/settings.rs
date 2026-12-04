@@ -25,6 +25,8 @@ pub const DEFAULT_FILL_HOTKEY: &str = "Alt+Shift+F";
 pub const DEFAULT_NOTE_HOTKEY: &str = "Alt+Shift+N";
 /// Sessions & activity overview drawer: O, in the same ⌥⇧ family.
 pub const DEFAULT_OVERVIEW_HOTKEY: &str = "Alt+Shift+O";
+/// Focused-window screen context capture for AI agents.
+pub const DEFAULT_SCREEN_CONTEXT_HOTKEY: &str = "Cmd+Shift+S";
 /// What Talk to Eavesy defaulted to before; `hotkeys::migrate_assistant_default`
 /// moves it when another app also uses it.
 pub const OLD_ASSISTANT_HOTKEY: &str = "Alt+Space";
@@ -97,6 +99,8 @@ pub struct Settings {
     pub note_hotkey: String,
     #[serde(default = "default_overview_hotkey")]
     pub overview_hotkey: String,
+    #[serde(default = "default_screen_context_hotkey")]
+    pub screen_context_hotkey: String,
     #[serde(default = "new_device_id")]
     pub device_id: String,
     #[serde(default)]
@@ -367,6 +371,10 @@ fn default_overview_hotkey() -> String {
     DEFAULT_OVERVIEW_HOTKEY.to_string()
 }
 
+fn default_screen_context_hotkey() -> String {
+    DEFAULT_SCREEN_CONTEXT_HOTKEY.to_string()
+}
+
 fn new_device_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -384,6 +392,7 @@ impl Default for Settings {
             fill_hotkey: DEFAULT_FILL_HOTKEY.to_string(),
             note_hotkey: DEFAULT_NOTE_HOTKEY.to_string(),
             overview_hotkey: DEFAULT_OVERVIEW_HOTKEY.to_string(),
+            screen_context_hotkey: DEFAULT_SCREEN_CONTEXT_HOTKEY.to_string(),
             device_id: new_device_id(),
             setup_completed: false,
             recordings_root: None,

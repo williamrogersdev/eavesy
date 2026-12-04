@@ -6,9 +6,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::panel;
-use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
+use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
 
 pub const EVENT_LAUNCHER_OPENED: &str = "launcher:opened";
+/// Emitted when the screen-context shortcut captures the focused window.
+pub const EVENT_SCREEN_CONTEXT: &str = "launcher:screen-context";
 /// A lone fn tap while shortcuts are suspended for recording one in Settings.
 pub const EVENT_FN_TAP: &str = "hotkeys:fn-tap";
 /// fn held with a key ("Fn+Space") while recording: WebKit never reports fn,
@@ -39,10 +41,12 @@ pub enum Action {
     Note,
     /// Open or close the sessions & activity overview drawer.
     Overview,
+    /// Capture focused window context (app, URL, selection, text, screenshot) for AI agents.
+    ScreenContext,
 }
 
 impl Action {
-    pub const ALL: [Action; 10] = [Action::Toggle, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview];
+    pub const ALL: [Action; 11] = [Action::Toggle, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext];
 
     pub fn parse(s: &str) -> Result<Self, HotkeyError> {
         match s {
@@ -56,6 +60,7 @@ impl Action {
             "fill" => Ok(Action::Fill),
             "note" => Ok(Action::Note),
             "overview" => Ok(Action::Overview),
+            "screen_context" => Ok(Action::ScreenContext),
             other => Err(HotkeyError::invalid(format!("unknown shortcut action '{other}'"))),
         }
     }
@@ -73,6 +78,7 @@ impl Action {
             Action::Fill => "Fill field",
             Action::Note => "Quick note",
             Action::Overview => "Sessions overview",
+            Action::ScreenContext => "Capture screen context",
         }
     }
 
@@ -89,12 +95,13 @@ impl Action {
             Action::Fill => "fill",
             Action::Note => "note",
             Action::Overview => "overview",
+            Action::ScreenContext => "screen_context",
         }
     }
 
     /// Pressed, not held: fn belongs to talking, so these never take it.
     fn press_only(self) -> bool {
-        matches!(self, Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview)
+        matches!(self, Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext)
     }
 
     /// What Settings says when one of those is given fn.
@@ -114,6 +121,7 @@ impl Action {
             Action::Fill => DEFAULT_FILL_HOTKEY,
             Action::Note => DEFAULT_NOTE_HOTKEY,
             Action::Overview => DEFAULT_OVERVIEW_HOTKEY,
+            Action::ScreenContext => DEFAULT_SCREEN_CONTEXT_HOTKEY,
         }
     }
 }
@@ -132,6 +140,7 @@ pub enum TakenBy {
     Fill,
     Note,
     Overview,
+    ScreenContext,
     /// Another app or macOS registered it first.
     Other,
 }
@@ -149,6 +158,7 @@ impl From<Action> for TakenBy {
             Action::Fill => TakenBy::Fill,
             Action::Note => TakenBy::Note,
             Action::Overview => TakenBy::Overview,
+            Action::ScreenContext => TakenBy::ScreenContext,
         }
     }
 }
@@ -167,6 +177,7 @@ impl TakenBy {
             TakenBy::Fill => Some(Action::Fill),
             TakenBy::Note => Some(Action::Note),
             TakenBy::Overview => Some(Action::Overview),
+            TakenBy::ScreenContext => Some(Action::ScreenContext),
             TakenBy::Other => None,
         }
     }
@@ -345,6 +356,7 @@ pub struct Bindings {
     pub fill: String,
     pub note: String,
     pub overview: String,
+    pub screen_context: String,
 }
 
 impl Bindings {
@@ -360,6 +372,7 @@ impl Bindings {
             fill: DEFAULT_FILL_HOTKEY.into(),
             note: DEFAULT_NOTE_HOTKEY.into(),
             overview: DEFAULT_OVERVIEW_HOTKEY.into(),
+            screen_context: DEFAULT_SCREEN_CONTEXT_HOTKEY.into(),
         }
     }
 
@@ -375,6 +388,7 @@ impl Bindings {
             fill: settings.fill_hotkey.clone(),
             note: settings.note_hotkey.clone(),
             overview: settings.overview_hotkey.clone(),
+            screen_context: settings.screen_context_hotkey.clone(),
         }
     }
 
@@ -390,6 +404,7 @@ impl Bindings {
             Action::Fill => &self.fill,
             Action::Note => &self.note,
             Action::Overview => &self.overview,
+            Action::ScreenContext => &self.screen_context,
         }
     }
 
@@ -405,6 +420,7 @@ impl Bindings {
             Action::Fill => self.fill = accelerator,
             Action::Note => self.note = accelerator,
             Action::Overview => self.overview = accelerator,
+            Action::ScreenContext => self.screen_context = accelerator,
         }
     }
 }
@@ -519,6 +535,27 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
         }),
         Action::Overview => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed { crate::sessions::toggle(app); }
+        }),
+        Action::ScreenContext => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if panel::is_visible(&handle) {
+                        let _ = handle.run_on_main_thread({
+                            let h = handle.clone();
+                            move || { let _ = panel::hide(&h); }
+                        });
+                        std::thread::sleep(std::time::Duration::from_millis(140));
+                    }
+                    match crate::screen_context::capture_screen_context_inner(&handle) {
+                        Ok(draft) => show_launcher_and_emit_payload(&handle, EVENT_SCREEN_CONTEXT, draft),
+                        Err(err) => {
+                            tracing::warn!("screen context capture failed: {err}");
+                            show_launcher(&handle);
+                        }
+                    }
+                });
+            }
         }),
         Action::Control => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
@@ -689,6 +726,7 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
         config.fill_hotkey = next.fill.clone();
         config.note_hotkey = next.note.clone();
         config.overview_hotkey = next.overview.clone();
+        config.screen_context_hotkey = next.screen_context.clone();
         // Someone who chose their Talk to Eavesy shortcut keeps it.
         if next.assistant != current.assistant { config.assistant_hotkey_settled = Some(true); }
     });
