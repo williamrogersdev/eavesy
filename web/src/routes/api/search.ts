@@ -90,6 +90,8 @@ export const Route = createFileRoute('/api/search')({
               summaryOverrideMd: meetings.summaryOverrideMd,
               transcriptOverrideMd: meetings.transcriptOverrideMd,
               tldr: summaries.tldr,
+              decisionsJson: summaries.decisionsJson,
+              topicsJson: summaries.topicsJson,
               notesMd: userNotes.contentMd,
             })
             .from(meetings)
@@ -130,6 +132,8 @@ export const Route = createFileRoute('/api/search')({
                 summaryOverrideMd: meetings.summaryOverrideMd,
                 transcriptOverrideMd: meetings.transcriptOverrideMd,
                 tldr: summaries.tldr,
+                decisionsJson: summaries.decisionsJson,
+                topicsJson: summaries.topicsJson,
                 notesMd: userNotes.contentMd,
               })
               .from(meetings)
@@ -145,6 +149,8 @@ export const Route = createFileRoute('/api/search')({
             meeting.description,
             meeting.summaryOverrideMd,
             meeting.tldr,
+            meeting.decisionsJson,
+            meeting.topicsJson,
             meeting.notesMd,
             meeting.transcriptOverrideMd,
             ...(segTextsByMeeting.get(meeting.id) ?? []),
@@ -159,13 +165,13 @@ export const Route = createFileRoute('/api/search')({
 
         const rankedLexical = [...lexicalRows, ...extraRows]
           .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt)
-          .slice(0, limit);
+          .slice(0, limit * 2);
 
         const lexicalItems: SearchItem[] = rankedLexical.map((meeting) => ({
           kind: 'meeting' as const,
-          score: 1,
+          score: 1 + scoreMeeting(meeting) * 0.1,
           excerpt: matchingExcerpt(
-            segExcerpts.get(meeting.id) ?? meeting.summaryOverrideMd ?? meeting.tldr ?? meeting.notesMd ?? meeting.transcriptOverrideMd ?? meeting.description,
+            segExcerpts.get(meeting.id) ?? meeting.summaryOverrideMd ?? meeting.tldr ?? meeting.decisionsJson ?? meeting.topicsJson ?? meeting.notesMd ?? meeting.transcriptOverrideMd ?? meeting.description,
             terms.length ? terms[0] : q,
           ),
           meeting: {
@@ -178,7 +184,7 @@ export const Route = createFileRoute('/api/search')({
 
         const { env } = getCloudflareContext();
         const vectorize = (env as { VECTORIZE?: VectorizeIndex }).VECTORIZE;
-        const fallback = () => Response.json({ items: lexicalItems, note: 'semantic search is unavailable; showing text matches' });
+        const fallback = () => Response.json({ items: lexicalItems.slice(0, limit), note: 'semantic search is unavailable; showing text matches' });
         if (!vectorize || (await guardUserQuota(actor.userId, 'search'))) return fallback();
         let queryVec: number[] | undefined;
         try {
@@ -281,10 +287,15 @@ export const Route = createFileRoute('/api/search')({
             return null;
           }).filter((item): item is SearchItem => item !== null) ?? [];
 
-        const combined = [...lexicalItems, ...items].filter((item, index, all) => {
+        const byKey = new Map<string, SearchItem>();
+        for (const item of [...lexicalItems, ...items]) {
           const key = searchItemKey(item);
-          return all.findIndex((candidate) => searchItemKey(candidate) === key) === index;
-        });
+          const existing = byKey.get(key);
+          if (!existing || item.score > existing.score) {
+            byKey.set(key, item);
+          }
+        }
+        const combined = [...byKey.values()].sort((a, b) => b.score - a.score);
         return Response.json({ items: combined.slice(0, limit) });
       },
     },

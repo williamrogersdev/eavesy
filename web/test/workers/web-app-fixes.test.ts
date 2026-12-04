@@ -217,6 +217,14 @@ describe('search', () => {
     const segRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('platform rebuild')}&limit=1`);
     expect(segRes.status).toBe(200);
     expect(((await segRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toEqual(['meet_seg_only']);
+
+    await insertMeeting({ id: 'meet_decision', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare(
+      "INSERT INTO summaries (id, meeting_id, tldr, decisions_json, topics_json, generated_by_model, generated_at) VALUES ('sum_dec', 'meet_decision', 'Short sync', ?, ?, 'claude-sonnet-5-5', ?)",
+    ).bind(JSON.stringify([{ text: 'Adopt GraphQL federation for leads' }]), JSON.stringify(['leads-federation']), Date.now()).run();
+    const decRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('GraphQL federation')}&limit=5`);
+    expect(decRes.status).toBe(200);
+    expect(((await decRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toContain('meet_decision');
   });
 });
 

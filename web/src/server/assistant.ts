@@ -527,16 +527,15 @@ export async function runTurnWithLibrary(
           content: keepStart(result.content, RESULT_CHARS),
           ...(result.isError ? { is_error: true } : {}),
         });
-      } else {
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: call.id,
-          content: 'Deferred: finish recording lookups first, then call this Mac tool on its own in the next step.',
-        });
       }
     }
+    // Keep only the executed cloud library tool_use blocks in history so any mixed local Mac
+    // tool call is neither faked as complete nor rejected; the model can emit it cleanly next.
+    const assistantContent = reply.content
+      .filter((part) => part.type !== 'tool_use' || CLOUD_LIBRARY_TOOL_NAMES.has(part.name))
+      .map((part) => (part.type === 'text' ? part : { ...part, input: (part.input ?? {}) as Record<string, unknown> }));
     messages.push(
-      { role: 'assistant', content: reply.content.map((part) => (part.type === 'text' ? part : { ...part, input: (part.input ?? {}) as Record<string, unknown> })) },
+      { role: 'assistant', content: assistantContent },
       { role: 'user', content: toolResults },
     );
   }

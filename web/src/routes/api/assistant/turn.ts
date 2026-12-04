@@ -22,6 +22,7 @@ export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers
     const limited = await guardSpend(request, 'assistant', { perMin: 60, perDay: 20_000 });
     if (limited) { await refundUserQuota(actor.userId, 'assistant', chargedAt); return limited; }
     const { env } = getCloudflareContext();
+    const extraCharges: number[] = [];
     return respond(async () => {
       const model = await assistantModelFor(actor.userId);
       return runTurnWithLibrary(anthropic(), input, {
@@ -34,13 +35,17 @@ export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers
             await refundUserQuota(actor.userId, 'assistant', stepAt);
             return false;
           }
+          extraCharges.push(stepAt);
           return true;
         },
         executeLibraryTool: (name, toolInput) =>
           executeLibraryToolCall(getDb(), env, actor.userId, name, toolInput),
       });
     }, async () => {
-      await Promise.allSettled([refundUserQuota(actor.userId, 'assistant', chargedAt), refundSpend('assistant', chargedAt)]);
+      const allCharges = [chargedAt, ...extraCharges];
+      await Promise.allSettled(
+        allCharges.flatMap((ts) => [refundUserQuota(actor.userId, 'assistant', ts), refundSpend('assistant', ts)]),
+      );
     });
   },
 } } });

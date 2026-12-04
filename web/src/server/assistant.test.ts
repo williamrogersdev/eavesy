@@ -336,10 +336,11 @@ describe('memory', () => {
     expect(olderCalls).toHaveLength(2);
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).toContain('list_recordings');
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).not.toContain('search_briefs');
+    const secondAssistantBlocks = olderCalls[1].messages.at(-2)?.content as { type: string; id?: string; name?: string }[];
+    expect(secondAssistantBlocks.map((b) => b.name)).toEqual(['list_recordings']);
     const secondUserBlocks = olderCalls[1].messages.at(-1)?.content as { type: string; tool_use_id?: string; content?: string; is_error?: boolean }[];
+    expect(secondUserBlocks).toHaveLength(1);
     expect(secondUserBlocks.find((b) => b.tool_use_id === 't_lib')?.is_error).toBeUndefined();
-    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.content).toContain('Deferred:');
-    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.is_error).toBeUndefined();
     expect(reply.content).toEqual([{ type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild.' }]);
 
     // Extra-step quota exhaustion stops cleanly with a text answer.
