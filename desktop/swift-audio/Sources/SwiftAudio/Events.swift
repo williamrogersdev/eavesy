@@ -92,6 +92,42 @@ enum EventEmitter {
             "micStatus": micStatus, "speechStatus": speechStatus,
         ])
     }
+
+    static func snapshot(
+        capturedAtMs: Int64,
+        appName: String,
+        bundleId: String?,
+        windowTitle: String?,
+        url: String?,
+        selectedText: String?,
+        axText: String?,
+        screenshotPath: String?,
+        width: Int?,
+        height: Int?,
+        redacted: Bool,
+        screenPermission: Bool,
+        accessibilityPermission: Bool
+    ) {
+        var payload: [String: Any] = [
+            "event": "snapshot",
+            "capturedAtMs": capturedAtMs,
+            "appName": appName,
+            "redacted": redacted,
+            "permissions": [
+                "screen": screenPermission,
+                "accessibility": accessibilityPermission,
+            ],
+        ]
+        if let bundleId { payload["bundleId"] = bundleId }
+        if let windowTitle { payload["windowTitle"] = windowTitle }
+        if let url { payload["url"] = url }
+        if let selectedText { payload["selectedText"] = selectedText }
+        if let axText { payload["axText"] = axText }
+        if let screenshotPath { payload["screenshotPath"] = screenshotPath }
+        if let width { payload["width"] = width }
+        if let height { payload["height"] = height }
+        emit(payload)
+    }
 }
 
 var captureIsLive = false

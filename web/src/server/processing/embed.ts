@@ -1,7 +1,7 @@
 import { createAiRunner } from '@/lib/ai/credit-runner';
 import { and, eq, max } from 'drizzle-orm';
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { dictations, embeddings, meetings, transcriptSegments } from '@/db/schema';
+import { dictations, embeddings, meetings, summaries, transcriptSegments } from '@/db/schema';
 import { embedTexts } from '@/lib/ai/embed';
 import { type Db, type ProcessingEnv, chunkText, runBatched } from './shared';
 import { transcriptText } from './summarize';
@@ -33,16 +33,42 @@ export async function handleEmbedMeeting(
   }
   try {
     const readAt = Date.now();
-    const segments = await db
-      .select()
-      .from(transcriptSegments)
-      .where(eq(transcriptSegments.meetingId, meetingId))
-      .orderBy(transcriptSegments.startMs);
+    const [segments, summaryRow] = await Promise.all([
+      db
+        .select()
+        .from(transcriptSegments)
+        .where(eq(transcriptSegments.meetingId, meetingId))
+        .orderBy(transcriptSegments.startMs),
+      db
+        .select({
+          tldr: summaries.tldr,
+          decisionsJson: summaries.decisionsJson,
+          topicsJson: summaries.topicsJson,
+        })
+        .from(summaries)
+        .where(eq(summaries.meetingId, meetingId))
+        .limit(1)
+        .then((rows) => rows[0]),
+    ]);
+    const transcript = transcriptText(segments, meeting.speakerNamesJson).text.trim();
+    const summaryText = buildSummaryEmbedText(meeting.summaryOverrideMd, summaryRow);
+    // Keep clearing the index when every line and summary body is gone.
+    // Private user_notes are intentionally excluded from shared embeddings.
+    const fullText = !transcript && !summaryText
+      ? ''
+      : [
+          meeting.title ? `Title: ${meeting.title}` : '',
+          meeting.description ? `Description: ${meeting.description}` : '',
+          summaryText,
+          transcript,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
     await replaceEmbeddings(db, env, {
       userId: meeting.userId,
       sourceType: 'meeting',
       sourceId: meeting.id,
-      text: transcriptText(segments, meeting.speakerNamesJson).text,
+      text: fullText,
       readAt,
     });
   } catch (error) {
@@ -148,4 +174,30 @@ export async function deleteEmbeddings(
   if (!rows.length) return;
   await env.VECTORIZE.deleteByIds(rows.map((row) => row.id));
   await db.delete(embeddings).where(and(eq(embeddings.sourceType, sourceType), eq(embeddings.sourceId, sourceId)));
+}
+
+function buildSummaryEmbedText(
+  overrideMd: string | null,
+  summary: { tldr: string; decisionsJson: string; topicsJson: string } | undefined,
+): string {
+  if (overrideMd?.trim()) return `Summary: ${overrideMd.trim()}`;
+  if (!summary) return '';
+  const parts: string[] = [];
+  if (summary.tldr.trim()) parts.push(`Summary: ${summary.tldr.trim()}`);
+  const topics = safeParseList(summary.topicsJson).filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+  if (topics.length) parts.push(`Topics: ${topics.join(', ')}`);
+  const decisions = safeParseList(summary.decisionsJson)
+    .map((d) => (d && typeof d === 'object' && typeof (d as { text?: unknown }).text === 'string' ? (d as { text: string }).text.trim() : ''))
+    .filter(Boolean);
+  if (decisions.length) parts.push(`Decisions: ${decisions.join('; ')}`);
+  return parts.join('\n');
+}
+
+function safeParseList(raw: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }

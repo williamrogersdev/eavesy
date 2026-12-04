@@ -11,6 +11,14 @@ if let index = CommandLine.arguments.firstIndex(of: "--screenshot"), index + 1 <
     Screenshot.run(outPath: CommandLine.arguments[index + 1])
 }
 
+if CommandLine.arguments.contains("--snapshot") {
+    var outPath: String?
+    if let index = CommandLine.arguments.firstIndex(of: "--out"), index + 1 < CommandLine.arguments.count {
+        outPath = CommandLine.arguments[index + 1]
+    }
+    ContextCapture.runSnapshot(outPath: outPath)
+}
+
 if CommandLine.arguments.contains("--watch-mic") {
     MicWatch.run()
 }

@@ -502,6 +502,34 @@ pub async fn hud_capture_menu(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_capture_menu(&app, open)).await.unwrap_or(false)
 }
 
+/// Opens or closes the unified Omni-Drawer on the command bar; returns once the
+/// window has been resized.
+#[tauri::command]
+pub async fn hud_omni_drawer(app: AppHandle, open: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || crate::hud::set_omni_drawer(&app, open)).await.unwrap_or(false)
+}
+
+/// Asks Eavesy from an Eavesy window: validates and claims the turn atomically,
+/// closes HUD drawers, opens the main panel into the conversation, and runs it.
+#[tauri::command]
+pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    if !matches!(window.label(), "hud" | "overview" | "main" | "settings") {
+        return Err("This only works from Eavesy's own windows.".into());
+    }
+    let (trimmed, guard) = crate::assistant::thread::claim_send(&app, text)?;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::hud::close_idle_drawers_on_main(&handle);
+        crate::hud::release_preview_editor_on_main(&handle);
+    });
+    crate::hotkeys::show_launcher_and_emit(&app, Some(crate::assistant::EVENT_SHOW));
+    let send_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::assistant::thread::run_claimed(&send_app, trimmed, false, guard);
+    });
+    Ok(())
+}
+
 /// Gives keyboard focus to the floating bar's inline Quick Note input.
 #[tauri::command]
 pub fn focus_hud_input(app: AppHandle) -> Result<(), String> {
@@ -695,8 +723,22 @@ pub fn fn_status() -> FnStatus {
 
 #[tauri::command]
 pub fn show_launcher(app: AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::hud::close_idle_drawers_on_main(&handle);
+    });
     let _ = app.emit("launcher:recordings", ());
     hotkeys::show_launcher(&app);
+}
+
+#[tauri::command]
+pub fn show_launcher_search(app: AppHandle, query: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::hud::close_idle_drawers_on_main(&handle);
+        crate::hud::release_preview_editor_on_main(&handle);
+    });
+    hotkeys::show_launcher_and_emit_payload(&app, "launcher:search", serde_json::json!({ "query": query }));
 }
 
 #[tauri::command]

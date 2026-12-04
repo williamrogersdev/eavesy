@@ -10,34 +10,75 @@
   -webkit-font-smoothing: antialiased;
 }
 .launcher-scope[data-desktop='true'] .ev-panel.launcher-panel {
-  background: color-mix(in srgb, var(--ev-paper) 88%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
-  backdrop-filter: blur(28px) saturate(170%);
-  border-color: transparent;
+  background: var(--ev-paper);
+  border-color: var(--ev-line);
   border-radius: var(--ev-r-panel);
 }
 
 /* ---------- title bar ---------- */
-/* Close | mascot and name, centred | actions. The side columns share the slack, so the
-   name stays centred until the actions outgrow their half, then gives way rather than overlap. */
+/* Close + brand on left | Captures / Ask Eavesy tab bar centered | Sessions + actions on right. */
 .ev-tb {
   display: grid;
   flex: none;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 10px 0 12px;
+  height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ev-line);
+  background: var(--ev-paper);
   user-select: none;
   -webkit-user-select: none;
 }
 .ev-tb-start,
 .ev-tb-title,
-.ev-tb-end { display: flex; align-items: center; gap: 8px; height: 100%; }
-.ev-tb-title { gap: 7px; }
+.ev-tb-end { display: flex; align-items: center; gap: 8px; height: 100%; min-width: 0; }
+.ev-tb-brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .ev-tb-end { justify-content: flex-end; gap: 4px; }
+.ev-tb-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ev-well);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
+}
+.ev-tb-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ev-ink-2);
+  font: 600 12px/1 var(--ev-font-round);
+  white-space: nowrap;
+  transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out);
+}
+.ev-tb-tab:hover { color: var(--ev-ink); }
+.ev-tb-tab[aria-pressed='true'] {
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
+  color: var(--ev-ink);
+}
+.ev-tb-tab:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+.ev-tb-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ev-brand);
+  color: var(--ev-on-brand);
+  font: 700 10px/1 var(--ev-font-round);
+}
 .ev-tb-close {
   display: grid;
+  flex: none;
   place-items: center;
   width: 18px;
   height: 18px;
@@ -51,60 +92,42 @@
 .ev-tb-close:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 .ev-tb-word { font: 700 13.5px/1 var(--ev-font-round); letter-spacing: 0.005em; }
 
-/* ---------- toolbar + history head ---------- */
-.ev-toolbar { flex: none; margin: 0 12px; padding-top: 8px; }
-/* "New capture" over the buttons, with where they save on the right. */
-.ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; margin: 0 2px 6px; }
+/* ---------- toolbar + search & filter bar ---------- */
+.ev-toolbar { flex: none; padding: 9px 12px 6px; }
+.ev-toolbar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 2px 7px; }
 .ev-section-label { margin: 0; color: var(--ev-ink-2); font: var(--ev-t-group); }
-.ev-toolbar-dest { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
-/* What the list shows: type chips, then search, in one row right above the list. */
-.ev-listbar {
+.ev-toolbar-dest { display: inline-flex; flex: none; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
+
+.ev-search-wrap {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 6px;
-  margin: 12px 12px 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--ev-line);
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 9px;
+  border-bottom: 1px solid var(--ev-line);
 }
-.ev-listbar-types { display: flex; flex: 1; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.ev-listbar-types::-webkit-scrollbar { display: none; }
-.ev-listbar .ev-chip { height: 24px; padding: 0 9px; box-shadow: none; font-weight: 550; }
-.ev-listbar .ev-chip[aria-pressed='true'] { color: var(--ev-ink); }
-/* An open search takes the row; only the chosen type stays beside it. */
-.ev-listbar[data-search='true'] .ev-listbar-types { flex: none; }
-.ev-listbar[data-search='true'] .ev-chip[aria-pressed='false'] { display: none; }
-.ev-listbar[data-search='true'] .ev-chip[data-all] { display: none; }
-/* Search is an icon at the row's end until used, then a field that takes the row's free width. */
-.ev-search {
+.ev-search-bar {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 6px;
-  width: 28px;
-  height: 28px;
-  padding: 0 7px;
-  overflow: hidden;
-  border-radius: var(--ev-r-pill);
-  background: transparent;
-  color: var(--ev-ink-2);
-  cursor: pointer;
-  transition: background var(--ev-d-state) var(--ev-ease-out), width var(--ev-d-enter) var(--ev-ease-out);
-}
-.ev-search > svg { flex: none; }
-.ev-search:hover { background: var(--ev-hover); color: var(--ev-ink); }
-.ev-search:focus-within { background: var(--ev-hover); color: var(--ev-ink); }
-.ev-search[data-open='true'] {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  padding: 0 3px 0 9px;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
   background: var(--ev-well);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
   color: var(--ev-ink-3);
   cursor: text;
+  transition: background var(--ev-d-state) var(--ev-ease-out), box-shadow var(--ev-d-state) var(--ev-ease-out);
 }
-.ev-search[data-open='true']:focus-within { box-shadow: var(--ev-focus-field); }
-.ev-search input {
+.ev-search-bar > svg { flex: none; }
+.ev-search-bar:hover { box-shadow: inset 0 0 0 1px var(--ev-line-strong); }
+.ev-search-bar:focus-within {
+  background: var(--ev-raised);
+  box-shadow: var(--ev-focus-field);
+  color: var(--ev-ink-2);
+}
+.ev-search-bar input {
   flex: 1;
   width: 0;
   min-width: 0;
@@ -113,10 +136,51 @@
   outline: none;
   background: transparent;
   color: var(--ev-ink);
-  font: 500 13px/1 var(--ev-font-round);
+  font: 450 13px/1 var(--ev-font-text);
 }
-.ev-search input::placeholder { color: var(--ev-ink-3); }
-.ev-search input::-webkit-search-cancel-button { display: none; }
+.ev-search-bar input::placeholder { color: var(--ev-ink-3); }
+.ev-search-bar input::-webkit-search-cancel-button { display: none; }
+.ev-search-hint { flex: none; opacity: 0.7; }
+.ev-search-clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ev-ink-3);
+}
+.ev-search-clear:hover { background: var(--ev-hover); color: var(--ev-ink); }
+.ev-filters {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ev-filters::-webkit-scrollbar { display: none; }
+.ev-filters .ev-chip {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ev-ink-2);
+  font: 600 11.5px/1 var(--ev-font-round);
+}
+.ev-filters .ev-chip:hover {
+  background: var(--ev-hover);
+  color: var(--ev-ink);
+}
+.ev-filters .ev-chip[aria-pressed='true'] {
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line-strong);
+  color: var(--ev-ink);
+}
 
 .ev-history { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; }
 /* The captures stay mounted under the conversation; shown, their parts sit in the history's column. */
@@ -126,12 +190,15 @@
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: auto;
-  padding: 0 10px 64px;
+  padding: 0 12px 14px;
+  scroll-padding-top: 38px;
+  scroll-padding-bottom: 12px;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ev-ink) 18%, transparent) transparent;
   transition: opacity var(--ev-d-enter) var(--ev-ease-out);
 }
-/* The ask bar is a line taller while it shows the peek or attached captures. */
-.ev-history[data-bar-top] .ev-scroll { padding-bottom: 92px; }
-.ev-scroll::-webkit-scrollbar { width: 8px; }
+.ev-scroll::-webkit-scrollbar { width: 6px; }
 .ev-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ev-ink) 16%, transparent); border-radius: 999px; }
 .ev-panel[data-dragging='true'] .ev-scroll,
 .ev-panel[data-dragging='true'] .ev-toolbar,
@@ -155,29 +222,55 @@
 .ev-gh {
   position: sticky;
   top: 0;
-  /* Above a row's hover actions (z 2), so they slide under the header when scrolled. */
+  /* Above row content so scrolled items slide cleanly behind a solid sticky bar. */
   z-index: 3;
-  padding: 14px 0 4px 10px;
-  background: color-mix(in srgb, var(--ev-paper) 92%, transparent);
-  color: var(--ev-ink-2);
-  font: var(--ev-t-group);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 2px 6px;
+  background: var(--ev-paper);
+  color: var(--ev-ink-3);
+  font: 600 11px/14px var(--ev-font-round);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ev-gh::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ev-line);
 }
 .ev-row {
   position: relative;
-  padding: 8px 10px 10px;
-  border-radius: 10px;
+  margin-bottom: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--ev-well);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
   outline: none;
-  transition: background var(--ev-d-state) var(--ev-ease-out);
+  cursor: pointer;
+  transition: background var(--ev-d-state) var(--ev-ease-out), box-shadow var(--ev-d-state) var(--ev-ease-out);
 }
 .ev-row:hover,
-.ev-row:focus-within { background: color-mix(in srgb, var(--ev-ink) 4.5%, transparent); }
+.ev-row:focus-within {
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line-strong);
+}
+.ev-row[data-selected='true'] {
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1.5px var(--ev-brand), var(--ev-e-1);
+}
 /* Going with the next question: a manila highlight, like a tab stuck to the page. */
-.ev-row[data-attached] { background: var(--ev-manila-soft); }
+.ev-row[data-attached] {
+  background: var(--ev-manila-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev-manila) 45%, transparent);
+}
 .ev-rh {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 20px;
+  gap: 6px;
+  min-height: 22px;
   color: var(--ev-ink-3);
   font: 500 11.5px/1 var(--ev-font-round);
   font-variant-numeric: tabular-nums;
@@ -201,11 +294,16 @@
 }
 .ev-row[data-kind] .ev-rh-kind { color: var(--ev-kind); }
 .ev-kind-dot { flex: none; width: 7px; height: 7px; border-radius: 2px 2px 2px 1px; background: var(--ev-kind); }
-.ev-listbar .ev-chip[data-kind][aria-pressed='true'] { background: var(--ev-kind-soft); color: var(--ev-kind); }
+.ev-filters .ev-chip[data-kind][aria-pressed='true'] {
+  background: var(--ev-kind-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev-kind) 32%, transparent);
+  color: var(--ev-kind);
+}
 .ev-rh-kind { color: var(--ev-ink-2); font: 600 11.5px/1 var(--ev-font-round); overflow: hidden; text-overflow: ellipsis; }
 .ev-rh-device { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ev-rh-time { margin-left: auto; }
-.ev-body { margin-top: 2px; color: var(--ev-ink); font: var(--ev-t-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev-rh-end { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
+.ev-rh-time { flex: none; }
+.ev-body { margin-top: 4px; color: var(--ev-ink); font: var(--ev-t-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev-body[data-muted='true'] { color: var(--ev-ink-2); }
 .ev-body[data-tone='warn'] { color: var(--ev-warn-ink); }
 .ev-clamp {
@@ -213,8 +311,6 @@
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
 }
 .ev-more {
   padding: 2px 0 0;
@@ -306,28 +402,46 @@
 .ev-item-flag-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev-item-flag-actions { display: flex; gap: 4px; margin-top: 4px; }
 
-.ev-actions {
-  position: absolute;
-  right: 6px;
-  top: 4px;
-  z-index: 2;
-  display: flex;
-  gap: 1px;
-  padding: 2px;
-  border-radius: var(--ev-r-ctl);
-  background: var(--ev-raised);
-  box-shadow: var(--ev-e-2);
-  opacity: 0;
-  pointer-events: none;
+.ev-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
   transition: opacity var(--ev-d-state) var(--ev-ease-out);
 }
-.ev-actions .ev-ib { width: 26px; height: 26px; border-radius: 7px; }
-.ev-row:hover .ev-actions,
-.ev-row:focus-within .ev-actions,
-.ev-row[data-menu='true'] .ev-actions { opacity: 1; pointer-events: auto; }
-.ev-row:hover .ev-rh-time,
-.ev-row:focus-within .ev-rh-time,
-.ev-row[data-menu='true'] .ev-rh-time { visibility: hidden; }
+.ev-row:hover .ev-actions-inline,
+.ev-row:focus-within .ev-actions-inline,
+.ev-row[data-selected='true'] .ev-actions-inline,
+.ev-row[data-menu='true'] .ev-actions-inline { opacity: 1; }
+@media (hover: none) {
+  .ev-actions-inline { opacity: 1; }
+}
+.ev-rewrite-btn { height: 22px; padding: 0 7px; font-size: 11px; }
+
+.ev-row-media {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ev-row-media-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ev-row-media-title {
+  color: var(--ev-ink);
+  font: 600 13px/18px var(--ev-font-round);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ev-row-media-sub {
+  color: var(--ev-ink-3);
+  font: 450 11.5px/16px var(--ev-font-text);
+}
 
 .ev-thumb {
   position: relative;
@@ -350,20 +464,38 @@
 .ev-thumb video { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .ev-thumb video { background: #000; object-fit: contain; }
 .ev-thumb[data-loading='true'] { background: var(--ev-well); animation: ev-shimmer 1.4s ease-in-out infinite; }
-/* Screenshots show whole: the thumb takes the image's shape, up to a height cap. */
+/* Compact 112x72 cropped thumbnail previews; click to inspect the full capture in the viewer. */
 .ev-thumb[data-kind='image'] {
   display: flex;
   width: fit-content;
   max-width: 100%;
   height: auto;
+  margin-top: 8px;
   padding: 0;
   border: 0;
+  border-radius: 10px;
   background: var(--ev-well);
   cursor: zoom-in;
+  transition: transform var(--ev-d-press) var(--ev-ease-out);
 }
-.ev-thumb[data-kind='image'] img { width: auto; max-width: 100%; height: auto; max-height: 148px; object-fit: contain; }
-/* Until the image decodes, its frame holds the full height, so the row settles once (and only shrinks). */
+.ev-thumb[data-kind='image']:hover { transform: scale(1.01); }
+.ev-thumb[data-kind='image'] img { width: auto; max-width: 100%; height: auto; max-height: 168px; object-fit: contain; }
+.ev-thumb[data-kind='image'][data-compact='true'] {
+  width: 112px;
+  height: 72px;
+  min-height: 72px;
+  margin-top: 0;
+  flex: none;
+  border-radius: 8px;
+}
+.ev-thumb[data-kind='image'][data-compact='true'] img {
+  width: 100%;
+  height: 100%;
+  max-height: 72px;
+  object-fit: cover;
+}
 .ev-thumb[data-kind='image'][data-loading='true'] { width: 100%; min-height: 148px; }
+.ev-thumb[data-kind='image'][data-compact='true'][data-loading='true'] { width: 112px; min-height: 72px; }
 .ev-thumb[data-kind='image']:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 
 .ev-viewer {
@@ -483,7 +615,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 14px;
-  padding: 0 36px 76px;
+  padding: 0 36px 24px;
   text-align: center;
 }
 .ev-empty-pointer { width: 0; height: 40px; margin: -8px auto -10px; border-left: 1.5px dotted var(--ev-line-strong); }
@@ -493,7 +625,7 @@
 .ev-toast {
   position: absolute;
   left: 50%;
-  bottom: 62px;
+  bottom: 72px;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -611,7 +743,7 @@
   .ev-thumb[data-loading='true'] { animation: none; }
 }
 @keyframes ev-fade { from { opacity: 0; } }
-.ev-actions .ev-btn[aria-pressed='true'] { background: var(--ev-coat-soft); color: var(--ev-coat); }
+.ev-actions-inline .ev-btn[aria-pressed='true'] { background: var(--ev-coat-soft); color: var(--ev-coat); }
 
 /* ---------- the ask bar's extras (the Composer, with onAsk) ---------- */
 .ev-composer-end { gap: 4px; }
@@ -688,13 +820,33 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Room for the ask bar floating over the bottom. */
-  padding: 10px 14px 92px;
-  /* Turns fade out under the header instead of being cut against it. */
-  mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ev-ink) 18%, transparent) transparent;
+  padding: 12px 14px 16px;
 }
-.ev-eavesy-empty { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px; align-items: start; margin-top: 18px; }
+.ev-eavesy-empty-wrap { display: flex; flex-direction: column; gap: 14px; margin: 18px 0 12px; }
+.ev-eavesy-empty { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px; align-items: start; }
 .ev-eavesy-empty .ev-bubble { margin-top: 10px; }
+.ev-eavesy-starters { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 78px; }
+.ev-eavesy-empty-wrap ~ .ev-rules-waiting { margin-top: 8px; padding-left: 78px; }
+.ev-starter-chip {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
+  color: var(--ev-ink-2);
+  font: 550 12px/16px var(--ev-font-round);
+  text-align: left;
+  transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out), box-shadow var(--ev-d-state) var(--ev-ease-out);
+}
+.ev-starter-chip:hover:not(:disabled) {
+  background: var(--ev-coat-soft);
+  box-shadow: inset 0 0 0 1px var(--ev-line-strong);
+  color: var(--ev-ink);
+}
+.ev-starter-chip:disabled { opacity: 0.45; cursor: default; }
+.ev-starter-chip:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 .ev-turns { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .ev-turn { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ev-turn[data-who='you'] { align-items: flex-end; }

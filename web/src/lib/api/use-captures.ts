@@ -6,8 +6,8 @@ import { createResource } from './shared-resource';
 
 export interface CaptureItem {
   id: string;
-  kind: 'image' | 'video' | 'audio';
-  captureMode: 'screenshot' | 'webcam' | 'screen' | 'audio';
+  kind: 'image' | 'video' | 'audio' | 'note';
+  captureMode: 'screenshot' | 'webcam' | 'screen' | 'audio' | 'note' | 'context_snapshot';
   title: string;
   url: string;
   contentType: string;
@@ -18,6 +18,14 @@ export interface CaptureItem {
   transcript: string | null;
   transcriptStatus: 'none' | 'pending' | 'processing' | 'complete' | 'failed';
   transcriptError: string | null;
+  appName?: string | null;
+  bundleId?: string | null;
+  windowTitle?: string | null;
+  pageUrl?: string | null;
+  selectedText?: string | null;
+  axText?: string | null;
+  userNote?: string | null;
+  contextMd?: string | null;
   createdAt: number;
 }
 
@@ -102,16 +110,31 @@ function parseCaptureItem(value: unknown): CaptureItem | null {
     transcript: nullableString(value.transcript),
     transcriptStatus: value.transcriptStatus,
     transcriptError: nullableString(value.transcriptError),
+    appName: nullableString(value.appName),
+    bundleId: nullableString(value.bundleId),
+    windowTitle: nullableString(value.windowTitle),
+    pageUrl: nullableString(value.pageUrl),
+    selectedText: nullableString(value.selectedText),
+    axText: nullableString(value.axText),
+    userNote: nullableString(value.userNote),
+    contextMd: nullableString(value.contextMd),
     createdAt: value.createdAt,
   };
 }
 
 function isCaptureKind(value: unknown): value is CaptureItem['kind'] {
-  return value === 'image' || value === 'video' || value === 'audio';
+  return value === 'image' || value === 'video' || value === 'audio' || value === 'note';
 }
 
 function isCaptureMode(value: unknown): value is CaptureItem['captureMode'] {
-  return value === 'screenshot' || value === 'webcam' || value === 'screen' || value === 'audio';
+  return (
+    value === 'screenshot' ||
+    value === 'webcam' ||
+    value === 'screen' ||
+    value === 'audio' ||
+    value === 'note' ||
+    value === 'context_snapshot'
+  );
 }
 
 function isTranscriptStatus(value: unknown): value is CaptureItem['transcriptStatus'] {

@@ -232,6 +232,31 @@ pub fn briefs(conn: &Connection, limit: usize) -> Result<Vec<Kept>, String> {
     Ok(briefs)
 }
 
+/// Searches stored briefs by query tokens, ranking matches by token hits, active status, and recency.
+pub fn search_briefs(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Kept>, String> {
+    let tokens = crate::history::tokenize_assistant_query(query);
+    let mut all = briefs(conn, 200)?;
+    if tokens.is_empty() {
+        all.truncate(limit.clamp(1, 15));
+        return Ok(all);
+    }
+    let mut scored: Vec<(usize, u64, Kept)> = all
+        .into_iter()
+        .filter_map(|kept| {
+            let haystack = kept.brief.search_text().to_lowercase();
+            let hits = tokens.iter().filter(|token| haystack.contains(token.as_str())).count();
+            if hits == 0 {
+                return None;
+            }
+            let active_bonus = usize::from(kept.brief.outcome.status == Status::InProgress);
+            Some((hits * 2 + active_bonus, kept.source_updated_ms, kept))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    scored.truncate(limit.clamp(1, 15));
+    Ok(scored.into_iter().map(|(_, _, kept)| kept).collect())
+}
+
 /// Removes a source's brief and keeps one from being written for it again: an answer
 /// already on its way, or the next time the source goes quiet. True when there was one
 /// to remove.
@@ -384,5 +409,19 @@ mod tests {
         // Dropped, not forgotten: the next brief is stored, even one that reads less far.
         drop_brief(&conn, CONVERSATION, "c4").unwrap();
         assert!(put_brief(&conn, CONVERSATION, "c4", &a_brief("Rewritten"), 0, 500, 2).unwrap());
+    }
+
+    #[test]
+    fn search_briefs_ranks_matches_and_boosts_in_progress() {
+        let conn = db();
+        let mut done = a_brief("Finished HUD work");
+        done.outcome.status = Status::Done;
+        let mut active = a_brief("HUD phase sync");
+        active.outcome.status = Status::InProgress;
+        put_brief(&conn, CONVERSATION, "c_done", &done, 1, 2_000, 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c_active", &active, 1, 1_000, 1).unwrap();
+        let hits = search_briefs(&conn, "HUD phase", 5).unwrap();
+        assert_eq!(hits.iter().map(|k| k.source_id.as_str()).collect::<Vec<_>>(), vec!["c_active", "c_done"]);
+        assert!(search_briefs(&conn, "nonexistent_xyz", 5).unwrap().is_empty());
     }
 }

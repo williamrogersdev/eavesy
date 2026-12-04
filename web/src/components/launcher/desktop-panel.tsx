@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ChevronRight, Mic, Square, X } from 'lucide-react';
 import {
+  captureScreenContext,
   completeSetup,
   errMsg,
   getSettings,
@@ -14,8 +15,10 @@ import {
   onDragDrop,
   onLauncherOpened,
   onLauncherRecordings,
+  onLauncherSearch,
   onLauncherSetup,
   onRecordingsUpdated,
+  onScreenContextCaptured,
   openSettingsWindow,
   pasteToComposer,
   pickAndImportFiles,
@@ -24,14 +27,17 @@ import {
   setPanelPinned,
   setupStepShown,
   setSetupLayout,
+  toggleOverview,
   type ImportResult,
   type PrivacyPane,
+  type ScreenContextDraft,
 } from '@/lib/desktop/bridge';
 import { learnedLabel } from '@/lib/desktop/learning';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { CaptureHistory, focusSearch, focusSearchQuietly, type AskAbout } from './capture-history';
 import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
+import { ScreenContextView } from './screen-context-view';
 import { ASK_CAPTURES, askMessage, peekLine, waitingLabel, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
 import { usesFnKey } from './permission-checklist';
@@ -76,10 +82,12 @@ export function DesktopPanel() {
   const [setupPaired, setSetupPaired] = useState(false);
   // Bumped each time the panel opens, so prompts edited elsewhere show up and search starts fresh.
   const [opened, setOpened] = useState(0);
+  const [searchRequest, setSearchRequest] = useState<{ query: string; nonce: number } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
   const [dictationHotkey, setDictationHotkey] = useState('');
+  const [contextDraft, setContextDraft] = useState<ScreenContextDraft | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Search lives in the history's list bar, which owns its state; the panel only focuses it.
@@ -263,10 +271,36 @@ export function DesktopPanel() {
     }, 'Couldn’t paste that');
   }, [landed, runTask]);
 
-  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting;
+  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
   useEffect(() => {
     runTask(() => setPanelPinned(keepPinned), 'Couldn’t keep the panel open');
   }, [keepPinned, runTask]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    runTask(async () => {
+      const stop = await onScreenContextCaptured((draft) => {
+        setView((v) => (v === 'setup' ? v : 'list'));
+        setConversation(false);
+        setContextDraft(draft);
+      });
+      if (disposed) stop(); else unlisten = stop;
+    }, 'Couldn’t watch screen context captures');
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [runTask]);
+
+  const triggerScreenContext = useCallback(() => {
+    runTask(async () => {
+      const draft = await captureScreenContext();
+      setView((v) => (v === 'setup' ? v : 'list'));
+      setConversation(false);
+      setContextDraft(draft);
+    }, 'Couldn’t capture screen context');
+  }, [runTask]);
 
   // The tray's "Recordings" and "Set up" items.
   useEffect(() => {
@@ -275,6 +309,11 @@ export function DesktopPanel() {
     runTask(async () => {
       const listeners = await Promise.all([
         onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); historyRef.current?.scrollTo({ top: 0 }); }),
+        onLauncherSearch((query) => {
+          setView((v) => (v === 'setup' ? v : 'list'));
+          setConversation(false);
+          setSearchRequest((prev) => ({ query, nonce: (prev?.nonce ?? 0) + 1 }));
+        }),
         onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
       ]);
       if (disposed) listeners.forEach((off) => off()); else unlisteners.push(...listeners);
@@ -369,16 +408,31 @@ export function DesktopPanel() {
     if (view !== 'list') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
+      if (contextDraft) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setContextDraft(null);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       // A menu handles its own keys, even when focus has left it for the body.
       const inMenu = !!target?.closest('[role="menu"]') || !!document.querySelector('[role="menu"][data-state="open"]');
       if (inMenu || document.querySelector('[role="dialog"][data-state="open"]')) return;
       const meta = e.metaKey || e.ctrlKey;
-      // Works from the ask bar too, so you can flip between the two while typing.
-      if (meta && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      // Intentionally active from inputs/ask bar too so users can switch views without leaving typing focus.
+      if (meta && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'j' || e.key === '1' || e.key === '2')) {
         e.preventDefault();
-        if (conversation) closeConversation();
-        else openConversation();
+        const key = e.key.toLowerCase();
+        if (key === '1') {
+          if (conversation) closeConversation();
+        } else if (key === '2') {
+          if (!conversation) openConversation();
+        } else if (conversation) {
+          closeConversation();
+        } else {
+          openConversation();
+        }
         return;
       }
       if (isTyping(target)) {
@@ -410,7 +464,7 @@ export function DesktopPanel() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [view, conversation, openConversation, closeConversation, pasteFromClipboard, goSettings, runTask]);
+  }, [view, conversation, contextDraft, openConversation, closeConversation, pasteFromClipboard, goSettings, runTask]);
 
   // Keys while focus is in the panel itself: ⌘, opens Settings, and Esc closes setup.
   const onPanelKeyDown = useCallback((e: ReactKeyboardEvent) => {
@@ -491,8 +545,12 @@ export function DesktopPanel() {
           disconnect={disconnect}
           runTask={runTask}
           mascot={!live ? 'idle' : live.phase === 'thinking' ? 'thinking' : live.sessionId !== null ? 'listening' : 'idle'}
+          activeTab={conversation ? 'ask' : 'captures'}
+          onTabChange={(tab) => (tab === 'ask' ? openConversation() : closeConversation())}
+          waitingCount={eavesy.state?.cards.length ?? 0}
+          onOpenSessions={() => runTask(toggleOverview, 'Couldn’t open Sessions')}
         />
-        {view === 'list' && !conversation && (
+        {view === 'list' && !conversation && !contextDraft && (
           <CaptureToolbar
             live={live}
             busy={capture.starting || capture.shooting}
@@ -502,6 +560,7 @@ export function DesktopPanel() {
             onMeeting={() => runTask(() => capture.begin('audio', { source: 'mixed' }))}
             onVideo={() => runTask(() => capture.begin('screen', { mic: true }))}
             onScreenshot={capture.screenshot}
+            onScreenContext={triggerScreenContext}
             onStop={() => runTask(capture.stop, 'Couldn’t stop the recording')}
             onCancel={() => runTask(capture.cancel, 'Couldn’t cancel the recording')}
           />
@@ -551,6 +610,18 @@ export function DesktopPanel() {
               flash(!dictationHotkey ? 'You’re set. Give Talk a shortcut in Settings to dictate anywhere.' : usesFnKey(dictationHotkey) ? 'You’re set. Tap fn anywhere to talk.' : `You’re set. Press ${dictationHotkey} anywhere to talk.`, 5000);
             }, 'Couldn’t finish setup')}
           />
+        ) : contextDraft ? (
+          <ScreenContextView
+            draft={contextDraft}
+            signedIn={account === undefined ? undefined : account !== null}
+            onSaved={(_saved, mode) => {
+              setContextDraft(null);
+              historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              if (mode === 'copied') flash('Copied context & updated ~/Eavesy/Captures/latest.md');
+              else if (mode === 'saved') flash('Saved to ~/Eavesy/Captures/latest.md');
+            }}
+            onCancel={() => setContextDraft(null)}
+          />
         ) : (
           <div className="ev-history" data-bar-top={!!askBarTop || undefined}>
             {conversation && <EavesyConversation eavesy={eavesy} flash={flash} onBack={closeConversation} />}
@@ -559,6 +630,7 @@ export function DesktopPanel() {
             <CaptureHistory
               refreshRevision={historyRevision}
               openKey={opened}
+              searchRequest={searchRequest}
               prompts={savedPrompts.prompts}
               promptsError={savedPrompts.error}
               onRetryPrompts={savedPrompts.reload}
@@ -579,13 +651,14 @@ export function DesktopPanel() {
             <Composer
               ref={composerRef}
               dragActive={dragging}
-              placeholder={conversation ? 'Reply to Eavesy…' : attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy, or jot a note…'}
+              placeholder={conversation ? 'Reply to Eavesy…' : attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy, jot a note, or drop an image…'}
               onAsk={ask}
               askAlways={conversation}
               askBlocked={eavesy.thread.busy ? 'Eavesy is still answering' : eavesy.holding ? 'Finish clearing the conversation first' : undefined}
               top={askBarTop}
               tools={(
                 <IconButton
+                  className="ev-composer-mic"
                   icon={eavesy.listening ? Square : Mic}
                   filled={eavesy.listening}
                   label={eavesy.listening

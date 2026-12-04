@@ -6,6 +6,17 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04 - desktop
+
+### Added
+
+- Mac app: give Eavesy library search, recording summaries and brief recall ([#442](https://github.com/williamrogersdev/eavesy/pull/442))
+- Mac app: modernize Omni-Bar, panel UI, and hyper-aware Mac assistant ([#443](https://github.com/williamrogersdev/eavesy/pull/443))
+
+### Fixed
+
+- Mac app: harden Omni-Bar IPC, assistant tool tiers, and overview framing ([#444](https://github.com/williamrogersdev/eavesy/pull/444))
+
 ## [0.14.0] - 2026-12-04 - desktop
 
 ### Added

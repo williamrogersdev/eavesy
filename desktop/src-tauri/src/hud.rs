@@ -178,9 +178,10 @@ fn set_state_from(app: &AppHandle, next: impl FnOnce(&HudState) -> Option<HudSta
         if state.phase != Phase::Recording {
             OPTIONS.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        // The idle capture menu belongs to Idle only.
+        // The idle capture menu and omni drawer belong to Idle only.
         if state.phase != Phase::Idle {
             CAPTURE_MENU.store(false, std::sync::atomic::Ordering::SeqCst);
+            OMNI_DRAWER.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
     // The sound and the red tray glyph mean the mic is live, not that a key
@@ -262,12 +263,15 @@ pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::fr
 
 /// The compact resting pill: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
-/// The expanded resting command bar: Home, + Capture menu, inline Quick Note / Drop slot,
-/// live Sessions overview pill, Screenshots, Clipboard and close.
-const COMMAND_BAR_SIZE: (f64, f64) = (520.0, 42.0);
+/// The expanded resting command bar: Home, + Capture/Attach menu, unified Omni-Bar
+/// (Ask AI / Quick Note / Search / Mic / Drop), live Sessions overview pill, Screenshots, Clipboard and close.
+const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 /// The resting bar with the quick-capture menu open above (or below) it.
 /// Keep in step with `CAPTURE_MENU_HEIGHT` in launcher-ui/src/hud.tsx.
-const CAPTURE_MENU_HEIGHT: f64 = 216.0;
+const CAPTURE_MENU_HEIGHT: f64 = 246.0;
+/// The resting bar with the unified Omni-Drawer (actions + matching captures) open.
+/// Keep in step with `OMNI_DRAWER_HEIGHT` in launcher-ui/src/hud.tsx.
+const OMNI_DRAWER_HEIGHT: f64 = 296.0;
 
 pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
     if compact { DEFAULT_SIZE } else { COMMAND_BAR_SIZE }
@@ -328,11 +332,11 @@ const SHOT: (f64, f64) = (360.0, 172.0);
 /// never measures its content.
 #[cfg(test)]
 pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64, f64) {
-    size_for_mode(state, lines, peek, options, true, false)
+    size_for_mode(state, lines, peek, options, true, false, false)
 }
 
-/// Full sizing including compact vs expanded command bar and the idle capture menu.
-pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, compact: bool, capture_menu: bool) -> (f64, f64) {
+/// Full sizing including compact vs expanded command bar, idle capture menu, and omni drawer.
+pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, compact: bool, capture_menu: bool, omni_drawer: bool) -> (f64, f64) {
     let rest = resting_size(compact);
     let video = state.mode.as_deref() == Some("video");
     // Talking to Eavesy always shows your words as you say them, and its answer after.
@@ -342,6 +346,7 @@ pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, com
         // have it typed for you"): room for it, like Failed.
         Phase::Saved if state.notice.is_some() => WIDE,
         Phase::Idle if capture_menu => (rest.0.max(320.0), CAPTURE_MENU_HEIGHT),
+        Phase::Idle if omni_drawer => (rest.0.max(460.0), OMNI_DRAWER_HEIGHT),
         Phase::Idle | Phase::Saved => rest,
         Phase::Recording if video => VIDEO_LIVE,
         Phase::Transcribing if video => rest,
@@ -457,7 +462,7 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
         let fitted = MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
         meeting_size(meeting_wanted(fitted, (from.2, from.3), prefs.meeting.map(|size| (size.width, size.height))), screen_of(app, from))
     } else {
-        size_for_mode(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open(), prefs.compact, capture_menu_open())
+        size_for_mode(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open(), prefs.compact, capture_menu_open(), omni_drawer_open())
     };
     MEETING_FITTED.store(meeting, std::sync::atomic::Ordering::SeqCst);
     // Only a meeting's box can be dragged by its edges.
@@ -594,6 +599,10 @@ pub fn set_capture_menu(app: &AppHandle, open: bool) -> bool {
             }
             let opened = open && current().phase == Phase::Idle;
             CAPTURE_MENU.store(opened, SeqCst);
+            if opened {
+                OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst);
+                OMNI_DRAWER.store(false, SeqCst);
+            }
             opened
         };
         fit_on_main(&handle);
@@ -617,6 +626,78 @@ pub fn set_capture_menu(app: &AppHandle, open: bool) -> bool {
     opened
 }
 
+/// The idle Omni-Drawer (search results + Ask/Note actions) is open above (or below) the resting bar.
+static OMNI_DRAWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn omni_drawer_open() -> bool {
+    OMNI_DRAWER.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+static OMNI_DRAWER_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn try_apply_drawer_request(token: &std::sync::atomic::AtomicU64, state: &std::sync::atomic::AtomicBool, request: u64, next: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if token.load(SeqCst) != request {
+        return false;
+    }
+    state.store(next, SeqCst);
+    next
+}
+
+/// Opens or closes the Omni-Drawer on the resting bar and resizes the window.
+pub fn set_omni_drawer(app: &AppHandle, open: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let request = OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
+    let handle = app.clone();
+    let (done, fitted) = std::sync::mpsc::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let opened = {
+            let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+            let want = open && current().phase == Phase::Idle;
+            if OMNI_DRAWER_REQUEST.load(SeqCst) != request {
+                let _ = done.send(false);
+                return;
+            }
+            let opened = try_apply_drawer_request(&OMNI_DRAWER_REQUEST, &OMNI_DRAWER, request, want);
+            if opened {
+                CAPTURE_MENU_REQUEST.fetch_add(1, SeqCst);
+                CAPTURE_MENU.store(false, SeqCst);
+            }
+            opened
+        };
+        fit_on_main(&handle);
+        let _ = done.send(opened);
+    });
+    let opened = dispatched.is_ok() && fitted.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(false);
+    if !opened && open {
+        let abandoned = OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            {
+                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+                if OMNI_DRAWER_REQUEST.load(SeqCst) != abandoned {
+                    return;
+                }
+                OMNI_DRAWER.store(false, SeqCst);
+            }
+            fit_on_main(&handle);
+        });
+    }
+    opened
+}
+
+/// Closes any open idle HUD drawers (capture menu or omni drawer) and refits.
+pub fn close_idle_drawers_on_main(app: &AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    CAPTURE_MENU_REQUEST.fetch_add(1, SeqCst);
+    OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst);
+    let had_menu = CAPTURE_MENU.swap(false, SeqCst);
+    let had_omni = OMNI_DRAWER.swap(false, SeqCst);
+    if had_menu || had_omni {
+        fit_on_main(app);
+    }
+}
+
 /// Whether the HUD currently sits in the lower half of its screen.
 fn is_low(app: &AppHandle) -> bool {
     if let Some(window) = app.get_webview_window("hud") {
@@ -627,12 +708,12 @@ fn is_low(app: &AppHandle) -> bool {
     settings::load(app).launcher_position.is_bottom()
 }
 
-/// Brings up the resting bar (if hidden) and focuses its inline Quick Note input.
+/// Brings up the resting bar (if hidden) and focuses its inline Omni-Bar input.
 pub fn focus_note_on_main(app: &AppHandle) {
     if crate::panel::is_visible(app) {
         let _ = crate::panel::hide(app);
     }
-    CAPTURE_MENU.store(false, std::sync::atomic::Ordering::SeqCst);
+    close_idle_drawers_on_main(app);
     if prefs(app).hidden || prefs(app).quiet {
         set_visibility_on_main(app, false, false);
     } else {
@@ -1558,12 +1639,30 @@ mod tests {
 
     #[test]
     fn command_bar_and_capture_menu_size_cleanly() {
-        use super::{size_for_mode, CAPTURE_MENU_HEIGHT, COMMAND_BAR_SIZE};
+        use super::{size_for_mode, CAPTURE_MENU_HEIGHT, COMMAND_BAR_SIZE, OMNI_DRAWER_HEIGHT};
         let idle = HudState::idle();
-        assert_eq!(size_for_mode(&idle, 0, false, false, false, false), COMMAND_BAR_SIZE);
-        assert_eq!(size_for_mode(&idle, 0, false, false, true, false), DEFAULT_SIZE);
-        assert_eq!(size_for_mode(&idle, 0, false, false, false, true), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
-        // Recording ignores the idle capture menu flag.
-        assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, false, true), BAR);
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, false, false), COMMAND_BAR_SIZE);
+        assert_eq!(size_for_mode(&idle, 0, false, false, true, false, false), DEFAULT_SIZE);
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, true, false), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, false, true), (COMMAND_BAR_SIZE.0, OMNI_DRAWER_HEIGHT));
+        // Capture menu takes precedence over omni drawer if both flags are true.
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, true, true), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
+        // Recording ignores the idle capture menu and omni drawer flags.
+        assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, false, true, true), BAR);
+    }
+
+    #[test]
+    fn drawer_request_tokens_ignore_stale_interleaved_updates() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let token = AtomicU64::new(0);
+        let state = AtomicBool::new(false);
+        let req1 = token.fetch_add(1, SeqCst) + 1;
+        let req2 = token.fetch_add(1, SeqCst) + 1;
+        // Close arrived second; applying it sets state = false.
+        assert!(!super::try_apply_drawer_request(&token, &state, req2, false));
+        assert!(!state.load(SeqCst));
+        // Stale open request req1 must be rejected and leave state = false.
+        assert!(!super::try_apply_drawer_request(&token, &state, req1, true));
+        assert!(!state.load(SeqCst));
     }
 }

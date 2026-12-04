@@ -16,7 +16,11 @@ export const NO_MARKING: MarkingState = { sessionId: null, clicks: 0, marks: [],
 
 /** The slice of `window.__TAURI__` the HUD and the marker use. */
 export interface TauriGlobal {
-  core?: { convertFileSrc?(path: string): string; invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> };
+  core?: {
+    convertFileSrc?(path: string): string;
+    invoke(cmd: string, args?: Record<string, unknown> | Uint8Array | ArrayBuffer, options?: { headers?: Record<string, string> }): Promise<unknown>;
+  };
+  dialog?: { open(options?: { directory?: boolean; multiple?: boolean; title?: string }): Promise<string | string[] | null> };
   event?: { listen(event: string, handler: (e: { payload: unknown }) => void): Promise<() => void> };
 }
 

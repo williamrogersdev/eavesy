@@ -147,6 +147,14 @@ export function installDevMock(): void {
       Object.assign(settings, { hud_hidden: show !== 'always', hud_quiet: show === 'never' });
     },
     hud_options: () => null,
+    hud_capture_menu: ({ open }: Record<string, unknown>) => open === true,
+    hud_omni_drawer: ({ open }: Record<string, unknown>) => open === true,
+    hud_ask_eavesy: () => null,
+    toggle_overview: () => null,
+    show_launcher_search: () => null,
+    focus_hud_input: () => null,
+    release_hud_input: () => null,
+    save_image_bytes: () => `img-${Date.now()}`,
     copy_text: ({ text }: Record<string, unknown>) => { copiedText = String(text); },
     clipboard_list: ({ query = '' }: Record<string, unknown>) => {
       const words = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);

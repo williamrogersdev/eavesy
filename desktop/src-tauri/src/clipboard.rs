@@ -238,7 +238,12 @@ fn like(query: &str) -> String {
 }
 
 fn list(conn: &Connection, query: &str) -> Result<Listing, String> {
+    list_limited(conn, query, LIST_LIMIT)
+}
+
+fn list_limited(conn: &Connection, query: &str, limit: i64) -> Result<Listing, String> {
     let query = query.trim();
+    let limit = limit.clamp(1, LIST_LIMIT);
     let filter = if query.is_empty() { "1=1" } else { "(text LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' OR source LIKE ?1 ESCAPE '\\')" };
     let pattern = like(query);
     let total: i64 = (if query.is_empty() {
@@ -247,13 +252,21 @@ fn list(conn: &Connection, query: &str) -> Result<Listing, String> {
         conn.query_row(&format!("SELECT count(*) FROM clips WHERE {filter}"), params![pattern], |row| row.get(0))
     })
     .map_err(error)?;
-    let sql = format!("SELECT id,kind,title,last_ms FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT {LIST_LIMIT}");
+    let (sql, has_pattern) = if query.is_empty() {
+        (format!("SELECT id,kind,title,last_ms FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT ?1"), false)
+    } else {
+        (format!("SELECT id,kind,title,last_ms FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT ?2"), true)
+    };
     let mut statement = conn.prepare(&sql).map_err(error)?;
     let map = |row: &rusqlite::Row<'_>| Ok(Row { id: row.get(0)?, kind: row.get(1)?, title: row.get(2)?, last_ms: row.get(3)? });
-    let items = (if query.is_empty() { statement.query_map([], map) } else { statement.query_map(params![pattern], map) })
-        .map_err(error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(error)?;
+    let items = (if has_pattern {
+        statement.query_map(params![pattern, limit], map)
+    } else {
+        statement.query_map(params![limit], map)
+    })
+    .map_err(error)?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(error)?;
     Ok(Listing { items, total })
 }
 
@@ -399,6 +412,26 @@ pub fn set_clipboard_history(app: AppHandle, enabled: bool) -> Result<(), String
 #[tauri::command(async)]
 pub fn clipboard_list(app: AppHandle, query: Option<String>) -> Result<Listing, String> {
     with_db(&app, |conn, _| list(conn, query.as_deref().unwrap_or("")))
+}
+
+/// Recent clipboard items as compact summaries for the assistant's workspace context.
+pub fn recent_summary(app: &AppHandle, limit: usize) -> Vec<serde_json::Value> {
+    let limit = i64::try_from(limit.clamp(1, 50)).unwrap_or(50);
+    let Ok(listing) = with_db(app, |conn, _| list_limited(conn, "", limit)) else {
+        return Vec::new();
+    };
+    listing
+        .items
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "id": row.id,
+                "kind": row.kind,
+                "title": row.title,
+                "lastMs": row.last_ms,
+            })
+        })
+        .collect()
 }
 
 #[tauri::command(async)]

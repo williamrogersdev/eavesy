@@ -15,6 +15,8 @@ use crate::{audio, fs_writer, store};
 
 /// Notes larger than this are refused rather than loaded into the registry.
 const MAX_NOTE_BYTES: u64 = 1024 * 1024;
+/// Images dropped or pasted as raw bytes from webviews/browsers are capped here.
+const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -160,6 +162,160 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> Result<ImportRe
     tokio::task::spawn_blocking(move || import_all(&app, &paths))
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Chooses a safe image file extension from a file name or MIME type.
+pub fn image_ext(name: Option<&str>, mime: Option<&str>) -> &'static str {
+    if let Some(ext) = name
+        .and_then(|n| Path::new(n).extension())
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        match ext.as_str() {
+            "png" => return "png",
+            "jpg" | "jpeg" => return "jpg",
+            "webp" => return "webp",
+            "gif" => return "gif",
+            "heic" => return "heic",
+            "heif" => return "heif",
+            "bmp" => return "bmp",
+            "tif" | "tiff" => return "tiff",
+            _ => {}
+        }
+    }
+    if let Some(mime) = mime.map(str::to_ascii_lowercase) {
+        match mime.split(';').next().unwrap_or("").trim() {
+            "image/png" => return "png",
+            "image/jpeg" | "image/jpg" => return "jpg",
+            "image/webp" => return "webp",
+            "image/gif" => return "gif",
+            "image/heic" => return "heic",
+            "image/heif" => return "heif",
+            "image/bmp" => return "bmp",
+            "image/tiff" => return "tiff",
+            _ => {}
+        }
+    }
+    "png"
+}
+
+fn decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Fast header filter for dropped/pasted images before saving; saved captures are stored inertly as data files.
+pub fn has_image_magic(bytes: &[u8]) -> bool {
+    let is_heif_brand = bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(
+            &bytes[8..12],
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis"
+        );
+    let is_bmp = bytes.len() >= 26
+        && &bytes[0..2] == b"BM"
+        && bytes[6..10] == [0, 0, 0, 0]
+        && u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize == bytes.len()
+        && {
+            let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+            let pixel_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+            matches!(dib_size, 12 | 40 | 52 | 56 | 108 | 124)
+                && pixel_offset >= 14 + dib_size
+                && (pixel_offset as usize) <= bytes.len()
+        };
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || is_bmp
+        || bytes.starts_with(b"II*\0")
+        || bytes.starts_with(b"MM\0*")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || is_heif_brand
+}
+
+/// Saves raw image bytes dropped or pasted from the HUD or webview into Eavesy.
+#[tauri::command]
+pub async fn save_image_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let raw = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => return Err("Image upload requires raw binary bytes.".into()),
+    };
+    if raw.is_empty() {
+        return Err("That image is empty.".into());
+    }
+    if raw.len() > MAX_IMAGE_BYTES {
+        return Err("That image is too large to keep (over 25 MB).".into());
+    }
+    if !has_image_magic(raw) {
+        return Err("That file doesn't look like a supported image.".into());
+    }
+    let bytes = raw.to_vec();
+    let name = request
+        .headers()
+        .get("x-image-name")
+        .and_then(|v| v.to_str().ok())
+        .map(decode_percent)
+        .filter(|s| !s.trim().is_empty());
+    let mime = request
+        .headers()
+        .get("x-image-mime")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let ext = image_ext(name.as_deref(), mime.as_deref());
+    let title = name
+        .as_deref()
+        .map(|raw| title_from(Path::new(raw), "Image"))
+        .unwrap_or_else(|| "Image".to_string());
+    tokio::task::spawn_blocking(move || {
+        let now = chrono::Utc::now();
+        let folder = fs_writer::allocate_recording_folder(&fs_writer::recordings_root(&app)?, &title, now)?;
+        let result = (|| {
+            std::fs::write(folder.join(format!("image.{ext}")), &bytes)
+                .map_err(|error| format!("Couldn't save that image: {error}"))?;
+            let recording = store::StoredRecording {
+                id: uuid::Uuid::new_v4().to_string(),
+                title,
+                started_at_ms: now.timestamp_millis(),
+                duration_sec: 0,
+                source: "image".into(),
+                status: "complete".into(),
+                summary: None,
+                transcript: None,
+                notes: None,
+                has_audio: false,
+                has_video: false,
+                folder_path: Some(folder.to_string_lossy().into_owned()),
+            };
+            let json = serde_json::to_vec_pretty(&recording).map_err(|error| error.to_string())?;
+            std::fs::write(folder.join("capture.json"), json).map_err(|error| error.to_string())?;
+            let id = recording.id.clone();
+            store::append(&app, recording)?;
+            crate::capture_sync::nudge_now();
+            Ok::<_, String>(id)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&folder);
+        } else {
+            let _ = app.emit("recordings:updated", ());
+        }
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// A note typed (or pasted as text) in the composer.
@@ -408,5 +564,41 @@ mod tests {
     fn titles_come_from_the_file_name() {
         assert_eq!(title_from(Path::new("/x/Quarterly plan.md"), "Note"), "Quarterly plan");
         assert_eq!(title_from(Path::new("/x/.md"), "Note"), ".md");
+    }
+
+    #[test]
+    fn image_ext_resolves_from_name_or_mime() {
+        assert_eq!(image_ext(Some("photo.JPEG"), None), "jpg");
+        assert_eq!(image_ext(Some("clip.webp"), Some("image/png")), "webp");
+        assert_eq!(image_ext(Some("blob"), Some("image/png")), "png");
+        assert_eq!(image_ext(None, Some("image/jpeg; charset=utf-8")), "jpg");
+        assert_eq!(image_ext(None, None), "png");
+    }
+
+    #[test]
+    fn image_magic_and_path_traversal_titles_are_safe() {
+        assert!(has_image_magic(b"\x89PNG\r\n\x1a\nrest"));
+        assert!(has_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(has_image_magic(b"RIFF1234WEBPdata"));
+        assert!(has_image_magic(b"\x00\x00\x00\x18ftypheic"));
+        assert!(!has_image_magic(b"\x00\x00\x00\x18ftypmp42"));
+        assert!(!has_image_magic(b"BM"));
+        assert!(!has_image_magic(b"BM0123456789ab"));
+        let mut valid_bmp = [0u8; 54];
+        valid_bmp[..2].copy_from_slice(b"BM");
+        valid_bmp[2..6].copy_from_slice(&54u32.to_le_bytes());
+        valid_bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        valid_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        assert!(has_image_magic(&valid_bmp));
+        let mut bad_reserved = valid_bmp;
+        bad_reserved[6] = 1;
+        assert!(!has_image_magic(&bad_reserved));
+        let mut bad_size = valid_bmp;
+        bad_size[2..6].copy_from_slice(&999u32.to_le_bytes());
+        assert!(!has_image_magic(&bad_size));
+        assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
+        assert!(!has_image_magic(b"plain text"));
+        assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");
+        assert_eq!(decode_percent("my%20shot%20(1).png"), "my shot (1).png");
     }
 }

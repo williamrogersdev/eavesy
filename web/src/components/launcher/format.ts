@@ -24,6 +24,7 @@ export const SOURCE_LABEL: Record<Recording['source'], string> = {
   upload: 'Upload',
   screen: 'Screen + audio',
   screenshot: 'Screenshot',
+  context_snapshot: 'Screen Context',
   note: 'Note',
   image: 'Image',
 };

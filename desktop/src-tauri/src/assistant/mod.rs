@@ -11,6 +11,7 @@ pub mod activity;
 pub mod brief;
 pub mod cards;
 mod check;
+mod library;
 pub mod memory;
 pub mod voice;
 pub mod policy;
@@ -273,20 +274,24 @@ pub struct State {
     pub cards: Vec<CardView>,
 }
 
-#[tauri::command]
-pub fn assistant_state(app: AppHandle, window: WebviewWindow) -> Result<State, String> {
-    from_ui(&window)?;
+pub(super) fn state_snapshot(app: &AppHandle) -> State {
     let core = app.state::<Core>();
     let policy = core.policy.lock().unwrap().clone();
     let cards = live_cards(&core);
-    Ok(State {
+    State {
         effective: policy.effective(now_ms()).mode,
         mode: policy.mode,
         until_ms: policy.until_ms,
         trusted_folders: policy.trusted_folders,
         tampered: core.tampered.load(Ordering::SeqCst),
         cards,
-    })
+    }
+}
+
+#[tauri::command]
+pub fn assistant_state(app: AppHandle, window: WebviewWindow) -> Result<State, String> {
+    from_ui(&window)?;
+    Ok(state_snapshot(&app))
 }
 
 /// `minutes`: how long until it falls back to Ask; none is "until I turn it off".

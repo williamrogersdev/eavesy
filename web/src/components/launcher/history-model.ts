@@ -36,6 +36,7 @@ const SOURCE_KIND: Record<Recording['source'], { label: string; filter: Exclude<
   system: { label: 'Meeting', filter: 'meetings' },
   screen: { label: 'Video', filter: 'screens' },
   screenshot: { label: 'Screenshot', filter: 'screens' },
+  context_snapshot: { label: 'Screen Context', filter: 'screens' },
   image: { label: 'Image', filter: 'screens' },
   note: { label: 'Note', filter: 'notes' },
   upload: { label: 'Upload', filter: 'voice' },

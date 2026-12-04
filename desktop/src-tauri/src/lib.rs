@@ -50,6 +50,7 @@ mod permissions;
 mod placement;
 mod projects;
 mod recovery;
+mod screen_context;
 mod screenshot_watcher;
 mod sessions;
 mod settings;
@@ -194,6 +195,8 @@ pub fn run() {
             commands::resize_meeting_control,
             commands::hud_options,
             commands::hud_capture_menu,
+            commands::hud_omni_drawer,
+            commands::hud_ask_eavesy,
             commands::focus_hud_input,
             commands::release_hud_input,
             sessions::sessions_badge,
@@ -215,6 +218,8 @@ pub fn run() {
             visual::capture_screenshot,
             visual::capture_media,
             visual::copy_capture_media,
+            screen_context::capture_screen_context,
+            screen_context::save_screen_context,
             walkthrough::recording_context,
             walkthrough::retry_walkthrough,
             walkthrough::recording_moments,
@@ -227,6 +232,7 @@ pub fn run() {
             moments::marking_state,
             visual::paste_clip,
             imports::import_files,
+            imports::save_image_bytes,
             imports::save_note,
             imports::paste_to_composer,
             imports::delete_capture,
@@ -279,6 +285,7 @@ pub fn run() {
             settings_window::close_settings_window,
             commands::pair_device,
             commands::show_launcher,
+            commands::show_launcher_search,
             commands::dismiss_hud,
             commands::peek_hud,
             commands::restyle_dictation,
@@ -366,10 +373,15 @@ pub fn run() {
                                 let paths = paths.clone();
                                 tauri::async_runtime::spawn_blocking(move || {
                                     let mut added = 0usize;
+                                    let mut images = 0usize;
                                     let mut first_error: Option<String> = None;
                                     for path in &paths {
+                                        let is_image = imports::classify(path) == Some(imports::Kind::Image);
                                         match imports::import_path(&app_for_drop, path, false) {
-                                            Ok(_) => added += 1,
+                                            Ok(_) => {
+                                                added += 1;
+                                                if is_image { images += 1; }
+                                            }
                                             Err(err) if first_error.is_none() => first_error = Some(err),
                                             Err(_) => {}
                                         }
@@ -380,7 +392,7 @@ pub fn run() {
                                     let _ = app_for_drop.emit_to(
                                         "hud",
                                         "hud:dropped",
-                                        serde_json::json!({ "added": added, "error": first_error }),
+                                        serde_json::json!({ "added": added, "images": images, "error": first_error }),
                                     );
                                 });
                             }

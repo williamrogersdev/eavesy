@@ -24,7 +24,7 @@ const SENT_BYTES: usize = 180 * 1024;
 const CHECKED_TURNS: usize = 3;
 /// Messages kept in the thread.
 const KEPT_MESSAGES: usize = 200;
-const TEXT_CHARS: usize = 4_000;
+pub(crate) const TEXT_CHARS: usize = 4_000;
 /// Most of the notes block sent with a turn (the cloud takes 8,000 per block), newest kept.
 const NOTE_CHARS: usize = 7_000;
 /// Longest request the C7 check takes.
@@ -314,8 +314,25 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
     emit(app);
 }
 
-/// The security checkup's tools (`security_status`, `security_fix`).
-const FEATURES: &[&str] = &["security"];
+/// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, and library lookup.
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library"];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Clock {
+    now_ms: i64,
+    tz_offset_min: i32,
+}
+
+impl Clock {
+    fn now() -> Self {
+        let now = chrono::Local::now();
+        Self {
+            now_ms: now.timestamp_millis(),
+            tz_offset_min: now.offset().local_minus_utc() / 60,
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct TurnRequest<'a> {
@@ -329,6 +346,8 @@ struct TurnRequest<'a> {
     about: &'a [String],
     /// Tools this build has beyond the base set, so the server offers them.
     features: &'static [&'static str],
+    /// Current local wall clock so relative dates resolve accurately.
+    clock: Clock,
     messages: &'a [Message],
 }
 
@@ -345,7 +364,7 @@ async fn ask(app: &AppHandle, style: super::style::Style, instructions: &[String
         .post(crate::base_url::join(&credential.base, "/api/assistant/turn"))
         .timeout(Duration::from_secs(60))
         .bearer_auth(credential.token)
-        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features: FEATURES, messages })
+        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features: FEATURES, clock: Clock::now(), messages })
         .send()
         .await
         .map_err(|error| {
@@ -681,36 +700,52 @@ pub async fn assistant_send(app: AppHandle, window: WebviewWindow, text: String,
     tauri::async_runtime::spawn_blocking(move || send(&handle, text, spoken.unwrap_or(false))).await.map_err(|error| error.to_string())?
 }
 
-/// Your message, then Eavesy's answer to it. Blocking: call it off the main thread.
-pub fn send(app: &AppHandle, text: String, spoken: bool) -> Result<(), String> {
+/// Holds the thread's busy flag until cleared or dropped.
+pub(crate) struct BusyGuard(AppHandle);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
+        emit(&self.0);
+    }
+}
+
+/// Validates `text` and atomically claims the active turn slot so concurrent
+/// callers (e.g. HUD and main panel) cannot race.
+pub(crate) fn claim_send(app: &AppHandle, text: String) -> Result<(String, BusyGuard), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
-        return Ok(());
+        return Err("Write something to ask Eavesy.".into());
     }
     if text.chars().count() > TEXT_CHARS {
         return Err("That's longer than Eavesy takes in one message.".into());
     }
-    {
-        let state = app.state::<Mutex<Thread>>();
-        let mut thread = state.lock().unwrap();
-        if thread.busy {
-            return Err("Eavesy is still answering.".into());
-        }
-        thread.busy = true;
+    let state = app.state::<Mutex<Thread>>();
+    let mut thread = state.lock().unwrap();
+    if thread.busy {
+        return Err("Eavesy is still answering.".into());
     }
-    // Busy is cleared however the conversation ends, a panic included.
-    struct Done<'a>(&'a AppHandle);
-    impl Drop for Done<'_> {
-        fn drop(&mut self) {
-            self.0.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
-            emit(self.0);
-        }
-    }
+    thread.busy = true;
+    drop(thread);
+    Ok((text, BusyGuard(app.clone())))
+}
+
+/// Runs a claimed turn off the main thread and releases `guard` when finished.
+pub(crate) fn run_claimed(app: &AppHandle, text: String, spoken: bool, guard: BusyGuard) {
     {
-        let _done = Done(app);
+        let _guard = guard;
         converse(app, text, spoken);
     }
     super::brief::schedule(app);
+}
+
+/// Your message, then Eavesy's answer to it. Blocking: call it off the main thread.
+pub fn send(app: &AppHandle, text: String, spoken: bool) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let (trimmed, guard) = claim_send(app, text)?;
+    run_claimed(app, trimmed, spoken, guard);
     Ok(())
 }
 
@@ -1177,5 +1212,26 @@ mod tests {
         assert_eq!(forgot_line(1, 0), "Forgot 1 note.");
         assert_eq!(forgot_line(2, 1), "Forgot 2 notes. 1 note had already been merged or removed; Settings shows what's kept.");
         assert!(forgot_line(0, 2).starts_with("Its notes were already"));
+    }
+
+    #[test]
+    fn turn_request_advertises_library_feature_and_clock() {
+        assert!(FEATURES.contains(&"security"));
+        assert!(FEATURES.contains(&"awareness"));
+        assert!(FEATURES.contains(&"computer"));
+        assert!(FEATURES.contains(&"library"));
+        let clock = Clock { now_ms: 1_796_404_244_000, tz_offset_min: -420 };
+        let req = TurnRequest {
+            style: super::super::style::Style::default(),
+            instructions: &[],
+            memory: &[],
+            about: &[],
+            features: FEATURES,
+            clock,
+            messages: &[],
+        };
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(json["features"], serde_json::json!(["security", "awareness", "computer", "library"]));
+        assert_eq!(json["clock"], serde_json::json!({ "nowMs": 1_796_404_244_000i64, "tzOffsetMin": -420 }));
     }
 }
