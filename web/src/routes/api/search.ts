@@ -164,12 +164,11 @@ export const Route = createFileRoute('/api/search')({
         };
 
         const rankedLexical = [...lexicalRows, ...extraRows]
-          .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt)
-          .slice(0, limit * 2);
+          .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt);
 
-        const lexicalItems: SearchItem[] = rankedLexical.map((meeting) => ({
+        const lexicalItems: SearchItem[] = rankedLexical.map((meeting, rank) => ({
           kind: 'meeting' as const,
-          score: 1 + scoreMeeting(meeting) * 0.1,
+          score: 1 / (60 + rank + 1),
           excerpt: matchingExcerpt(
             segExcerpts.get(meeting.id) ?? meeting.summaryOverrideMd ?? meeting.tldr ?? meeting.decisionsJson ?? meeting.topicsJson ?? meeting.notesMd ?? meeting.transcriptOverrideMd ?? meeting.description,
             terms.length ? terms[0] : q,
@@ -221,7 +220,7 @@ export const Route = createFileRoute('/api/search')({
                   and(
                     eq(meetings.userId, actor.userId),
                     isNull(meetings.deletedAt),
-              or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
+                    or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
                     inArray(meetings.id, [...meetingIds]),
                   ),
                 )
@@ -287,15 +286,41 @@ export const Route = createFileRoute('/api/search')({
             return null;
           }).filter((item): item is SearchItem => item !== null) ?? [];
 
-        const byKey = new Map<string, SearchItem>();
-        for (const item of [...lexicalItems, ...items]) {
+        // Dedup semantic chunks by recording in descending score order, then fuse lexical + semantic via RRF.
+        const semanticByKey = new Map<string, SearchItem>();
+        for (const item of [...items].sort((a, b) => b.score - a.score)) {
           const key = searchItemKey(item);
-          const existing = byKey.get(key);
-          if (!existing || item.score > existing.score) {
-            byKey.set(key, item);
+          if (!semanticByKey.has(key)) {
+            semanticByKey.set(key, item);
           }
         }
-        const combined = [...byKey.values()].sort((a, b) => b.score - a.score);
+        const semanticRanked = [...semanticByKey.values()];
+
+        const fused = new Map<string, SearchItem>();
+        const addRrf = (list: readonly SearchItem[]) => {
+          list.forEach((item, rank) => {
+            const key = searchItemKey(item);
+            const rrf = 1 / (60 + rank + 1);
+            const existing = fused.get(key);
+            if (!existing) {
+              fused.set(key, { ...item, score: rrf });
+              return;
+            }
+            existing.score += rrf;
+            if (!existing.excerpt && item.excerpt) {
+              existing.excerpt = item.excerpt;
+            }
+          });
+        };
+        addRrf(semanticRanked);
+        addRrf(lexicalItems);
+
+        const combined = [...fused.values()].sort(
+          (a, b) =>
+            b.score - a.score
+            || searchItemTime(b) - searchItemTime(a)
+            || searchItemKey(a).localeCompare(searchItemKey(b)),
+        );
         return Response.json({ items: combined.slice(0, limit) });
       },
     },
@@ -328,4 +353,8 @@ function matchingExcerpt(content: string, query: string): string | undefined {
 
 function searchItemKey(item: SearchItem): string {
   return item.kind === 'meeting' ? `meeting:${item.meeting.id}` : `dictation:${item.dictation.id}`;
+}
+
+function searchItemTime(item: SearchItem): number {
+  return item.kind === 'meeting' ? item.meeting.startedAt : item.dictation.createdAt;
 }

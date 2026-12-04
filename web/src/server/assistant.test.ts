@@ -299,11 +299,13 @@ describe('memory', () => {
     expect(executed).toEqual([]);
 
     const olderCalls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+    const olderSignals: (AbortSignal | undefined)[] = [];
     let turnNum = 0;
     const olderClient: AssistantClient = {
       messages: {
-        create: async (params) => {
+        create: async (params, options) => {
           olderCalls.push(params);
+          olderSignals.push(options?.signal);
           turnNum += 1;
           if (turnNum === 1) {
             return {
@@ -334,21 +336,74 @@ describe('memory', () => {
     );
     expect(executed).toEqual(['list_recordings']);
     expect(olderCalls).toHaveLength(2);
+    expect(olderSignals.every((sig) => sig instanceof AbortSignal && !sig.aborted)).toBe(true);
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).toContain('list_recordings');
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).not.toContain('search_briefs');
     const secondAssistantBlocks = olderCalls[1].messages.at(-2)?.content as { type: string; id?: string; name?: string }[];
-    expect(secondAssistantBlocks.map((b) => b.name)).toEqual(['list_recordings']);
+    expect(secondAssistantBlocks.map((b) => b.name)).toEqual(['list_recordings', 'machine_overview']);
     const secondUserBlocks = olderCalls[1].messages.at(-1)?.content as { type: string; tool_use_id?: string; content?: string; is_error?: boolean }[];
-    expect(secondUserBlocks).toHaveLength(1);
+    expect(secondUserBlocks).toHaveLength(2);
     expect(secondUserBlocks.find((b) => b.tool_use_id === 't_lib')?.is_error).toBeUndefined();
-    expect(reply.content).toEqual([{ type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild.' }]);
+    const deferredMac = secondUserBlocks.find((b) => b.tool_use_id === 't_mac');
+    expect(deferredMac?.is_error).toBe(true);
+    expect(deferredMac?.content).toContain('NOT executed yet');
+    expect(reply.content).toEqual([
+      { type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild. (Skipped Mac action: machine_overview.)' },
+    ]);
 
-    // Extra-step quota exhaustion stops cleanly with a text answer.
+    // When a deferred Mac tool is re-issued on the next step (both with and without a library call),
+    // counts do not inflate, and duplicate deferred calls to the same tool are counted accurately.
+    let reissueTurn = 0;
+    const reissueClient: AssistantClient = {
+      messages: {
+        create: async () => {
+          reissueTurn += 1;
+          if (reissueTurn === 1) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'r1', name: 'list_recordings', input: {} },
+                { type: 'tool_use', id: 'r2', name: 'read_local_file', input: { path: '~/a' } },
+                { type: 'tool_use', id: 'r3', name: 'read_local_file', input: { path: '~/b' } },
+                { type: 'tool_use', id: 'r4', name: 'machine_overview', input: {} },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          if (reissueTurn === 2) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'r4b', name: 'get_recording', input: { id: 'm1' } },
+                { type: 'tool_use', id: 'r4c', name: 'read_local_file', input: { path: '~/a' } },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          return {
+            stop_reason: 'tool_use',
+            content: [{ type: 'tool_use', id: 'r5', name: 'machine_overview', input: {} }],
+          } as unknown as Anthropic.Message;
+        },
+      },
+    };
+    const reissued = await runTurnWithLibrary(
+      reissueClient,
+      turnInput.parse({ features: ['security'], messages }),
+      { executeLibraryTool: async () => ({ content: '1 recording' }) },
+    );
+    expect(reissued.content.map((b) => (b.type === 'tool_use' ? b.name : b.text))).toEqual([
+      'machine_overview',
+      '(Skipped 2 Mac actions: read_local_file (x2).)',
+    ]);
+
+    // Extra-step quota exhaustion stops cleanly with a text answer and discloses skipped Mac actions.
     const gatedClient: AssistantClient = {
       messages: {
         create: async () => ({
           stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 'g1', name: 'list_recordings', input: {} }],
+          content: [
+            { type: 'tool_use', id: 'g1', name: 'list_recordings', input: {} },
+            { type: 'tool_use', id: 'g2', name: 'machine_overview', input: {} },
+          ],
         }) as unknown as Anthropic.Message,
       },
     };
@@ -362,6 +417,60 @@ describe('memory', () => {
     );
     expect(gated.stopReason).toBe('end_turn');
     expect(gated.content).toEqual([{ type: 'text', text: expect.stringContaining('request limit') as string }]);
+    expect((gated.content[0] as { text: string }).text).toContain('Skipped Mac action: machine_overview');
+
+    // Deadline abort via signal stops cleanly instead of rejecting, and slow library tools are bounded too.
+    let turnSignal: AbortSignal | undefined;
+    const abortClient: AssistantClient = {
+      messages: {
+        create: async (_params, options) => new Promise((_resolve, reject) => {
+          turnSignal = options?.signal;
+          const onAbort = () => reject(options?.signal?.reason ?? new Error('aborted'));
+          if (options?.signal?.aborted) {
+            onAbort();
+          } else {
+            options?.signal?.addEventListener('abort', onAbort, { once: true });
+          }
+        }),
+      },
+    };
+    const timedOut = await runTurnWithLibrary(
+      abortClient,
+      turnInput.parse({ features: ['security'], messages }),
+      {
+        deadlineMs: 100,
+        nowMs: Date.UTC(2026, 11, 4, 17, 0, 0),
+        executeLibraryTool: async () => ({ content: '1 recording' }),
+      },
+    );
+    expect(timedOut.stopReason).toBe('end_turn');
+    expect((timedOut.content[0] as { text: string }).text).toContain('took too long');
+    expect(turnSignal?.aborted).toBe(true);
+    expect((turnSignal?.reason as { name?: string } | undefined)?.name).toBe('TimeoutError');
+
+    let toolSignal: AbortSignal | undefined;
+    const slowToolClient: AssistantClient = {
+      messages: {
+        create: async () => ({
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 's1', name: 'list_recordings', input: {} }],
+        }) as unknown as Anthropic.Message,
+      },
+    };
+    const slowToolReply = await runTurnWithLibrary(
+      slowToolClient,
+      turnInput.parse({ features: ['security'], messages }),
+      {
+        deadlineMs: 250,
+        executeLibraryTool: (_name, _input, options) => {
+          toolSignal = options?.signal;
+          return new Promise(() => undefined);
+        },
+      },
+    );
+    expect(slowToolReply.stopReason).toBe('end_turn');
+    expect((slowToolReply.content[0] as { text: string }).text).toContain('took too long');
+    expect(toolSignal?.aborted).toBe(true);
   });
 
   test('awareness and computer tools are gated by feature flags and keep limits last', () => {

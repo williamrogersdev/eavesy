@@ -14,6 +14,17 @@ import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
 import { TEMPLATE_LIMIT } from '../../src/db/repo/templates';
 import * as capturesRepo from '../../src/db/repo/captures';
 
+const cfOverride = vi.hoisted(() => ({ extra: null as Record<string, unknown> | null }));
+vi.mock('../../src/server/cloudflare-context', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/server/cloudflare-context')>();
+  return {
+    ...original,
+    getCloudflareContext: () => {
+      const ctx = original.getCloudflareContext();
+      return cfOverride.extra ? { ...ctx, env: { ...ctx.env, ...cfOverride.extra } } : ctx;
+    },
+  };
+});
 const actor = vi.hoisted(() => ({ userId: null as string | null }));
 vi.mock('../../src/db/repo/captures', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/db/repo/captures')>();
@@ -84,6 +95,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await testEnv.DB.prepare('DELETE FROM rate_limits').run().catch(() => undefined);
   await resetTables(
+    'embeddings',
     'transcript_segments',
     'summaries',
     'user_notes',
@@ -103,6 +115,7 @@ beforeEach(async () => {
   summarizer.during = null;
   queued.messages.length = 0;
   queued.fail = false;
+  cfOverride.extra = null;
 });
 
 async function addSegment(meetingId: string, text: string) {
@@ -225,6 +238,34 @@ describe('search', () => {
     const decRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('GraphQL federation')}&limit=5`);
     expect(decRes.status).toBe(200);
     expect(((await decRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toContain('meet_decision');
+
+    // Hybrid RRF: a top semantic-only match outranks a lower-ranked lexical-only match instead of being shut out by raw score offsets.
+    await insertMeeting({ id: 'meet_sem_top', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare("UPDATE meetings SET title = 'Architecture Brainstorm', started_at = ? WHERE id = 'meet_sem_top'").bind(Date.now() - 10_000).run();
+    await insertMeeting({ id: 'meet_lex_strong', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare("UPDATE meetings SET title = 'Latency Budget Latency', started_at = ? WHERE id = 'meet_lex_strong'").bind(Date.now()).run();
+    await insertMeeting({ id: 'meet_lex_weak', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare("UPDATE meetings SET title = 'Notes mentioning latency once', started_at = ? WHERE id = 'meet_lex_weak'").bind(Date.now() - 5_000).run();
+    await testEnv.DB.prepare(
+      "INSERT INTO embeddings (id, user_id, source_type, source_id, chunk_idx, content_excerpt, created_at) VALUES ('meet_sem_top__0', ?, 'meeting', 'meet_sem_top', 0, 'Cutting p99 tail response times.', ?)",
+    ).bind(USER, Date.now()).run();
+    cfOverride.extra = {
+      AI: { run: async () => ({ data: [new Array(1024).fill(0.1)] }) },
+      VECTORIZE: {
+        query: async () => ({
+          count: 1,
+          matches: [
+            { id: 'meet_sem_top__0', score: 0.92, metadata: { userId: USER, sourceType: 'meeting', sourceId: 'meet_sem_top' } },
+          ],
+        }),
+      },
+    };
+    const hybridRes = await call(SearchRoute, 'GET', '/api/search?q=latency&limit=2');
+    expect(hybridRes.status).toBe(200);
+    const hybridIds = ((await hybridRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id);
+    expect(hybridIds).toContain('meet_lex_strong');
+    expect(hybridIds).toContain('meet_sem_top');
+    expect(hybridIds).not.toContain('meet_lex_weak');
   });
 });
 
