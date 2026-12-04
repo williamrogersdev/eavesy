@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { AudioLines, Camera, Clapperboard, Square, Users, X } from 'lucide-react';
+import { AudioLines, Camera, Clapperboard, ScanText, Square, Users, X } from 'lucide-react';
 import { DISCARD_ASKS_AFTER_SEC, DISCARD_CONFIRM_MS } from './discard';
 import { clock } from './history-model';
 import { onMeetingAttachment } from '@/lib/desktop/bridge';
@@ -72,6 +72,7 @@ export function CaptureToolbar({
   onTalk,
   onMeeting,
   onScreenshot,
+  onScreenContext,
   onVideo,
   onStop,
   onCancel,
@@ -86,6 +87,7 @@ export function CaptureToolbar({
   onTalk: () => void;
   onMeeting: () => void;
   onScreenshot: () => void;
+  onScreenContext?: () => void;
   onVideo: () => void;
   onStop: () => void;
   /** Ends the capture without saving it. */
@@ -108,6 +110,9 @@ export function CaptureToolbar({
             />
             <ToolbarSegment icon={Users} tone="meeting" label="Meeting" hint="Records both sides of a call" disabled={busy || !!live} onClick={onMeeting} />
             <ToolbarSegment icon={Camera} tone="screen" label="Screenshot" hint="Pick an area to save" disabled={busy || !!live} onClick={onScreenshot} />
+            {onScreenContext && (
+              <ToolbarSegment icon={ScanText} tone="screen" label="Context" hint="Capture app, text, and window for AI agents" disabled={busy || !!live} onClick={onScreenContext} />
+            )}
             <ToolbarSegment icon={Clapperboard} tone="screen" label="Video" hint="Record your screen and mic" disabled={busy || !!live} onClick={onVideo} />
           </ToolbarShelf>
           {destination && <span className="ev-toolbar-dest">{destination}</span>}

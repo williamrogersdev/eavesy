@@ -722,7 +722,7 @@ fn save(conn: &Connection, row: &StoredRecording) -> Result<(), String> {
     let preview: String = plain.chars().take(2048).collect();
     let category = match row.source.as_str() {
         "mixed" | "both" | "system" | "desktop" => "meetings",
-        "screen" | "screenshot" | "image" => "screens",
+        "screen" | "screenshot" | "image" | "context_snapshot" => "screens",
         "note" => "notes",
         "upload" | "import" if row.has_video => "screens",
         _ => "voice",

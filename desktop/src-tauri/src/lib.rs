@@ -50,6 +50,7 @@ mod permissions;
 mod placement;
 mod projects;
 mod recovery;
+mod screen_context;
 mod screenshot_watcher;
 mod sessions;
 mod settings;
@@ -217,6 +218,8 @@ pub fn run() {
             visual::capture_screenshot,
             visual::capture_media,
             visual::copy_capture_media,
+            screen_context::capture_screen_context,
+            screen_context::save_screen_context,
             walkthrough::recording_context,
             walkthrough::retry_walkthrough,
             walkthrough::recording_moments,

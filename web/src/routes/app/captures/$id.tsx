@@ -1,10 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { ArrowLeft, Download, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, ExternalLink, Loader2, Monitor, Trash2 } from 'lucide-react';
 import { Link } from '@/components/ui/app-link';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { useState } from 'react';
 import { TranscriptPanel } from '@/components/transcript/transcript-panel';
 import { useCapture } from '@/lib/api/use-captures';
+import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { refreshLibrary } from '@/lib/api/use-library';
@@ -21,6 +22,32 @@ function CaptureDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [copiedAgent, setCopiedAgent] = useState(false);
+
+  async function handleCopyForAgent() {
+    if (!data) return;
+    const text =
+      data.contextMd ??
+      buildCaptureContextMd({
+        title: data.title,
+        capturedAt: data.createdAt,
+        appName: data.appName,
+        bundleId: data.bundleId,
+        windowTitle: data.windowTitle,
+        pageUrl: data.pageUrl,
+        userNote: data.userNote,
+        selectedText: data.selectedText,
+        axText: data.axText,
+        transcript: data.transcript,
+      });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAgent(true);
+      setTimeout(() => setCopiedAgent(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
 
   async function handleDelete() {
     setDeleting(true);
@@ -64,6 +91,16 @@ function CaptureDetailPage() {
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {(data.captureMode === 'context_snapshot' || data.contextMd || data.transcript) ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyForAgent()}
+                  className={appButton('secondary', 'sm')}
+                >
+                  {copiedAgent ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedAgent ? 'Copied' : 'Copy for Agent'}
+                </button>
+              ) : null}
               <a
                 href={data.url}
                 download
@@ -105,16 +142,72 @@ function CaptureDetailPage() {
 
           <ItemFlagsPanel itemId={id} />
 
-          <div className="flex items-center justify-center overflow-hidden rounded-[var(--ev-r-media)] bg-black/90">
-            {data.kind === 'image' ? (
+          {(data.appName || data.windowTitle || data.pageUrl || data.userNote || data.selectedText || data.axText) ? (
+            <div className="flex flex-col gap-3 rounded-[var(--ev-r-ctl)] border border-ev-line bg-ev-surface-2 p-3.5 text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
+                {data.appName ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-ev-surface-3 px-2 py-0.5 font-medium text-ev-ink">
+                    <Monitor className="h-3 w-3" />
+                    {data.appName}
+                  </span>
+                ) : null}
+                {data.windowTitle ? <span className="truncate">{data.windowTitle}</span> : null}
+                {data.pageUrl && /^https?:\/\//i.test(data.pageUrl) ? (
+                  <a
+                    href={data.pageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 truncate text-ev-ink underline-offset-2 hover:underline"
+                  >
+                    {data.pageUrl}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : data.pageUrl ? (
+                  <span className="truncate">{data.pageUrl}</span>
+                ) : null}
+              </div>
+
+              {data.userNote ? (
+                <div className="rounded bg-ev-surface px-3 py-2 text-xs text-ev-ink">
+                  <div className="mb-1 font-medium text-ev-ink-2">Note</div>
+                  <p className="whitespace-pre-wrap">{data.userNote}</p>
+                </div>
+              ) : null}
+
+              {data.selectedText ? (
+                <div>
+                  <div className="mb-1 text-xs font-medium text-ev-ink-2">Selected text</div>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-ev-surface p-2.5 font-mono text-xs text-ev-ink">
+                    {data.selectedText}
+                  </pre>
+                </div>
+              ) : null}
+
+              {data.axText ? (
+                <details className="text-xs">
+                  <summary className="cursor-pointer font-medium text-ev-ink-2 hover:text-ev-ink">
+                    Visible UI text ({data.axText.length.toLocaleString()} chars)
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-ev-surface p-2.5 font-mono text-xs text-ev-ink-2">
+                    {data.axText}
+                  </pre>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
+
+          {data.kind === 'image' ? (
+            <div className="flex items-center justify-center overflow-hidden rounded-[var(--ev-r-media)] bg-black/90">
               <img src={data.url} alt={data.title} className="max-h-[70vh] w-auto rounded" />
-            ) : (
+            </div>
+          ) : data.kind === 'note' ? null : (
+            <div className="flex items-center justify-center overflow-hidden rounded-[var(--ev-r-media)] bg-black/90">
               <video src={data.url} controls autoPlay={false} className="max-h-[70vh] w-auto rounded" />
-            )}
-          </div>
+            </div>
+          )}
 
           <TranscriptPanel
-            title={data.kind === 'image' ? 'Extracted text' : 'Transcript'}
+            title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? 'Context Markdown' : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}

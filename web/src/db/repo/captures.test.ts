@@ -151,3 +151,45 @@ describe('note edits shared between Macs', () => {
     expect(await replaceNote(t.db, { captureId: id, userId: 'u1', text: 'two', bytes: 3, r2Key: 'cap/v2', ifR2Key: 'cap/v1' })).not.toBeNull();
   });
 });
+
+describe('screen context captures', () => {
+  test('stores and reads context_snapshot metadata columns', async () => {
+    const fake = createFakeEnv();
+    const db = drizzle(fake.env.DB, { schema });
+    const now = Date.now();
+    fake.sqlite.run(`INSERT INTO users (id, email, created_at, updated_at) VALUES ('u1', 'owner@example.com', ?, ?)`, [now, now]);
+
+    const id = await create(db, {
+      userId: 'u1',
+      kind: 'image',
+      captureMode: 'context_snapshot',
+      source: 'desktop',
+      title: 'Cursor — schema.ts',
+      r2Key: 'cap/ctx-1.jpg',
+      contentType: 'image/jpeg',
+      bytes: 1234,
+      width: 1280,
+      height: 800,
+      appName: 'Cursor',
+      bundleId: 'com.todesktop.230313mzl4w4u92',
+      windowTitle: 'schema.ts — eavesy',
+      pageUrl: 'https://eavesy.com/docs',
+      selectedText: 'captureMode',
+      axText: 'export const captures = sqliteTable',
+      userNote: 'Check migration 0062',
+      contextMd: '# Cursor — schema.ts\n',
+      clientCaptureId: '00000000-0000-4000-8000-0000000000f1',
+    });
+
+    const row = await get(db, { captureId: id, userId: 'u1' });
+    expect(row?.captureMode).toBe('context_snapshot');
+    expect(row?.appName).toBe('Cursor');
+    expect(row?.bundleId).toBe('com.todesktop.230313mzl4w4u92');
+    expect(row?.windowTitle).toBe('schema.ts — eavesy');
+    expect(row?.pageUrl).toBe('https://eavesy.com/docs');
+    expect(row?.selectedText).toBe('captureMode');
+    expect(row?.axText).toBe('export const captures = sqliteTable');
+    expect(row?.userNote).toBe('Check migration 0062');
+    expect(row?.contextMd).toBe('# Cursor — schema.ts\n');
+  });
+});
