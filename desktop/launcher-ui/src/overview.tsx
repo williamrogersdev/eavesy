@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   SquareArrowOutUpRight,
   Terminal,
   X,
@@ -162,6 +163,25 @@ const PREVIEW_DATA: OverviewSnapshot = {
       pid: 402,
     },
     {
+      id: 'queue:3',
+      queueId: 3,
+      sessionId: 's3',
+      name: 'landing-page',
+      tool: 'Claude Code',
+      status: 'finished',
+      summary: 'Finished updating hero copy and verified build.',
+      suggestion: null,
+      message: null,
+      held: false,
+      cwd: '~/Developer/landing-page',
+      fullCwd: '/Users/will/Developer/landing-page',
+      branch: 'feat/hero-copy',
+      app: 'Cursor',
+      bundle: null,
+      appPath: '/Applications/Cursor.app',
+      pid: null,
+    },
+    {
       id: 'app:com.openai.chat',
       queueId: null,
       sessionId: null,
@@ -285,11 +305,15 @@ function Overview() {
     () => filtered.filter((row) => row.status === 'approval' || row.status === 'question'),
     [filtered],
   );
-  const activeRows = useMemo(
-    () => filtered.filter((row) => row.status !== 'approval' && row.status !== 'question'),
+  const workingRows = useMemo(
+    () => filtered.filter((row) => row.status === 'working' || row.status === 'open'),
     [filtered],
   );
-  const navigable = useMemo(() => [...waitingRows, ...activeRows], [waitingRows, activeRows]);
+  const doneRows = useMemo(
+    () => filtered.filter((row) => row.status === 'finished'),
+    [filtered],
+  );
+  const navigable = useMemo(() => [...waitingRows, ...workingRows, ...doneRows], [waitingRows, workingRows, doneRows]);
 
   useEffect(() => {
     setSelected((prev) => (navigable.length ? Math.min(prev, navigable.length - 1) : 0));
@@ -354,6 +378,16 @@ function Overview() {
     if (tauri()) void invoke('close_overview').catch(() => {});
   }, []);
 
+  const askEavesy = useCallback((prompt: string) => {
+    if (!tauri()) {
+      setNotice(`Would ask Eavesy: “${prompt}”`);
+      return;
+    }
+    void invoke('hud_ask_eavesy', { text: prompt })
+      .then(() => close())
+      .catch((error: unknown) => setNotice(errMsg(error, 'Couldn’t open Eavesy.')));
+  }, [close]);
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     const inTextarea = event.target instanceof HTMLTextAreaElement;
     if (event.key === 'Escape') {
@@ -394,6 +428,15 @@ function Overview() {
         <div className="ev-ov-head-actions">
           <button
             type="button"
+            className="ev-ov-ask-btn"
+            onClick={() => askEavesy('Check my active sessions, waiting agents, and leftover processes.')}
+            title="Ask Eavesy to summarize active sessions and leftovers"
+          >
+            <Sparkles size={12} strokeWidth={1.75} aria-hidden />
+            Ask Eavesy
+          </button>
+          <button
+            type="button"
             className="ev-ov-icon-btn"
             onClick={refresh}
             aria-label="Refresh sessions"
@@ -431,8 +474,8 @@ function Overview() {
 
       <div className="ev-ov-scroll">
         {waitingRows.length > 0 && (
-          <section className="ev-ov-section" aria-label="Needs your attention">
-            <h2 className="ev-ov-section-label">Needs you</h2>
+          <section className="ev-ov-section" aria-label="Waiting on you">
+            <h2 className="ev-ov-section-label">Waiting on you · {waitingRows.length}</h2>
             <div className="ev-ov-cards">
               {waitingRows.map((row, idx) => {
                 const isSel = idx === selected;
@@ -480,6 +523,15 @@ function Overview() {
                           Dismiss
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="ev-ov-btn"
+                        onClick={() => askEavesy(`Help me with ${row.name}${row.summary ? `: ${row.summary}` : ''}`)}
+                        title="Ask Eavesy about this session"
+                      >
+                        <Sparkles size={12} strokeWidth={1.75} />
+                        Ask Eavesy
+                      </button>
                       {canReply && (
                         <button
                           type="button"
@@ -501,20 +553,20 @@ function Overview() {
           </section>
         )}
 
-        <section className="ev-ov-section" aria-label="Active sessions">
-          <h2 className="ev-ov-section-label">Active sessions</h2>
-          {activeRows.length === 0 && waitingRows.length === 0 ? (
+        <section className="ev-ov-section" aria-label="Working">
+          <h2 className="ev-ov-section-label">Working{workingRows.length ? ` · ${workingRows.length}` : ''}</h2>
+          {workingRows.length === 0 && waitingRows.length === 0 && doneRows.length === 0 ? (
             <div className="ev-ov-empty">
               <p className="ev-ov-empty-title">{query.trim() ? `No sessions match “${query.trim()}”` : 'No active AI sessions'}</p>
               <p className="ev-ov-empty-hint">
                 Running Claude Code, Codex, ChatGPT, Claude Desktop, and Cursor sessions show up here so you can jump straight into them.
               </p>
             </div>
-          ) : activeRows.length === 0 ? (
-            <p className="ev-ov-quiet">Everything active is listed above.</p>
+          ) : workingRows.length === 0 ? (
+            <p className="ev-ov-quiet">Nothing currently working.</p>
           ) : (
-            <ul className="ev-ov-list" role="listbox" aria-label="Running sessions">
-              {activeRows.map((row, offset) => {
+            <ul className="ev-ov-list" role="listbox" aria-label="Working sessions">
+              {workingRows.map((row, offset) => {
                 const idx = waitingRows.length + offset;
                 const isSel = idx === selected;
                 const canOpen = Boolean(row.app || row.bundle || row.appPath || row.queueId !== null);
@@ -557,6 +609,61 @@ function Overview() {
             </ul>
           )}
         </section>
+
+        {doneRows.length > 0 && (
+          <section className="ev-ov-section" aria-label="Done">
+            <h2 className="ev-ov-section-label">Done · {doneRows.length}</h2>
+            <ul className="ev-ov-list" role="listbox" aria-label="Finished sessions">
+              {doneRows.map((row, offset) => {
+                const idx = waitingRows.length + workingRows.length + offset;
+                const isSel = idx === selected;
+                const canOpen = Boolean(row.app || row.bundle || row.appPath || row.queueId !== null);
+                return (
+                  <li key={row.id}>
+                    <div className="ev-ov-done-row" data-selected={isSel || undefined}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={isSel}
+                        disabled={!canOpen}
+                        className="ev-ov-row"
+                        onMouseEnter={() => setSelected(idx)}
+                        onClick={() => focusRow(row)}
+                        title={[row.cwd, row.branch && `on ${row.branch}`, row.app && `Click to jump to ${row.app}`].filter(Boolean).join(' · ')}
+                      >
+                        <span className="ev-ov-dot" data-status={row.status} />
+                        <span className="ev-ov-row-main">
+                          <span className="ev-ov-row-top">
+                            <span className="ev-ov-name">{row.name}</span>
+                            <span className="ev-ov-tool">{row.tool}</span>
+                            {row.branch && (
+                              <span className="ev-ov-branch">
+                                <FolderGit2 size={11} strokeWidth={1.75} aria-hidden />
+                                {row.branch}
+                              </span>
+                            )}
+                          </span>
+                          {row.summary && <span className="ev-ov-cwd">{row.summary}</span>}
+                        </span>
+                      </button>
+                      {row.queueId !== null && (
+                        <button
+                          type="button"
+                          className="ev-ov-icon-btn"
+                          aria-label={`Dismiss ${row.name}`}
+                          title="Dismiss"
+                          onClick={() => dismissRow(row)}
+                        >
+                          <X size={12} strokeWidth={1.75} />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         {(data.ports.length > 0 || data.leftovers > 0) && (
           <section className="ev-ov-section ev-ov-machine">

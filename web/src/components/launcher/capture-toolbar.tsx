@@ -103,15 +103,16 @@ export function CaptureToolbar({
       {live ? <LiveBar live={live} stopKey={live.kind === 'talk' ? (fn ? 'fn' : dictationHotkey) : ''} onStop={onStop} onCancel={onCancel} onScreenshot={busy ? undefined : onScreenshot} /> : <ToolbarShelf>
         <ToolbarSegment
           icon={AudioLines}
+          tone="voice"
           label="Talk"
           kbd={fn ? 'fn' : undefined}
           hint={talkHint(fn ? FN : dictationHotkey)}
           disabled={busy || !!live}
           onClick={onTalk}
         />
-        <ToolbarSegment icon={Users} label="Meeting" hint="Records both sides of a call" disabled={busy || !!live} onClick={onMeeting} />
-        <ToolbarSegment icon={Camera} label="Screenshot" hint="Pick an area to save" disabled={busy || !!live} onClick={onScreenshot} />
-        <ToolbarSegment icon={Clapperboard} label="Video" hint="Record your screen and mic" disabled={busy || !!live} onClick={onVideo} />
+        <ToolbarSegment icon={Users} tone="meeting" label="Meeting" hint="Records both sides of a call" disabled={busy || !!live} onClick={onMeeting} />
+        <ToolbarSegment icon={Camera} tone="screen" label="Screenshot" hint="Pick an area to save" disabled={busy || !!live} onClick={onScreenshot} />
+        <ToolbarSegment icon={Clapperboard} tone="screen" label="Video" hint="Record your screen and mic" disabled={busy || !!live} onClick={onVideo} />
       </ToolbarShelf>}
     </section>
   );

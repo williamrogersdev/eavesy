@@ -1,9 +1,9 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, History, House, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, History, House, Image as ImageIcon, ImagePlus, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, StickyNote, Users, Volume2, X } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
-import { clock } from '@/components/launcher/history-model';
+import { clock, timeOfDay } from '@/components/launcher/history-model';
 import { DISCARD_ASKS_AFTER_SEC, DISCARD_CONFIRM_MS } from '@/components/launcher/discard';
 import { errMsg } from '@/lib/desktop/errors';
 import { addCaption, EMPTY_RUNNING, runningText, type LiveCaption } from '@/lib/desktop/live-captions';
@@ -83,7 +83,44 @@ const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false
 /** The window's height with the dictation options open (`OPTIONS_HEIGHT` in hud.rs). */
 const OPTIONS_HEIGHT = 292;
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
-const CAPTURE_MENU_HEIGHT = 216;
+const CAPTURE_MENU_HEIGHT = 246;
+/** The window's height with the idle Omni-Drawer open (`OMNI_DRAWER_HEIGHT` in hud.rs). */
+const OMNI_DRAWER_HEIGHT = 296;
+
+interface OmniHit {
+  id: string;
+  title: string;
+  started_at_ms: number;
+  source: string;
+  has_video?: boolean;
+  transcript?: string | null;
+  summary?: string | null;
+}
+
+const PREVIEW_OMNI_HITS: OmniHit[] = [
+  { id: 'r1', title: 'Dictation', started_at_ms: Date.now() - 12 * 60_000, source: 'dictation', transcript: 'Remind me to send Priya the revised onboarding deck before Thursday.' },
+  { id: 'r2', title: 'Screenshot', started_at_ms: Date.now() - 50 * 60_000, source: 'screenshot' },
+  { id: 'r3', title: 'Weekly design sync', started_at_ms: Date.now() - 2.5 * 3_600_000, source: 'both', transcript: 'The capture panel ships first and the HUD restyle follows.' },
+  { id: 'r4', title: 'Note', started_at_ms: Date.now() - 27 * 3_600_000, source: 'note', transcript: 'Ideas for the onboarding email: lead with the mascot, one screenshot.' },
+];
+
+function omniHitPreview(hit: OmniHit): string {
+  const raw = (hit.transcript ?? hit.summary ?? '').replace(/\s+/g, ' ').trim();
+  if (raw) return raw;
+  if (hit.source === 'screenshot') return 'Screenshot';
+  if (hit.source === 'image') return 'Saved image';
+  if (hit.has_video || hit.source === 'screen') return 'Screen recording';
+  return hit.title || 'Capture';
+}
+
+function omniHitIcon(hit: OmniHit) {
+  if (hit.has_video || hit.source === 'screen') return Clapperboard;
+  if (hit.source === 'screenshot') return Camera;
+  if (hit.source === 'image') return ImageIcon;
+  if (hit.source === 'note') return StickyNote;
+  if (hit.source === 'both' || hit.source === 'system') return Users;
+  return AudioLines;
+}
 
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
 const LIVE_EDIT_WAIT_MS = 1500;
@@ -548,26 +585,34 @@ function Hud() {
   const [now, setNow] = useState(() => Date.now());
   const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
   const sessionBadge = useSessionBadge();
-  // Idle command bar: inline quick-note input, capture menu, and drag-and-drop receipt.
+  // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [noteFocused, setNoteFocused] = useState(false);
-  const [noteText, setNoteText] = useState('');
+  const [noteText, setNoteText] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('omni') ? 'onboarding' : '');
+  const [notePasted, setNotePasted] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
+  const [omniHits, setOmniHits] = useState<OmniHit[]>([]);
+  const [omniSearching, setOmniSearching] = useState(false);
+  const [omniActive, setOmniActive] = useState(0);
   const [barStamp, setBarStamp] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('drag'));
+  const [htmlDragActive, setHtmlDragActive] = useState(false);
   const noteInputRef = useRef<HTMLInputElement>(null);
+  const omniFileRef = useRef<HTMLInputElement>(null);
   const barStampTimer = useRef<number | null>(null);
   const flashBarStamp = useCallback((label: string) => {
     setBarStamp(label);
     if (barStampTimer.current !== null) window.clearTimeout(barStampTimer.current);
-    barStampTimer.current = window.setTimeout(() => { setBarStamp(null); barStampTimer.current = null; }, 2200);
+    barStampTimer.current = window.setTimeout(() => { setBarStamp(null); barStampTimer.current = null; }, 2600);
   }, []);
   useEffect(() => () => { if (barStampTimer.current !== null) window.clearTimeout(barStampTimer.current); }, []);
   useEvent('hud:drag', (payload) => setDragActive(payload === true));
   useEvent('hud:dropped', (payload) => {
-    const res = payload as { added?: number; error?: string | null } | null;
+    const res = payload as { added?: number; images?: number; error?: string | null } | null;
     if (res?.added && res.added > 0) {
-      flashBarStamp(res.added === 1 ? 'Saved file' : `Saved ${res.added} files`);
+      const imgs = res.images ?? 0;
+      if (imgs === res.added) flashBarStamp(imgs === 1 ? 'Saved image' : `Saved ${imgs} images`);
+      else flashBarStamp(res.added === 1 ? 'Saved file' : `Saved ${res.added} files`);
     } else if (res?.error) {
       setActionError(res.error);
     }
@@ -583,6 +628,46 @@ function Hud() {
       setNoteFocused(false);
     }
   }, [state?.phase]);
+  const omniQuery = noteText.trim();
+  const omniOpen = (!state || state.phase === 'idle') && !settingsLook.compact && !captureMenu && omniQuery.length > 0;
+  useEffect(() => {
+    if (!noteText) setNotePasted(false);
+  }, [noteText]);
+  useEffect(() => {
+    if (!tauri()) return;
+    if (!state || state.phase !== 'idle' || settingsLook.compact) return;
+    void invoke('hud_omni_drawer', { open: omniOpen }).catch(() => {});
+  }, [omniOpen, state?.phase, settingsLook.compact]);
+  useEffect(() => {
+    if (!omniOpen) {
+      setOmniHits([]);
+      setOmniSearching(false);
+      setOmniActive(0);
+      return;
+    }
+    setOmniActive(0);
+    const searchNeedle = omniQuery.startsWith('/') ? omniQuery.slice(1).trim() : omniQuery;
+    if (!tauri()) {
+      const words = searchNeedle.toLowerCase().split(/\s+/).filter(Boolean);
+      const matched = PREVIEW_OMNI_HITS.filter((hit) => words.every((w) => `${hit.title} ${hit.transcript ?? ''} ${hit.summary ?? ''}`.toLowerCase().includes(w)));
+      setOmniHits(matched.slice(0, 5));
+      setOmniSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setOmniSearching(true);
+    const timer = window.setTimeout(() => {
+      void invoke('list_recordings', { offset: 0, limit: 5, query: searchNeedle, filter: 'all' })
+        .then((page) => {
+          if (cancelled) return;
+          const items = (page as { items?: OmniHit[] } | null)?.items ?? [];
+          setOmniHits(items.slice(0, 5));
+        })
+        .catch(() => { if (!cancelled) setOmniHits([]); })
+        .finally(() => { if (!cancelled) setOmniSearching(false); });
+    }, 110);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [omniOpen, omniQuery]);
   // How lively the voice is right now, 0–1: a caption arriving lifts it, quiet lets it settle.
   const [voice, setVoice] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -723,10 +808,21 @@ function Hud() {
   };
   useEvent('hud:release-editor', releaseFromRust);
   useEffect(() => {
-    const release = () => { editorRef.current?.blur(); setEditing(false); setFinding(false); setChoosing(false); };
+    const release = () => {
+      editorRef.current?.blur();
+      setEditing(false);
+      setFinding(false);
+      setChoosing(false);
+      setNoteFocused(false);
+      if (captureMenu) {
+        setCaptureMenu(false);
+        if (tauri()) void invoke('hud_capture_menu', { open: false }).catch(() => {});
+      }
+      if (tauri()) void invoke('release_hud_input').catch(() => {});
+    };
     window.addEventListener('blur', release);
     return () => window.removeEventListener('blur', release);
-  }, []);
+  }, [captureMenu]);
   // Done editing in a finished dictation's drawer (blur, Esc, a tone, Copy):
   // hand the keyboard back to the app the words went to. An older app without
   // the command just keeps it, as before.
@@ -1024,7 +1120,7 @@ function Hud() {
     if (tauri()) return;
     const live = state?.phase === 'recording' || state?.phase === 'transcribing';
     // Same as `live_size` and `size_for_mode` in hud.rs.
-    const restSize: [number, number] = look.compact ? [300, 36] : [520, 42];
+    const restSize: [number, number] = look.compact ? [300, 36] : [548, 46];
     const [width, rest] = size === 'pill'
       ? restSize
       : size === 'wide' && live
@@ -1034,12 +1130,14 @@ function Hud() {
       ? OPTIONS_HEIGHT
       : captureMenu && state?.phase === 'idle'
         ? CAPTURE_MENU_HEIGHT
-        : rest;
+        : omniOpen && state?.phase === 'idle'
+          ? OMNI_DRAWER_HEIGHT
+          : rest;
     const root = document.getElementById('root');
     if (root) Object.assign(root.style, { width: `${width}px`, height: `${height}px`, margin: '28px auto 0' });
     document.body.style.background = 'linear-gradient(160deg, #e9e4dc, #cfd6dd)';
     document.body.style.minHeight = '100vh';
-  }, [size, look.lines, look.compact, state?.phase, choosing, captureMenu]);
+  }, [size, look.lines, look.compact, state?.phase, choosing, captureMenu, omniOpen]);
 
   const snapshotWords = lines.map((line) => line.text).join(' ');
   const heard = snapshotWords || PREVIEW_WORDS;
@@ -1102,7 +1200,7 @@ function Hud() {
   const learnedStamp = learned && <Stamp tone={learned.tone} fit title={learned.title}>{learned.text}</Stamp>;
 
   const pressSurface = (e: MouseEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input, .ctl-omni, .ctl-below')) return;
     const origin = { x: e.screenX, y: e.screenY };
     const cleanup = () => {
       window.removeEventListener('mousemove', move);
@@ -1557,6 +1655,29 @@ function Hud() {
     : ownTone?.landed === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">⌘V to paste</span></>
     : null;
 
+  const anyDragActive = dragActive || htmlDragActive;
+  const saveDroppedOrPastedFiles = async (files: File[]): Promise<number> => {
+    const images = files.filter((file) => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i.test(file.name));
+    if (!images.length) return 0;
+    if (!tauri()) {
+      flashBarStamp(images.length === 1 ? 'Saved image' : `Saved ${images.length} images`);
+      return images.length;
+    }
+    let savedCount = 0;
+    for (const img of images) {
+      const buf = await img.arrayBuffer();
+      await invoke('save_image_bytes', {
+        bytes: Array.from(new Uint8Array(buf)),
+        name: img.name || null,
+        mime: img.type || null,
+      });
+      savedCount += 1;
+    }
+    if (savedCount > 0) {
+      flashBarStamp(savedCount === 1 ? 'Saved image' : `Saved ${savedCount} images`);
+    }
+    return savedCount;
+  };
   let top: ReactNode;
   let below: ReactNode = null;
   let foot: ReactNode = null;
@@ -1787,11 +1908,12 @@ function Hud() {
   } else if (errorSay) {
     // Idle has no status slot: the error stands in for the capture buttons until it clears.
     top = <>{errorSay}<span className="ctl-fill" />{close}</>;
-  } else if (dragActive) {
+  } else if (anyDragActive) {
     top = (
-      <>
-        <span className="ctl-drop-label">Drop files or images to save to Eavesy</span>
-      </>
+      <div className="ctl-drop-banner" aria-live="polite">
+        <ImagePlus className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="ctl-drop-label">Drop images or files to save to Eavesy</span>
+      </div>
     );
   } else if (look.compact) {
     // Classic compact 300×36 pill (Settings → Pill → Compact pill).
@@ -1810,7 +1932,7 @@ function Hud() {
       </>
     );
   } else {
-    // Expanded Command Bar: Home + Capture menu, inline Quick Note / Drop, Live Sessions overview, Screenshots, Clipboard, Close.
+    // Expanded Omni-Bar: Mascot home, + Capture/Attach menu, Unified Search/Ask/Note/Mic/Image-Drop pill, Sessions, Screenshots, Clipboard, Close.
     const toggleCaptureMenu = () => {
       const next = !captureMenu;
       if (!tauri()) {
@@ -1834,6 +1956,30 @@ function Hud() {
         void startRecording(kind);
       }
     };
+    const pickFilesFromHud = async () => {
+      closeCaptureMenu();
+      const dialog = tauri()?.dialog;
+      if (!dialog) {
+        omniFileRef.current?.click();
+        return;
+      }
+      try {
+        const picked = await dialog.open({ directory: false, multiple: true, title: 'Add images or files to Eavesy' });
+        const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+        if (!paths.length) return;
+        const res = (await invoke('import_files', { paths })) as { ids?: string[]; skipped?: string[] } | null;
+        if (res?.ids?.length) {
+          const allImg = paths.every((p) => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i.test(p));
+          flashBarStamp(allImg
+            ? (res.ids.length === 1 ? 'Saved image' : `Saved ${res.ids.length} images`)
+            : (res.ids.length === 1 ? 'Saved file' : `Saved ${res.ids.length} files`));
+        } else if (res?.skipped?.length) {
+          setActionError(res.skipped[0]);
+        }
+      } catch (error) {
+        setActionError(hudError(error, 'Couldn’t add those files'));
+      }
+    };
     const focusNote = () => {
       closeCaptureMenu();
       setNoteFocused(true);
@@ -1842,6 +1988,13 @@ function Hud() {
     };
     const blurNote = () => {
       setNoteFocused(false);
+      if (!noteText.trim() && tauri()) void invoke('release_hud_input').catch(() => {});
+    };
+    const clearOmni = () => {
+      setNoteText('');
+      setNotePasted(false);
+      setNoteFocused(false);
+      noteInputRef.current?.blur();
       if (tauri()) void invoke('release_hud_input').catch(() => {});
     };
     const submitNote = () => {
@@ -1850,6 +2003,7 @@ function Hud() {
       setNoteSaving(true);
       if (!tauri()) {
         setNoteText('');
+        setNotePasted(false);
         setNoteSaving(false);
         setNoteFocused(false);
         noteInputRef.current?.blur();
@@ -1859,6 +2013,7 @@ function Hud() {
       void invoke('save_note', { text })
         .then(() => {
           setNoteText('');
+          setNotePasted(false);
           setNoteFocused(false);
           noteInputRef.current?.blur();
           void invoke('release_hud_input').catch(() => {});
@@ -1867,12 +2022,85 @@ function Hud() {
         .catch((error: unknown) => setActionError(hudError(error, 'Couldn’t save that note')))
         .finally(() => setNoteSaving(false));
     };
+    const submitAsk = () => {
+      const text = noteText.trim();
+      if (!text || noteSaving) return;
+      setNoteSaving(true);
+      if (!tauri()) {
+        setNoteText('');
+        setNotePasted(false);
+        setNoteSaving(false);
+        setNoteFocused(false);
+        noteInputRef.current?.blur();
+        flashBarStamp('Asked Eavesy');
+        return;
+      }
+      void invoke('hud_ask_eavesy', { text })
+        .then(() => {
+          setNoteText('');
+          setNotePasted(false);
+          setNoteFocused(false);
+          noteInputRef.current?.blur();
+        })
+        .catch((error: unknown) => setActionError(hudError(error, 'Couldn’t ask Eavesy')))
+        .finally(() => setNoteSaving(false));
+    };
+    const submitSearch = () => {
+      const raw = noteText.trim();
+      const needle = raw.startsWith('/') ? raw.slice(1).trim() : raw;
+      setNoteText('');
+      setNotePasted(false);
+      setNoteFocused(false);
+      noteInputRef.current?.blur();
+      if (!tauri()) {
+        flashBarStamp('Searched');
+        return;
+      }
+      void invoke('show_launcher_search', { query: needle }).catch((error: unknown) => setActionError(hudError(error, 'Couldn’t open search')));
+    };
+    const copyHit = (hit: OmniHit) => {
+      const isMedia = hit.source === 'image' || hit.source === 'screenshot' || hit.has_video || hit.source === 'screen';
+      if (!tauri()) {
+        setNoteText('');
+        setNotePasted(false);
+        setNoteFocused(false);
+        flashBarStamp('Copied');
+        return;
+      }
+      const task = isMedia
+        ? invoke('copy_capture_media', { id: hit.id })
+        : invoke('copy_text', { text: hit.transcript ?? hit.summary ?? hit.title });
+      void task
+        .then(() => {
+          setNoteText('');
+          setNotePasted(false);
+          setNoteFocused(false);
+          void invoke('release_hud_input').catch(() => {});
+          flashBarStamp('Copied');
+        })
+        .catch((error: unknown) => setActionError(hudError(error, 'Couldn’t copy that')));
+    };
+
+    // Primary mode adapts cleanly: pasted text defaults to Save as Note; typed text defaults to Ask Eavesy.
+    const defaultGoes: 'ask' | 'save' = notePasted ? 'save' : 'ask';
+    const omniActions = [
+      defaultGoes === 'ask'
+        ? { id: 'ask', icon: Sparkles, label: 'Ask Eavesy', hint: omniQuery, kbd: '↩', run: submitAsk }
+        : { id: 'save', icon: StickyNote, label: 'Save as note', hint: omniQuery, kbd: '↩', run: submitNote },
+      defaultGoes === 'ask'
+        ? { id: 'save', icon: StickyNote, label: 'Save as note', hint: 'Keep in captures', kbd: '⌘↩', run: submitNote }
+        : { id: 'ask', icon: Sparkles, label: 'Ask Eavesy', hint: 'Send to AI assistant', kbd: '⌘↩', run: submitAsk },
+      { id: 'search', icon: Search, label: 'Search all captures', hint: omniHits.length ? `${omniHits.length} recent match${omniHits.length === 1 ? '' : 'es'}` : 'Open in Eavesy', kbd: '⇧↩', run: submitSearch },
+    ];
+    const omniTotal = omniActions.length + omniHits.length;
+    const activeIndex = Math.min(omniActive, Math.max(0, omniTotal - 1));
+    const LeadingIcon = omniQuery.startsWith('/') ? Search : notePasted ? StickyNote : Sparkles;
 
     const sessionsLabel = sessionBadge.waiting > 0
       ? `${sessionBadge.waiting} waiting`
       : sessionBadge.active > 0
-        ? `${sessionBadge.active} ${sessionBadge.active === 1 ? 'session' : 'sessions'}`
-        : 'Sessions';
+        ? String(sessionBadge.active)
+        : '';
 
     top = (
       <>
@@ -1881,7 +2109,7 @@ function Hud() {
           onClick={() => { closeCaptureMenu(); void act('show_launcher'); }}
           aria-label="Open Eavesy"
           title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`}
-          className="ctl-btn ctl-icon ctl-home ctl-mascot-btn"
+          className="ctl-btn ctl-icon ctl-mascot-btn"
         >
           <Mascot size={20} state="idle" detail="mini" />
         </button>
@@ -1891,29 +2119,52 @@ function Hud() {
           disabled={busy}
           aria-haspopup="menu"
           aria-expanded={captureMenu}
+          aria-label="Capture or attach"
           onClick={toggleCaptureMenu}
-          title={`New capture (Talk ${shortcut || 'fn'}, Meeting, Screenshot, Video)`}
-          className="ctl-btn ctl-capture-btn"
+          title={`Capture or attach (Talk ${shortcut || 'fn'}, Meeting, Screenshot, Video, Image)`}
+          className="ctl-btn ctl-icon ctl-capture-btn"
         >
           <Plus className="h-3.5 w-3.5" />
-          <ChevronDown className="h-3 w-3 opacity-65" />
         </button>
 
-        <div className="ctl-note-slot" data-focused={noteFocused || undefined}>
+        <input
+          ref={omniFileRef}
+          type="file"
+          accept="image/*,audio/*,video/*,.txt,.md,.markdown"
+          multiple
+          hidden
+          tabIndex={-1}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            if (files.length) void saveDroppedOrPastedFiles(files);
+          }}
+        />
+
+        <div className="ctl-omni" data-focused={noteFocused || undefined} data-open={omniOpen || undefined}>
           {barStamp ? (
-            <Stamp tone="leaf">{barStamp}</Stamp>
+            <div className="ctl-omni-stamp">
+              <Stamp tone="leaf">{barStamp}</Stamp>
+              <button
+                type="button"
+                className="ctl-omni-open"
+                onClick={() => { setBarStamp(null); void act('show_launcher'); }}
+              >
+                Open
+              </button>
+            </div>
           ) : (
             <>
-              <PencilLine className="ctl-note-icon h-3.5 w-3.5 shrink-0" aria-hidden />
+              <LeadingIcon className="ctl-omni-icon h-3.5 w-3.5 shrink-0" aria-hidden />
               <input
                 ref={noteInputRef}
                 type="text"
-                className="ctl-note-input"
+                className="ctl-omni-input"
                 value={noteText}
                 disabled={noteSaving}
-                placeholder={noteFocused ? 'Type or paste a note, ↩ to save…' : 'Jot a note or drop…'}
-                aria-label={`Quick note${noteShortcut ? ` (${noteShortcut})` : ''}`}
-                title={`Click or press ${noteShortcut || '⌥⇧N'} to jot a quick note, or drop files anywhere on the bar`}
+                placeholder={noteFocused ? 'Ask Eavesy (↩), note (⌘↩), or drop image…' : 'Ask, search, jot a note, or drop…'}
+                aria-label={`Ask Eavesy, search captures, or save a note${noteShortcut ? ` (${noteShortcut})` : ''}`}
+                title={`Ask AI, search captures, jot a note (${noteShortcut || '⌥⇧N'}), or paste/drop images`}
                 onFocus={() => {
                   closeCaptureMenu();
                   if (!noteFocused) {
@@ -1924,21 +2175,94 @@ function Hud() {
                 onClick={focusNote}
                 onBlur={blurNote}
                 onChange={(e) => setNoteText(e.target.value)}
+                onPaste={(e) => {
+                  const files = [
+                    ...Array.from(e.clipboardData.files),
+                    ...Array.from(e.clipboardData.items)
+                      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                      .map((item) => item.getAsFile())
+                      .filter((f): f is File => f !== null),
+                  ];
+                  if (files.length > 0) {
+                    e.preventDefault();
+                    void saveDroppedOrPastedFiles(files).then((saved) => {
+                      if (saved === 0 && tauri()) {
+                        void invoke('paste_to_composer')
+                          .then(() => flashBarStamp('Saved'))
+                          .catch((err) => setActionError(hudError(err, 'Couldn’t paste that')));
+                      }
+                    });
+                    return;
+                  }
+                  const pasted = e.clipboardData.getData('text/plain');
+                  if (pasted.trim()) setNotePasted(true);
+                }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Enter') {
+                  if (e.key === 'ArrowDown' && omniOpen && omniTotal > 0) {
                     e.preventDefault();
-                    submitNote();
+                    setOmniActive((i) => (i + 1) % omniTotal);
+                  } else if (e.key === 'ArrowUp' && omniOpen && omniTotal > 0) {
+                    e.preventDefault();
+                    setOmniActive((i) => (i - 1 + omniTotal) % omniTotal);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (e.metaKey || e.ctrlKey) {
+                      if (defaultGoes === 'ask') submitNote();
+                      else submitAsk();
+                    } else if (e.shiftKey) {
+                      submitSearch();
+                    } else if (activeIndex < omniActions.length) {
+                      omniActions[activeIndex].run();
+                    } else {
+                      const hit = omniHits[activeIndex - omniActions.length];
+                      if (hit) copyHit(hit);
+                    }
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     e.stopPropagation();
-                    setNoteText('');
-                    noteInputRef.current?.blur();
-                    blurNote();
+                    clearOmni();
                   }
                 }}
               />
-              {!noteFocused && !noteText && noteShortcut && <kbd className="ctl-kbd ctl-note-kbd">{noteShortcut}</kbd>}
+              {omniQuery ? (
+                <div className="ctl-omni-end">
+                  <button
+                    type="button"
+                    aria-label="Clear"
+                    className="ctl-omni-clear"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={clearOmni}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={noteSaving}
+                    className="ctl-omni-go"
+                    title={defaultGoes === 'ask' ? 'Ask Eavesy (↩)' : 'Save as note (↩)'}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => (defaultGoes === 'ask' ? submitAsk() : submitNote())}
+                  >
+                    {defaultGoes === 'ask' ? 'Ask' : 'Save'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Talk to dictate"
+                  title={`Talk & paste (${shortcut || 'fn'}) · Shift+click to ask Eavesy by voice`}
+                  className="ctl-omni-mic"
+                  onClick={(e) => {
+                    closeCaptureMenu();
+                    if (e.shiftKey) void act('assistant_talk');
+                    else void startRecording();
+                  }}
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                </button>
+              )}
             </>
           )}
         </div>
@@ -1946,9 +2270,9 @@ function Hud() {
         <button
           type="button"
           onClick={() => { closeCaptureMenu(); void act('toggle_overview'); }}
-          aria-label={`Sessions overview: ${sessionsLabel}`}
+          aria-label={sessionBadge.waiting > 0 ? `${sessionBadge.waiting} sessions waiting` : sessionBadge.active > 0 ? `${sessionBadge.active} active sessions` : 'Sessions overview'}
           title={`Sessions & activity overview${overviewShortcut ? ` (${overviewShortcut})` : ''}`}
-          className="ctl-btn ctl-sessions-btn"
+          className={`ctl-btn ${sessionsLabel ? 'ctl-sessions-btn' : 'ctl-icon'}`}
           data-waiting={sessionBadge.waiting > 0 || undefined}
           data-active={sessionBadge.active > 0 || undefined}
         >
@@ -1957,10 +2281,8 @@ function Hud() {
           ) : (
             <Layers className="h-3.5 w-3.5" aria-hidden />
           )}
-          <span className="ctl-sess-label">{sessionsLabel}</span>
+          {sessionsLabel && <span className="ctl-sess-label">{sessionsLabel}</span>}
         </button>
-
-        <span className="ctl-sep" aria-hidden />
 
         <button
           type="button"
@@ -1988,7 +2310,12 @@ function Hud() {
 
     if (captureMenu) {
       below = (
-        <div className="ctl-cap-menu" role="menu" aria-label="New capture">
+        <div className="ctl-cap-menu" role="menu" aria-label="Capture or attach">
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => void pickFilesFromHud()}>
+            <ImagePlus className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Add image or file…</span>
+            <span className="ctl-cap-hint">Or drop anywhere on bar</span>
+          </button>
           <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture()}>
             <AudioLines className="h-3.5 w-3.5" />
             <span className="ctl-cap-name">Talk</span>
@@ -2017,6 +2344,60 @@ function Hud() {
             <span className="ctl-cap-hint">Voice assistant</span>
             {talkShortcut && <kbd className="ctl-kbd">{talkShortcut}</kbd>}
           </button>
+        </div>
+      );
+    } else if (omniOpen) {
+      below = (
+        <div className="ctl-omni-drawer" role="listbox" aria-label="Actions and matching captures">
+          <div className="ctl-omni-section">
+            {omniActions.map((action, index) => {
+              const Icon = action.icon;
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  data-active={index === activeIndex || undefined}
+                  className="ctl-omni-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setOmniActive(index)}
+                  onClick={action.run}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  <span className="ctl-omni-row-name">{action.label}</span>
+                  <span className="ctl-omni-row-hint">{action.hint}</span>
+                  <kbd className="ctl-kbd">{action.kbd}</kbd>
+                </button>
+              );
+            })}
+          </div>
+          <div className="ctl-omni-section">
+            <div className="ctl-omni-section-title">
+              <span>{omniSearching ? 'Searching captures…' : omniHits.length ? 'Matching captures' : 'No matching captures'}</span>
+            </div>
+            {omniHits.map((hit, idx) => {
+              const optionIndex = omniActions.length + idx;
+              const HitIcon = omniHitIcon(hit);
+              return (
+                <button
+                  key={hit.id}
+                  type="button"
+                  role="option"
+                  aria-selected={optionIndex === activeIndex}
+                  data-active={optionIndex === activeIndex || undefined}
+                  className="ctl-omni-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setOmniActive(optionIndex)}
+                  onClick={() => copyHit(hit)}
+                >
+                  <HitIcon className="h-3.5 w-3.5" aria-hidden />
+                  <span className="ctl-omni-row-name">{omniHitPreview(hit)}</span>
+                  <span className="ctl-omni-row-time">{timeOfDay(hit.started_at_ms)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       );
     }
@@ -2072,12 +2453,43 @@ function Hud() {
       data-options={(choosing && state.phase === 'recording') || undefined}
       data-command={(!look.compact && state.phase === 'idle') || undefined}
       data-capture-menu={(captureMenu && state.phase === 'idle') || undefined}
+      data-omni-drawer={(omniOpen && state.phase === 'idle') || undefined}
       data-low={(state.low ?? look.low) || undefined}
-      data-drag={dragActive || undefined}
+      data-drag={anyDragActive || undefined}
       style={{
         ...(look.opacity < 100 && !video ? { '--ctl-alpha': look.opacity / 100 } : null),
         ...(state.phase === 'recording' || state.phase === 'transcribing' ? { '--ctl-lines': look.lines } : null),
       } as CSSProperties}
+      onDragEnter={(e) => {
+        if (state.phase === 'idle' && e.dataTransfer?.types?.some((t) => t === 'Files' || t === 'text/plain' || t === 'text/uri-list')) {
+          e.preventDefault();
+          setHtmlDragActive(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (state.phase === 'idle' && e.dataTransfer?.types?.some((t) => t === 'Files' || t === 'text/plain' || t === 'text/uri-list')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!htmlDragActive) setHtmlDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHtmlDragActive(false);
+      }}
+      onDrop={(e) => {
+        if (state.phase !== 'idle') return;
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        const droppedText = e.dataTransfer?.getData('text/plain')?.trim();
+        if (!files.length && !droppedText) return;
+        e.preventDefault();
+        setHtmlDragActive(false);
+        if (files.length) {
+          void saveDroppedOrPastedFiles(files);
+        } else if (droppedText) {
+          if (!tauri()) flashBarStamp('Saved note');
+          else void invoke('save_note', { text: droppedText }).then(() => flashBarStamp('Saved note')).catch((err) => setActionError(hudError(err, 'Couldn’t save that note')));
+        }
+      }}
       onMouseDown={pressSurface}
       onMouseEnter={(event) => { if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
       onMouseMove={(event) => {

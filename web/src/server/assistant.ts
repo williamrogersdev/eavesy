@@ -125,9 +125,169 @@ export const SECURITY_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-/** The tools for a turn: the security ones only when the Mac has them. */
+/** The tools for a turn: security, awareness, and computer tools when the Mac build supports them. */
+export const AWARENESS_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'my_capabilities',
+    description: 'Lists everything Eavesy can do on this Mac right now: active tools, permission mode (ask/auto/bypass), macOS permissions (accessibility, screen recording, input monitoring, notifications), keyboard shortcuts, memory/rules status, and recordings folder. Reads only.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'activity_history',
+    description: 'Reads Eavesy’s own Activity log (what tools ran, what was approved/declined/refused), any confirmation cards currently waiting on the user, and recent conversation briefs. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'How many recent activity entries to return (default 20).' },
+        tool: { type: 'string', description: 'Optional tool name filter (e.g. "machine.clean", "computer.run_command").' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'search_captures',
+    description: 'Searches Eavesy’s local captures (voice dictations, meetings, screenshots, screen videos, and saved notes). Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search words (empty returns the most recent captures).' },
+        filter: { type: 'string', enum: ['all', 'voice', 'meetings', 'screens', 'notes'], description: 'Capture kind filter (default all).' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Max captures to return (default 10).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_capture',
+    description: 'Reads the full text, summary, notes, and folder path of a capture by its id from search_captures. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The capture id from search_captures.' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_context',
+    description: 'Reads live context on this Mac right now: the frontmost app and window title, visible running GUI apps, active coding agent sessions (waiting on you, working, finished), open dev ports, leftovers, and recent clipboard items. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        include_clipboard: { type: 'boolean', description: 'Include recent clipboard items (default true).' },
+        clipboard_limit: { type: 'integer', minimum: 1, maximum: 15, description: 'Max clipboard items to return (default 8).' },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+export const COMPUTER_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'open_app',
+    description: 'Opens or brings a macOS application to the front by name (e.g. "Safari", "Terminal", "Calendar", "Notes", "Cursor").',
+    input_schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Application name as macOS knows it.' },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'open_path',
+    description: 'Opens a local file or folder on this Mac, or reveals it in Finder.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path (supports ~/).' },
+        reveal: { type: 'boolean', description: 'If true, reveals the item in Finder instead of opening it.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'find_files',
+    description: 'Finds local files on this Mac using Spotlight (mdfind) by filename or phrase. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Filename or search phrase.' },
+        folder: { type: 'string', description: 'Optional folder to scope search (supports ~/, defaults to ~).' },
+        limit: { type: 'integer', minimum: 1, maximum: 30, description: 'Max paths to return (default 15).' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_local_file',
+    description: 'Reads lines from a plain-text file under the user’s home folder (~). Sensitive credential/keychain files are refused. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path under ~ to read.' },
+        max_lines: { type: 'integer', minimum: 1, maximum: 200, description: 'Max lines from the start (default 80).' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'copy_or_paste',
+    description: 'Copies text onto the Mac clipboard (paste: false) or pastes text directly into the frontmost app at the user’s cursor (paste: true).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Text to copy or paste.' },
+        paste: { type: 'boolean', description: 'If true, pastes at the cursor in the frontmost app; if false, only copies to clipboard.' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'take_action_capture',
+    description: 'Creates a new Eavesy capture: saves a quick note or triggers a macOS screenshot.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['note', 'screenshot'], description: 'Whether to save a note or take a screenshot.' },
+        text: { type: 'string', description: 'Note text when kind is "note".' },
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'run_mac_command',
+    description: 'Runs a shell command or AppleScript (osascript) on this Mac to inspect or control apps, windows, Apple Shortcuts, Rex terminal panes (rex), git, or files. Shows a confirmation card before running unless Bypass mode is active; destructive or sudo/credential commands are refused.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'zsh command to run (e.g. osascript, shortcuts run, rex, git status).' },
+        summary: { type: 'string', description: 'Plain one-line description of what this command does.' },
+        cwd: { type: 'string', description: 'Optional working directory under ~.' },
+      },
+      required: ['command', 'summary'],
+      additionalProperties: false,
+    },
+  },
+];
+
 export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
-  return features.includes('security') ? [...ASSISTANT_TOOLS, ...SECURITY_TOOLS] : ASSISTANT_TOOLS;
+  const hasSecurity = features.includes('security');
+  const hasAwareness = features.includes('awareness');
+  const hasComputer = features.includes('computer');
+  if (!hasSecurity && !hasAwareness && !hasComputer) return ASSISTANT_TOOLS;
+  const tools = [...ASSISTANT_TOOLS];
+  if (hasSecurity) tools.push(...SECURITY_TOOLS);
+  if (hasAwareness) tools.push(...AWARENESS_TOOLS);
+  if (hasComputer) tools.push(...COMPUTER_TOOLS);
+  return tools;
 }
 
 /**
@@ -192,11 +352,17 @@ function instructionsSection(instructions: readonly string[]): string {
 
 const SECURITY = `\n\nYou can also check this Mac's own security settings (security_status) and fix them when the user asks (security_fix). Use only check ids exactly as security_status returned them. Explain a suggest or info check before offering to change it.`;
 
+const AWARENESS = `\n\nAwareness: You are hyper-aware of what you can do, what you have done, and what is happening on this Mac right now. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked what you have done, what cards are waiting, or recent conversations; search_captures and read_capture to recall voice notes, meetings, screenshots, and notes; and workspace_context to see the frontmost window, open apps, active agent sessions (waiting/working/done), dev ports, and clipboard.`;
+
+const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
+
 export function systemPrompt(style: AssistantStyle = DEFAULT_STYLE, instructions: readonly string[] = [], features: readonly string[] = []): string {
   const security = features.includes('security') ? SECURITY : '';
+  const awareness = features.includes('awareness') ? AWARENESS : '';
+  const computer = features.includes('computer') ? COMPUTER : '';
   return `You are Eavesy, a voice and text assistant that lives on the user's Mac. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
-${LENGTH[style.chattiness]} ${RULES}${security}${instructionsSection(instructions)}
+${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${instructionsSection(instructions)}
 
 ${LIMITS}`;
 }

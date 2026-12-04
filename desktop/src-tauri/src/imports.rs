@@ -15,6 +15,8 @@ use crate::{audio, fs_writer, store};
 
 /// Notes larger than this are refused rather than loaded into the registry.
 const MAX_NOTE_BYTES: u64 = 1024 * 1024;
+/// Images dropped or pasted as raw bytes from webviews/browsers are capped here.
+const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -160,6 +162,93 @@ pub async fn import_files(app: AppHandle, paths: Vec<String>) -> Result<ImportRe
     tokio::task::spawn_blocking(move || import_all(&app, &paths))
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Chooses a safe image file extension from a file name or MIME type.
+pub fn image_ext(name: Option<&str>, mime: Option<&str>) -> &'static str {
+    if let Some(ext) = name
+        .and_then(|n| Path::new(n).extension())
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        match ext.as_str() {
+            "png" => return "png",
+            "jpg" | "jpeg" => return "jpg",
+            "webp" => return "webp",
+            "gif" => return "gif",
+            "heic" => return "heic",
+            "heif" => return "heif",
+            "bmp" => return "bmp",
+            "tif" | "tiff" => return "tiff",
+            _ => {}
+        }
+    }
+    if let Some(mime) = mime.map(str::to_ascii_lowercase) {
+        match mime.split(';').next().unwrap_or("").trim() {
+            "image/png" => return "png",
+            "image/jpeg" | "image/jpg" => return "jpg",
+            "image/webp" => return "webp",
+            "image/gif" => return "gif",
+            "image/heic" => return "heic",
+            "image/heif" => return "heif",
+            "image/bmp" => return "bmp",
+            "image/tiff" => return "tiff",
+            _ => {}
+        }
+    }
+    "png"
+}
+
+/// Saves raw image bytes dropped or pasted from the HUD or webview into Eavesy.
+#[tauri::command]
+pub async fn save_image_bytes(app: AppHandle, bytes: Vec<u8>, name: Option<String>, mime: Option<String>) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("That image is empty.".into());
+    }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("That image is too large to keep (over 25 MB).".into());
+    }
+    let ext = image_ext(name.as_deref(), mime.as_deref());
+    let title = name
+        .as_deref()
+        .map(|raw| title_from(Path::new(raw), "Image"))
+        .unwrap_or_else(|| "Image".to_string());
+    tokio::task::spawn_blocking(move || {
+        let now = chrono::Utc::now();
+        let folder = fs_writer::allocate_recording_folder(&fs_writer::recordings_root(&app)?, &title, now)?;
+        let result = (|| {
+            std::fs::write(folder.join(format!("image.{ext}")), &bytes)
+                .map_err(|error| format!("Couldn't save that image: {error}"))?;
+            let recording = store::StoredRecording {
+                id: uuid::Uuid::new_v4().to_string(),
+                title,
+                started_at_ms: now.timestamp_millis(),
+                duration_sec: 0,
+                source: "image".into(),
+                status: "complete".into(),
+                summary: None,
+                transcript: None,
+                notes: None,
+                has_audio: false,
+                has_video: false,
+                folder_path: Some(folder.to_string_lossy().into_owned()),
+            };
+            let json = serde_json::to_vec_pretty(&recording).map_err(|error| error.to_string())?;
+            std::fs::write(folder.join("capture.json"), json).map_err(|error| error.to_string())?;
+            let id = recording.id.clone();
+            store::append(&app, recording)?;
+            crate::capture_sync::nudge_now();
+            Ok::<_, String>(id)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&folder);
+        } else {
+            let _ = app.emit("recordings:updated", ());
+        }
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// A note typed (or pasted as text) in the composer.
@@ -408,5 +497,14 @@ mod tests {
     fn titles_come_from_the_file_name() {
         assert_eq!(title_from(Path::new("/x/Quarterly plan.md"), "Note"), "Quarterly plan");
         assert_eq!(title_from(Path::new("/x/.md"), "Note"), ".md");
+    }
+
+    #[test]
+    fn image_ext_resolves_from_name_or_mime() {
+        assert_eq!(image_ext(Some("photo.JPEG"), None), "jpg");
+        assert_eq!(image_ext(Some("clip.webp"), Some("image/png")), "webp");
+        assert_eq!(image_ext(Some("blob"), Some("image/png")), "png");
+        assert_eq!(image_ext(None, Some("image/jpeg; charset=utf-8")), "jpg");
+        assert_eq!(image_ext(None, None), "png");
     }
 }
