@@ -509,20 +509,14 @@ pub async fn hud_omni_drawer(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_omni_drawer(&app, open)).await.unwrap_or(false)
 }
 
-/// Asks Eavesy from the floating command bar: closes HUD drawers, opens the main
-/// panel straight into the conversation, and sends the prompt.
+/// Asks Eavesy from an Eavesy window: validates and claims the turn atomically,
+/// closes HUD drawers, opens the main panel into the conversation, and runs it.
 #[tauri::command]
-pub async fn hud_ask_eavesy(app: AppHandle, text: String) -> Result<(), String> {
-    let trimmed = text.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("Write something to ask Eavesy.".into());
+pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    if !matches!(window.label(), "hud" | "overview" | "main" | "settings") {
+        return Err("This only works from Eavesy's own windows.".into());
     }
-    if trimmed.chars().count() > crate::assistant::thread::TEXT_CHARS {
-        return Err("That's longer than Eavesy takes in one message.".into());
-    }
-    if crate::assistant::thread::is_busy(&app) {
-        return Err("Eavesy is still answering.".into());
-    }
+    let (trimmed, guard) = crate::assistant::thread::claim_send(&app, text)?;
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         crate::hud::close_idle_drawers_on_main(&handle);
@@ -531,9 +525,7 @@ pub async fn hud_ask_eavesy(app: AppHandle, text: String) -> Result<(), String> 
     crate::hotkeys::show_launcher_and_emit(&app, Some(crate::assistant::EVENT_SHOW));
     let send_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(error) = crate::assistant::thread::send(&send_app, trimmed, false) {
-            tracing::warn!("hud_ask_eavesy send failed: {error}");
-        }
+        crate::assistant::thread::run_claimed(&send_app, trimmed, false, guard);
     });
     Ok(())
 }

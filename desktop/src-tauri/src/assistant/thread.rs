@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use super::policy::Requester;
 
 /// Model steps per message before Eavesy stops and says so.
-const MAX_STEPS: usize = 12;
+const MAX_STEPS: usize = 8;
 /// Messages sent to the model: the latest ones, starting at something you said.
 const SENT_MESSAGES: usize = 40;
 /// And no more than this much JSON, under the cloud's 256 KB cap.
@@ -700,41 +700,52 @@ pub async fn assistant_send(app: AppHandle, window: WebviewWindow, text: String,
     tauri::async_runtime::spawn_blocking(move || send(&handle, text, spoken.unwrap_or(false))).await.map_err(|error| error.to_string())?
 }
 
-/// Whether Eavesy is currently answering a turn.
-pub fn is_busy(app: &AppHandle) -> bool {
-    app.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy
+/// Holds the thread's busy flag until cleared or dropped.
+pub(crate) struct BusyGuard(AppHandle);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
+        emit(&self.0);
+    }
 }
 
-/// Your message, then Eavesy's answer to it. Blocking: call it off the main thread.
-pub fn send(app: &AppHandle, text: String, spoken: bool) -> Result<(), String> {
+/// Validates `text` and atomically claims the active turn slot so concurrent
+/// callers (e.g. HUD and main panel) cannot race.
+pub(crate) fn claim_send(app: &AppHandle, text: String) -> Result<(String, BusyGuard), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
-        return Ok(());
+        return Err("Write something to ask Eavesy.".into());
     }
     if text.chars().count() > TEXT_CHARS {
         return Err("That's longer than Eavesy takes in one message.".into());
     }
-    {
-        let state = app.state::<Mutex<Thread>>();
-        let mut thread = state.lock().unwrap();
-        if thread.busy {
-            return Err("Eavesy is still answering.".into());
-        }
-        thread.busy = true;
+    let state = app.state::<Mutex<Thread>>();
+    let mut thread = state.lock().unwrap();
+    if thread.busy {
+        return Err("Eavesy is still answering.".into());
     }
-    // Busy is cleared however the conversation ends, a panic included.
-    struct Done<'a>(&'a AppHandle);
-    impl Drop for Done<'_> {
-        fn drop(&mut self) {
-            self.0.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
-            emit(self.0);
-        }
-    }
+    thread.busy = true;
+    drop(thread);
+    Ok((text, BusyGuard(app.clone())))
+}
+
+/// Runs a claimed turn off the main thread and releases `guard` when finished.
+pub(crate) fn run_claimed(app: &AppHandle, text: String, spoken: bool, guard: BusyGuard) {
     {
-        let _done = Done(app);
+        let _guard = guard;
         converse(app, text, spoken);
     }
     super::brief::schedule(app);
+}
+
+/// Your message, then Eavesy's answer to it. Blocking: call it off the main thread.
+pub fn send(app: &AppHandle, text: String, spoken: bool) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let (trimmed, guard) = claim_send(app, text)?;
+    run_claimed(app, trimmed, spoken, guard);
     Ok(())
 }
 

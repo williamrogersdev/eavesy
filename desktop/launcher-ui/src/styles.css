@@ -34,11 +34,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #09090b;
-    --foreground: #fafafa;
-    --muted: #18181b;
-    --muted-foreground: #a1a1aa;
-    --border: #27272a;
+    --background: #111214;
+    --foreground: #f3f4f6;
+    --muted: #17181c;
+    --muted-foreground: #9fa4b2;
+    --border: rgb(255 255 255 / 0.08);
     --accent: #f87171;
     --accent-soft: #1f0e0e;
     --primary: #fafafa;
@@ -111,7 +111,7 @@ body {
   box-shadow: 0 24px 70px -20px color-mix(in srgb, #000 55%, transparent);
 }
 .launcher-scope[data-desktop='true'] .launcher-panel {
-  background: color-mix(in srgb, var(--background) 94%, transparent);
+  background: var(--ev-paper);
   box-shadow: none;
 }
 

@@ -199,15 +199,82 @@ pub fn image_ext(name: Option<&str>, mime: Option<&str>) -> &'static str {
     "png"
 }
 
+fn decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Fast header filter for dropped/pasted images before saving; saved captures are stored inertly as data files.
+pub fn has_image_magic(bytes: &[u8]) -> bool {
+    let is_heif_brand = bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(
+            &bytes[8..12],
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis"
+        );
+    let is_bmp = bytes.len() >= 26
+        && &bytes[0..2] == b"BM"
+        && bytes[6..10] == [0, 0, 0, 0]
+        && u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize == bytes.len()
+        && {
+            let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+            let pixel_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+            matches!(dib_size, 12 | 40 | 52 | 56 | 108 | 124)
+                && pixel_offset >= 14 + dib_size
+                && (pixel_offset as usize) <= bytes.len()
+        };
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || is_bmp
+        || bytes.starts_with(b"II*\0")
+        || bytes.starts_with(b"MM\0*")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || is_heif_brand
+}
+
 /// Saves raw image bytes dropped or pasted from the HUD or webview into Eavesy.
 #[tauri::command]
-pub async fn save_image_bytes(app: AppHandle, bytes: Vec<u8>, name: Option<String>, mime: Option<String>) -> Result<String, String> {
-    if bytes.is_empty() {
+pub async fn save_image_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let raw = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => return Err("Image upload requires raw binary bytes.".into()),
+    };
+    if raw.is_empty() {
         return Err("That image is empty.".into());
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
+    if raw.len() > MAX_IMAGE_BYTES {
         return Err("That image is too large to keep (over 25 MB).".into());
     }
+    if !has_image_magic(raw) {
+        return Err("That file doesn't look like a supported image.".into());
+    }
+    let bytes = raw.to_vec();
+    let name = request
+        .headers()
+        .get("x-image-name")
+        .and_then(|v| v.to_str().ok())
+        .map(decode_percent)
+        .filter(|s| !s.trim().is_empty());
+    let mime = request
+        .headers()
+        .get("x-image-mime")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let ext = image_ext(name.as_deref(), mime.as_deref());
     let title = name
         .as_deref()
@@ -506,5 +573,32 @@ mod tests {
         assert_eq!(image_ext(Some("blob"), Some("image/png")), "png");
         assert_eq!(image_ext(None, Some("image/jpeg; charset=utf-8")), "jpg");
         assert_eq!(image_ext(None, None), "png");
+    }
+
+    #[test]
+    fn image_magic_and_path_traversal_titles_are_safe() {
+        assert!(has_image_magic(b"\x89PNG\r\n\x1a\nrest"));
+        assert!(has_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(has_image_magic(b"RIFF1234WEBPdata"));
+        assert!(has_image_magic(b"\x00\x00\x00\x18ftypheic"));
+        assert!(!has_image_magic(b"\x00\x00\x00\x18ftypmp42"));
+        assert!(!has_image_magic(b"BM"));
+        assert!(!has_image_magic(b"BM0123456789ab"));
+        let mut valid_bmp = [0u8; 54];
+        valid_bmp[..2].copy_from_slice(b"BM");
+        valid_bmp[2..6].copy_from_slice(&54u32.to_le_bytes());
+        valid_bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        valid_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        assert!(has_image_magic(&valid_bmp));
+        let mut bad_reserved = valid_bmp;
+        bad_reserved[6] = 1;
+        assert!(!has_image_magic(&bad_reserved));
+        let mut bad_size = valid_bmp;
+        bad_size[2..6].copy_from_slice(&999u32.to_le_bytes());
+        assert!(!has_image_magic(&bad_size));
+        assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
+        assert!(!has_image_magic(b"plain text"));
+        assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");
+        assert_eq!(decode_percent("my%20shot%20(1).png"), "my shot (1).png");
     }
 }

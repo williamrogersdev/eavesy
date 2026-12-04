@@ -150,6 +150,7 @@ export function installDevMock(): void {
     hud_capture_menu: ({ open }: Record<string, unknown>) => open === true,
     hud_omni_drawer: ({ open }: Record<string, unknown>) => open === true,
     hud_ask_eavesy: () => null,
+    toggle_overview: () => null,
     show_launcher_search: () => null,
     focus_hud_input: () => null,
     release_hud_input: () => null,

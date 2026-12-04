@@ -273,7 +273,7 @@ export const AWARENESS_TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        include_clipboard: { type: 'boolean', description: 'Include recent clipboard items (default true).' },
+        include_clipboard: { type: 'boolean', description: 'Include recent clipboard item titles (default false; pass true only when the user asks about their clipboard, because titles are sent to the AI model).' },
         clipboard_limit: { type: 'integer', minimum: 1, maximum: 15, description: 'Max clipboard items to return (default 8).' },
       },
       additionalProperties: false,

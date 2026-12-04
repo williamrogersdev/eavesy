@@ -203,6 +203,12 @@ export async function hidePanel(): Promise<void> {
   await invoke('hide_panel');
 }
 
+/** Toggles the floating Sessions & Activity overview drawer. */
+export async function toggleOverview(): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('toggle_overview');
+}
+
 export async function relaunchApp(): Promise<void> {
   if (!isDesktop()) return;
   await invoke('relaunch_app');
