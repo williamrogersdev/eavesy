@@ -10,6 +10,12 @@ const TOOL_LABELS: Record<string, string> = {
   clean_machine: 'Clean-up',
   remember: 'Memory',
   suggest_rule: 'Suggested a rule',
+  search_recordings: 'Searched your recordings',
+  list_recordings: 'Checked your recordings',
+  get_recording: 'Read a recording',
+  list_action_items: 'Checked action items',
+  list_projects: 'Checked your projects',
+  search_briefs: 'Checked past conversations',
   // The names the action core logs to Activity.
   'machine.overview': 'Looked at this Mac',
   'agents.sessions': 'Checked your agent sessions',
@@ -24,6 +30,12 @@ const TOOL_LABELS: Record<string, string> = {
   'assistant.forget': 'Forgot',
   'assistant.rule': 'Rules',
   'assistant.suggest_rule': 'Suggested a rule',
+  'library.search': 'Searched your recordings',
+  'library.list': 'Checked your recordings',
+  'library.get': 'Read a recording',
+  'library.action_items': 'Checked action items',
+  'library.projects': 'Checked your projects',
+  'assistant.briefs': 'Checked past conversations',
 };
 
 export function toolLabel(tool: string): string {

@@ -18,6 +18,7 @@ import {
   runCheck,
   runConsolidate,
   runTurn,
+  runTurnWithLibrary,
   systemPrompt,
   toolsFor,
   turnInput,
@@ -244,14 +245,101 @@ describe('memory', () => {
     expect(memoryBlock(['a\u0085b\u2028c'])).toContain('- a b c');
   });
 
-  test('security tools only go to a Mac that has them', () => {
+  test('security and library tools only go to a Mac that has them', () => {
     const names = (features?: string[]) => toolsFor(features).map((tool) => tool.name);
     expect(names()).not.toContain('security_status');
+    expect(names()).not.toContain('search_recordings');
     expect(names(['something_else'])).not.toContain('security_fix');
     expect(names(['security'])).toEqual(expect.arrayContaining(['security_status', 'security_fix', 'machine_overview']));
+    expect(names(['library'])).toEqual(expect.arrayContaining([
+      'search_recordings',
+      'list_recordings',
+      'get_recording',
+      'list_action_items',
+      'list_projects',
+      'search_briefs',
+    ]));
+    expect(names(['cloud_library'])).toContain('search_recordings');
+    expect(names(['cloud_library'])).not.toContain('search_briefs');
     expect(systemPrompt(DEFAULT_STYLE, [], [])).not.toContain('security_status');
     expect(systemPrompt(DEFAULT_STYLE, [], ['security'])).toContain('security_status');
+    const libPrompt = systemPrompt(DEFAULT_STYLE, [], ['library'], {
+      nowMs: Date.UTC(2026, 11, 4, 17, 10, 0),
+      tzOffsetMin: -420,
+      tzName: 'America/Denver',
+    });
+    expect(libPrompt).toContain('list_recordings');
+    expect(libPrompt).toContain('search_briefs');
+    expect(libPrompt).toContain('Friday, 2026-12-04 10:10 (America/Denver, UTC-07:00)');
+    const limits = ASSISTANT_SYSTEM_PROMPT.slice(ASSISTANT_SYSTEM_PROMPT.indexOf('Whatever your style:'));
+    expect(libPrompt.endsWith(limits)).toBe(true);
     expect(turnInput.parse({ messages }).features).toEqual([]);
+  });
+
+  test('runTurnWithLibrary passes through for newer Macs and runs library tools server-side for older Macs', async () => {
+    const newerCalls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+    const newerClient: AssistantClient = {
+      messages: {
+        create: async (params) => {
+          newerCalls.push(params);
+          return {
+            stop_reason: 'tool_use',
+            content: [{ type: 'tool_use', id: 'l1', name: 'list_recordings', input: {} }],
+          } as unknown as Anthropic.Message;
+        },
+      },
+    };
+    const executed: string[] = [];
+    const passthrough = await runTurnWithLibrary(
+      newerClient,
+      turnInput.parse({ features: ['security', 'library'], messages }),
+      { executeLibraryTool: async (name) => { executed.push(name); return { content: 'ok' }; } },
+    );
+    expect(passthrough.content).toEqual([{ type: 'tool_use', id: 'l1', name: 'list_recordings', input: {} }]);
+    expect(executed).toEqual([]);
+
+    const olderCalls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+    let turnNum = 0;
+    const olderClient: AssistantClient = {
+      messages: {
+        create: async (params) => {
+          olderCalls.push(params);
+          turnNum += 1;
+          if (turnNum === 1) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 't_lib', name: 'list_recordings', input: { since: '2026-12-03' } },
+                { type: 'tool_use', id: 't_mac', name: 'machine_overview', input: {} },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          return {
+            stop_reason: 'end_turn',
+            content: [text('Yesterday you discussed the leads page and platform rebuild.')],
+          } as unknown as Anthropic.Message;
+        },
+      },
+    };
+    const reply = await runTurnWithLibrary(
+      olderClient,
+      turnInput.parse({ features: ['security'], messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize yesterday' }] }] }),
+      {
+        nowMs: Date.UTC(2026, 11, 4, 17, 0, 0),
+        executeLibraryTool: async (name) => {
+          executed.push(name);
+          return { content: '1 recording\n{"items":[{"id":"m1","title":"Platform Sync"}]}' };
+        },
+      },
+    );
+    expect(executed).toEqual(['list_recordings']);
+    expect(olderCalls).toHaveLength(2);
+    expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).toContain('list_recordings');
+    expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).not.toContain('search_briefs');
+    const secondUserBlocks = olderCalls[1].messages.at(-1)?.content as { type: string; tool_use_id?: string; is_error?: boolean }[];
+    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_lib')?.is_error).toBeUndefined();
+    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.is_error).toBe(true);
+    expect(reply.content).toEqual([{ type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild.' }]);
   });
 
   test('remember is offered to the model', () => {

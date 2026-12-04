@@ -65,6 +65,20 @@ pub struct HistoryPage {
     pub counts: Counts,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AssistantRecordingHit {
+    pub id: String,
+    pub title: String,
+    pub started_at_ms: i64,
+    pub duration_sec: i64,
+    pub source: String,
+    pub status: String,
+    pub category: String,
+    pub summary: Option<String>,
+    pub excerpt: Option<String>,
+    pub score: usize,
+}
+
 pub struct History {
     conn: Connection,
 }
@@ -494,6 +508,165 @@ impl History {
             .map_err(error)?;
         Ok(rows)
     }
+
+    pub fn query_for_assistant(
+        &self,
+        query: Option<&str>,
+        since_ms: Option<i64>,
+        until_ms: Option<i64>,
+        categories: &[&str],
+        limit: usize,
+    ) -> Result<Vec<AssistantRecordingHit>, String> {
+        let limit = limit.clamp(1, 50);
+        let mut predicates = vec!["1=1".to_string()];
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(since) = since_ms {
+            predicates.push("h.started_at_ms >= ?".into());
+            values.push(since.into());
+        }
+        if let Some(until) = until_ms {
+            predicates.push("h.started_at_ms <= ?".into());
+            values.push(until.into());
+        }
+        if !categories.is_empty() {
+            let marks = vec!["?"; categories.len()].join(",");
+            predicates.push(format!("h.category IN ({marks})"));
+            for category in categories {
+                values.push((*category).to_string().into());
+            }
+        }
+        let tokens = query.map(tokenize_assistant_query).unwrap_or_default();
+        if !tokens.is_empty() {
+            let mut token_checks = Vec::with_capacity(tokens.len());
+            for token in &tokens {
+                token_checks.push("(instr(h.title_search, ?) > 0 OR instr(c.search_text, ?) > 0)");
+                values.push(token.clone().into());
+                values.push(token.clone().into());
+            }
+            predicates.push(format!("({})", token_checks.join(" OR ")));
+        }
+        let fetch_limit = if tokens.is_empty() { limit } else { (limit * 4).clamp(limit, 80) };
+        let sql = format!(
+            "SELECT h.id, h.title, h.title_search, h.started_at_ms, h.duration_sec, h.source, h.status, h.category,
+                    substr(coalesce(c.summary, ''), 1, 500), c.search_text
+             FROM history_recordings h
+             JOIN history_content c USING(id)
+             WHERE {}
+             ORDER BY h.started_at_ms DESC, h.id
+             LIMIT ?",
+            predicates.join(" AND ")
+        );
+        values.push((fetch_limit as i64).into());
+        let mut stmt = self.conn.prepare(&sql).map_err(error)?;
+        let rows = stmt
+            .query_map(params_from_iter(values), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                ))
+            })
+            .map_err(error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(error)?;
+
+        let mut hits: Vec<AssistantRecordingHit> = rows
+            .into_iter()
+            .map(|(id, title, title_search, started_at_ms, duration_sec, source, status, category, summary, search_text)| {
+                let mut score = 0usize;
+                for token in &tokens {
+                    if title_search.contains(token) {
+                        score += 2;
+                    }
+                    if search_text.contains(token) {
+                        score += 1;
+                    }
+                }
+                let excerpt = if tokens.is_empty() {
+                    clip_chars(search_text.trim(), 280)
+                } else {
+                    snippet_around(&search_text, &tokens, 280)
+                };
+                let summary = (!summary.trim().is_empty()).then(|| clip_chars(summary.trim(), 400)).flatten();
+                AssistantRecordingHit { id, title, started_at_ms, duration_sec, source, status, category, summary, excerpt, score }
+            })
+            .collect();
+        if !tokens.is_empty() {
+            hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| b.started_at_ms.cmp(&a.started_at_ms)));
+        }
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+fn clip_chars(text: &str, max: usize) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(match trimmed.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", trimmed[..cut].trim_end()),
+        None => trimmed.to_string(),
+    })
+}
+
+fn snippet_around(text: &str, tokens: &[String], max: usize) -> Option<String> {
+    for token in tokens {
+        if let Some(byte_idx) = text.find(token.as_str()) {
+            let prefix_chars = text[..byte_idx].chars().count();
+            let start_char = prefix_chars.saturating_sub(60);
+            let start_byte = text.char_indices().nth(start_char).map_or(0, |(idx, _)| idx);
+            let end_byte = text[start_byte..].char_indices().nth(max).map_or(text.len(), |(off, _)| start_byte + off);
+            let slice = text[start_byte..end_byte].split_whitespace().collect::<Vec<_>>().join(" ");
+            if !slice.is_empty() {
+                return Some(format!(
+                    "{}{}{}",
+                    if start_char > 0 { "…" } else { "" },
+                    slice,
+                    if end_byte < text.len() { "…" } else { "" }
+                ));
+            }
+        }
+    }
+    clip_chars(text, max)
+}
+
+pub fn tokenize_assistant_query(query: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "was", "are", "with", "about", "that", "this", "from", "have",
+        "what", "when", "where", "were", "can", "you", "our", "your", "yesterday", "today",
+        "meeting", "meetings", "convo", "convos", "conversation", "conversations", "summary",
+        "summarize", "give", "team", "did", "had", "any", "all", "how", "who", "why", "not",
+        "of", "we", "in", "on", "to", "at", "by", "is", "it", "be", "or", "as", "if", "so",
+        "my", "me", "us", "do", "he", "she", "an", "no", "up",
+    ];
+    let mut terms = Vec::new();
+    for raw in query.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+        if raw.chars().count() < 2 || STOP.contains(&raw) {
+            continue;
+        }
+        let token = raw.to_string();
+        if !terms.contains(&token) {
+            terms.push(token);
+            if terms.len() == 8 {
+                break;
+            }
+        }
+    }
+    if terms.is_empty() {
+        let trimmed = query.trim().to_lowercase();
+        if !trimmed.is_empty() {
+            terms.push(trimmed);
+        }
+    }
+    terms
 }
 
 fn recording(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRecording> {
@@ -550,7 +723,7 @@ fn save(conn: &Connection, row: &StoredRecording) -> Result<(), String> {
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,title_search=excluded.title_search,started_at_ms=excluded.started_at_ms,duration_sec=excluded.duration_sec,source=excluded.source,status=excluded.status,has_audio=excluded.has_audio,has_video=excluded.has_video,folder_path=excluded.folder_path,folder_key=excluded.folder_key,category=excluded.category,preview=excluded.preview,truncated=excluded.truncated,revision=revision+1",
         params![row.id,row.title,row.title.to_lowercase(),row.started_at_ms,row.duration_sec,row.source,row.status,row.has_audio,row.has_video,row.folder_path,key,category,row.transcript.as_ref().map(|_|preview.as_str()),preview.len()<plain.len()]).map_err(error)?;
-    let search = format!("{} {}", plain, row.summary.as_deref().unwrap_or_default()).to_lowercase();
+    let search = format!("{} {} {}", plain, row.summary.as_deref().unwrap_or_default(), row.notes.as_deref().unwrap_or_default()).to_lowercase();
     conn.execute("INSERT INTO history_content(id,summary,transcript,notes,search_text) VALUES (?1,?2,?3,?4,?5)
         ON CONFLICT(id) DO UPDATE SET summary=excluded.summary,transcript=excluded.transcript,notes=excluded.notes,search_text=excluded.search_text
         WHERE summary IS NOT excluded.summary OR transcript IS NOT excluded.transcript OR notes IS NOT excluded.notes OR search_text IS NOT excluded.search_text",
@@ -1088,5 +1261,36 @@ mod tests {
         drop(history);
         let reopened = fixture.open().unwrap();
         assert_eq!(reopened.get("safe").unwrap().unwrap().title, "safe");
+    }
+
+    #[test]
+    fn assistant_query_filters_by_date_and_matches_notes_and_tokens() {
+        let fixture = Fixture::new();
+        let mut history = fixture.open().unwrap();
+
+        let mut leads = row("leads");
+        leads.title = "Platform Sync".into();
+        leads.started_at_ms = 2_000;
+        leads.summary = Some("Aligned on leads page milestones.".into());
+        leads.transcript = Some("Sam will ship the platform rebuild.".into());
+        leads.notes = Some("Follow up on mobile funnel conversion".into());
+        history.put(&leads).unwrap();
+
+        let mut old = row("old");
+        old.title = "Old Leads".into();
+        old.started_at_ms = 1_000;
+        old.summary = Some("Archived".into());
+        old.transcript = Some("Old leads".into());
+        history.put(&old).unwrap();
+
+        let by_date = history.query_for_assistant(None, Some(1_500), Some(2_500), &["meetings"], 10).unwrap();
+        assert_eq!(by_date.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["leads"]);
+
+        let by_notes = history.query_for_assistant(Some("mobile funnel"), None, None, &[], 10).unwrap();
+        assert_eq!(by_notes.first().map(|h| h.id.as_str()), Some("leads"));
+
+        let by_tokens = history.query_for_assistant(Some("summarize yesterday leads platform rebuild"), Some(1_500), None, &[], 10).unwrap();
+        assert_eq!(by_tokens.len(), 1);
+        assert!(by_tokens[0].score >= 2);
     }
 }

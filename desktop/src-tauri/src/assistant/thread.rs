@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use super::policy::Requester;
 
 /// Model steps per message before Eavesy stops and says so.
-const MAX_STEPS: usize = 8;
+const MAX_STEPS: usize = 10;
 /// Messages sent to the model: the latest ones, starting at something you said.
 const SENT_MESSAGES: usize = 40;
 /// And no more than this much JSON, under the cloud's 256 KB cap.
@@ -314,8 +314,25 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
     emit(app);
 }
 
-/// The security checkup's tools (`security_status`, `security_fix`).
-const FEATURES: &[&str] = &["security"];
+/// The security checkup and library tools.
+const FEATURES: &[&str] = &["security", "library"];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Clock {
+    now_ms: i64,
+    tz_offset_min: i32,
+}
+
+impl Clock {
+    fn now() -> Self {
+        let now = chrono::Local::now();
+        Self {
+            now_ms: now.timestamp_millis(),
+            tz_offset_min: now.offset().local_minus_utc() / 60,
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct TurnRequest<'a> {
@@ -329,6 +346,8 @@ struct TurnRequest<'a> {
     about: &'a [String],
     /// Tools this build has beyond the base set, so the server offers them.
     features: &'static [&'static str],
+    /// Current local wall clock so relative dates resolve accurately.
+    clock: Clock,
     messages: &'a [Message],
 }
 
@@ -345,7 +364,7 @@ async fn ask(app: &AppHandle, style: super::style::Style, instructions: &[String
         .post(crate::base_url::join(&credential.base, "/api/assistant/turn"))
         .timeout(Duration::from_secs(60))
         .bearer_auth(credential.token)
-        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features: FEATURES, messages })
+        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features: FEATURES, clock: Clock::now(), messages })
         .send()
         .await
         .map_err(|error| {
@@ -1177,5 +1196,24 @@ mod tests {
         assert_eq!(forgot_line(1, 0), "Forgot 1 note.");
         assert_eq!(forgot_line(2, 1), "Forgot 2 notes. 1 note had already been merged or removed; Settings shows what's kept.");
         assert!(forgot_line(0, 2).starts_with("Its notes were already"));
+    }
+
+    #[test]
+    fn turn_request_advertises_library_feature_and_clock() {
+        assert!(FEATURES.contains(&"security"));
+        assert!(FEATURES.contains(&"library"));
+        let clock = Clock { now_ms: 1_796_404_244_000, tz_offset_min: -420 };
+        let req = TurnRequest {
+            style: super::super::style::Style::default(),
+            instructions: &[],
+            memory: &[],
+            about: &[],
+            features: FEATURES,
+            clock,
+            messages: &[],
+        };
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(json["features"], serde_json::json!(["security", "library"]));
+        assert_eq!(json["clock"], serde_json::json!({ "nowMs": 1_796_404_244_000i64, "tzOffsetMin": -420 }));
     }
 }

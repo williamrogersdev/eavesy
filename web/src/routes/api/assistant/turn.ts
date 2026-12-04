@@ -1,9 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { resolveIngestActor } from '@/server/device-auth';
+import { getDb } from '@/db/client';
 import { anthropic } from '@/lib/ai/client';
+import { MAX_TURN_BYTES, readJson, respond, runTurnWithLibrary, turnInput } from '@/server/assistant';
+import { executeLibraryToolCall } from '@/server/assistant-library';
 import { assistantModelFor } from '@/server/assistant-model';
+import { getCloudflareContext } from '@/server/cloudflare-context';
+import { resolveIngestActor } from '@/server/device-auth';
 import { guardSpend, guardUserQuota, refundSpend, refundUserQuota } from '@/server/rate-limit';
-import { MAX_TURN_BYTES, readJson, respond, runTurn, turnInput } from '@/server/assistant';
 
 /** One step of Eavesy's conversation for the Mac app: text and tool calls back. */
 export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers: {
@@ -18,7 +21,16 @@ export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers
     if (quota) return quota;
     const limited = await guardSpend(request, 'assistant', { perMin: 60, perDay: 20_000 });
     if (limited) { await refundUserQuota(actor.userId, 'assistant', chargedAt); return limited; }
-    return respond(async () => runTurn(anthropic(), input, await assistantModelFor(actor.userId)), async () => {
+    const { env } = getCloudflareContext();
+    return respond(async () => {
+      const model = await assistantModelFor(actor.userId);
+      return runTurnWithLibrary(anthropic(), input, {
+        model,
+        nowMs: chargedAt,
+        executeLibraryTool: (name, toolInput) =>
+          executeLibraryToolCall(getDb(), env, actor.userId, name, toolInput),
+      });
+    }, async () => {
       await Promise.allSettled([refundUserQuota(actor.userId, 'assistant', chargedAt), refundSpend('assistant', chargedAt)]);
     });
   },

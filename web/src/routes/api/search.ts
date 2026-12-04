@@ -4,11 +4,12 @@ import { and, desc, eq, inArray, isNull, ne, or, sql, type SQLWrapper } from 'dr
 import type { VectorizeIndex } from '@cloudflare/workers-types';
 import { getDb } from '@/db/client';
 import { clampLimit } from '@/lib/http/clamp-limit';
-import { embeddings, meetings, dictations } from '@/db/schema';
+import { embeddings, meetings, dictations, summaries, transcriptSegments, userNotes } from '@/db/schema';
 import { guardUserQuota } from '@/server/rate-limit';
 import { resolveActor } from '@/server/auth';
 import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
 import { embedTexts } from '@/lib/ai/embed';
+import { escapeLike, tokenizeQuery } from '@/server/assistant-library';
 
 type SearchItem =
   | {
@@ -42,32 +43,104 @@ export const Route = createFileRoute('/api/search')({
 
         const db = getDb();
         // `\` escapes LIKE's wildcards; SQLite needs ESCAPE to honour it.
-        const pattern = `%${q.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`;
+        const pattern = `%${escapeLike(q)}%`;
         const contains = (column: SQLWrapper) => sql`${column} LIKE ${pattern} ESCAPE '\\'`;
-        const lexicalRows = await db
-          .select()
-          .from(meetings)
-          .where(
-            and(
-              eq(meetings.userId, actor.userId),
-              isNull(meetings.deletedAt),
-              or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
-              or(
+        const hasWildcardLiteral = q.includes('%') || q.includes('_') || q.includes('\\');
+        const terms = hasWildcardLiteral ? [] : tokenizeQuery(q);
+        const searchableMeetingCol = sql`lower(
+          coalesce(${meetings.title}, '') || ' ' ||
+          coalesce(${meetings.description}, '') || ' ' ||
+          coalesce(${meetings.summaryOverrideMd}, '') || ' ' ||
+          coalesce(${meetings.transcriptOverrideMd}, '') || ' ' ||
+          coalesce(${summaries.tldr}, '') || ' ' ||
+          coalesce(${summaries.decisionsJson}, '') || ' ' ||
+          coalesce(${summaries.topicsJson}, '') || ' ' ||
+          coalesce(${userNotes.contentMd}, '')
+        )`;
+        const directMatch =
+          terms.length > 1
+            ? and(...terms.map((t) => sql`${searchableMeetingCol} LIKE ${`%${escapeLike(t)}%`} ESCAPE '\\'`))
+            : or(
                 contains(meetings.title),
                 contains(meetings.description),
                 contains(meetings.summaryOverrideMd),
                 contains(meetings.transcriptOverrideMd),
-              ),
-            ),
-          )
-          .orderBy(desc(meetings.startedAt))
-          .limit(limit);
-        const lexicalItems: SearchItem[] = lexicalRows.map((meeting) => ({
+                contains(summaries.tldr),
+                contains(summaries.decisionsJson),
+                contains(summaries.topicsJson),
+                contains(userNotes.contentMd),
+              );
+        const meetingVisible = and(
+          eq(meetings.userId, actor.userId),
+          isNull(meetings.deletedAt),
+          or(ne(meetings.source, 'import'), eq(meetings.status, 'complete')),
+        );
+        const segMatch =
+          terms.length > 1
+            ? or(...terms.map((t) => sql`lower(${transcriptSegments.text}) LIKE ${`%${escapeLike(t)}%`} ESCAPE '\\'`))
+            : contains(transcriptSegments.text);
+
+        const [lexicalRows, segRows] = await Promise.all([
+          db
+            .select({
+              id: meetings.id,
+              title: meetings.title,
+              description: meetings.description,
+              startedAt: meetings.startedAt,
+              summaryOverrideMd: meetings.summaryOverrideMd,
+              transcriptOverrideMd: meetings.transcriptOverrideMd,
+              tldr: summaries.tldr,
+              notesMd: userNotes.contentMd,
+            })
+            .from(meetings)
+            .leftJoin(summaries, eq(summaries.meetingId, meetings.id))
+            .leftJoin(userNotes, eq(userNotes.meetingId, meetings.id))
+            .where(and(meetingVisible, directMatch))
+            .orderBy(desc(meetings.startedAt))
+            .limit(limit),
+          db
+            .select({
+              meetingId: transcriptSegments.meetingId,
+              text: transcriptSegments.text,
+            })
+            .from(transcriptSegments)
+            .innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
+            .where(and(meetingVisible, segMatch))
+            .orderBy(desc(meetings.startedAt), transcriptSegments.startMs)
+            .limit(limit * 4),
+        ]);
+
+        const segExcerpts = new Map<string, string>();
+        for (const seg of segRows) {
+          if (!segExcerpts.has(seg.meetingId)) segExcerpts.set(seg.meetingId, seg.text);
+        }
+        const seenLex = new Set(lexicalRows.map((m) => m.id));
+        const extraSegIds = [...segExcerpts.keys()].filter((id) => !seenLex.has(id)).slice(0, limit);
+        const extraRows = extraSegIds.length
+          ? await db
+              .select({
+                id: meetings.id,
+                title: meetings.title,
+                description: meetings.description,
+                startedAt: meetings.startedAt,
+                summaryOverrideMd: meetings.summaryOverrideMd,
+                transcriptOverrideMd: meetings.transcriptOverrideMd,
+                tldr: summaries.tldr,
+                notesMd: userNotes.contentMd,
+              })
+              .from(meetings)
+              .leftJoin(summaries, eq(summaries.meetingId, meetings.id))
+              .leftJoin(userNotes, eq(userNotes.meetingId, meetings.id))
+              .where(and(meetingVisible, inArray(meetings.id, extraSegIds)))
+              .orderBy(desc(meetings.startedAt))
+          : [];
+
+        const lexicalItems: SearchItem[] = [...lexicalRows, ...extraRows].slice(0, limit).map((meeting) => ({
           kind: 'meeting' as const,
           score: 1,
           excerpt: matchingExcerpt(
-            meeting.summaryOverrideMd ?? meeting.transcriptOverrideMd ?? meeting.description,
-            q,
+            segExcerpts.get(meeting.id) ?? meeting.summaryOverrideMd ?? meeting.tldr ?? meeting.notesMd ?? meeting.transcriptOverrideMd ?? meeting.description,
+            terms.length ? terms[0] : q,
           ),
           meeting: {
             id: meeting.id,
