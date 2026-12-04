@@ -13,7 +13,7 @@ export const Route = createFileRoute('/connect/mac')({
   }),
   beforeLoad: async ({ search }) => {
     const returnTo = search.code ? `/connect/mac?code=${encodeURIComponent(search.code)}` : '/connect/mac';
-    await requireConnectAuth(returnTo, 'eavesy:connect-mac-reload');
+    return requireConnectAuth(returnTo, 'eavesy:connect-mac-reload');
   },
   head: () => ({
     meta: [
@@ -28,6 +28,7 @@ type Phase = 'ready' | 'connecting' | 'done' | 'error';
 
 function ConnectMacPage() {
   const { code } = Route.useSearch();
+  const { authError } = Route.useRouteContext();
   const signOut = useSignOut();
   const [email, setEmail] = useState<string | null>(null);
   const [request, setRequest] = useState<{ requestedAt: number; sameNetwork: boolean | null; phone: boolean } | null>(null);
@@ -46,6 +47,7 @@ function ConnectMacPage() {
   }, [code]);
 
   useEffect(() => {
+    if (authError) return;
     let cancelled = false;
     void fetchWithSessionRefresh('/api/me')
       .then(async (response): Promise<unknown> => (response.ok ? response.json() : null))
@@ -56,10 +58,10 @@ function ConnectMacPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authError]);
 
   useEffect(() => {
-    if (!code) return;
+    if (authError || !code) return;
     let cancelled = false;
     void fetchWithSessionRefresh(`/api/devices/pair?code=${encodeURIComponent(code)}`)
       .then(async (response): Promise<unknown> => {
@@ -88,7 +90,7 @@ function ConnectMacPage() {
     return () => {
       cancelled = true;
     };
-  }, [code, redirectToSignIn]);
+  }, [authError, code, redirectToSignIn]);
 
   // The same page signs a phone in; only the names change.
   const app = request?.phone ? 'Eavesy for iPhone' : 'Eavesy for Mac';
@@ -125,7 +127,19 @@ function ConnectMacPage() {
     <main className="flex min-h-dvh items-center justify-center bg-ev-well px-4">
       <div className="w-full max-w-sm rounded-[var(--ev-r-panel)] border border-ev-line bg-ev-paper p-8 text-center shadow-[var(--ev-e-2)]">
         <BrandMark size={40} className="mx-auto" />
-        {phase === 'done' ? (
+        {authError ? (
+          <>
+            <h1 className="mt-5 text-lg font-semibold">Couldn&apos;t verify your sign-in</h1>
+            <p role="alert" className="mt-2 text-sm text-ev-warn-ink">{authError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-full bg-ev-brand font-round text-sm font-bold text-ev-on-brand shadow-[var(--ev-e-2)] hover:bg-ev-brand-hover"
+            >
+              Reload page
+            </button>
+          </>
+        ) : phase === 'done' ? (
           <>
             <CheckCircle2 className="mx-auto mt-6 h-8 w-8 text-emerald-500" />
             <h1 className="mt-3 text-lg font-semibold">You&apos;re signed in</h1>

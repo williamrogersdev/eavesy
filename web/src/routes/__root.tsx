@@ -12,7 +12,7 @@ import { classifyClerkNavigation } from '@/lib/clerk-navigation';
 import { siteConfig } from '@/lib/site';
 import appCss from '@/styles/globals.css?url';
 import { RootError, RootNotFound } from '@/components/ui/root-fallbacks';
-import { initBrowserAnalytics } from '@/lib/observability/browser';
+import { initBrowserAnalytics, reportClientError } from '@/lib/observability/browser';
 
 export const Route = createRootRoute({
   errorComponent: RootError,
@@ -107,13 +107,8 @@ function AppClerkProvider({ children }: { children: ReactNode }) {
       search: action.search as never,
       hash: action.hash,
       replace,
-    }).catch(() => {
-      const fallback = new URL(to, window.location.origin).href;
-      if (replace) {
-        window.location.replace(fallback);
-      } else {
-        window.location.assign(fallback);
-      }
+    }).catch((error: unknown) => {
+      reportClientError(error);
     });
   }, []);
 

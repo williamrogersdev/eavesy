@@ -4,7 +4,34 @@ import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
 import { appButton } from '@/components/ui/app-page';
 
-export type ClerkReadyState = 'loading' | 'ready' | 'error';
+export type ClerkReadyState = 'loading' | 'ready' | 'degraded' | 'error';
+
+/**
+ * Clerk sets `loaded: true` for both `'ready'` and `'degraded'` ("partially
+ * operational") and `'error'` only when ClerkJS fails to load.
+ */
+export function deriveClerkReadyState(loaded: boolean, status?: string): ClerkReadyState {
+  if (status === 'error') return 'error';
+  if (status === 'degraded') return 'degraded';
+  if (status === 'ready' || loaded) return 'ready';
+  return 'loading';
+}
+
+export function isConfirmedSignedOut(
+  isLoaded: boolean,
+  isSignedIn: boolean | undefined,
+): boolean {
+  return isLoaded && isSignedIn === false;
+}
+
+export function shouldShowAlreadySignedIn(opts: {
+  isLoaded: boolean;
+  isSignedIn: boolean | undefined;
+  splat: string | undefined;
+  startedSignedOut: boolean;
+}): boolean {
+  return Boolean(opts.isLoaded && opts.isSignedIn === true && !opts.splat && !opts.startedSignedOut);
+}
 
 interface ClerkRuntimeSurface {
   loaded: boolean;
@@ -17,36 +44,30 @@ interface ClerkRuntimeSurface {
 export function useClerkReadyState(): { state: ClerkReadyState; slow: boolean } {
   const clerk = useClerk();
   const runtime = clerk as unknown as ClerkRuntimeSurface;
-  const [state, setState] = useState<ClerkReadyState>(() => {
-    if (runtime.status === 'error' || runtime.status === 'degraded') return 'error';
-    if (runtime.loaded) return 'ready';
-    return 'loading';
-  });
+  const [state, setState] = useState<ClerkReadyState>(() =>
+    deriveClerkReadyState(runtime.loaded, runtime.status),
+  );
   const [timedOut, setTimedOut] = useState(false);
   const onLoadedRef = useRef<(() => void) | null>(null);
   const onLoadedSubscribedRef = useRef(false);
 
   useEffect(() => {
     let disposed = false;
-    if (runtime.status === 'error' || runtime.status === 'degraded') {
-      setState('error');
-      return;
-    }
-    if (runtime.loaded) {
-      setState('ready');
-      return;
+    const initial = deriveClerkReadyState(runtime.loaded, runtime.status);
+    if (initial !== 'loading') {
+      setState(initial);
+      if (initial === 'ready' || initial === 'error') return;
     }
 
     const markReady = () => {
-      if (!disposed) setState('ready');
+      if (!disposed) {
+        setState((prev) => (prev === 'degraded' ? prev : 'ready'));
+      }
     };
     const onStatus = (status: string) => {
       if (disposed) return;
-      if (status === 'ready') {
-        setState('ready');
-      } else if (status === 'error' || status === 'degraded') {
-        setState('error');
-      }
+      const next = deriveClerkReadyState(runtime.loaded, status);
+      if (next !== 'loading') setState(next);
     };
 
     onLoadedRef.current = markReady;
@@ -90,6 +111,21 @@ export function AuthLoading({ label, slow = false }: { label: string; slow?: boo
         </div>
       ) : null}
     </div>
+  );
+}
+
+export function DegradedAuthNotice() {
+  return (
+    <p role="status" className="mt-3 text-center text-xs text-ev-ink-2">
+      Sign-in may be slower than usual.{' '}
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="font-semibold text-ev-coat underline underline-offset-2"
+      >
+        Reload page
+      </button>
+    </p>
   );
 }
 
