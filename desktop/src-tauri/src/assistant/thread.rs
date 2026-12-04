@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use super::policy::Requester;
 
 /// Model steps per message before Eavesy stops and says so.
-const MAX_STEPS: usize = 10;
+const MAX_STEPS: usize = 12;
 /// Messages sent to the model: the latest ones, starting at something you said.
 const SENT_MESSAGES: usize = 40;
 /// And no more than this much JSON, under the cloud's 256 KB cap.
@@ -24,7 +24,7 @@ const SENT_BYTES: usize = 180 * 1024;
 const CHECKED_TURNS: usize = 3;
 /// Messages kept in the thread.
 const KEPT_MESSAGES: usize = 200;
-const TEXT_CHARS: usize = 4_000;
+pub(crate) const TEXT_CHARS: usize = 4_000;
 /// Most of the notes block sent with a turn (the cloud takes 8,000 per block), newest kept.
 const NOTE_CHARS: usize = 7_000;
 /// Longest request the C7 check takes.
@@ -314,8 +314,8 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
     emit(app);
 }
 
-/// The security checkup and library tools.
-const FEATURES: &[&str] = &["security", "library"];
+/// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, and library lookup.
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -698,6 +698,11 @@ pub async fn assistant_send(app: AppHandle, window: WebviewWindow, text: String,
     super::from_ui(&window)?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || send(&handle, text, spoken.unwrap_or(false))).await.map_err(|error| error.to_string())?
+}
+
+/// Whether Eavesy is currently answering a turn.
+pub fn is_busy(app: &AppHandle) -> bool {
+    app.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy
 }
 
 /// Your message, then Eavesy's answer to it. Blocking: call it off the main thread.
@@ -1201,6 +1206,8 @@ mod tests {
     #[test]
     fn turn_request_advertises_library_feature_and_clock() {
         assert!(FEATURES.contains(&"security"));
+        assert!(FEATURES.contains(&"awareness"));
+        assert!(FEATURES.contains(&"computer"));
         assert!(FEATURES.contains(&"library"));
         let clock = Clock { now_ms: 1_796_404_244_000, tz_offset_min: -420 };
         let req = TurnRequest {
@@ -1213,7 +1220,7 @@ mod tests {
             messages: &[],
         };
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["features"], serde_json::json!(["security", "library"]));
+        assert_eq!(json["features"], serde_json::json!(["security", "awareness", "computer", "library"]));
         assert_eq!(json["clock"], serde_json::json!({ "nowMs": 1_796_404_244_000i64, "tzOffsetMin": -420 }));
     }
 }

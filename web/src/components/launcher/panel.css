@@ -26,8 +26,9 @@
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  height: 44px;
+  height: 42px;
   padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--ev-line);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -52,9 +53,9 @@
 .ev-tb-word { font: 700 13.5px/1 var(--ev-font-round); letter-spacing: 0.005em; }
 
 /* ---------- toolbar + history head ---------- */
-.ev-toolbar { flex: none; margin: 0 12px; padding-top: 8px; }
+.ev-toolbar { flex: none; margin: 0 12px; padding-top: 10px; }
 /* "New capture" over the buttons, with where they save on the right. */
-.ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; margin: 0 2px 6px; }
+.ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 2px 7px; }
 .ev-section-label { margin: 0; color: var(--ev-ink-2); font: var(--ev-t-group); }
 .ev-toolbar-dest { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
 /* What the list shows: type chips, then search, in one row right above the list. */
@@ -63,14 +64,20 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  margin: 12px 12px 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--ev-line);
+  margin: 10px 12px 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ev-well) 65%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
 }
 .ev-listbar-types { display: flex; flex: 1; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ev-listbar-types::-webkit-scrollbar { display: none; }
-.ev-listbar .ev-chip { height: 24px; padding: 0 9px; box-shadow: none; font-weight: 550; }
-.ev-listbar .ev-chip[aria-pressed='true'] { color: var(--ev-ink); }
+.ev-listbar .ev-chip { height: 25px; padding: 0 9px; border-radius: 8px; box-shadow: none; font-weight: 550; }
+.ev-listbar .ev-chip[aria-pressed='true'] {
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line), var(--ev-e-1);
+  color: var(--ev-ink);
+}
 /* An open search takes the row; only the chosen type stays beside it. */
 .ev-listbar[data-search='true'] .ev-listbar-types { flex: none; }
 .ev-listbar[data-search='true'] .ev-chip[aria-pressed='false'] { display: none; }
@@ -81,11 +88,11 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  width: 28px;
-  height: 28px;
-  padding: 0 7px;
+  width: 26px;
+  height: 25px;
+  padding: 0 6px;
   overflow: hidden;
-  border-radius: var(--ev-r-pill);
+  border-radius: 8px;
   background: transparent;
   color: var(--ev-ink-2);
   cursor: pointer;
@@ -98,8 +105,9 @@
   flex: 1;
   width: auto;
   min-width: 0;
-  padding: 0 3px 0 9px;
-  background: var(--ev-well);
+  padding: 0 4px 0 8px;
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
   color: var(--ev-ink-3);
   cursor: text;
 }
@@ -113,10 +121,23 @@
   outline: none;
   background: transparent;
   color: var(--ev-ink);
-  font: 500 13px/1 var(--ev-font-round);
+  font: 450 12.5px/1 var(--ev-font-round);
 }
 .ev-search input::placeholder { color: var(--ev-ink-3); }
 .ev-search input::-webkit-search-cancel-button { display: none; }
+.ev-search-clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ev-ink-3);
+}
+.ev-search-clear:hover { background: var(--ev-hover); color: var(--ev-ink); }
 
 .ev-history { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; }
 /* The captures stay mounted under the conversation; shown, their parts sit in the history's column. */
@@ -126,12 +147,14 @@
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: auto;
-  padding: 0 10px 64px;
+  padding: 0 12px 72px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ev-ink) 18%, transparent) transparent;
   transition: opacity var(--ev-d-enter) var(--ev-ease-out);
 }
 /* The ask bar is a line taller while it shows the peek or attached captures. */
-.ev-history[data-bar-top] .ev-scroll { padding-bottom: 92px; }
-.ev-scroll::-webkit-scrollbar { width: 8px; }
+.ev-history[data-bar-top] .ev-scroll { padding-bottom: 98px; }
+.ev-scroll::-webkit-scrollbar { width: 6px; }
 .ev-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ev-ink) 16%, transparent); border-radius: 999px; }
 .ev-panel[data-dragging='true'] .ev-scroll,
 .ev-panel[data-dragging='true'] .ev-toolbar,
@@ -157,22 +180,33 @@
   top: 0;
   /* Above a row's hover actions (z 2), so they slide under the header when scrolled. */
   z-index: 3;
-  padding: 14px 0 4px 10px;
-  background: color-mix(in srgb, var(--ev-paper) 92%, transparent);
+  padding: 12px 4px 6px;
+  background: color-mix(in srgb, var(--ev-paper) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   color: var(--ev-ink-2);
   font: var(--ev-t-group);
 }
 .ev-row {
   position: relative;
-  padding: 8px 10px 10px;
-  border-radius: 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ev-raised) 56%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
   outline: none;
-  transition: background var(--ev-d-state) var(--ev-ease-out);
+  transition: background var(--ev-d-state) var(--ev-ease-out), box-shadow var(--ev-d-state) var(--ev-ease-out);
 }
 .ev-row:hover,
-.ev-row:focus-within { background: color-mix(in srgb, var(--ev-ink) 4.5%, transparent); }
+.ev-row:focus-within {
+  background: color-mix(in srgb, var(--ev-raised) 92%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ev-line-strong), var(--ev-e-1);
+}
 /* Going with the next question: a manila highlight, like a tab stuck to the page. */
-.ev-row[data-attached] { background: var(--ev-manila-soft); }
+.ev-row[data-attached] {
+  background: var(--ev-manila-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev-manila) 45%, transparent);
+}
 .ev-rh {
   display: flex;
   align-items: center;
@@ -201,7 +235,11 @@
 }
 .ev-row[data-kind] .ev-rh-kind { color: var(--ev-kind); }
 .ev-kind-dot { flex: none; width: 7px; height: 7px; border-radius: 2px 2px 2px 1px; background: var(--ev-kind); }
-.ev-listbar .ev-chip[data-kind][aria-pressed='true'] { background: var(--ev-kind-soft); color: var(--ev-kind); }
+.ev-listbar .ev-chip[data-kind][aria-pressed='true'] {
+  background: var(--ev-kind-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev-kind) 26%, transparent);
+  color: var(--ev-kind);
+}
 .ev-rh-kind { color: var(--ev-ink-2); font: 600 11.5px/1 var(--ev-font-round); overflow: hidden; text-overflow: ellipsis; }
 .ev-rh-device { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ev-rh-time { margin-left: auto; }
@@ -308,15 +346,17 @@
 
 .ev-actions {
   position: absolute;
-  right: 6px;
-  top: 4px;
+  right: 8px;
+  top: 6px;
   z-index: 2;
   display: flex;
   gap: 1px;
   padding: 2px;
   border-radius: var(--ev-r-ctl);
-  background: var(--ev-raised);
-  box-shadow: var(--ev-e-2);
+  background: color-mix(in srgb, var(--ev-raised) 92%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 0 0 1px var(--ev-line), var(--ev-e-2);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ev-d-state) var(--ev-ease-out);
@@ -325,6 +365,9 @@
 .ev-row:hover .ev-actions,
 .ev-row:focus-within .ev-actions,
 .ev-row[data-menu='true'] .ev-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .ev-actions { opacity: 1; pointer-events: auto; }
+}
 .ev-row:hover .ev-rh-time,
 .ev-row:focus-within .ev-rh-time,
 .ev-row[data-menu='true'] .ev-rh-time { visibility: hidden; }
@@ -356,12 +399,16 @@
   width: fit-content;
   max-width: 100%;
   height: auto;
+  margin-top: 8px;
   padding: 0;
   border: 0;
+  border-radius: 10px;
   background: var(--ev-well);
   cursor: zoom-in;
+  transition: transform var(--ev-d-press) var(--ev-ease-out);
 }
-.ev-thumb[data-kind='image'] img { width: auto; max-width: 100%; height: auto; max-height: 148px; object-fit: contain; }
+.ev-thumb[data-kind='image']:hover { transform: scale(1.005); }
+.ev-thumb[data-kind='image'] img { width: auto; max-width: 100%; height: auto; max-height: 168px; object-fit: contain; }
 /* Until the image decodes, its frame holds the full height, so the row settles once (and only shrinks). */
 .ev-thumb[data-kind='image'][data-loading='true'] { width: 100%; min-height: 148px; }
 .ev-thumb[data-kind='image']:focus-visible { outline: none; box-shadow: var(--ev-focus); }
@@ -688,13 +735,36 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ev-ink) 18%, transparent) transparent;
   /* Room for the ask bar floating over the bottom. */
-  padding: 10px 14px 92px;
+  padding: 10px 14px 96px;
   /* Turns fade out under the header instead of being cut against it. */
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
 }
-.ev-eavesy-empty { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px; align-items: start; margin-top: 18px; }
+.ev-eavesy-empty-wrap { display: flex; flex-direction: column; gap: 14px; margin: 18px 0 12px; }
+.ev-eavesy-empty { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px; align-items: start; }
 .ev-eavesy-empty .ev-bubble { margin-top: 10px; }
+.ev-eavesy-starters { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 78px; }
+.ev-eavesy-empty-wrap ~ .ev-rules-waiting { margin-top: 8px; padding-left: 78px; }
+.ev-starter-chip {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ev-raised);
+  box-shadow: inset 0 0 0 1px var(--ev-line);
+  color: var(--ev-ink-2);
+  font: 550 12px/16px var(--ev-font-round);
+  text-align: left;
+  transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out), box-shadow var(--ev-d-state) var(--ev-ease-out);
+}
+.ev-starter-chip:hover:not(:disabled) {
+  background: var(--ev-coat-soft);
+  box-shadow: inset 0 0 0 1px var(--ev-line-strong);
+  color: var(--ev-ink);
+}
+.ev-starter-chip:disabled { opacity: 0.45; cursor: default; }
+.ev-starter-chip:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 .ev-turns { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .ev-turn { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ev-turn[data-who='you'] { align-items: flex-end; }

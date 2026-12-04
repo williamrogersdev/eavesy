@@ -108,12 +108,33 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
       )}
       <div className="ev-eavesy-scroll" ref={scrollRef}>
         {turnCount === 0 && cardCount === 0 && (
-          <div className="ev-eavesy-empty">
-            <Mascot state="idle" />
-            <Bubble tail="left">
-              Ask me about anything you’ve captured, what your agents are up to, or to remember something for next time.
-              {eavesy.talkKeys ? ` Type below, or press ${eavesy.talkKeys} anywhere and just talk.` : ' Type below, or press the mic and talk.'}
-            </Bubble>
+          <div className="ev-eavesy-empty-wrap">
+            <div className="ev-eavesy-empty">
+              <Mascot state="idle" />
+              <Bubble tail="left">
+                Ask me about anything you’ve captured, what I’ve done or can do on this Mac, or ask me to open apps, find files, or run commands.
+                {eavesy.talkKeys ? ` Type below, or press ${eavesy.talkKeys} anywhere and just talk.` : ' Type below, or press the mic and talk.'}
+              </Bubble>
+            </div>
+            <div className="ev-eavesy-starters" role="group" aria-label="Suggested prompts">
+              {[
+                'What can you do on my Mac?',
+                'What have you done today?',
+                'What’s on my screen & clipboard?',
+                'Summarize my latest captures',
+                'Check leftover processes',
+              ].map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  className="ev-starter-chip"
+                  disabled={thread.busy || holding}
+                  onClick={() => void eavesy.send(starter).catch((error: unknown) => flash(errMsg(error, 'Couldn’t send that'), 4000, 'warn'))}
+                >
+                  {starter}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         <ol className="ev-turns" aria-live="polite">
