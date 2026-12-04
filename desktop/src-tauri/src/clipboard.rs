@@ -401,6 +401,26 @@ pub fn clipboard_list(app: AppHandle, query: Option<String>) -> Result<Listing, 
     with_db(&app, |conn, _| list(conn, query.as_deref().unwrap_or("")))
 }
 
+/// Recent clipboard items as compact summaries for the assistant's workspace context.
+pub fn recent_summary(app: &AppHandle, limit: usize) -> Vec<serde_json::Value> {
+    let Ok(listing) = with_db(app, |conn, _| list(conn, "")) else {
+        return Vec::new();
+    };
+    listing
+        .items
+        .into_iter()
+        .take(limit)
+        .map(|row| {
+            serde_json::json!({
+                "id": row.id,
+                "kind": row.kind,
+                "title": row.title,
+                "lastMs": row.last_ms,
+            })
+        })
+        .collect()
+}
+
 #[tauri::command(async)]
 pub fn clipboard_item(app: AppHandle, id: i64) -> Result<Option<Detail>, String> {
     let detail = with_db(&app, |conn, images| get(conn, images, id))?.map(|stored| stored.detail);

@@ -719,6 +719,7 @@ const NO_COUNTS: Record<HistoryFilter, number> = { all: 0, voice: 0, meetings: 0
 export const CaptureHistory = memo(function CaptureHistory({
   refreshRevision,
   openKey,
+  searchRequest = null,
   liveId,
   hasLive,
   dictationHotkey,
@@ -743,6 +744,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   refreshRevision: number;
   /** Bumped each time the panel opens: search and filter start fresh. */
   openKey: number;
+  /** An explicit search query routed from the floating command bar. */
+  searchRequest?: { query: string; nonce: number } | null;
   /** Saved prompts the search can find; null when signed out or still loading. */
   prompts?: SavedPrompt[] | null;
   /** Why the saved prompts couldn't be loaded. */
@@ -796,6 +799,14 @@ export const CaptureHistory = memo(function CaptureHistory({
     setQuery('');
     setFilter('all');
   }, [openKey]);
+  // Explicit search routed from the floating command bar overrides the fresh-open clear.
+  useEffect(() => {
+    if (!searchRequest) return;
+    setQuery(searchRequest.query);
+    setFilter('all');
+    setOpened(true);
+    requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
+  }, [searchRequest, searchRef]);
 
   // A search starting with "/" looks only for saved prompts, and only then does Return paste
   // one: Return in an ordinary search must never type into another app.
@@ -880,7 +891,7 @@ export const CaptureHistory = memo(function CaptureHistory({
             ref={searchRef}
             type="search"
             value={query}
-            placeholder="Search"
+            placeholder="Search captures or /prompts…"
             aria-label="Search captures"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -894,6 +905,17 @@ export const CaptureHistory = memo(function CaptureHistory({
               }
             }}
           />
+          {typed && (
+            <button
+              type="button"
+              className="ev-search-clear"
+              aria-label="Clear search"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+            >
+              <X size={13} strokeWidth={2} aria-hidden />
+            </button>
+          )}
         </label>
         </div>
       )}

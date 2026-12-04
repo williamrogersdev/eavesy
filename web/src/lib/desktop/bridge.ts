@@ -1241,6 +1241,11 @@ export async function onLauncherRecordings(cb: () => void): Promise<UnlistenFn> 
   if (!t) return () => {};
   return t.event.listen<unknown>('launcher:recordings', () => cb());
 }
+export async function onLauncherSearch(cb: (query: string) => void): Promise<UnlistenFn> {
+  const t = tauri();
+  if (!t) return () => {};
+  return t.event.listen<{ query?: string }>('launcher:search', (event) => cb(event.payload?.query ?? ''));
+}
 export async function onLauncherSetup(cb: () => void): Promise<UnlistenFn> {
   const t = tauri();
   if (!t) return () => {};

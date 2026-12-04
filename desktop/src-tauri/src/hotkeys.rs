@@ -579,6 +579,17 @@ pub fn show_launcher_and_emit(app: &AppHandle, event: Option<&'static str>) {
     }
 }
 
+pub fn show_launcher_and_emit_payload<S: Serialize + Clone + Send + 'static>(app: &AppHandle, event: &'static str, payload: S) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        show_launcher_on_main(&handle);
+        let _ = handle.emit(event, payload);
+    }) {
+        let message = format!("failed to schedule launcher open: {error}");
+        crate::telemetry::capture("launcher.open.dispatch", &message);
+    }
+}
+
 fn show_launcher_on_main(app: &AppHandle) {
     let was_visible = panel::is_visible(app);
     if let Some(window) = app.get_webview_window("main") {

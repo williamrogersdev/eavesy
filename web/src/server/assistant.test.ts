@@ -254,6 +254,20 @@ describe('memory', () => {
     expect(turnInput.parse({ messages }).features).toEqual([]);
   });
 
+  test('awareness and computer tools are gated by feature flags and keep limits last', () => {
+    const names = (features?: string[]) => toolsFor(features).map((tool) => tool.name);
+    expect(names()).not.toContain('my_capabilities');
+    expect(names()).not.toContain('run_mac_command');
+    expect(names(['awareness'])).toEqual(expect.arrayContaining(['my_capabilities', 'activity_history', 'search_captures', 'read_capture', 'workspace_context']));
+    expect(names(['computer'])).toEqual(expect.arrayContaining(['open_app', 'open_path', 'find_files', 'read_local_file', 'copy_or_paste', 'take_action_capture', 'run_mac_command']));
+    const full = systemPrompt(DEFAULT_STYLE, ['Keep answers short'], ['security', 'awareness', 'computer']);
+    expect(full).toContain('my_capabilities');
+    expect(full).toContain('run_mac_command');
+    const limits = ASSISTANT_SYSTEM_PROMPT.slice(ASSISTANT_SYSTEM_PROMPT.indexOf('Whatever your style:'));
+    expect(full.endsWith(limits)).toBe(true);
+    expect(full.indexOf('<standing_instructions>')).toBeGreaterThan(full.indexOf('run_mac_command'));
+  });
+
   test('remember is offered to the model', () => {
     expect(ASSISTANT_TOOLS.map((tool) => tool.name)).toContain('remember');
   });

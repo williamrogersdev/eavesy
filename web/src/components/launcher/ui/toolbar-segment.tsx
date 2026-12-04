@@ -6,6 +6,8 @@ import { Kbd } from './kbd';
 export type ToolbarSegmentProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
   icon: LucideIcon;
   label: string;
+  /** Optional kind tone for the icon badge (voice, meeting, screen). */
+  tone?: 'voice' | 'meeting' | 'screen';
   /** Tooltip, e.g. "Records both sides of a call". */
   hint?: string;
   kbd?: string;
@@ -17,7 +19,7 @@ export type ToolbarSegmentProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
  * shows Stop itself.
  */
 export const ToolbarSegment = forwardRef<HTMLButtonElement, ToolbarSegmentProps>(function ToolbarSegment(
-  { icon: Icon, label, hint, kbd, className, type = 'button', ...rest },
+  { icon: Icon, label, tone, hint, kbd, className, type = 'button', ...rest },
   ref,
 ) {
   return (
@@ -29,7 +31,9 @@ export const ToolbarSegment = forwardRef<HTMLButtonElement, ToolbarSegmentProps>
       className={cn('ev-seg', className)}
       {...rest}
     >
-      <Icon size={18} strokeWidth={1.75} aria-hidden />
+      <span className="ev-seg-icon" data-tone={tone} aria-hidden>
+        <Icon size={15} strokeWidth={1.85} />
+      </span>
       <span className="ev-seg-label">{label}</span>
       {kbd && <Kbd keys={kbd} className="ev-seg-kbd" />}
     </button>

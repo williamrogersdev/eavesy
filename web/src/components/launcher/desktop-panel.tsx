@@ -14,6 +14,7 @@ import {
   onDragDrop,
   onLauncherOpened,
   onLauncherRecordings,
+  onLauncherSearch,
   onLauncherSetup,
   onRecordingsUpdated,
   openSettingsWindow,
@@ -76,6 +77,7 @@ export function DesktopPanel() {
   const [setupPaired, setSetupPaired] = useState(false);
   // Bumped each time the panel opens, so prompts edited elsewhere show up and search starts fresh.
   const [opened, setOpened] = useState(0);
+  const [searchRequest, setSearchRequest] = useState<{ query: string; nonce: number } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
@@ -275,6 +277,11 @@ export function DesktopPanel() {
     runTask(async () => {
       const listeners = await Promise.all([
         onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); historyRef.current?.scrollTo({ top: 0 }); }),
+        onLauncherSearch((query) => {
+          setView((v) => (v === 'setup' ? v : 'list'));
+          setConversation(false);
+          setSearchRequest((prev) => ({ query, nonce: (prev?.nonce ?? 0) + 1 }));
+        }),
         onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
       ]);
       if (disposed) listeners.forEach((off) => off()); else unlisteners.push(...listeners);
@@ -559,6 +566,7 @@ export function DesktopPanel() {
             <CaptureHistory
               refreshRevision={historyRevision}
               openKey={opened}
+              searchRequest={searchRequest}
               prompts={savedPrompts.prompts}
               promptsError={savedPrompts.error}
               onRetryPrompts={savedPrompts.reload}
@@ -579,13 +587,14 @@ export function DesktopPanel() {
             <Composer
               ref={composerRef}
               dragActive={dragging}
-              placeholder={conversation ? 'Reply to Eavesy…' : attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy, or jot a note…'}
+              placeholder={conversation ? 'Reply to Eavesy…' : attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy, jot a note, or drop an image…'}
               onAsk={ask}
               askAlways={conversation}
               askBlocked={eavesy.thread.busy ? 'Eavesy is still answering' : eavesy.holding ? 'Finish clearing the conversation first' : undefined}
               top={askBarTop}
               tools={(
                 <IconButton
+                  className="ev-composer-mic"
                   icon={eavesy.listening ? Square : Mic}
                   filled={eavesy.listening}
                   label={eavesy.listening

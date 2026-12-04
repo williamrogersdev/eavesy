@@ -10,8 +10,8 @@
   --ev-paper: #fbf8f1;
   --ev-well: #f1ede2;
   --ev-raised: #fffefa;
-  --ev-line: #e4dfd2;
-  --ev-line-strong: #d0c9b8;
+  --ev-line: rgb(22 33 63 / 0.09);
+  --ev-line-strong: rgb(22 33 63 / 0.17);
   /* ink: deep navy, never #000 */
   --ev-ink: #16213f;
   --ev-ink-2: #505a75;
@@ -70,8 +70,8 @@
   --ev-hud-ink-2: rgb(246 239 228 / 0.62);
 
   --ev-focus: 0 0 0 2px var(--ev-paper), 0 0 0 4px var(--ev-coat);
-  /* Text fields: a hairline and a soft glow. Typing is focus enough; the coat ring stays for keyboard focus on controls. */
-  --ev-focus-field: 0 0 0 1px var(--ev-ink-3), 0 0 0 4px color-mix(in srgb, var(--ev-ink-3) 18%, transparent);
+  /* Text fields: a single crisp hairline and soft ambient glow (no double border). */
+  --ev-focus-field: 0 0 0 1px var(--ev-line-strong), 0 0 0 3px color-mix(in srgb, var(--ev-coat) 12%, transparent);
   --ev-hover: color-mix(in srgb, var(--ev-ink) 5%, transparent);
   --ev-press: color-mix(in srgb, var(--ev-ink) 9%, transparent);
 
@@ -122,23 +122,23 @@
   /* after hours */
   .launcher-scope,
   .ev {
-    /* night blue: the navy ink turned into the page, never a black slab */
-    --ev-paper: #111830;
-    --ev-well: #18203c; /* lighter than paper after hours: raised, not sunken */
-    --ev-raised: #1e2848;
-    --ev-line: #2c3759;
-    --ev-line-strong: #3d4a73;
-    --ev-ink: #eef0f7;
-    --ev-ink-2: #a7aecb;
-    --ev-ink-3: #8a93b3;
+    /* midnight ink: clean, crisp dark surface hierarchy */
+    --ev-paper: #0e121d;
+    --ev-well: #151a29;
+    --ev-raised: #1b2235;
+    --ev-line: rgb(255 255 255 / 0.08);
+    --ev-line-strong: rgb(255 255 255 / 0.15);
+    --ev-ink: #f3f5fa;
+    --ev-ink-2: #9ea7c2;
+    --ev-ink-3: #6e7896;
     --ev-brand: #f5c04e;
     --ev-brand-hover: #ffd06a;
     --ev-brand-soft: #40371a;
     --ev-on-brand: #16213f;
-    --ev-coat: #eef0f7; /* in the dark the coat turns to paper white */
+    --ev-coat: #f3f5fa; /* in the dark the coat turns to paper white */
     --ev-coat-hover: #ffffff;
-    --ev-coat-soft: #263058;
-    --ev-on-coat: #111830;
+    --ev-coat-soft: rgb(255 255 255 / 0.09);
+    --ev-on-coat: #0e121d;
     --ev-manila: #f0c879;
     --ev-manila-shade: #d9ab55;
     --ev-manila-soft: #3a3320;
