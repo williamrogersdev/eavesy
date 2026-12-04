@@ -3,6 +3,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
+import { fetchWithSessionRefresh, refreshClerkSession, tryOneShotReload } from '@/lib/auth-fetch';
 import { isRecord, optionalString } from '@/lib/json';
 import { useSignOut } from '@/lib/use-sign-out';
 import { resolveActor } from '@/server/auth';
@@ -24,9 +25,31 @@ export const Route = createFileRoute('/connect/mcp')({
     Object.fromEntries(
       PARAM_KEYS.flatMap((key) => (typeof search[key] === 'string' ? [[key, search[key]]] : [])),
     ),
-  beforeLoad: async ({ location }) => {
-    if (!(await isSignedIn())) {
-      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(location.href)}` });
+  beforeLoad: async ({ search }) => {
+    const query = new URLSearchParams(search).toString();
+    const returnTo = query ? `/connect/mcp?${query}` : '/connect/mcp';
+    let signedIn = false;
+    let checkFailed = false;
+    try {
+      signedIn = await isSignedIn();
+    } catch {
+      checkFailed = true;
+    }
+    if (!signedIn && typeof window !== 'undefined') {
+      if (await refreshClerkSession()) {
+        try {
+          signedIn = await isSignedIn();
+          checkFailed = false;
+        } catch {
+          checkFailed = true;
+        }
+      }
+      if (!signedIn && checkFailed && tryOneShotReload('eavesy:connect-mcp-reload', returnTo)) {
+        return;
+      }
+    }
+    if (!signedIn) {
+      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
     }
   },
   head: () => ({
@@ -53,21 +76,40 @@ function ConnectMcpPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams(params).toString();
+  const returnTo = query ? `/connect/mcp?${query}` : '/connect/mcp';
+  const redirectToSignIn = () => {
+    window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(returnTo)}`);
+  };
 
   useEffect(() => {
-    void fetch('/api/me')
+    let cancelled = false;
+    void fetchWithSessionRefresh('/api/me')
       .then(async (response): Promise<unknown> => (response.ok ? response.json() : null))
-      .then((value) => { if (isRecord(value)) setEmail(optionalString(value.email) ?? null); })
+      .then((value) => {
+        if (!cancelled && isRecord(value)) setEmail(optionalString(value.email) ?? null);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    void fetch(`/api/oauth/authorize?${query}`)
-      .then(async (response): Promise<{ ok: boolean; value: unknown }> => ({
+    let cancelled = false;
+    setRequest(null);
+    setError(null);
+    void fetchWithSessionRefresh(`/api/oauth/authorize?${query}`)
+      .then(async (response): Promise<{ ok: boolean; status: number; value: unknown }> => ({
         ok: response.ok,
+        status: response.status,
         value: await response.json().catch(() => null),
       }))
-      .then(({ ok, value }) => {
+      .then(({ ok, status, value }) => {
+        if (cancelled) return;
+        if (status === 401) {
+          window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(query ? `/connect/mcp?${query}` : '/connect/mcp')}`);
+          return;
+        }
         if (!isRecord(value)) throw new Error('Something went wrong. Please try again.');
         if (!ok) throw new Error(`This app can't connect: ${optionalString(value.error) ?? 'the request is invalid'}.`);
         setRequest({
@@ -76,18 +118,27 @@ function ConnectMcpPage() {
           canWrite: Array.isArray(value.scopes) && value.scopes.includes('write'),
         });
       })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Something went wrong. Please try again.'));
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Something went wrong. Please try again.');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [query]);
 
   const decide = async (decision: 'approve' | 'deny') => {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch('/api/oauth/authorize', {
+      const response = await fetchWithSessionRefresh('/api/oauth/authorize', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ params, decision, scopes: allowWrite ? ['read', 'write'] : ['read'] }),
       });
+      if (response.status === 401) {
+        redirectToSignIn();
+        return;
+      }
       const value: unknown = await response.json().catch(() => null);
       const redirectTo = isRecord(value) ? optionalString(value.redirectTo) : undefined;
       if (!redirectTo) throw new Error('Something went wrong. Please try again.');
@@ -99,7 +150,7 @@ function ConnectMcpPage() {
   };
 
   const switchAccount = () => {
-    void signOut({ redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(`/connect/mcp?${query}`)}` });
+    void signOut({ redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
   };
 
   return (

@@ -1,12 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { SignUp, useAuth } from '@clerk/tanstack-react-start';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { appReturnPath } from '@/lib/auth-return';
-import { ArrowRight, Loader2 } from 'lucide-react';
 import { AuthFrame, AuthUnavailable } from '@/components/auth/auth-frame';
-import { BrandMark } from '@/components/brand-mark';
+import {
+  AlreadySignedIn,
+  AuthLoadError,
+  AuthLoading,
+  useClerkReadyState,
+} from '@/components/auth/clerk-auth-surface';
 
 export const Route = createFileRoute('/sign-up/$')({
+  validateSearch: (search: Record<string, unknown>) => ({
+    redirect_url: typeof search.redirect_url === 'string' ? search.redirect_url : undefined,
+  }),
   head: () => ({
     meta: [
       { title: 'Sign up' },
@@ -24,40 +31,41 @@ function SignUpPage() {
 }
 
 function ConfiguredSignUpPage() {
+  const { redirect_url } = Route.useSearch();
+  const redirectUrl = appReturnPath(redirect_url);
+  const { _splat } = Route.useParams();
   const { isLoaded, isSignedIn } = useAuth();
-  const [redirectUrl] = useState(() => typeof window === 'undefined' ? '/app' : appReturnPath(new URLSearchParams(window.location.search).get('redirect_url')));
+  const { state: clerkState, slow } = useClerkReadyState();
+  const [startedSignedOut, setStartedSignedOut] = useState(() => !isSignedIn);
+
+  useEffect(() => {
+    if (!isSignedIn) setStartedSignedOut(true);
+  }, [isSignedIn]);
+
+  useEffect(() => {
+    if (!startedSignedOut || !isSignedIn || _splat) return;
+    const timer = window.setTimeout(() => {
+      window.location.assign(redirectUrl);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [startedSignedOut, isSignedIn, _splat, redirectUrl]);
+
+  const showAlreadySignedIn = isLoaded && isSignedIn && !_splat && !startedSignedOut;
+
   return (
     <AuthFrame>
-      {!isLoaded ? (
-        <div className="flex flex-col items-center gap-3 text-ev-ink-2">
-          <BrandMark size={40} />
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <span className="text-sm">Preparing your workspace…</span>
-        </div>
-      ) : isSignedIn ? (
+      {showAlreadySignedIn ? (
         <AlreadySignedIn href={redirectUrl} />
+      ) : clerkState === 'error' ? (
+        <AuthLoadError action="sign up" />
+      ) : clerkState !== 'ready' ? (
+        <AuthLoading label="Preparing your workspace…" slow={slow} />
       ) : (
-        <SignUp forceRedirectUrl={redirectUrl} signInForceRedirectUrl={redirectUrl} />
+        <SignUp
+          forceRedirectUrl={redirectUrl}
+          signInForceRedirectUrl={redirectUrl}
+        />
       )}
     </AuthFrame>
-  );
-}
-
-function AlreadySignedIn({ href }: { href: string }) {
-  return (
-    <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl border border-ev-line bg-ev-paper p-8 text-center shadow-[var(--ev-e-2)]">
-      <BrandMark size={40} />
-      <h1 className="text-lg font-semibold">You&apos;re already signed in</h1>
-      <p className="text-sm text-ev-ink-2">
-        Head to your dashboard to start capturing context.
-      </p>
-      <a
-        href={href}
-        className="inline-flex items-center gap-2 rounded-full bg-ev-brand px-5 py-2.5 font-round text-sm font-bold text-ev-on-brand shadow-[var(--ev-e-2)] hover:bg-ev-brand-hover"
-      >
-        Go to your dashboard
-        <ArrowRight className="h-4 w-4" />
-      </a>
-    </div>
   );
 }

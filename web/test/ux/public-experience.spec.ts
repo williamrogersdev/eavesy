@@ -110,6 +110,12 @@ test('signed-out recorder redirect does not leak a false first-run query', async
   expect(page.url()).not.toContain('first%3Dfalse');
 });
 
+test('signed-out connect/mac strips Clerk handshake parameters from redirect_url', async ({ page }) => {
+  await page.goto('/connect/mac?code=TESTCODE1&__clerk_handshake_nonce=stale', { waitUntil: 'networkidle' });
+  await expect(page).toHaveURL(/\/sign-in\?redirect_url=%2Fconnect%2Fmac%3Fcode%3DTESTCODE1$/);
+  expect(page.url()).not.toContain('__clerk_handshake_nonce');
+});
+
 test('the Mac download is the primary public call to action', async ({ page }) => {
   await page.goto('/', { waitUntil: 'networkidle' });
   const download = page.getByRole('link', { name: 'Download for Mac' }).first();

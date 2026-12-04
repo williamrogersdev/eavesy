@@ -4,9 +4,11 @@ import {
   Outlet,
   Scripts,
   createRootRoute,
+  useNavigate,
 } from '@tanstack/react-router';
 import { ClerkProvider } from '@clerk/tanstack-react-start';
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { classifyClerkNavigation } from '@/lib/clerk-navigation';
 import { siteConfig } from '@/lib/site';
 import appCss from '@/styles/globals.css?url';
 import { RootError, RootNotFound } from '@/components/ui/root-fallbacks';
@@ -74,6 +76,65 @@ function RootComponent() {
   );
 }
 
+function AppClerkProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
+
+  const runNav = useCallback((to: string, replace: boolean): Promise<void> => {
+    if (typeof window === 'undefined') return Promise.resolve();
+    const action = classifyClerkNavigation(
+      window.location.pathname,
+      to,
+      window.location.origin,
+      replace,
+    );
+    if (action.kind === 'hard') {
+      if (replace) {
+        window.location.replace(action.href);
+      } else {
+        window.location.assign(action.href);
+      }
+      return Promise.resolve();
+    }
+    if (action.kind === 'replace-history') {
+      try {
+        window.history.replaceState(window.history.state, '', action.relativeUrl);
+        return Promise.resolve();
+      } catch {
+        // Fall through to router navigation if replaceState fails.
+      }
+    }
+    const spa =
+      action.kind === 'spa'
+        ? action
+        : classifyClerkNavigation('', action.relativeUrl, window.location.origin, replace);
+    if (spa.kind !== 'spa') return Promise.resolve();
+    return navigateRef.current({
+      to: spa.to as never,
+      search: spa.search as never,
+      hash: spa.hash,
+      replace,
+    });
+  }, []);
+
+  const routerPush = useCallback((to: string) => runNav(to, false), [runNav]);
+  const routerReplace = useCallback((to: string) => runNav(to, true), [runNav]);
+
+  return (
+    <ClerkProvider
+      signInFallbackRedirectUrl="/app"
+      signUpFallbackRedirectUrl="/app"
+      routerPush={routerPush}
+      routerReplace={routerReplace}
+    >
+      {children}
+    </ClerkProvider>
+  );
+}
+
 function RootDocument({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className="ev h-full antialiased">
@@ -82,12 +143,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         {import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ? (
-          <ClerkProvider
-            signInFallbackRedirectUrl="/app"
-            signUpFallbackRedirectUrl="/app"
-          >
-            {children}
-          </ClerkProvider>
+          <AppClerkProvider>{children}</AppClerkProvider>
         ) : (
           children
         )}
