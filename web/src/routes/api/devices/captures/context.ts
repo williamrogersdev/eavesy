@@ -272,7 +272,11 @@ export const Route = createFileRoute('/api/devices/captures/context')({
             transcript,
           }),
         });
-        await onCreated(savedId);
+        try {
+          await onCreated(savedId);
+        } catch (err) {
+          console.warn('[screen-context] post-create notification failed', savedId, err);
+        }
         return Response.json({ id: savedId }, { status: 201 });
       },
     },

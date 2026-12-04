@@ -1246,6 +1246,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (query.length > 1000) throw new UserFacingError('query must be at most 1000 characters');
       const filter = await itemFilter(db, userId, args);
       const limit = clampLimit(args.limit);
+      // Capture-only searches must run without a Workers AI / Vectorize call or search quota charge
+      // (`test/workers/mcp.test.ts`); default all-kind or meeting/dictation searches still merge capture vectors.
       const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation');
       const semantic = byMeaning ? await semanticMatches(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX)) : [];
       const excerpts = await vectorExcerpts(db, userId, semantic);

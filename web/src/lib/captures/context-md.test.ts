@@ -22,8 +22,8 @@ describe('buildCaptureContextMd', () => {
     expect(md).toContain('- **URL**: https://github.com/org/repo/pull/42');
     expect(md).toContain('## Note\n\nCheck why token refresh loops here');
     expect(md).toContain('## Selected Text\n\n```\nif (!session) return redirect();\n```');
-    expect(md).toContain('## Visible UI Text\n\nExplorer\nauth.ts\nTerminal');
-    expect(md).toContain('## Image Text / Description\n\nCode editor showing auth.ts line 42.');
+    expect(md).toContain('## Visible UI Text\n\n```\nExplorer\nauth.ts\nTerminal\n```');
+    expect(md).toContain('## Image Text / Description\n\n```\nCode editor showing auth.ts line 42.\n```');
   });
 
   test('omits empty sections cleanly', () => {

@@ -197,7 +197,10 @@ enum ContextCapture {
         }
 
         let (selectedText, axText, axTitle) = extractAccessibility(
-            pid: front.pid, maxChars: axMaxChars)
+            pid: front.pid,
+            bundleId: front.bundleId,
+            frontWindowTitle: front.windowTitle,
+            maxChars: axMaxChars)
         let resolvedTitle = front.windowTitle ?? axTitle
         if isSensitiveApp(bundleId: front.bundleId, windowTitle: resolvedTitle) {
             return CapturedContextMetadata(
@@ -227,7 +230,12 @@ enum ContextCapture {
             pid: front.pid)
     }
 
-    static func extractAccessibility(pid: pid_t, maxChars: Int = 10_000) -> (
+    static func extractAccessibility(
+        pid: pid_t,
+        bundleId: String? = nil,
+        frontWindowTitle: String? = nil,
+        maxChars: Int = 10_000
+    ) -> (
         selectedText: String?, axText: String?, windowTitle: String?
     ) {
         guard AXIsProcessTrusted() else {
@@ -236,6 +244,24 @@ enum ContextCapture {
 
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.5)
+
+        var windowTitle: String?
+        let focusedWindow =
+            axElementAttr(appEl, kAXFocusedWindowAttribute as CFString)
+            ?? axElementAttr(appEl, kAXMainWindowAttribute as CFString)
+        if let focusedWindow,
+            let title = axStringAttr(focusedWindow, kAXTitleAttribute as CFString)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            !title.isEmpty
+        {
+            windowTitle = title
+        }
+
+        // Check window title before enabling Chromium AXManualAccessibility or walking the AX tree.
+        if isSensitiveApp(bundleId: bundleId, windowTitle: frontWindowTitle ?? windowTitle) {
+            return (nil, nil, nil)
+        }
+
         // Unlock Chromium/Electron accessibility trees (Chrome, Arc, Cursor, Slack, VS Code).
         AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
@@ -251,17 +277,8 @@ enum ContextCapture {
             }
         }
 
-        var windowTitle: String?
         var axText: String?
-        if let focusedWindow = axElementAttr(appEl, kAXFocusedWindowAttribute as CFString)
-            ?? axElementAttr(appEl, kAXMainWindowAttribute as CFString)
-        {
-            if let title = axStringAttr(focusedWindow, kAXTitleAttribute as CFString)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                !title.isEmpty
-            {
-                windowTitle = title
-            }
+        if let focusedWindow {
 
             var lines: [String] = []
             var totalChars = 0

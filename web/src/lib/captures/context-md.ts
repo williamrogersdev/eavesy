@@ -59,10 +59,14 @@ export function buildCaptureContextMd(input: CaptureContextFields): string {
     lines.push('', '## Selected Text', '', fence, sel, fence);
   }
   if (input.axText?.trim()) {
-    lines.push('', '## Visible UI Text', '', input.axText.trim());
+    const ax = input.axText.trim();
+    const fence = codeFenceFor(ax);
+    lines.push('', '## Visible UI Text', '', fence, ax, fence);
   }
   if (input.transcript?.trim()) {
-    lines.push('', '## Image Text / Description', '', input.transcript.trim());
+    const tr = input.transcript.trim();
+    const fence = codeFenceFor(tr);
+    lines.push('', '## Image Text / Description', '', fence, tr, fence);
   }
 
   return `${lines.join('\n')}\n`;

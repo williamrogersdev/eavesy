@@ -37,25 +37,29 @@ impl Drop for CaptureFlightGuard {
 
 /// Hide Eavesy's panel synchronously on the main thread so the prior app's window
 /// becomes frontmost before `SwiftAudio --snapshot` captures it.
-pub fn hide_panel_and_wait(app: &AppHandle) -> bool {
+/// Returns `Ok(was_visible)` when safe to capture, or `Err` if hiding timed out.
+pub fn hide_panel_and_wait(app: &AppHandle) -> Result<bool, String> {
     let was_visible = panel::is_visible(app);
     if !was_visible {
-        return false;
+        return Ok(false);
     }
     let (tx, rx) = mpsc::sync_channel::<()>(1);
     let handle = app.clone();
-    if app
-        .run_on_main_thread(move || {
-            let _ = panel::hide(&handle);
-            let _ = tx.send(());
-        })
-        .is_ok()
+    app.run_on_main_thread(move || {
+        let _ = panel::hide(&handle);
+        let _ = tx.send(());
+    })
+    .map_err(|e| format!("could not schedule panel hide: {e}"))?;
+
+    if rx
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .is_err()
     {
-        let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
-        // Brief yield so WindowServer finishes activating the underlying app window.
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        return Err("panel did not hide in time".to_string());
     }
-    true
+    // Brief yield so WindowServer finishes activating the underlying app window.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -212,7 +216,7 @@ pub fn capture_screen_context_inner(app: &AppHandle) -> Result<ScreenContextDraf
 pub fn capture_screen_context(app: AppHandle) -> Result<ScreenContextDraft, String> {
     let _guard = CaptureFlightGuard::try_acquire()
         .ok_or_else(|| "a screen context capture is already in progress".to_string())?;
-    let was_visible = hide_panel_and_wait(&app);
+    let was_visible = hide_panel_and_wait(&app)?;
     let result = capture_screen_context_inner(&app);
     if was_visible {
         let _ = app.run_on_main_thread({

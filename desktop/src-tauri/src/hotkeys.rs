@@ -543,7 +543,11 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
                     let Some(_guard) = crate::screen_context::CaptureFlightGuard::try_acquire() else {
                         return;
                     };
-                    crate::screen_context::hide_panel_and_wait(&handle);
+                    if let Err(err) = crate::screen_context::hide_panel_and_wait(&handle) {
+                        tracing::warn!("screen context aborted: {err}");
+                        show_launcher(&handle);
+                        return;
+                    }
                     match crate::screen_context::capture_screen_context_inner(&handle) {
                         Ok(draft) => show_launcher_and_emit_payload(&handle, EVENT_SCREEN_CONTEXT, draft),
                         Err(err) => {
