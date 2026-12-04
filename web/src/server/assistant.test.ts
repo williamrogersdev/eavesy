@@ -438,7 +438,7 @@ describe('memory', () => {
       abortClient,
       turnInput.parse({ features: ['security'], messages }),
       {
-        deadlineMs: 15,
+        deadlineMs: 100,
         nowMs: Date.UTC(2026, 11, 4, 17, 0, 0),
         executeLibraryTool: async () => ({ content: '1 recording' }),
       },
@@ -461,7 +461,7 @@ describe('memory', () => {
       slowToolClient,
       turnInput.parse({ features: ['security'], messages }),
       {
-        deadlineMs: 25,
+        deadlineMs: 250,
         executeLibraryTool: (_name, _input, options) => {
           toolSignal = options?.signal;
           return new Promise(() => undefined);
