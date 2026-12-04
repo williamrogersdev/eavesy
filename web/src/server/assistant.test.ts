@@ -347,7 +347,44 @@ describe('memory', () => {
     const deferredMac = secondUserBlocks.find((b) => b.tool_use_id === 't_mac');
     expect(deferredMac?.is_error).toBe(true);
     expect(deferredMac?.content).toContain('NOT executed yet');
-    expect(reply.content).toEqual([{ type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild.' }]);
+    expect(reply.content).toEqual([
+      { type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild. (Skipped Mac action: machine_overview.)' },
+    ]);
+
+    // When a deferred Mac tool is re-issued on the next step, no skipped notice is appended,
+    // and duplicate deferred calls to the same tool are counted and pluralized accurately.
+    let reissueTurn = 0;
+    const reissueClient: AssistantClient = {
+      messages: {
+        create: async () => {
+          reissueTurn += 1;
+          if (reissueTurn === 1) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 'r1', name: 'list_recordings', input: {} },
+                { type: 'tool_use', id: 'r2', name: 'read_local_file', input: { path: '~/a' } },
+                { type: 'tool_use', id: 'r3', name: 'read_local_file', input: { path: '~/b' } },
+                { type: 'tool_use', id: 'r4', name: 'machine_overview', input: {} },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          return {
+            stop_reason: 'tool_use',
+            content: [{ type: 'tool_use', id: 'r5', name: 'machine_overview', input: {} }],
+          } as unknown as Anthropic.Message;
+        },
+      },
+    };
+    const reissued = await runTurnWithLibrary(
+      reissueClient,
+      turnInput.parse({ features: ['security'], messages }),
+      { executeLibraryTool: async () => ({ content: '1 recording' }) },
+    );
+    expect(reissued.content.map((b) => (b.type === 'tool_use' ? b.name : b.text))).toEqual([
+      'machine_overview',
+      '(Skipped 2 Mac actions: read_local_file (x2).)',
+    ]);
 
     // Extra-step quota exhaustion stops cleanly with a text answer and discloses skipped Mac actions.
     const gatedClient: AssistantClient = {
@@ -398,6 +435,7 @@ describe('memory', () => {
     expect(timedOut.stopReason).toBe('end_turn');
     expect((timedOut.content[0] as { text: string }).text).toContain('took too long');
 
+    let toolSignal: AbortSignal | undefined;
     const slowToolClient: AssistantClient = {
       messages: {
         create: async () => ({
@@ -411,11 +449,15 @@ describe('memory', () => {
       turnInput.parse({ features: ['security'], messages }),
       {
         deadlineMs: 25,
-        executeLibraryTool: () => new Promise(() => undefined),
+        executeLibraryTool: (_name, _input, options) => {
+          toolSignal = options?.signal;
+          return new Promise(() => undefined);
+        },
       },
     );
     expect(slowToolReply.stopReason).toBe('end_turn');
     expect((slowToolReply.content[0] as { text: string }).text).toContain('took too long');
+    expect(toolSignal?.aborted).toBe(true);
   });
 
   test('awareness and computer tools are gated by feature flags and keep limits last', () => {
