@@ -575,7 +575,12 @@ export interface CheckReply {
 
 /** The part of the Anthropic client this needs, so tests can pass a fake. */
 export interface AssistantClient {
-  messages: { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
+  messages: {
+    create(
+      params: Anthropic.MessageCreateParamsNonStreaming,
+      options?: { signal?: AbortSignal },
+    ): Promise<Anthropic.Message>;
+  };
 }
 
 /** One fenced line per note. The same characters the Mac strips: controls and line separators. */
@@ -611,6 +616,7 @@ export async function runTurn(
   },
   /** The account's choice of model (`chosenModel`); absent is the default. */
   model?: string,
+  options?: { signal?: AbortSignal },
 ): Promise<TurnReply> {
   const notes = memoryBlock(input.memory ?? [], input.about ?? []);
   const prompt = systemPrompt(input.style, input.instructions, input.features, input.clock);
@@ -620,7 +626,7 @@ export async function runTurn(
     system: notes ? [{ type: 'text', text: prompt }, { type: 'text', text: notes }] : prompt,
     tools: toolsFor(input.features),
     messages: input.messages,
-  });
+  }, options?.signal ? { signal: options.signal } : undefined);
   // Metadata only: never log the conversation.
   const cut = message.stop_reason === 'max_tokens';
   if (cut) console.warn(JSON.stringify({ message: 'assistant turn hit max_tokens' }));
@@ -657,23 +663,47 @@ export async function runTurnWithLibrary(
   const clock: AssistantClock = input.clock ?? { nowMs: opts.nowMs ?? startedAt, tzOffsetMin: 0, tzName: 'UTC' };
   const serverFeatures = [...input.features.filter((f) => f !== 'cloud_library'), 'cloud_library'];
   const messages = [...input.messages];
+  const pendingLocalTools = new Set<string>();
+
+  const stopNotice = (base: string): TurnReply => {
+    const suffix = pendingLocalTools.size
+      ? ` (Skipped Mac action${pendingLocalTools.size > 1 ? 's' : ''}: ${[...pendingLocalTools].join(', ')}.)`
+      : '';
+    return { content: [{ type: 'text', text: `${base}${suffix}` }], stopReason: 'end_turn' };
+  };
+
+  const runBoundedTurn = async (turnMessages: TurnInput['messages']): Promise<TurnReply | null> => {
+    const remainingMs = SERVER_LIBRARY_DEADLINE_MS - (Date.now() - startedAt);
+    if (remainingMs <= 0) return null;
+    const signal = AbortSignal.timeout(remainingMs);
+    try {
+      return await runTurn(
+        client,
+        { ...input, features: serverFeatures, clock, messages: turnMessages },
+        opts.model,
+        { signal },
+      );
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) {
+        return null;
+      }
+      throw error;
+    }
+  };
 
   for (let step = 0; step < MAX_SERVER_LIBRARY_STEPS; step++) {
     if (step > 0) {
-      if (Date.now() - startedAt > SERVER_LIBRARY_DEADLINE_MS) {
-        return {
-          content: [{ type: 'text', text: 'That took too long while searching your recordings. Try a narrower question.' }],
-          stopReason: 'end_turn',
-        };
+      if (Date.now() - startedAt >= SERVER_LIBRARY_DEADLINE_MS) {
+        return stopNotice('That took too long while searching your recordings. Try a narrower question.');
       }
       if (opts.admitExtraStep && !(await opts.admitExtraStep())) {
-        return {
-          content: [{ type: 'text', text: 'I reached the request limit while searching your recordings. Try asking a more specific question.' }],
-          stopReason: 'end_turn',
-        };
+        return stopNotice('I reached the request limit while searching your recordings. Try asking a more specific question.');
       }
     }
-    const reply = await runTurn(client, { ...input, features: serverFeatures, clock, messages }, opts.model);
+    const reply = await runBoundedTurn(messages);
+    if (!reply) {
+      return stopNotice('That took too long while searching your recordings. Try a narrower question.');
+    }
     const toolCalls = reply.content.filter((block): block is Extract<TurnReply['content'][number], { type: 'tool_use' }> => block.type === 'tool_use');
     const hasLibraryCall = toolCalls.some((call) => CLOUD_LIBRARY_TOOL_NAMES.has(call.name));
     if (!hasLibraryCall) {
@@ -690,12 +720,19 @@ export async function runTurnWithLibrary(
           content: keepStart(result.content, RESULT_CHARS),
           ...(result.isError ? { is_error: true } : {}),
         });
+      } else {
+        // Explicit error result tells the model the local Mac call did not run yet so it
+        // knows to re-issue it cleanly on the next turn (and Anthropic history stays valid).
+        pendingLocalTools.add(call.name);
+        toolResults.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          is_error: true,
+          content: `Mac tool "${call.name}" was NOT executed yet because the server ran recording lookups first. Do not assume it happened; re-issue "${call.name}" on your next step if you still need it.`,
+        });
       }
     }
-    // Keep only the executed cloud library tool_use blocks in history so any mixed local Mac
-    // tool call is neither faked as complete nor rejected; the model can emit it cleanly next.
     const assistantContent = reply.content
-      .filter((part) => part.type !== 'tool_use' || CLOUD_LIBRARY_TOOL_NAMES.has(part.name))
       .map((part) => (part.type === 'text' ? part : { ...part, input: (part.input ?? {}) as Record<string, unknown> }));
     messages.push(
       { role: 'assistant', content: assistantContent },
@@ -703,22 +740,19 @@ export async function runTurnWithLibrary(
     );
   }
 
-  if (Date.now() - startedAt > SERVER_LIBRARY_DEADLINE_MS || (opts.admitExtraStep && !(await opts.admitExtraStep()))) {
-    return {
-      content: [{ type: 'text', text: 'I checked several recordings and hit the step limit. Ask a narrower question if you need more detail.' }],
-      stopReason: 'end_turn',
-    };
+  if (Date.now() - startedAt >= SERVER_LIBRARY_DEADLINE_MS || (opts.admitExtraStep && !(await opts.admitExtraStep()))) {
+    return stopNotice('I checked several recordings and hit the step limit. Ask a narrower question if you need more detail.');
   }
   // Keep `serverFeatures` so tool definitions match the history; strip any unexecuted library calls from the final reply.
-  const finalReply = await runTurn(client, { ...input, features: serverFeatures, clock, messages }, opts.model);
+  const finalReply = await runBoundedTurn(messages);
+  if (!finalReply) {
+    return stopNotice('That took too long while searching your recordings. Try a narrower question.');
+  }
   const safeContent = finalReply.content.filter(
     (part) => part.type !== 'tool_use' || !CLOUD_LIBRARY_TOOL_NAMES.has(part.name),
   );
   if (!safeContent.length) {
-    return {
-      content: [{ type: 'text', text: 'I checked several recordings and hit the step limit. Ask a narrower question if you need more detail.' }],
-      stopReason: 'end_turn',
-    };
+    return stopNotice('I checked several recordings and hit the step limit. Ask a narrower question if you need more detail.');
   }
   const hasToolUse = safeContent.some((part) => part.type === 'tool_use');
   return {

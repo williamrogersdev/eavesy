@@ -164,12 +164,11 @@ export const Route = createFileRoute('/api/search')({
         };
 
         const rankedLexical = [...lexicalRows, ...extraRows]
-          .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt)
-          .slice(0, limit * 2);
+          .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt);
 
-        const lexicalItems: SearchItem[] = rankedLexical.map((meeting) => ({
+        const lexicalItems: SearchItem[] = rankedLexical.map((meeting, rank) => ({
           kind: 'meeting' as const,
-          score: 1 + scoreMeeting(meeting) * 0.1,
+          score: 1 / (60 + rank + 1),
           excerpt: matchingExcerpt(
             segExcerpts.get(meeting.id) ?? meeting.summaryOverrideMd ?? meeting.tldr ?? meeting.decisionsJson ?? meeting.topicsJson ?? meeting.notesMd ?? meeting.transcriptOverrideMd ?? meeting.description,
             terms.length ? terms[0] : q,
@@ -287,15 +286,36 @@ export const Route = createFileRoute('/api/search')({
             return null;
           }).filter((item): item is SearchItem => item !== null) ?? [];
 
-        const byKey = new Map<string, SearchItem>();
-        for (const item of [...lexicalItems, ...items]) {
+        // Dedup semantic chunks by recording in rank order, then fuse lexical + semantic via RRF.
+        const semanticByKey = new Map<string, SearchItem>();
+        for (const item of items) {
           const key = searchItemKey(item);
-          const existing = byKey.get(key);
-          if (!existing || item.score > existing.score) {
-            byKey.set(key, item);
+          if (!semanticByKey.has(key)) {
+            semanticByKey.set(key, item);
           }
         }
-        const combined = [...byKey.values()].sort((a, b) => b.score - a.score);
+        const semanticRanked = [...semanticByKey.values()];
+
+        const fused = new Map<string, SearchItem>();
+        const addRrf = (list: readonly SearchItem[], preferExcerpt: boolean) => {
+          list.forEach((item, rank) => {
+            const key = searchItemKey(item);
+            const rrf = 1 / (60 + rank + 1);
+            const existing = fused.get(key);
+            if (!existing) {
+              fused.set(key, { ...item, score: rrf });
+              return;
+            }
+            existing.score += rrf;
+            if (preferExcerpt ? item.excerpt : !existing.excerpt && item.excerpt) {
+              existing.excerpt = item.excerpt;
+            }
+          });
+        };
+        addRrf(semanticRanked, false);
+        addRrf(lexicalItems, true);
+
+        const combined = [...fused.values()].sort((a, b) => b.score - a.score);
         return Response.json({ items: combined.slice(0, limit) });
       },
     },
