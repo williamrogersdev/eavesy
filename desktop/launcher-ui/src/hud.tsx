@@ -1663,20 +1663,29 @@ function Hud() {
       flashBarStamp(images.length === 1 ? 'Saved image' : `Saved ${images.length} images`);
       return images.length;
     }
+    const core = tauri()?.core;
+    if (!core) {
+      setActionError('Couldn’t reach Eavesy to save that image.');
+      return 0;
+    }
     let savedCount = 0;
     for (const img of images) {
-      const buf = await img.arrayBuffer();
-      if (buf.byteLength > 25 * 1024 * 1024) {
-        setActionError('That image is too large to keep (over 25 MB).');
-        continue;
+      try {
+        const buf = await img.arrayBuffer();
+        if (buf.byteLength > 25 * 1024 * 1024) {
+          setActionError('That image is too large to keep (over 25 MB).');
+          continue;
+        }
+        await core.invoke('save_image_bytes', new Uint8Array(buf), {
+          headers: {
+            'x-image-name': encodeURIComponent(img.name || ''),
+            'x-image-mime': img.type || '',
+          },
+        });
+        savedCount += 1;
+      } catch (error) {
+        setActionError(hudError(error, 'Couldn’t save that image.'));
       }
-      await tauri()?.core?.invoke('save_image_bytes', new Uint8Array(buf), {
-        headers: {
-          'x-image-name': encodeURIComponent(img.name || ''),
-          'x-image-mime': img.type || '',
-        },
-      });
-      savedCount += 1;
     }
     if (savedCount > 0) {
       flashBarStamp(savedCount === 1 ? 'Saved image' : `Saved ${savedCount} images`);

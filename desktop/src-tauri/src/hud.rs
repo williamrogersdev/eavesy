@@ -635,6 +635,15 @@ fn omni_drawer_open() -> bool {
 
 static OMNI_DRAWER_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn try_apply_drawer_request(token: &std::sync::atomic::AtomicU64, state: &std::sync::atomic::AtomicBool, request: u64, next: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if token.load(SeqCst) != request {
+        return false;
+    }
+    state.store(next, SeqCst);
+    next
+}
+
 /// Opens or closes the Omni-Drawer on the resting bar and resizes the window.
 pub fn set_omni_drawer(app: &AppHandle, open: bool) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
@@ -644,12 +653,12 @@ pub fn set_omni_drawer(app: &AppHandle, open: bool) -> bool {
     let dispatched = app.run_on_main_thread(move || {
         let opened = {
             let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+            let want = open && current().phase == Phase::Idle;
             if OMNI_DRAWER_REQUEST.load(SeqCst) != request {
                 let _ = done.send(false);
                 return;
             }
-            let opened = open && current().phase == Phase::Idle;
-            OMNI_DRAWER.store(opened, SeqCst);
+            let opened = try_apply_drawer_request(&OMNI_DRAWER_REQUEST, &OMNI_DRAWER, request, want);
             if opened {
                 CAPTURE_MENU_REQUEST.fetch_add(1, SeqCst);
                 CAPTURE_MENU.store(false, SeqCst);
@@ -1644,10 +1653,16 @@ mod tests {
 
     #[test]
     fn drawer_request_tokens_ignore_stale_interleaved_updates() {
-        use std::sync::atomic::Ordering::SeqCst;
-        let first = super::OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
-        let second = super::OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
-        assert_ne!(first, second);
-        assert_eq!(super::OMNI_DRAWER_REQUEST.load(SeqCst), second);
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let token = AtomicU64::new(0);
+        let state = AtomicBool::new(false);
+        let req1 = token.fetch_add(1, SeqCst) + 1;
+        let req2 = token.fetch_add(1, SeqCst) + 1;
+        // Close arrived second; applying it sets state = false.
+        assert!(!super::try_apply_drawer_request(&token, &state, req2, false));
+        assert!(!state.load(SeqCst));
+        // Stale open request req1 must be rejected and leave state = false.
+        assert!(!super::try_apply_drawer_request(&token, &state, req1, true));
+        assert!(!state.load(SeqCst));
     }
 }

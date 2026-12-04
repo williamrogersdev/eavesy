@@ -217,35 +217,42 @@ fn decode_percent(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Verifies common image magic headers so arbitrary payloads are rejected before saving.
+/// Verifies common image headers (including HEIC/AVIF ISO-BMFF brands) so non-image payloads are rejected before saving.
 pub fn has_image_magic(bytes: &[u8]) -> bool {
+    let is_heif_brand = bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(
+            &bytes[8..12],
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis"
+        );
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
-        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 14 && &bytes[0..2] == b"BM")
         || bytes.starts_with(b"II*\0")
         || bytes.starts_with(b"MM\0*")
         || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
-        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+        || is_heif_brand
 }
 
 /// Saves raw image bytes dropped or pasted from the HUD or webview into Eavesy.
 #[tauri::command]
 pub async fn save_image_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+    let raw = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.as_slice(),
         tauri::ipc::InvokeBody::Json(_) => return Err("Image upload requires raw binary bytes.".into()),
     };
-    if bytes.is_empty() {
+    if raw.is_empty() {
         return Err("That image is empty.".into());
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
+    if raw.len() > MAX_IMAGE_BYTES {
         return Err("That image is too large to keep (over 25 MB).".into());
     }
-    if !has_image_magic(&bytes) {
+    if !has_image_magic(raw) {
         return Err("That file doesn't look like a supported image.".into());
     }
+    let bytes = raw.to_vec();
     let name = request
         .headers()
         .get("x-image-name")
@@ -562,6 +569,9 @@ mod tests {
         assert!(has_image_magic(b"\x89PNG\r\n\x1a\nrest"));
         assert!(has_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]));
         assert!(has_image_magic(b"RIFF1234WEBPdata"));
+        assert!(has_image_magic(b"\x00\x00\x00\x18ftypheic"));
+        assert!(!has_image_magic(b"\x00\x00\x00\x18ftypmp42"));
+        assert!(!has_image_magic(b"BM"));
         assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
         assert!(!has_image_magic(b"plain text"));
         assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");
