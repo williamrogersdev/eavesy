@@ -217,7 +217,7 @@ fn decode_percent(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Verifies common image headers (including HEIC/AVIF ISO-BMFF brands) so non-image payloads are rejected before saving.
+/// Fast header filter for dropped/pasted images before saving; saved captures are stored inertly as data files.
 pub fn has_image_magic(bytes: &[u8]) -> bool {
     let is_heif_brand = bytes.len() >= 12
         && &bytes[4..8] == b"ftyp"
@@ -225,12 +225,17 @@ pub fn has_image_magic(bytes: &[u8]) -> bool {
             &bytes[8..12],
             b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis"
         );
-    let is_bmp = bytes.len() >= 18
+    let is_bmp = bytes.len() >= 26
         && &bytes[0..2] == b"BM"
-        && matches!(
-            u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]),
-            12 | 40 | 52 | 56 | 108 | 124
-        );
+        && &bytes[6..10] == &[0, 0, 0, 0]
+        && u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize == bytes.len()
+        && {
+            let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+            let pixel_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+            matches!(dib_size, 12 | 40 | 52 | 56 | 108 | 124)
+                && pixel_offset >= 14 + dib_size
+                && (pixel_offset as usize) <= bytes.len()
+        };
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"GIF87a")
@@ -579,10 +584,18 @@ mod tests {
         assert!(!has_image_magic(b"\x00\x00\x00\x18ftypmp42"));
         assert!(!has_image_magic(b"BM"));
         assert!(!has_image_magic(b"BM0123456789ab"));
-        let mut valid_bmp = [0u8; 18];
+        let mut valid_bmp = [0u8; 54];
         valid_bmp[..2].copy_from_slice(b"BM");
+        valid_bmp[2..6].copy_from_slice(&54u32.to_le_bytes());
+        valid_bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
         valid_bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
         assert!(has_image_magic(&valid_bmp));
+        let mut bad_reserved = valid_bmp;
+        bad_reserved[6] = 1;
+        assert!(!has_image_magic(&bad_reserved));
+        let mut bad_size = valid_bmp;
+        bad_size[2..6].copy_from_slice(&999u32.to_le_bytes());
+        assert!(!has_image_magic(&bad_size));
         assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
         assert!(!has_image_magic(b"plain text"));
         assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");
