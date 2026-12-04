@@ -7,6 +7,9 @@ import {
   AlreadySignedIn,
   AuthLoadError,
   AuthLoading,
+  DegradedAuthNotice,
+  isConfirmedSignedOut,
+  shouldShowAlreadySignedIn,
   useClerkReadyState,
 } from '@/components/auth/clerk-auth-surface';
 
@@ -36,10 +39,12 @@ function ConfiguredSignUpPage() {
   const { _splat } = Route.useParams();
   const { isLoaded, isSignedIn } = useAuth();
   const { state: clerkState, slow } = useClerkReadyState();
-  const [startedSignedOut, setStartedSignedOut] = useState(() => isLoaded && !isSignedIn);
+  const [startedSignedOut, setStartedSignedOut] = useState(() =>
+    isConfirmedSignedOut(isLoaded, isSignedIn),
+  );
 
   useEffect(() => {
-    if (isLoaded && !isSignedIn) setStartedSignedOut(true);
+    if (isConfirmedSignedOut(isLoaded, isSignedIn)) setStartedSignedOut(true);
   }, [isLoaded, isSignedIn]);
 
   useEffect(() => {
@@ -50,7 +55,12 @@ function ConfiguredSignUpPage() {
     return () => window.clearTimeout(timer);
   }, [startedSignedOut, isSignedIn, _splat, redirectUrl]);
 
-  const showAlreadySignedIn = isLoaded && isSignedIn && !_splat && !startedSignedOut;
+  const showAlreadySignedIn = shouldShowAlreadySignedIn({
+    isLoaded,
+    isSignedIn,
+    splat: _splat,
+    startedSignedOut,
+  });
 
   return (
     <AuthFrame>
@@ -58,13 +68,16 @@ function ConfiguredSignUpPage() {
         <AlreadySignedIn href={redirectUrl} />
       ) : clerkState === 'error' ? (
         <AuthLoadError action="sign up" />
-      ) : clerkState !== 'ready' ? (
+      ) : clerkState === 'loading' ? (
         <AuthLoading label="Preparing your workspace…" slow={slow} />
       ) : (
-        <SignUp
-          forceRedirectUrl={redirectUrl}
-          signInForceRedirectUrl={redirectUrl}
-        />
+        <div className="flex flex-col items-center">
+          <SignUp
+            forceRedirectUrl={redirectUrl}
+            signInForceRedirectUrl={redirectUrl}
+          />
+          {clerkState === 'degraded' ? <DegradedAuthNotice /> : null}
+        </div>
       )}
     </AuthFrame>
   );
