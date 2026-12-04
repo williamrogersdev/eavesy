@@ -199,15 +199,64 @@ pub fn image_ext(name: Option<&str>, mime: Option<&str>) -> &'static str {
     "png"
 }
 
+fn decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Verifies common image magic headers so arbitrary payloads are rejected before saving.
+pub fn has_image_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"BM")
+        || bytes.starts_with(b"II*\0")
+        || bytes.starts_with(b"MM\0*")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+}
+
 /// Saves raw image bytes dropped or pasted from the HUD or webview into Eavesy.
 #[tauri::command]
-pub async fn save_image_bytes(app: AppHandle, bytes: Vec<u8>, name: Option<String>, mime: Option<String>) -> Result<String, String> {
+pub async fn save_image_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Json(_) => return Err("Image upload requires raw binary bytes.".into()),
+    };
     if bytes.is_empty() {
         return Err("That image is empty.".into());
     }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("That image is too large to keep (over 25 MB).".into());
     }
+    if !has_image_magic(&bytes) {
+        return Err("That file doesn't look like a supported image.".into());
+    }
+    let name = request
+        .headers()
+        .get("x-image-name")
+        .and_then(|v| v.to_str().ok())
+        .map(decode_percent)
+        .filter(|s| !s.trim().is_empty());
+    let mime = request
+        .headers()
+        .get("x-image-mime")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let ext = image_ext(name.as_deref(), mime.as_deref());
     let title = name
         .as_deref()
@@ -506,5 +555,16 @@ mod tests {
         assert_eq!(image_ext(Some("blob"), Some("image/png")), "png");
         assert_eq!(image_ext(None, Some("image/jpeg; charset=utf-8")), "jpg");
         assert_eq!(image_ext(None, None), "png");
+    }
+
+    #[test]
+    fn image_magic_and_path_traversal_titles_are_safe() {
+        assert!(has_image_magic(b"\x89PNG\r\n\x1a\nrest"));
+        assert!(has_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(has_image_magic(b"RIFF1234WEBPdata"));
+        assert!(!has_image_magic(b"#!/bin/sh\nrm -rf /"));
+        assert!(!has_image_magic(b"plain text"));
+        assert_eq!(title_from(Path::new("../../x.png"), "Image"), "x");
+        assert_eq!(decode_percent("my%20shot%20(1).png"), "my shot (1).png");
     }
 }

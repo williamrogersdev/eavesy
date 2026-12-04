@@ -1641,4 +1641,13 @@ mod tests {
         // Recording ignores the idle capture menu and omni drawer flags.
         assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, false, true, true), BAR);
     }
+
+    #[test]
+    fn drawer_request_tokens_ignore_stale_interleaved_updates() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let first = super::OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
+        let second = super::OMNI_DRAWER_REQUEST.fetch_add(1, SeqCst) + 1;
+        assert_ne!(first, second);
+        assert_eq!(super::OMNI_DRAWER_REQUEST.load(SeqCst), second);
+    }
 }

@@ -112,7 +112,7 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
             <div className="ev-eavesy-empty">
               <Mascot state="idle" />
               <Bubble tail="left">
-                Ask me about anything you’ve captured, what I’ve done or can do on this Mac, or ask me to open apps, find files, or run commands.
+                Ask me about anything you’ve captured, what I’ve done, or how I can help on this Mac.
                 {eavesy.talkKeys ? ` Type below, or press ${eavesy.talkKeys} anywhere and just talk.` : ' Type below, or press the mic and talk.'}
               </Bubble>
             </div>
