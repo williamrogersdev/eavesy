@@ -27,6 +27,15 @@ export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers
       return runTurnWithLibrary(anthropic(), input, {
         model,
         nowMs: chargedAt,
+        admitExtraStep: async () => {
+          const stepAt = Date.now();
+          if (await guardUserQuota(actor.userId, 'assistant', stepAt)) return false;
+          if (await guardSpend(request, 'assistant', { perMin: 60, perDay: 20_000 })) {
+            await refundUserQuota(actor.userId, 'assistant', stepAt);
+            return false;
+          }
+          return true;
+        },
         executeLibraryTool: (name, toolInput) =>
           executeLibraryToolCall(getDb(), env, actor.userId, name, toolInput),
       });

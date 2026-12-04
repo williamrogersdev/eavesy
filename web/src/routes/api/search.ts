@@ -111,8 +111,12 @@ export const Route = createFileRoute('/api/search')({
         ]);
 
         const segExcerpts = new Map<string, string>();
+        const segTextsByMeeting = new Map<string, string[]>();
         for (const seg of segRows) {
           if (!segExcerpts.has(seg.meetingId)) segExcerpts.set(seg.meetingId, seg.text);
+          const list = segTextsByMeeting.get(seg.meetingId) ?? [];
+          list.push(seg.text);
+          segTextsByMeeting.set(seg.meetingId, list);
         }
         const seenLex = new Set(lexicalRows.map((m) => m.id));
         const extraSegIds = [...segExcerpts.keys()].filter((id) => !seenLex.has(id)).slice(0, limit);
@@ -135,7 +139,29 @@ export const Route = createFileRoute('/api/search')({
               .orderBy(desc(meetings.startedAt))
           : [];
 
-        const lexicalItems: SearchItem[] = [...lexicalRows, ...extraRows].slice(0, limit).map((meeting) => ({
+        const scoreMeeting = (meeting: (typeof lexicalRows)[number]) => {
+          const hay = [
+            meeting.title,
+            meeting.description,
+            meeting.summaryOverrideMd,
+            meeting.tldr,
+            meeting.notesMd,
+            meeting.transcriptOverrideMd,
+            ...(segTextsByMeeting.get(meeting.id) ?? []),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!terms.length) return hay.includes(q.toLowerCase()) ? 1 : 0;
+          const hits = terms.filter((t) => hay.includes(t)).length;
+          return hits + (meeting.title.toLowerCase().includes(terms[0]) ? 0.5 : 0);
+        };
+
+        const rankedLexical = [...lexicalRows, ...extraRows]
+          .sort((a, b) => scoreMeeting(b) - scoreMeeting(a) || b.startedAt - a.startedAt)
+          .slice(0, limit);
+
+        const lexicalItems: SearchItem[] = rankedLexical.map((meeting) => ({
           kind: 'meeting' as const,
           score: 1,
           excerpt: matchingExcerpt(

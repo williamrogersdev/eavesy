@@ -257,33 +257,53 @@ fn slice_chars(text: &str, offset_chars: usize, limit_chars: usize) -> String {
     text[start..end].to_string()
 }
 
-pub fn search_recordings(
-    app: &AppHandle,
-    query: &str,
-    kinds: Option<&[String]>,
-    since: Option<&str>,
-    until: Option<&str>,
-    project: Option<&str>,
-    include_team: bool,
-    limit: usize,
-) -> Result<Ran, String> {
-    let since_ms = since.map(|s| parse_iso_ms(s, false)).transpose()?;
-    let until_ms = until.map(|u| parse_iso_ms(u, true)).transpose()?;
-    let limit = limit.clamp(1, 20);
+pub struct SearchParams<'a> {
+    pub query: &'a str,
+    pub kinds: Option<&'a [String]>,
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub include_team: bool,
+    pub limit: usize,
+}
+
+pub struct ListParams<'a> {
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+    pub kinds: Option<&'a [String]>,
+    pub project: Option<&'a str>,
+    pub include_team: bool,
+    pub limit: usize,
+}
+
+pub struct ActionItemsParams<'a> {
+    pub status: &'a str,
+    pub owner: Option<&'a str>,
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub include_team: bool,
+    pub limit: usize,
+}
+
+pub fn search_recordings(app: &AppHandle, params: SearchParams<'_>) -> Result<Ran, String> {
+    let since_ms = params.since.map(|s| parse_iso_ms(s, false)).transpose()?;
+    let until_ms = params.until.map(|u| parse_iso_ms(u, true)).transpose()?;
+    let limit = params.limit.clamp(1, 20);
 
     let payload = serde_json::json!({
         "action": "search",
-        "query": query,
-        "kinds": kinds,
-        "since": since,
-        "until": until,
-        "project": project,
-        "include_team": include_team,
+        "query": params.query,
+        "kinds": params.kinds,
+        "since": params.since,
+        "until": params.until,
+        "project": params.project,
+        "include_team": params.include_team,
         "limit": limit,
     });
-    let categories = local_categories(kinds);
-    let local_hits = if project.is_none() {
-        crate::store::query_for_assistant(app, Some(query), since_ms, until_ms, &categories, limit).unwrap_or_default()
+    let categories = local_categories(params.kinds);
+    let local_hits = if params.project.is_none() {
+        crate::store::query_for_assistant(app, Some(params.query), since_ms, until_ms, &categories, limit).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -322,30 +342,22 @@ pub fn search_recordings(
     }
 }
 
-pub fn list_recordings(
-    app: &AppHandle,
-    since: Option<&str>,
-    until: Option<&str>,
-    kinds: Option<&[String]>,
-    project: Option<&str>,
-    include_team: bool,
-    limit: usize,
-) -> Result<Ran, String> {
-    let since_ms = since.map(|s| parse_iso_ms(s, false)).transpose()?;
-    let until_ms = until.map(|u| parse_iso_ms(u, true)).transpose()?;
-    let limit = limit.clamp(1, 25);
+pub fn list_recordings(app: &AppHandle, params: ListParams<'_>) -> Result<Ran, String> {
+    let since_ms = params.since.map(|s| parse_iso_ms(s, false)).transpose()?;
+    let until_ms = params.until.map(|u| parse_iso_ms(u, true)).transpose()?;
+    let limit = params.limit.clamp(1, 25);
 
     let payload = serde_json::json!({
         "action": "list",
-        "since": since,
-        "until": until,
-        "kinds": kinds,
-        "project": project,
-        "include_team": include_team,
+        "since": params.since,
+        "until": params.until,
+        "kinds": params.kinds,
+        "project": params.project,
+        "include_team": params.include_team,
         "limit": limit,
     });
-    let categories = local_categories(kinds);
-    let local_hits = if project.is_none() {
+    let categories = local_categories(params.kinds);
+    let local_hits = if params.project.is_none() {
         crate::store::query_for_assistant(app, None, since_ms, until_ms, &categories, limit).unwrap_or_default()
     } else {
         Vec::new()
@@ -444,25 +456,16 @@ pub fn get_recording(
     }
 }
 
-pub fn list_action_items(
-    app: &AppHandle,
-    status: &str,
-    owner: Option<&str>,
-    since: Option<&str>,
-    until: Option<&str>,
-    project: Option<&str>,
-    include_team: bool,
-    limit: usize,
-) -> Result<Ran, String> {
+pub fn list_action_items(app: &AppHandle, params: ActionItemsParams<'_>) -> Result<Ran, String> {
     let payload = serde_json::json!({
         "action": "action_items",
-        "status": status,
-        "owner": owner,
-        "since": since,
-        "until": until,
-        "project": project,
-        "include_team": include_team,
-        "limit": limit.clamp(1, 50),
+        "status": params.status,
+        "owner": params.owner,
+        "since": params.since,
+        "until": params.until,
+        "project": params.project,
+        "include_team": params.include_team,
+        "limit": params.limit.clamp(1, 50),
     });
     match call_cloud(app, payload) {
         Ok(cloud) => Ok(Ran { summary: cloud.summary, detail: cloud.data }),

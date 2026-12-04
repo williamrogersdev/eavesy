@@ -336,10 +336,31 @@ describe('memory', () => {
     expect(olderCalls).toHaveLength(2);
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).toContain('list_recordings');
     expect((olderCalls[0].tools as Anthropic.Tool[]).map((t) => t.name)).not.toContain('search_briefs');
-    const secondUserBlocks = olderCalls[1].messages.at(-1)?.content as { type: string; tool_use_id?: string; is_error?: boolean }[];
+    const secondUserBlocks = olderCalls[1].messages.at(-1)?.content as { type: string; tool_use_id?: string; content?: string; is_error?: boolean }[];
     expect(secondUserBlocks.find((b) => b.tool_use_id === 't_lib')?.is_error).toBeUndefined();
-    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.is_error).toBe(true);
+    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.content).toContain('Deferred:');
+    expect(secondUserBlocks.find((b) => b.tool_use_id === 't_mac')?.is_error).toBeUndefined();
     expect(reply.content).toEqual([{ type: 'text', text: 'Yesterday you discussed the leads page and platform rebuild.' }]);
+
+    // Extra-step quota exhaustion stops cleanly with a text answer.
+    const gatedClient: AssistantClient = {
+      messages: {
+        create: async () => ({
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'g1', name: 'list_recordings', input: {} }],
+        }) as unknown as Anthropic.Message,
+      },
+    };
+    const gated = await runTurnWithLibrary(
+      gatedClient,
+      turnInput.parse({ features: ['security'], messages }),
+      {
+        admitExtraStep: async () => false,
+        executeLibraryTool: async () => ({ content: '1 recording' }),
+      },
+    );
+    expect(gated.stopReason).toBe('end_turn');
+    expect(gated.content).toEqual([{ type: 'text', text: expect.stringContaining('request limit') as string }]);
   });
 
   test('remember is offered to the model', () => {

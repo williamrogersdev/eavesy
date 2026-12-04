@@ -210,6 +210,13 @@ describe('search', () => {
       expect(response.status).toBe(200);
       expect(((await response.json()) as { items: unknown[] }).items).toHaveLength(2);
     }
+
+    await insertMeeting({ id: 'meet_seg_only', userId: USER, status: 'complete' });
+    await testEnv.DB.prepare("UPDATE meetings SET title = 'Weekly Sync' WHERE id = 'meet_seg_only'").run();
+    await testEnv.DB.prepare("INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('seg_search', 'meet_seg_only', 0, 1000, 'you', 'Platform rebuild cutover checklist')").run();
+    const segRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('platform rebuild')}&limit=1`);
+    expect(segRes.status).toBe(200);
+    expect(((await segRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toEqual(['meet_seg_only']);
   });
 });
 

@@ -110,9 +110,7 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
                 limit: usize,
             }
             let parsed: Input = serde_json::from_value(input.clone()).map_err(|_| "search_recordings needs a query.".to_string())?;
-            if parsed.query.trim().is_empty() {
-                return Err("search_recordings needs a non-empty query.".into());
-            }
+            validate_non_empty(&parsed.query, "search_recordings needs a non-empty query.")?;
             if let Some(s) = parsed.since.as_deref() {
                 super::library::parse_iso_ms(s, false)?;
             }
@@ -170,15 +168,13 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
                 transcript_limit: usize,
             }
             let parsed: Input = serde_json::from_value(input.clone()).map_err(|_| "get_recording needs an id.".to_string())?;
-            if parsed.id.trim().is_empty() {
-                return Err("get_recording needs a recording id.".into());
-            }
+            validate_non_empty(&parsed.id, "get_recording needs a recording id.")?;
             Ok(Box::new(GetRecording {
                 app: app.clone(),
                 id: parsed.id,
                 query: parsed.query,
-                transcript_offset: parsed.transcript_offset,
-                transcript_limit: parsed.transcript_limit,
+                transcript_offset: parsed.transcript_offset.min(2_000_000),
+                transcript_limit: parsed.transcript_limit.clamp(200, 9_000),
             }))
         }
         "list_action_items" => {
@@ -196,8 +192,12 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
                 limit: usize,
             }
             let parsed: Input = serde_json::from_value(input.clone()).map_err(|_| "list_action_items takes optional filters.".to_string())?;
-            if !matches!(parsed.status.as_str(), "open" | "completed" | "all") {
-                return Err("status must be open, completed, or all.".into());
+            validate_action_items_status(&parsed.status)?;
+            if let Some(s) = parsed.since.as_deref() {
+                super::library::parse_iso_ms(s, false)?;
+            }
+            if let Some(u) = parsed.until.as_deref() {
+                super::library::parse_iso_ms(u, true)?;
             }
             Ok(Box::new(ListActionItems {
                 app: app.clone(),
@@ -225,9 +225,7 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
             if super::thread::off_record(app) {
                 return Err("This conversation is off the record, so I'm not reading past conversation memory.".into());
             }
-            if parsed.query.trim().is_empty() {
-                return Err("search_briefs needs a non-empty query.".into());
-            }
+            validate_non_empty(&parsed.query, "search_briefs needs a non-empty query.")?;
             Ok(Box::new(SearchBriefs {
                 app: app.clone(),
                 query: parsed.query,
@@ -236,6 +234,20 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
         }
         _ => Err(format!("Eavesy has no tool called {name}.")),
     }
+}
+
+fn validate_action_items_status(status: &str) -> Result<(), String> {
+    if !matches!(status, "open" | "completed" | "all") {
+        return Err("status must be open, completed, or all.".into());
+    }
+    Ok(())
+}
+
+fn validate_non_empty(value: &str, err: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 fn default_true() -> bool { true }
@@ -730,13 +742,15 @@ impl Action for SearchRecordings {
     fn run(&self, _: &[String]) -> Ran {
         library_result(super::library::search_recordings(
             &self.app,
-            &self.query,
-            self.kinds.as_deref(),
-            self.since.as_deref(),
-            self.until.as_deref(),
-            self.project.as_deref(),
-            self.include_team,
-            self.limit,
+            super::library::SearchParams {
+                query: &self.query,
+                kinds: self.kinds.as_deref(),
+                since: self.since.as_deref(),
+                until: self.until.as_deref(),
+                project: self.project.as_deref(),
+                include_team: self.include_team,
+                limit: self.limit,
+            },
         ))
     }
 }
@@ -759,12 +773,14 @@ impl Action for ListRecordings {
     fn run(&self, _: &[String]) -> Ran {
         library_result(super::library::list_recordings(
             &self.app,
-            self.since.as_deref(),
-            self.until.as_deref(),
-            self.kinds.as_deref(),
-            self.project.as_deref(),
-            self.include_team,
-            self.limit,
+            super::library::ListParams {
+                since: self.since.as_deref(),
+                until: self.until.as_deref(),
+                kinds: self.kinds.as_deref(),
+                project: self.project.as_deref(),
+                include_team: self.include_team,
+                limit: self.limit,
+            },
         ))
     }
 }
@@ -812,13 +828,15 @@ impl Action for ListActionItems {
     fn run(&self, _: &[String]) -> Ran {
         library_result(super::library::list_action_items(
             &self.app,
-            &self.status,
-            self.owner.as_deref(),
-            self.since.as_deref(),
-            self.until.as_deref(),
-            self.project.as_deref(),
-            self.include_team,
-            self.limit,
+            super::library::ActionItemsParams {
+                status: &self.status,
+                owner: self.owner.as_deref(),
+                since: self.since.as_deref(),
+                until: self.until.as_deref(),
+                project: self.project.as_deref(),
+                include_team: self.include_team,
+                limit: self.limit,
+            },
         ))
     }
 }
@@ -973,7 +991,7 @@ mod tests {
 
     #[test]
     fn library_tools_are_read_only_and_validate_inputs() {
-        assert_eq!(default_true(), true);
+        assert!(default_true());
         assert_eq!(default_search_limit(), 10);
         assert_eq!(default_list_limit(), 15);
         assert_eq!(default_transcript_limit(), 6_000);
@@ -981,5 +999,14 @@ mod tests {
         assert_eq!(default_brief_limit(), 5);
         assert_eq!(facts(Tier::Look, 0).tier, Tier::Look);
         assert!(library_result(Err("not found".into())).detail["error"] == "not found");
+
+        assert!(validate_action_items_status("open").is_ok());
+        assert!(validate_action_items_status("completed").is_ok());
+        assert!(validate_action_items_status("all").is_ok());
+        assert!(validate_action_items_status("invalid").is_err());
+
+        assert!(validate_non_empty("   ", "empty").is_err());
+        assert!(validate_non_empty("leads", "empty").is_ok());
+        assert!(super::super::library::parse_iso_ms("not-a-date", false).is_err());
     }
 }

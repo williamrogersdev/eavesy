@@ -536,14 +536,22 @@ impl History {
             }
         }
         let tokens = query.map(tokenize_assistant_query).unwrap_or_default();
+        let mut order_by = "h.started_at_ms DESC, h.id".to_string();
         if !tokens.is_empty() {
             let mut token_checks = Vec::with_capacity(tokens.len());
+            let mut rank_terms = Vec::with_capacity(tokens.len());
             for token in &tokens {
                 token_checks.push("(instr(h.title_search, ?) > 0 OR instr(c.search_text, ?) > 0)");
                 values.push(token.clone().into());
                 values.push(token.clone().into());
             }
+            for token in &tokens {
+                rank_terms.push("(CASE WHEN instr(h.title_search, ?) > 0 THEN 2 ELSE 0 END + CASE WHEN instr(c.search_text, ?) > 0 THEN 1 ELSE 0 END)");
+                values.push(token.clone().into());
+                values.push(token.clone().into());
+            }
             predicates.push(format!("({})", token_checks.join(" OR ")));
+            order_by = format!("({}) DESC, h.started_at_ms DESC, h.id", rank_terms.join(" + "));
         }
         let fetch_limit = if tokens.is_empty() { limit } else { (limit * 4).clamp(limit, 80) };
         let sql = format!(
@@ -552,9 +560,10 @@ impl History {
              FROM history_recordings h
              JOIN history_content c USING(id)
              WHERE {}
-             ORDER BY h.started_at_ms DESC, h.id
+             ORDER BY {}
              LIMIT ?",
-            predicates.join(" AND ")
+            predicates.join(" AND "),
+            order_by
         );
         values.push((fetch_limit as i64).into());
         let mut stmt = self.conn.prepare(&sql).map_err(error)?;

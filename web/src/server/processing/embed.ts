@@ -1,7 +1,7 @@
 import { createAiRunner } from '@/lib/ai/credit-runner';
 import { and, eq, max } from 'drizzle-orm';
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { dictations, embeddings, meetings, summaries, transcriptSegments, userNotes } from '@/db/schema';
+import { dictations, embeddings, meetings, summaries, transcriptSegments } from '@/db/schema';
 import { embedTexts } from '@/lib/ai/embed';
 import { type Db, type ProcessingEnv, chunkText, runBatched } from './shared';
 import { transcriptText } from './summarize';
@@ -33,7 +33,7 @@ export async function handleEmbedMeeting(
   }
   try {
     const readAt = Date.now();
-    const [segments, summaryRow, noteRow] = await Promise.all([
+    const [segments, summaryRow] = await Promise.all([
       db
         .select()
         .from(transcriptSegments)
@@ -49,24 +49,17 @@ export async function handleEmbedMeeting(
         .where(eq(summaries.meetingId, meetingId))
         .limit(1)
         .then((rows) => rows[0]),
-      db
-        .select({ contentMd: userNotes.contentMd })
-        .from(userNotes)
-        .where(eq(userNotes.meetingId, meetingId))
-        .limit(1)
-        .then((rows) => rows[0]),
     ]);
     const transcript = transcriptText(segments, meeting.speakerNamesJson).text.trim();
     const summaryText = buildSummaryEmbedText(meeting.summaryOverrideMd, summaryRow);
-    const notesText = noteRow?.contentMd?.trim() ?? '';
-    // Keep clearing the index when every line and summary/note body is gone.
-    const fullText = !transcript && !summaryText && !notesText
+    // Keep clearing the index when every line and summary body is gone.
+    // Private user_notes are intentionally excluded from shared embeddings.
+    const fullText = !transcript && !summaryText
       ? ''
       : [
           meeting.title ? `Title: ${meeting.title}` : '',
           meeting.description ? `Description: ${meeting.description}` : '',
           summaryText,
-          notesText ? `Notes: ${notesText}` : '',
           transcript,
         ]
           .filter(Boolean)
