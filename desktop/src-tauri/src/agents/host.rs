@@ -20,10 +20,13 @@ const KNOWN: &[(&str, &str, Option<&str>)] = &[
     ("com.exafunction.windsurf", "Windsurf", None),
     ("dev.zed.Zed", "Zed", Some("zed")),
     ("com.anthropic.claudefordesktop", "Claude", None),
+    ("com.openai.chat", "ChatGPT", None),
+    ("com.openai.codex", "Codex", None),
+    ("com.google.antigravity", "Antigravity", None),
 ];
 
 /// Editors that focus the window already showing a folder when it's opened again.
-const OPENS_FOLDERS: &[&str] = &["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed"];
+const OPENS_FOLDERS: &[&str] = &["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.google.antigravity"];
 
 /// A bundle id `open -b` can be handed safely: reverse-DNS letters only, never
 /// a flag, never Eavesy itself.
@@ -79,6 +82,54 @@ pub fn bring_forward(bundle: &str, cwd: Option<&str>) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("Couldn't open {}: {error}", name(bundle)))
+}
+
+/// Extracts the `.app` bundle path from an executable path inside it, e.g.
+/// `/Applications/Ghostty.app/Contents/MacOS/ghostty` → `/Applications/Ghostty.app`.
+pub fn app_bundle_path(exe: &str) -> Option<&str> {
+    let idx = exe.find(".app/Contents/")?;
+    let path = &exe[..idx + 4];
+    (path.starts_with('/') && !path.to_ascii_lowercase().ends_with("/eavesy.app")).then_some(path)
+}
+
+/// Display name from an `.app` path (`/Applications/Visual Studio Code.app` → `VS Code` / `Ghostty`).
+pub fn app_display_name(app_path: &str) -> String {
+    let stem = Path::new(app_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(app_path);
+    match stem {
+        "Visual Studio Code" => "VS Code".into(),
+        "Visual Studio Code - Insiders" => "VS Code Insiders".into(),
+        "iTerm2" | "iTerm" => "iTerm".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Brings an `.app` bundle on disk to the front, passing `cwd` for editors that
+/// open/focus a window by folder.
+pub fn bring_app_path_forward(app_path: &str, cwd: Option<&str>) -> Result<(), String> {
+    if !app_path.starts_with('/') || !app_path.ends_with(".app") || app_path.to_ascii_lowercase().ends_with("/eavesy.app") {
+        return Err("Eavesy doesn't know which app that session is in.".into());
+    }
+    let path = Path::new(app_path);
+    if !path.is_dir() {
+        return Err(format!("Couldn't find {}.", app_display_name(app_path)));
+    }
+    let mut args = vec!["-a".to_string(), app_path.to_string()];
+    let label = app_display_name(app_path);
+    let opens_folder = matches!(label.as_str(), "VS Code" | "VS Code Insiders" | "Cursor" | "Windsurf" | "Zed" | "Antigravity");
+    if let Some(cwd) = cwd.filter(|cwd| opens_folder && cwd.starts_with('/') && Path::new(cwd).is_dir()) {
+        args.push(cwd.to_string());
+    }
+    std::process::Command::new("/usr/bin/open")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Couldn't open {label}: {error}"))
 }
 
 /// `/Users/me/Developer/x` reads as `~/Developer/x`.

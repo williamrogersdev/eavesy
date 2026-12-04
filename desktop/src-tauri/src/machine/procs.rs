@@ -49,6 +49,42 @@ pub fn is_agent(proc: &Proc) -> bool {
     base == "claude"
 }
 
+/// Interactive CLI AI agents detectable from the process table.
+pub fn cli_agent_kind(proc: &Proc) -> Option<&'static str> {
+    if proc.zombie {
+        return None;
+    }
+    let base = proc.exe.rsplit('/').next().filter(|base| !base.is_empty()).unwrap_or(&proc.name);
+    match base {
+        "claude" => Some("Claude Code"),
+        "codex" => Some("Codex"),
+        "aider" => Some("Aider"),
+        "gemini" => Some("Gemini CLI"),
+        _ => None,
+    }
+}
+
+/// Desktop AI apps we surface as clickable sessions when running. Returns
+/// `(display_name, tool_label, bundle_id)` for the main app process only
+/// (skipping Renderer/GPU/Helper child processes inside Frameworks).
+pub fn desktop_ai_app(exe: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    // Only the primary executable under `<Name>.app/Contents/MacOS/<bin>`, not Helpers.
+    if exe.contains(".app/Contents/Frameworks/") || exe.contains("Helper.app/") {
+        return None;
+    }
+    let app = crate::agents::host::app_bundle_path(exe)?;
+    let stem = std::path::Path::new(app).file_stem().and_then(|s| s.to_str())?;
+    match stem {
+        "ChatGPT" => Some(("ChatGPT", "ChatGPT", "com.openai.chat")),
+        "Claude" => Some(("Claude", "Claude Desktop", "com.anthropic.claudefordesktop")),
+        "Codex" => Some(("Codex", "Codex App", "com.openai.codex")),
+        "Cursor" => Some(("Cursor", "Cursor", "com.todesktop.230313mzl4w4u92")),
+        "Windsurf" => Some(("Windsurf", "Windsurf", "com.exafunction.windsurf")),
+        "Antigravity" => Some(("Antigravity", "Antigravity", "com.google.antigravity")),
+        _ => None,
+    }
+}
+
 /// Labels your tagged processes. `own_pid` is Eavesy: a development build
 /// started from a session inherits its tag, and neither it nor anything it
 /// started is ever a leftover.

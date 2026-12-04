@@ -51,6 +51,7 @@ mod placement;
 mod projects;
 mod recovery;
 mod screenshot_watcher;
+mod sessions;
 mod settings;
 mod settings_window;
 mod security;
@@ -73,7 +74,7 @@ mod vocabulary;
 mod snippets;
 mod form_fill;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -192,6 +193,15 @@ pub fn run() {
             commands::set_hud_visibility,
             commands::resize_meeting_control,
             commands::hud_options,
+            commands::hud_capture_menu,
+            commands::focus_hud_input,
+            commands::release_hud_input,
+            sessions::sessions_badge,
+            sessions::sessions_overview,
+            sessions::sessions_focus,
+            sessions::toggle_overview,
+            sessions::close_overview,
+            sessions::fit_overview,
             commands::set_dictation_in_panel,
             commands::ack_dictation_text,
             audio::start_screen_capture,
@@ -339,8 +349,44 @@ pub fn run() {
             if let Some(win) = handle.get_webview_window("hud") {
                 let app_for_geometry = handle.clone();
                 win.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
-                        hud::geometry_changed(&app_for_geometry);
+                    match event {
+                        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                            hud::geometry_changed(&app_for_geometry);
+                        }
+                        tauri::WindowEvent::DragDrop(drop_event) => match drop_event {
+                            tauri::DragDropEvent::Enter { .. } => {
+                                let _ = app_for_geometry.emit_to("hud", "hud:drag", true);
+                            }
+                            tauri::DragDropEvent::Leave => {
+                                let _ = app_for_geometry.emit_to("hud", "hud:drag", false);
+                            }
+                            tauri::DragDropEvent::Drop { paths, .. } => {
+                                let _ = app_for_geometry.emit_to("hud", "hud:drag", false);
+                                let app_for_drop = app_for_geometry.clone();
+                                let paths = paths.clone();
+                                tauri::async_runtime::spawn_blocking(move || {
+                                    let mut added = 0usize;
+                                    let mut first_error: Option<String> = None;
+                                    for path in &paths {
+                                        match imports::import_path(&app_for_drop, path, false) {
+                                            Ok(_) => added += 1,
+                                            Err(err) if first_error.is_none() => first_error = Some(err),
+                                            Err(_) => {}
+                                        }
+                                    }
+                                    if added > 0 {
+                                        let _ = app_for_drop.emit("recordings:updated", ());
+                                    }
+                                    let _ = app_for_drop.emit_to(
+                                        "hud",
+                                        "hud:dropped",
+                                        serde_json::json!({ "added": added, "error": first_error }),
+                                    );
+                                });
+                            }
+                            _ => {}
+                        },
+                        _ => {}
                     }
                 });
             }
@@ -374,6 +420,10 @@ pub fn run() {
                 telemetry::capture("clipboard.install", &e);
             }
             clipboard::start(&handle);
+            if let Err(e) = sessions::install(&handle) {
+                telemetry::capture("sessions.install", &e);
+            }
+            sessions::start(&handle);
             walkthrough::recover(&handle);
             // A spare capture engine, so the first dictation does not wait for one.
             audio::prepare_standby(&handle);

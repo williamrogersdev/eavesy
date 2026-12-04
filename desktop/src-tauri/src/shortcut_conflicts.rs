@@ -88,6 +88,8 @@ pub fn check_saved(current: &Bindings) -> SavedConflicts {
         clipboard: lookup(current.get(Action::Clipboard), false),
         screenshots: lookup(current.get(Action::Screenshots), false),
         fill: lookup(current.get(Action::Fill), false),
+        note: lookup(current.get(Action::Note), false),
+        overview: lookup(current.get(Action::Overview), false),
     }
 }
 
@@ -100,6 +102,8 @@ pub struct SavedConflicts {
     pub clipboard: Option<Conflict>,
     pub screenshots: Option<Conflict>,
     pub fill: Option<Conflict>,
+    pub note: Option<Conflict>,
+    pub overview: Option<Conflict>,
 }
 
 /// Sentences for the startup notice about saved shortcuts another app also
@@ -394,7 +398,7 @@ mod tests {
 
     #[test]
     fn startup_says_once_which_saved_shortcut_another_app_uses() {
-        let now = Bindings { toggle: "Cmd+Shift+Space".into(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new() };
+        let now = Bindings { toggle: "Cmd+Shift+Space".into(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new(), note: String::new(), overview: String::new() };
         let raycast = |accelerator: &str| (accelerator == "Alt+Space").then(|| "Raycast".to_string());
         let mut noted = Vec::new();
         let first = new_app_conflicts(&now, &mut noted, raycast);

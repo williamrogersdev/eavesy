@@ -4,6 +4,7 @@ import { CornerDownLeft, File as FileIcon, Image as ImageIcon, ImageOff, Link2, 
 import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
 import { captureMediaUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
+import { prettyAccel } from '@/lib/launcher/accel';
 import { clock, dayLabel, facts, groupByDay, keep, pasteLabel, step, when, type Clip, type ClipDetail, type ClipKind, type Shot, type View } from './clipboard-model';
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
@@ -69,6 +70,7 @@ function ClipboardPanel() {
   const [now, setNow] = useState(() => Date.now());
   // Counts the times the panel opened: thumbnails that failed try again.
   const [opens, setOpens] = useState(0);
+  const [keys, setKeys] = useState({ clipboard: '⌥⇧V', screenshots: '⌥⇧S' });
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const asked = useRef(0);
@@ -99,14 +101,31 @@ function ClipboardPanel() {
   }, []);
 
   useEffect(() => { load(query); }, [load, query]);
-  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    input.current?.focus();
+    void getSettings().then((settings) => {
+      if (!settings) return;
+      setKeeping(settings.clipboard_history ?? true);
+      setKeys({
+        clipboard: settings.clipboard_hotkey ? prettyAccel(settings.clipboard_hotkey) : '⌥⇧V',
+        screenshots: settings.screenshots_hotkey ? prettyAccel(settings.screenshots_hotkey) : '⌥⇧S',
+      });
+    }).catch(() => {});
+  }, []);
 
   useEvent('clipboard:opened', (payload) => {
     const opened = payload as { view?: View; target?: string | null; fresh?: boolean } | null;
     if (opened?.view) setView(opened.view);
     setTarget(opened?.target ?? null);
     setNow(Date.now());
-    void getSettings().then((settings) => setKeeping(settings?.clipboard_history ?? true)).catch(() => {});
+    void getSettings().then((settings) => {
+      if (!settings) return;
+      setKeeping(settings.clipboard_history ?? true);
+      setKeys({
+        clipboard: settings.clipboard_hotkey ? prettyAccel(settings.clipboard_hotkey) : '⌥⇧V',
+        screenshots: settings.screenshots_hotkey ? prettyAccel(settings.screenshots_hotkey) : '⌥⇧S',
+      });
+    }).catch(() => {});
     if (opened?.fresh) {
       setOpens((count) => count + 1);
       fresh.current = true;
@@ -319,6 +338,7 @@ function ClipboardPanel() {
           <span className="ev-clip-hints">
             <span><Kbd keys={view === 'clipboard' || searching ? ['↑', '↓'] : ['←', '↑', '↓', '→']} /> Move</span>
             <span><Kbd keys={['tab']} /> {view === 'clipboard' ? 'Screenshots' : 'Clipboard'}</span>
+            <span><Kbd keys={view === 'clipboard' ? keys.clipboard : keys.screenshots} /> Open anytime</span>
             {view === 'clipboard' && !searching && <span><Kbd keys="⌘⌫" /> Remove</span>}
           </span>
         )}

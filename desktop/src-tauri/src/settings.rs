@@ -21,6 +21,10 @@ pub const DEFAULT_CLIPBOARD_HOTKEY: &str = "Alt+Shift+V";
 pub const DEFAULT_SCREENSHOTS_HOTKEY: &str = "Alt+Shift+S";
 /// Fill field: F, in the same ⌥⇧ family.
 pub const DEFAULT_FILL_HOTKEY: &str = "Alt+Shift+F";
+/// Quick note inside the floating command bar: N, in the same ⌥⇧ family.
+pub const DEFAULT_NOTE_HOTKEY: &str = "Alt+Shift+N";
+/// Sessions & activity overview drawer: O, in the same ⌥⇧ family.
+pub const DEFAULT_OVERVIEW_HOTKEY: &str = "Alt+Shift+O";
 /// What Talk to Eavesy defaulted to before; `hotkeys::migrate_assistant_default`
 /// moves it when another app also uses it.
 pub const OLD_ASSISTANT_HOTKEY: &str = "Alt+Space";
@@ -45,8 +49,8 @@ pub const HUD_OPACITY: (u8, u8) = (30, 100);
 pub enum LauncherPosition {
     TopLeft,
     TopRight,
-    #[default]
     TopCenter,
+    #[default]
     BottomCenter,
     BottomLeft,
     BottomRight,
@@ -89,6 +93,10 @@ pub struct Settings {
     pub screenshots_hotkey: String,
     #[serde(default = "default_fill_hotkey")]
     pub fill_hotkey: String,
+    #[serde(default = "default_note_hotkey")]
+    pub note_hotkey: String,
+    #[serde(default = "default_overview_hotkey")]
+    pub overview_hotkey: String,
     #[serde(default = "new_device_id")]
     pub device_id: String,
     #[serde(default)]
@@ -154,6 +162,9 @@ pub struct Settings {
     /// A see-through control instead of a solid one (on unless turned off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud_translucent: Option<bool>,
+    /// Use the smaller 300×36 pill at rest instead of the expanded command bar (off unless turned on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hud_compact: Option<bool>,
     /// Live words from a second, fast recognizer about a second sooner, until
     /// the accurate one catches up (on unless turned off). Read as each
     /// capture starts, so a change applies from the next recording.
@@ -291,6 +302,10 @@ impl Settings {
         self.hud_result_preview.unwrap_or(false)
     }
 
+    pub fn hud_compact(&self) -> bool {
+        self.hud_compact.unwrap_or(false)
+    }
+
     pub fn type_as_you_talk(&self) -> bool {
         self.type_as_you_talk.unwrap_or(false)
     }
@@ -344,6 +359,14 @@ fn default_fill_hotkey() -> String {
     DEFAULT_FILL_HOTKEY.to_string()
 }
 
+fn default_note_hotkey() -> String {
+    DEFAULT_NOTE_HOTKEY.to_string()
+}
+
+fn default_overview_hotkey() -> String {
+    DEFAULT_OVERVIEW_HOTKEY.to_string()
+}
+
 fn new_device_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -359,6 +382,8 @@ impl Default for Settings {
             clipboard_hotkey: DEFAULT_CLIPBOARD_HOTKEY.to_string(),
             screenshots_hotkey: DEFAULT_SCREENSHOTS_HOTKEY.to_string(),
             fill_hotkey: DEFAULT_FILL_HOTKEY.to_string(),
+            note_hotkey: DEFAULT_NOTE_HOTKEY.to_string(),
+            overview_hotkey: DEFAULT_OVERVIEW_HOTKEY.to_string(),
             device_id: new_device_id(),
             setup_completed: false,
             recordings_root: None,
@@ -380,6 +405,7 @@ impl Default for Settings {
             hud_opacity: None,
             hud_preview_lines: None,
             hud_translucent: None,
+            hud_compact: None,
             fast_live_words: None,
             hud_result_preview: None,
             type_as_you_talk: None,
@@ -868,7 +894,7 @@ mod tests {
     #[test]
     fn an_unknown_launcher_position_reads_as_the_default_and_keeps_the_rest() {
         let saved: Settings = serde_json::from_str(r#"{"toggle_hotkey":"a","dictation_hotkey":"b","launcher_position":"somewhere_new"}"#).unwrap();
-        assert!(matches!(saved.launcher_position, LauncherPosition::TopCenter));
+        assert!(matches!(saved.launcher_position, LauncherPosition::BottomCenter));
         assert_eq!(saved.toggle_hotkey, "a");
         let corner: Settings = serde_json::from_str(r#"{"toggle_hotkey":"a","dictation_hotkey":"b","launcher_position":"bottom_left"}"#).unwrap();
         assert!(matches!(corner.launcher_position, LauncherPosition::BottomLeft));

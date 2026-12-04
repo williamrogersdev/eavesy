@@ -66,6 +66,55 @@ pub fn in_lower_half(app: &AppHandle, x: f64, y: f64, height: f64) -> bool {
     work_area_at(app, x, middle).is_some_and(|area| middle > area.1 + area.3 / 2.0)
 }
 
+/// Where a popup of `popup` size goes beside an anchor bar `(x, y, w, h)`:
+/// centred horizontally on the bar, sitting `gap` points above it when `low`
+/// and below it otherwise, clamped inside `area`.
+pub(crate) fn popup_origin_for(anchor: (f64, f64, f64, f64), popup: (f64, f64), area: (f64, f64, f64, f64), low: bool, gap: f64) -> (f64, f64) {
+    let center_x = anchor.0 + anchor.2 / 2.0;
+    let raw_y = if low { anchor.1 - gap - popup.1 } else { anchor.1 + anchor.3 + gap };
+    let max_x = (area.0 + area.2 - popup.0).max(area.0);
+    let max_y = (area.1 + area.3 - popup.1).max(area.1);
+    ((center_x - popup.0 / 2.0).clamp(area.0, max_x).round(), raw_y.clamp(area.1, max_y).round())
+}
+
+/// Anchors a floating drawer (`width` × `height`) cleanly above or below the
+/// floating command bar, or centred on the active screen when the bar isn't
+/// visible. Returns `(x, y, low)`.
+pub fn anchored_popup(app: &AppHandle, width: f64, height: f64) -> Option<(f64, f64, bool)> {
+    const GAP: f64 = 10.0;
+    if let Some(hud) = app.get_webview_window("hud") {
+        if hud.is_visible().unwrap_or(false) {
+            if let (Ok(scale), Ok(pos), Ok(size)) = (hud.scale_factor(), hud.outer_position(), hud.outer_size()) {
+                let pos = pos.to_logical::<f64>(scale);
+                let size = size.to_logical::<f64>(scale);
+                let anchor = (pos.x, pos.y, size.width, size.height);
+                if let Some(area) = work_area_at(app, anchor.0 + anchor.2 / 2.0, anchor.1 + anchor.3 / 2.0) {
+                    let low = anchor.1 + anchor.3 / 2.0 > area.1 + area.3 / 2.0;
+                    let (x, y) = popup_origin_for(anchor, (width, height), area, low, GAP);
+                    return Some((x, y, low));
+                }
+            }
+        }
+    }
+    let monitor = active_monitor(app)?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let rect = (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    );
+    let low = settings::load(app).launcher_position.is_bottom();
+    let x = rect.0 + ((rect.2 - width) / 2.0).max(0.0);
+    let y = if low {
+        rect.1 + (rect.3 - height - 72.0).max(0.0)
+    } else {
+        rect.1 + 72.0
+    };
+    Some((x.round(), y.round(), low))
+}
+
 pub fn place(app: &AppHandle) {
     if let (Some(frame), Some(main)) = (crate::hud::user_frame(app), app.get_webview_window("main")) {
         let anchor = (frame.x + frame.width / 2.0, frame.y);
@@ -149,5 +198,15 @@ mod tests {
         assert!(pill.x>=0 && pill.y>=48);
         assert!(pill.y+88<=998);
         assert!(panel.y+880<=998);
+    }
+    #[test]
+    fn popup_opens_above_a_bottom_bar_and_below_a_top_bar() {
+        let area = (0.0, 25.0, 1440.0, 875.0);
+        // Bottom bar: popup sits 10pt above it, centred horizontally.
+        assert_eq!(popup_origin_for((460.0, 842.0, 520.0, 42.0), (480.0, 400.0), area, true, 10.0), (480.0, 432.0));
+        // Top bar: popup sits 10pt below it.
+        assert_eq!(popup_origin_for((460.0, 41.0, 520.0, 42.0), (480.0, 400.0), area, false, 10.0), (480.0, 93.0));
+        // Clamped to right edge.
+        assert_eq!(popup_origin_for((1100.0, 842.0, 300.0, 42.0), (480.0, 400.0), area, true, 10.0), (960.0, 432.0));
     }
 }

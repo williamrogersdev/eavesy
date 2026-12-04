@@ -70,10 +70,10 @@ export function installDevMock(): void {
   let copiedText = '';
   const live = params.has('live');
   const settings = {
-    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
-    recordings_root: '~/Eavesy/Recordings', launcher_position: 'top_center', live_captions: true, add_screenshots: true,
+    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
+    recordings_root: '~/Eavesy/Recordings', launcher_position: 'bottom_center', live_captions: true, add_screenshots: true,
     hud_preview_lines: params.has('lines') ? Number(params.get('lines')) : undefined, hud_translucent: params.has('solid') ? false : undefined,
-    hud_tint: undefined as string | undefined, hud_opacity: undefined as number | undefined, hud_hidden: false, hud_quiet: false,
+    hud_tint: undefined as string | undefined, hud_opacity: undefined as number | undefined, hud_compact: false, hud_hidden: false, hud_quiet: false,
     fast_live_words: undefined as unknown, hud_result_preview: params.has('receipt') ? false : undefined as boolean | undefined,
   };
   let preferencesLoadFailures = params.has('settings-offline') ? 2 : 0;
@@ -290,10 +290,10 @@ function installSetupMock(results: Record<string, unknown>): void {
   });
 }
 
-type Bindings = { toggle_hotkey: string; dictation_hotkey: string; assistant_hotkey: string; screen_hotkey: string; control_hotkey: string; clipboard_hotkey: string; screenshots_hotkey: string };
-type Action = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots';
-const ACTIONS: Action[] = ['toggle', 'dictation', 'assistant', 'screen', 'control', 'clipboard', 'screenshots'];
-const DEFAULTS: Record<Action, string> = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S' };
+type Bindings = { toggle_hotkey: string; dictation_hotkey: string; assistant_hotkey: string; screen_hotkey: string; control_hotkey: string; clipboard_hotkey: string; screenshots_hotkey: string; note_hotkey: string; overview_hotkey: string };
+type Action = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'note' | 'overview';
+const ACTIONS: Action[] = ['toggle', 'dictation', 'assistant', 'screen', 'control', 'clipboard', 'screenshots', 'note', 'overview'];
+const DEFAULTS: Record<Action, string> = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
 const COMMON: Record<string, string> = { C: 'Copy', V: 'Paste', X: 'Cut', A: 'Select All', Z: 'Undo', S: 'Save', Q: 'Quit', W: 'Close' };
 
 /** A rough stand-in for hotkeys.rs + shortcut_conflicts.rs, enough to see every Settings state. */

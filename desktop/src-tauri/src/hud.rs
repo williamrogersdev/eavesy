@@ -178,6 +178,10 @@ fn set_state_from(app: &AppHandle, next: impl FnOnce(&HudState) -> Option<HudSta
         if state.phase != Phase::Recording {
             OPTIONS.store(false, std::sync::atomic::Ordering::SeqCst);
         }
+        // The idle capture menu belongs to Idle only.
+        if state.phase != Phase::Idle {
+            CAPTURE_MENU.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
     }
     // The sound and the red tray glyph mean the mic is live, not that a key
     // was pressed: a recording still starting has no session yet.
@@ -256,11 +260,18 @@ pub fn show_stopping(app: &AppHandle, session_id: &str) {
 /// stands down for the same time (`audio::JUST_STOPPED_FOR`).
 pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The resting pill: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close, with
-/// bare room left between them to drag it by. Talk's shortcut shows only
-/// when it leaves that room (up to about 42pt, "fn" or "Space"); a longer
-/// one is in the tooltip (`.ctl-home ~ .ctl-talk` in styles.css).
+/// The compact resting pill: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
+/// The expanded resting command bar: Home, + Capture menu, inline Quick Note / Drop slot,
+/// live Sessions overview pill, Screenshots, Clipboard and close.
+const COMMAND_BAR_SIZE: (f64, f64) = (520.0, 42.0);
+/// The resting bar with the quick-capture menu open above (or below) it.
+/// Keep in step with `CAPTURE_MENU_HEIGHT` in launcher-ui/src/hud.tsx.
+const CAPTURE_MENU_HEIGHT: f64 = 216.0;
+
+pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
+    if compact { DEFAULT_SIZE } else { COMMAND_BAR_SIZE }
+}
 /// Recording and writing it down: controls above a scrollable transcript.
 const WIDE: (f64, f64) = (400.0, 142.0);
 /// A meeting recording: the controls above everything said so far, to scroll back through.
@@ -315,7 +326,14 @@ const SHOT: (f64, f64) = (360.0, 172.0);
 /// The control's size in each phase, and with a finished dictation's drawer
 /// open (`peek`). The window takes it in one step when either changes and
 /// never measures its content.
+#[cfg(test)]
 pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64, f64) {
+    size_for_mode(state, lines, peek, options, true, false)
+}
+
+/// Full sizing including compact vs expanded command bar and the idle capture menu.
+pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, compact: bool, capture_menu: bool) -> (f64, f64) {
+    let rest = resting_size(compact);
     let video = state.mode.as_deref() == Some("video");
     // Talking to Eavesy always shows your words as you say them, and its answer after.
     let eavesy = state.mode.as_deref() == Some(crate::assistant::voice::MODE);
@@ -323,9 +341,10 @@ pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64,
         // Saved with a notice says why nothing was typed ("Saved. Sign in to
         // have it typed for you"): room for it, like Failed.
         Phase::Saved if state.notice.is_some() => WIDE,
-        Phase::Idle | Phase::Saved => DEFAULT_SIZE,
+        Phase::Idle if capture_menu => (rest.0.max(320.0), CAPTURE_MENU_HEIGHT),
+        Phase::Idle | Phase::Saved => rest,
         Phase::Recording if video => VIDEO_LIVE,
-        Phase::Transcribing if video => DEFAULT_SIZE,
+        Phase::Transcribing if video => rest,
         Phase::Recording if state.mode.as_deref() == Some(MEETING_MODE) => MEETING,
         Phase::Recording | Phase::Transcribing if eavesy => live_size(lines.max(1)),
         Phase::Recording if options && state.mode.as_deref() == Some("audio") => (live_size(lines).0, OPTIONS_HEIGHT),
@@ -337,7 +356,7 @@ pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64,
             Some("video") => VIDEO_DONE,
             _ if state.message.as_deref().is_some_and(|text| !text.trim().is_empty()) => if peek { RESULT } else { RECEIPT },
             _ if state.notice.is_some() => WIDE,
-            _ => DEFAULT_SIZE,
+            _ => rest,
         },
     }
 }
@@ -351,11 +370,16 @@ fn refit(from: (f64, f64, f64, f64), size: (f64, f64), keep_bottom: bool) -> (f6
     (left.round(), top.round(), size.0, size.1)
 }
 
-/// The resting pill this frame stands for: what is saved and restored, so a
+/// The resting bar this frame stands for: what is saved and restored, so a
 /// wide or screenshot size never outlives its phase.
-fn resting(frame: (f64, f64, f64, f64), keep_bottom: bool) -> HudFrame {
-    let (x, y, width, height) = refit(frame, DEFAULT_SIZE, keep_bottom);
+fn resting_for(frame: (f64, f64, f64, f64), keep_bottom: bool, rest: (f64, f64)) -> HudFrame {
+    let (x, y, width, height) = refit(frame, rest, keep_bottom);
     HudFrame { x, y, width, height }
+}
+
+#[cfg(test)]
+fn resting(frame: (f64, f64, f64, f64), keep_bottom: bool) -> HudFrame {
+    resting_for(frame, keep_bottom, DEFAULT_SIZE)
 }
 
 /// `refit` for Cocoa's bottom-left origin: keeping the top edge there means
@@ -396,12 +420,17 @@ struct Placement {
 /// anchor kept from before: a grow pushed in from a screen edge then shrinks
 /// back to exactly where the user left the pill. Once anything else moved it
 /// (a drag, a restore), its own frame is the new anchor.
-fn anchored(current: Frame, last: Option<Placement>, size: (f64, f64), keep_bottom: bool, refit: fn(Frame, (f64, f64), bool) -> Frame) -> (Frame, Frame) {
+fn anchored_for(current: Frame, last: Option<Placement>, size: (f64, f64), rest: (f64, f64), keep_bottom: bool, refit: fn(Frame, (f64, f64), bool) -> Frame) -> (Frame, Frame) {
     let anchor = match last {
         Some(placement) if near(placement.set, current) => placement.anchor,
-        _ => refit(current, DEFAULT_SIZE, keep_bottom),
+        _ => refit(current, rest, keep_bottom),
     };
     (refit(anchor, size, keep_bottom), anchor)
+}
+
+#[cfg(test)]
+fn anchored(current: Frame, last: Option<Placement>, size: (f64, f64), keep_bottom: bool, refit: fn(Frame, (f64, f64), bool) -> Frame) -> (Frame, Frame) {
+    anchored_for(current, last, size, DEFAULT_SIZE, keep_bottom, refit)
 }
 
 /// The window frame (logical, as `frame_of` reads it) Eavesy set last. A
@@ -428,7 +457,7 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
         let fitted = MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
         meeting_size(meeting_wanted(fitted, (from.2, from.3), prefs.meeting.map(|size| (size.width, size.height))), screen_of(app, from))
     } else {
-        size_for(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open())
+        size_for_mode(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open(), prefs.compact, capture_menu_open())
     };
     MEETING_FITTED.store(meeting, std::sync::atomic::Ordering::SeqCst);
     // Only a meeting's box can be dragged by its edges.
@@ -442,7 +471,7 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
         return;
     }
     let low = crate::placement::in_lower_half(app, from.0 + from.2 / 2.0, from.1, from.3);
-    imp::resize(&window, size, low);
+    imp::resize(&window, size, resting_size(prefs.compact), low);
     note_placed(&window);
 }
 
@@ -541,6 +570,78 @@ pub fn set_options(app: &AppHandle, open: bool) -> bool {
     opened
 }
 
+/// The idle capture menu is open above (or below) the resting bar.
+static CAPTURE_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn capture_menu_open() -> bool {
+    CAPTURE_MENU.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+static CAPTURE_MENU_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Opens or closes the capture menu on the resting bar and resizes the window.
+pub fn set_capture_menu(app: &AppHandle, open: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let request = CAPTURE_MENU_REQUEST.fetch_add(1, SeqCst) + 1;
+    let handle = app.clone();
+    let (done, fitted) = std::sync::mpsc::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let opened = {
+            let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+            if CAPTURE_MENU_REQUEST.load(SeqCst) != request {
+                let _ = done.send(false);
+                return;
+            }
+            let opened = open && current().phase == Phase::Idle;
+            CAPTURE_MENU.store(opened, SeqCst);
+            opened
+        };
+        fit_on_main(&handle);
+        let _ = done.send(opened);
+    });
+    let opened = dispatched.is_ok() && fitted.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(false);
+    if !opened && open {
+        let abandoned = CAPTURE_MENU_REQUEST.fetch_add(1, SeqCst) + 1;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            {
+                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+                if CAPTURE_MENU_REQUEST.load(SeqCst) != abandoned {
+                    return;
+                }
+                CAPTURE_MENU.store(false, SeqCst);
+            }
+            fit_on_main(&handle);
+        });
+    }
+    opened
+}
+
+/// Whether the HUD currently sits in the lower half of its screen.
+fn is_low(app: &AppHandle) -> bool {
+    if let Some(window) = app.get_webview_window("hud") {
+        if let Some(frame) = frame_of(&window) {
+            return crate::placement::in_lower_half(app, frame.0 + frame.2 / 2.0, frame.1, frame.3);
+        }
+    }
+    settings::load(app).launcher_position.is_bottom()
+}
+
+/// Brings up the resting bar (if hidden) and focuses its inline Quick Note input.
+pub fn focus_note_on_main(app: &AppHandle) {
+    if crate::panel::is_visible(app) {
+        let _ = crate::panel::hide(app);
+    }
+    CAPTURE_MENU.store(false, std::sync::atomic::Ordering::SeqCst);
+    if prefs(app).hidden || prefs(app).quiet {
+        set_visibility_on_main(app, false, false);
+    } else {
+        show_on_main(app);
+    }
+    focus_editor_on_main(app);
+    let _ = app.emit_to("hud", "hud:focus-note", ());
+}
+
 /// The finished dictation whose transcript drawer is open under the pointer.
 static PEEK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -560,6 +661,7 @@ pub fn shown(app: &AppHandle, state: &HudState) -> serde_json::Value {
     if let Some(object) = value.as_object_mut() {
         object.insert("receipt".into(), receipt(state).into());
         object.insert("opensItself".into(), opens_by_itself(state, prefs(app).preview).into());
+        object.insert("low".into(), is_low(app).into());
         let paused = PAUSED.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(at_ms) = paused_at(paused.as_ref(), state) {
             object.insert("pausedAtMs".into(), at_ms.into());
@@ -646,11 +748,12 @@ struct Prefs {
     quiet: bool,
     lines: u8,
     preview: bool,
+    compact: bool,
 }
 
 impl Prefs {
     fn of(config: &Settings) -> Self {
-        Prefs { frame: config.hud_frame, meeting: config.hud_meeting_size, hidden: config.hud_hidden, quiet: config.hud_quiet, lines: config.hud_preview_lines(), preview: config.hud_result_preview() }
+        Prefs { frame: config.hud_frame, meeting: config.hud_meeting_size, hidden: config.hud_hidden, quiet: config.hud_quiet, lines: config.hud_preview_lines(), preview: config.hud_result_preview(), compact: config.hud_compact() }
     }
 
     /// Whether the control is on screen for `state`. Hidden, it still shows
@@ -712,9 +815,9 @@ pub fn set_look(app: &AppHandle, lines: u8, translucent: bool, fast_live_words: 
     send_look(app);
 }
 
-/// The pill's colour and how solid it is (30 to 100 percent), whichever is
-/// given. Takes effect at once.
-pub fn set_style(app: &AppHandle, tint: Option<String>, opacity: Option<u8>) {
+/// The pill's colour, how solid it is (30 to 100 percent), and compact vs command bar,
+/// whichever is given. Takes effect at once.
+pub fn set_style(app: &AppHandle, tint: Option<String>, opacity: Option<u8>, compact: Option<bool>) {
     update_prefs(app, |config| {
         if let Some(tint) = &tint {
             config.hud_tint = Some(tint.clone());
@@ -723,6 +826,9 @@ pub fn set_style(app: &AppHandle, tint: Option<String>, opacity: Option<u8>) {
             config.hud_opacity = Some(percent);
             // Older builds read the switch: keep it saying the nearest thing.
             config.hud_translucent = Some(percent < 100);
+        }
+        if let Some(compact) = compact {
+            config.hud_compact = Some(compact);
         }
     });
     send_look(app);
@@ -745,7 +851,8 @@ fn send_look(app: &AppHandle) {
     let opacity = config.hud_opacity();
     let look = serde_json::json!({
         "lines": prefs(app).lines, "translucent": opacity < 100, "preview": prefs(app).preview,
-        "tint": config.hud_tint(), "opacity": opacity,
+        "tint": config.hud_tint(), "opacity": opacity, "compact": prefs(app).compact,
+        "low": is_low(app),
     });
     let handle = app.clone();
     let emitted = look.clone();
@@ -859,15 +966,16 @@ fn show_unchecked(app: &AppHandle, state: &HudState) {
         return;
     }
     if !window.is_visible().unwrap_or(false) {
+        let rest = resting_size(prefs.compact);
         match prefs.frame.filter(|frame| on_screen(app, frame)) {
             Some(frame) => {
                 let low = crate::placement::in_lower_half(app, frame.x + frame.width / 2.0, frame.y, frame.height);
-                let frame = resting((frame.x, frame.y, frame.width, frame.height), low);
+                let frame = resting_for((frame.x, frame.y, frame.width, frame.height), low, rest);
                 let _ = window.set_size(tauri::LogicalSize::new(frame.width, frame.height));
                 let _ = window.set_position(tauri::LogicalPosition::new(frame.x, frame.y));
             }
             None => {
-                let _ = window.set_size(tauri::LogicalSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1));
+                let _ = window.set_size(tauri::LogicalSize::new(rest.0, rest.1));
                 crate::placement::place(app);
             }
         }
@@ -908,7 +1016,7 @@ fn follow_panel(app: &AppHandle) {
     let position = position.to_logical::<f64>(scale);
     let size = size.to_logical::<f64>(scale);
     let saved = prefs(app).frame;
-    let (width, height) = DEFAULT_SIZE;
+    let (width, height) = resting_size(prefs(app).compact);
     // A control docked low opened the panel upwards: hand it back at the bottom.
     let low = match saved {
         Some(frame) => crate::placement::in_lower_half(app, frame.x + frame.width / 2.0, frame.y, frame.height),
@@ -944,7 +1052,7 @@ fn save_frame(app: &AppHandle) {
         }
     }
     let low = crate::placement::in_lower_half(app, current.0 + current.2 / 2.0, current.1, current.3);
-    let frame = resting(current, low);
+    let frame = resting_for(current, low, resting_size(prefs(app).compact));
     if prefs(app).frame != Some(frame) {
         update_prefs(app, |config| config.hud_frame = Some(frame));
     }
@@ -1071,7 +1179,7 @@ mod imp {
     /// resting pill's centre and its top edge (or bottom edge when
     /// `keep_bottom`). Reads the live Cocoa frame, so repeated state changes
     /// cannot leave the renderer inside a partially resized window.
-    pub fn resize(window: &WebviewWindow, size: (f64, f64), keep_bottom: bool) {
+    pub fn resize(window: &WebviewWindow, size: (f64, f64), rest: (f64, f64), keep_bottom: bool) {
         use tauri_nspanel::cocoa::{base::id, foundation::NSRect};
         use tauri_nspanel::objc::{msg_send, sel, sel_impl};
         let Ok(ns_window) = window.ns_window() else { return };
@@ -1081,7 +1189,7 @@ mod imp {
             let rect: NSRect = msg_send![ns_window, frame];
             let current = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
             let ((mut x, mut y, width, height), anchor) =
-                super::anchored(current, *placement, size, keep_bottom, super::refit_cocoa);
+                super::anchored_for(current, *placement, size, rest, keep_bottom, super::refit_cocoa);
             let screen: id = msg_send![ns_window, screen];
             if !screen.is_null() {
                 let area: NSRect = msg_send![screen, visibleFrame];
@@ -1193,10 +1301,10 @@ mod imp {
     }
     static PLACEMENT: std::sync::Mutex<Option<super::Placement>> = std::sync::Mutex::new(None);
 
-    pub fn resize(window: &WebviewWindow, size: (f64, f64), keep_bottom: bool) {
+    pub fn resize(window: &WebviewWindow, size: (f64, f64), rest: (f64, f64), keep_bottom: bool) {
         let Some(current) = super::frame_of(window) else { return };
         let mut placement = PLACEMENT.lock().unwrap_or_else(|error| error.into_inner());
-        let ((x, y, width, height), anchor) = super::anchored(current, *placement, size, keep_bottom, super::refit);
+        let ((x, y, width, height), anchor) = super::anchored_for(current, *placement, size, rest, keep_bottom, super::refit);
         let _ = window.set_size(tauri::LogicalSize::new(width, height));
         let _ = window.set_position(tauri::LogicalPosition::new(x, y));
         *placement = super::frame_of(window).map(|set| super::Placement { anchor, set });
@@ -1408,7 +1516,7 @@ mod tests {
 
     #[test]
     fn a_quiet_pill_only_comes_up_to_ask_or_to_say_what_went_wrong() {
-        let quiet = Prefs { frame: None, meeting: None, hidden: true, quiet: true, lines: 0, preview: false };
+        let quiet = Prefs { frame: None, meeting: None, hidden: true, quiet: true, lines: 0, preview: false, compact: false };
         assert!(!quiet.shows(&state(Phase::Recording, Some("audio"), None)));
         assert!(!quiet.shows(&state(Phase::Transcribing, Some("audio"), None)));
         assert!(!quiet.shows(&state(Phase::Done, Some("audio"), Some("words"))));
@@ -1446,5 +1554,16 @@ mod tests {
         assert_eq!(resting((408.0, 24.0, 400.0, 142.0), false), HudFrame { x: 458.0, y: 24.0, width: 300.0, height: 36.0 });
         assert_eq!(resting((408.0, 694.0, 400.0, 142.0), true), HudFrame { x: 458.0, y: 800.0, width: 300.0, height: 36.0 });
         assert_eq!(resting((488.0, 24.0, 240.0, 40.0), false), HudFrame { x: 458.0, y: 24.0, width: 300.0, height: 36.0 });
+    }
+
+    #[test]
+    fn command_bar_and_capture_menu_size_cleanly() {
+        use super::{size_for_mode, CAPTURE_MENU_HEIGHT, COMMAND_BAR_SIZE};
+        let idle = HudState::idle();
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, false), COMMAND_BAR_SIZE);
+        assert_eq!(size_for_mode(&idle, 0, false, false, true, false), DEFAULT_SIZE);
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, true), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
+        // Recording ignores the idle capture menu flag.
+        assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, false, true), BAR);
     }
 }
