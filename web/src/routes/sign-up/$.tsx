@@ -36,11 +36,11 @@ function ConfiguredSignUpPage() {
   const { _splat } = Route.useParams();
   const { isLoaded, isSignedIn } = useAuth();
   const { state: clerkState, slow } = useClerkReadyState();
-  const [startedSignedOut, setStartedSignedOut] = useState(() => !isSignedIn);
+  const [startedSignedOut, setStartedSignedOut] = useState(() => isLoaded && !isSignedIn);
 
   useEffect(() => {
-    if (!isSignedIn) setStartedSignedOut(true);
-  }, [isSignedIn]);
+    if (isLoaded && !isSignedIn) setStartedSignedOut(true);
+  }, [isLoaded, isSignedIn]);
 
   useEffect(() => {
     if (!startedSignedOut || !isSignedIn || _splat) return;

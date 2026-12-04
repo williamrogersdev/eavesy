@@ -91,6 +91,9 @@ function AppClerkProvider({ children }: { children: ReactNode }) {
       window.location.origin,
       replace,
     );
+    if (action.kind === 'noop') {
+      return Promise.resolve();
+    }
     if (action.kind === 'hard') {
       if (replace) {
         window.location.replace(action.href);
@@ -99,24 +102,18 @@ function AppClerkProvider({ children }: { children: ReactNode }) {
       }
       return Promise.resolve();
     }
-    if (action.kind === 'replace-history') {
-      try {
-        window.history.replaceState(window.history.state, '', action.relativeUrl);
-        return Promise.resolve();
-      } catch {
-        // Fall through to router navigation if replaceState fails.
-      }
-    }
-    const spa =
-      action.kind === 'spa'
-        ? action
-        : classifyClerkNavigation('', action.relativeUrl, window.location.origin, replace);
-    if (spa.kind !== 'spa') return Promise.resolve();
     return navigateRef.current({
-      to: spa.to as never,
-      search: spa.search as never,
-      hash: spa.hash,
+      to: action.to as never,
+      search: action.search as never,
+      hash: action.hash,
       replace,
+    }).catch(() => {
+      const fallback = new URL(to, window.location.origin).href;
+      if (replace) {
+        window.location.replace(fallback);
+      } else {
+        window.location.assign(fallback);
+      }
     });
   }, []);
 

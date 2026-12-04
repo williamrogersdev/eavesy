@@ -1,6 +1,6 @@
 import { useClerk } from '@clerk/tanstack-react-start';
 import { ArrowRight, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
 import { appButton } from '@/components/ui/app-page';
 
@@ -18,20 +18,22 @@ export function useClerkReadyState(): { state: ClerkReadyState; slow: boolean } 
   const clerk = useClerk();
   const runtime = clerk as unknown as ClerkRuntimeSurface;
   const [state, setState] = useState<ClerkReadyState>(() => {
+    if (runtime.status === 'error' || runtime.status === 'degraded') return 'error';
     if (runtime.loaded) return 'ready';
-    if (runtime.status === 'error') return 'error';
     return 'loading';
   });
   const [timedOut, setTimedOut] = useState(false);
+  const onLoadedRef = useRef<(() => void) | null>(null);
+  const onLoadedSubscribedRef = useRef(false);
 
   useEffect(() => {
     let disposed = false;
-    if (runtime.loaded) {
-      setState('ready');
+    if (runtime.status === 'error' || runtime.status === 'degraded') {
+      setState('error');
       return;
     }
-    if (runtime.status === 'error') {
-      setState('error');
+    if (runtime.loaded) {
+      setState('ready');
       return;
     }
 
@@ -40,14 +42,18 @@ export function useClerkReadyState(): { state: ClerkReadyState; slow: boolean } 
     };
     const onStatus = (status: string) => {
       if (disposed) return;
-      if (status === 'ready' || status === 'degraded') {
+      if (status === 'ready') {
         setState('ready');
-      } else if (status === 'error') {
+      } else if (status === 'error' || status === 'degraded') {
         setState('error');
       }
     };
 
-    runtime.addOnLoaded?.(markReady);
+    onLoadedRef.current = markReady;
+    if (!onLoadedSubscribedRef.current) {
+      onLoadedSubscribedRef.current = true;
+      runtime.addOnLoaded?.(() => onLoadedRef.current?.());
+    }
     runtime.on?.('status', onStatus, { notify: true });
 
     const timer = window.setTimeout(() => {
@@ -56,6 +62,7 @@ export function useClerkReadyState(): { state: ClerkReadyState; slow: boolean } 
 
     return () => {
       disposed = true;
+      onLoadedRef.current = null;
       window.clearTimeout(timer);
       runtime.off?.('status', onStatus);
     };

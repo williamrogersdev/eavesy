@@ -1,21 +1,11 @@
-import { createFileRoute, redirect } from '@tanstack/react-router';
-import { createServerFn } from '@tanstack/react-start';
+import { createFileRoute } from '@tanstack/react-router';
 import { Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
-import { fetchWithSessionRefresh, refreshClerkSession, tryOneShotReload } from '@/lib/auth-fetch';
+import { fetchWithSessionRefresh } from '@/lib/auth-fetch';
+import { requireConnectAuth, signInRedirectHref } from '@/lib/connect-auth';
 import { isRecord, optionalString } from '@/lib/json';
 import { useSignOut } from '@/lib/use-sign-out';
-import { resolveActor } from '@/server/auth';
-
-const isSignedIn = createServerFn({ method: 'GET' }).handler(async () => {
-  try {
-    await resolveActor();
-    return true;
-  } catch {
-    return false;
-  }
-});
 
 const PARAM_KEYS = ['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'scope', 'state'] as const;
 type Params = Partial<Record<(typeof PARAM_KEYS)[number], string>>;
@@ -28,29 +18,7 @@ export const Route = createFileRoute('/connect/mcp')({
   beforeLoad: async ({ search }) => {
     const query = new URLSearchParams(search).toString();
     const returnTo = query ? `/connect/mcp?${query}` : '/connect/mcp';
-    let signedIn = false;
-    let checkFailed = false;
-    try {
-      signedIn = await isSignedIn();
-    } catch {
-      checkFailed = true;
-    }
-    if (!signedIn && typeof window !== 'undefined') {
-      if (await refreshClerkSession()) {
-        try {
-          signedIn = await isSignedIn();
-          checkFailed = false;
-        } catch {
-          checkFailed = true;
-        }
-      }
-      if (!signedIn && checkFailed && tryOneShotReload('eavesy:connect-mcp-reload', returnTo)) {
-        return;
-      }
-    }
-    if (!signedIn) {
-      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
-    }
+    await requireConnectAuth(returnTo, 'eavesy:connect-mcp-reload');
   },
   head: () => ({
     meta: [
@@ -77,9 +45,9 @@ function ConnectMcpPage() {
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams(params).toString();
   const returnTo = query ? `/connect/mcp?${query}` : '/connect/mcp';
-  const redirectToSignIn = () => {
-    window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(returnTo)}`);
-  };
+  const redirectToSignIn = useCallback(() => {
+    window.location.assign(signInRedirectHref(returnTo));
+  }, [returnTo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +75,7 @@ function ConnectMcpPage() {
       .then(({ ok, status, value }) => {
         if (cancelled) return;
         if (status === 401) {
-          window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(query ? `/connect/mcp?${query}` : '/connect/mcp')}`);
+          redirectToSignIn();
           return;
         }
         if (!isRecord(value)) throw new Error('Something went wrong. Please try again.');
@@ -124,7 +92,7 @@ function ConnectMcpPage() {
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [query, redirectToSignIn]);
 
   const decide = async (decision: 'approve' | 'deny') => {
     setBusy(true);
@@ -150,7 +118,7 @@ function ConnectMcpPage() {
   };
 
   const switchAccount = () => {
-    void signOut({ redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
+    void signOut({ redirectUrl: signInRedirectHref(returnTo) });
   };
 
   return (

@@ -1,21 +1,11 @@
-import { createFileRoute, redirect } from '@tanstack/react-router';
-import { createServerFn } from '@tanstack/react-start';
+import { createFileRoute } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
-import { fetchWithSessionRefresh, refreshClerkSession, tryOneShotReload } from '@/lib/auth-fetch';
+import { fetchWithSessionRefresh } from '@/lib/auth-fetch';
+import { requireConnectAuth, signInRedirectHref } from '@/lib/connect-auth';
 import { isRecord, optionalNumber, optionalString } from '@/lib/json';
 import { useSignOut } from '@/lib/use-sign-out';
-import { resolveActor } from '@/server/auth';
-
-const isSignedIn = createServerFn({ method: 'GET' }).handler(async () => {
-  try {
-    await resolveActor();
-    return true;
-  } catch {
-    return false;
-  }
-});
 
 export const Route = createFileRoute('/connect/mac')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -23,29 +13,7 @@ export const Route = createFileRoute('/connect/mac')({
   }),
   beforeLoad: async ({ search }) => {
     const returnTo = search.code ? `/connect/mac?code=${encodeURIComponent(search.code)}` : '/connect/mac';
-    let signedIn = false;
-    let checkFailed = false;
-    try {
-      signedIn = await isSignedIn();
-    } catch {
-      checkFailed = true;
-    }
-    if (!signedIn && typeof window !== 'undefined') {
-      if (await refreshClerkSession()) {
-        try {
-          signedIn = await isSignedIn();
-          checkFailed = false;
-        } catch {
-          checkFailed = true;
-        }
-      }
-      if (!signedIn && checkFailed && tryOneShotReload('eavesy:connect-mac-reload', returnTo)) {
-        return;
-      }
-    }
-    if (!signedIn) {
-      throw redirect({ href: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
-    }
+    await requireConnectAuth(returnTo, 'eavesy:connect-mac-reload');
   },
   head: () => ({
     meta: [
@@ -67,9 +35,9 @@ function ConnectMacPage() {
   const [error, setError] = useState<string | null>(code ? null : 'This link is missing its code. Click Sign in in the Eavesy app again.');
 
   const returnTo = code ? `/connect/mac?code=${encodeURIComponent(code)}` : '/connect/mac';
-  const redirectToSignIn = () => {
-    window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(returnTo)}`);
-  };
+  const redirectToSignIn = useCallback(() => {
+    window.location.assign(signInRedirectHref(returnTo));
+  }, [returnTo]);
 
   useEffect(() => {
     setRequest(null);
@@ -97,7 +65,7 @@ function ConnectMacPage() {
       .then(async (response): Promise<unknown> => {
         if (cancelled) return null;
         if (response.status === 401) {
-          window.location.assign(`/sign-in?redirect_url=${encodeURIComponent(`/connect/mac?code=${encodeURIComponent(code)}`)}`);
+          redirectToSignIn();
           return null;
         }
         if (response.status === 409) {
@@ -120,7 +88,7 @@ function ConnectMacPage() {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, redirectToSignIn]);
 
   // The same page signs a phone in; only the names change.
   const app = request?.phone ? 'Eavesy for iPhone' : 'Eavesy for Mac';
@@ -150,7 +118,7 @@ function ConnectMacPage() {
   };
 
   const switchAccount = () => {
-    void signOut({ redirectUrl: `/sign-in?redirect_url=${encodeURIComponent(returnTo)}` });
+    void signOut({ redirectUrl: signInRedirectHref(returnTo) });
   };
 
   return (

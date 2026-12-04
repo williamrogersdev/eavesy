@@ -46,10 +46,12 @@ test('staying within auth routes uses SPA navigation', () => {
   });
 });
 
-test('replacing params on the same non-auth route uses history.replaceState', () => {
+test('replacing params on the same non-auth route stays synced via SPA navigation', () => {
   expect(classifyClerkNavigation('/connect/mac', '/connect/mac?code=ABC123', ORIGIN, true)).toEqual({
-    kind: 'replace-history',
-    relativeUrl: '/connect/mac?code=ABC123',
+    kind: 'spa',
+    to: '/connect/mac',
+    search: { code: 'ABC123' },
+    hash: undefined,
   });
 });
 
@@ -59,5 +61,14 @@ test('external URLs use hard navigation', () => {
   ).toEqual({
     kind: 'hard',
     href: 'https://accounts.google.com/o/oauth2/auth',
+  });
+});
+
+test('non-http(s) URLs are ignored as noop', () => {
+  expect(classifyClerkNavigation('/sign-in', 'javascript:alert(1)', ORIGIN, false)).toEqual({
+    kind: 'noop',
+  });
+  expect(classifyClerkNavigation('/sign-in', 'data:text/html,hi', ORIGIN, false)).toEqual({
+    kind: 'noop',
   });
 });
