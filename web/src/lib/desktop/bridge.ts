@@ -805,8 +805,8 @@ export async function setHudLook(lines: HudPreviewLines, translucent: boolean, f
 export const HUD_TINTS = ['auto', 'charcoal', 'ink', 'forest', 'plum', 'slate', 'paper'] as const;
 export type HudTint = (typeof HUD_TINTS)[number];
 
-/** The pill's colour, and how solid it is in percent (30 to 100); either may be left out. */
-export async function setHudStyle(style: { tint?: HudTint; opacity?: number }): Promise<void> {
+/** The pill's colour, how solid it is in percent (30 to 100), and compact vs command bar; any may be left out. */
+export async function setHudStyle(style: { tint?: HudTint; opacity?: number; compact?: boolean }): Promise<void> {
   await invoke('set_hud_style', style);
 }
 
@@ -1010,6 +1010,8 @@ export interface Settings {
   clipboard_hotkey?: string;
   screenshots_hotkey?: string;
   fill_hotkey?: string;
+  note_hotkey?: string;
+  overview_hotkey?: string;
   device_id: string;
   setup_completed: boolean;
   recordings_root?: string | null;
@@ -1032,6 +1034,8 @@ export interface Settings {
   hud_tint?: string;
   /** How solid the pill is, in percent. Absent reads `hud_translucent`: see-through (64) unless that is false. */
   hud_opacity?: number;
+  /** Compact 300×36 pill at rest instead of the expanded command bar. Absent means off. */
+  hud_compact?: boolean;
   /** The pill is off screen at rest. */
   hud_hidden?: boolean;
   /** The pill is off screen while it records too. */
@@ -1136,7 +1140,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill';
+export type HotkeyAction = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1179,7 +1183,7 @@ export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, Ho
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F' };
+  const fallback = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }

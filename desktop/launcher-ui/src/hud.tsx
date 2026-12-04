@@ -1,5 +1,6 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, History, House, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, Play, Search, ShieldCheck, Square, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, History, House, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
+import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
 import { clock } from '@/components/launcher/history-model';
@@ -40,6 +41,8 @@ interface HudState {
   opensItself?: boolean;
   /** The tone in force for a finished dictation's words, when the server said. */
   written?: WrittenAs | null;
+  /** Whether the bar sits in the lower half of the screen (drawers open upward). */
+  low?: boolean;
 }
 
 /**
@@ -73,12 +76,14 @@ document.body.style.background = 'transparent';
  */
 type Size = 'pill' | 'receipt' | 'bar' | 'wide' | 'result' | 'shot' | 'video' | 'clip' | 'meeting';
 
-/** How the control looks, from Settings → Pill: lines of live words, its colour, and how solid it is (percent). */
-type Look = { lines: 0 | 1 | 2 | 4 | 8; tint: string; opacity: number };
+/** How the control looks, from Settings → Pill: lines of live words, its colour, how solid it is (percent), and compact vs command bar. */
+type Look = { lines: 0 | 1 | 2 | 4 | 8; tint: string; opacity: number; compact: boolean; low: boolean };
 
-const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64 };
+const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false, low: true };
 /** The window's height with the dictation options open (`OPTIONS_HEIGHT` in hud.rs). */
 const OPTIONS_HEIGHT = 292;
+/** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
+const CAPTURE_MENU_HEIGHT = 216;
 
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
 const LIVE_EDIT_WAIT_MS = 1500;
@@ -127,16 +132,21 @@ function within(task: Promise<unknown>, ms: number): Promise<boolean> {
 }
 
 function lookFrom(value: unknown): Look {
-  const raw = value as { hud_preview_lines?: unknown; hud_translucent?: unknown; hud_tint?: unknown; hud_opacity?: unknown; lines?: unknown; translucent?: unknown; tint?: unknown; opacity?: unknown } | null;
+  const raw = value as { hud_preview_lines?: unknown; hud_translucent?: unknown; hud_tint?: unknown; hud_opacity?: unknown; hud_compact?: unknown; launcher_position?: unknown; lines?: unknown; translucent?: unknown; tint?: unknown; opacity?: unknown; compact?: unknown; low?: unknown } | null;
   const lines = raw?.hud_preview_lines ?? raw?.lines;
   const translucent = raw?.hud_translucent ?? raw?.translucent;
   const tint = raw?.hud_tint ?? raw?.tint;
   const opacity = raw?.hud_opacity ?? raw?.opacity;
+  const compact = raw?.hud_compact ?? raw?.compact;
+  const pos = typeof raw?.launcher_position === 'string' ? raw.launcher_position : '';
+  const low = typeof raw?.low === 'boolean' ? raw.low : pos ? pos.startsWith('bottom_') : DEFAULT_LOOK.low;
   return {
     lines: lines === 0 || lines === 1 || lines === 2 || lines === 4 || lines === 8 ? lines : DEFAULT_LOOK.lines,
     tint: typeof tint === 'string' && tint ? tint : DEFAULT_LOOK.tint,
     // Before there was a level there was a switch: see-through or solid.
     opacity: typeof opacity === 'number' ? Math.min(100, Math.max(30, opacity)) : translucent === false ? 100 : DEFAULT_LOOK.opacity,
+    compact: compact === true,
+    low,
   };
 }
 
@@ -345,25 +355,66 @@ function useMicSignal(sessionId: string | null, active: boolean, now: number): {
  * change made in Settings meanwhile. The shortcut is read again when the look
  * or the hotkeys change, never on hover.
  */
-function useHudSettings(recording: boolean): { shortcut: string; talkShortcut: string; hideShortcut: string; clipShortcut: string; look: Look; typeLive: boolean; setTypeLive: (on: boolean) => void } {
-  const [shortcut, setShortcut] = useState('');
-  const [talkShortcut, setTalkShortcut] = useState('');
-  const [hideShortcut, setHideShortcut] = useState('');
-  const [clipShortcut, setClipShortcut] = useState('');
+function useHudSettings(recording: boolean): {
+  shortcut: string;
+  talkShortcut: string;
+  hideShortcut: string;
+  clipShortcut: string;
+  shotsShortcut: string;
+  noteShortcut: string;
+  overviewShortcut: string;
+  screenShortcut: string;
+  toggleShortcut: string;
+  look: Look;
+  typeLive: boolean;
+  setTypeLive: (on: boolean) => void;
+} {
+  const [shortcut, setShortcut] = useState(() => tauri() ? '' : 'fn');
+  const [talkShortcut, setTalkShortcut] = useState(() => tauri() ? '' : '⌥⇧Space');
+  const [hideShortcut, setHideShortcut] = useState(() => tauri() ? '' : '⌥⇧H');
+  const [clipShortcut, setClipShortcut] = useState(() => tauri() ? '' : '⌥⇧V');
+  const [shotsShortcut, setShotsShortcut] = useState(() => tauri() ? '' : '⌥⇧S');
+  const [noteShortcut, setNoteShortcut] = useState(() => tauri() ? '' : '⌥⇧N');
+  const [overviewShortcut, setOverviewShortcut] = useState(() => tauri() ? '' : '⌥⇧O');
+  const [screenShortcut, setScreenShortcut] = useState(() => tauri() ? '' : '⌥⇧R');
+  const [toggleShortcut, setToggleShortcut] = useState(() => tauri() ? '' : '⌘⇧Space');
   const [look, setLook] = useState<Look>(() => {
     const params = new URLSearchParams(window.location.search);
-    return tauri() ? DEFAULT_LOOK : lookFrom({ lines: params.has('lines') ? Number(params.get('lines')) : undefined, translucent: !params.has('solid'), tint: params.get('tint') ?? undefined, opacity: params.has('opacity') ? Number(params.get('opacity')) : undefined });
+    return tauri() ? DEFAULT_LOOK : lookFrom({
+      lines: params.has('lines') ? Number(params.get('lines')) : undefined,
+      translucent: !params.has('solid'),
+      tint: params.get('tint') ?? undefined,
+      opacity: params.has('opacity') ? Number(params.get('opacity')) : undefined,
+      compact: params.has('compact'),
+      low: !params.has('top'),
+    });
   });
   const lookChanged = useRef(false);
   // "Type as I talk" (Settings → Dictation), shown and changed on the recording control.
   const [typeLive, setTypeLive] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('typelive'));
   const shortcutFrom = (settings: unknown) => {
-    const { dictation_hotkey: accel, assistant_hotkey: talk, control_hotkey: hide, clipboard_hotkey: clip, type_as_you_talk: live } = (settings ?? {}) as { dictation_hotkey?: string; assistant_hotkey?: string; control_hotkey?: string; clipboard_hotkey?: string; type_as_you_talk?: boolean };
-    setShortcut(accel ? prettyAccel(accel) : '');
-    setTalkShortcut(talk ? prettyAccel(talk) : '');
-    setHideShortcut(hide ? prettyAccel(hide) : '');
-    setClipShortcut(clip ? prettyAccel(clip) : '');
-    setTypeLive(live === true);
+    const raw = (settings ?? {}) as {
+      dictation_hotkey?: string;
+      assistant_hotkey?: string;
+      control_hotkey?: string;
+      clipboard_hotkey?: string;
+      screenshots_hotkey?: string;
+      note_hotkey?: string;
+      overview_hotkey?: string;
+      screen_hotkey?: string;
+      toggle_hotkey?: string;
+      type_as_you_talk?: boolean;
+    };
+    setShortcut(raw.dictation_hotkey ? prettyAccel(raw.dictation_hotkey) : '');
+    setTalkShortcut(raw.assistant_hotkey ? prettyAccel(raw.assistant_hotkey) : '');
+    setHideShortcut(raw.control_hotkey ? prettyAccel(raw.control_hotkey) : '');
+    setClipShortcut(raw.clipboard_hotkey ? prettyAccel(raw.clipboard_hotkey) : '');
+    setShotsShortcut(raw.screenshots_hotkey ? prettyAccel(raw.screenshots_hotkey) : '');
+    setNoteShortcut(raw.note_hotkey ? prettyAccel(raw.note_hotkey) : '');
+    setOverviewShortcut(raw.overview_hotkey ? prettyAccel(raw.overview_hotkey) : '');
+    setScreenShortcut(raw.screen_hotkey ? prettyAccel(raw.screen_hotkey) : '');
+    setToggleShortcut(raw.toggle_hotkey ? prettyAccel(raw.toggle_hotkey) : '');
+    setTypeLive(raw.type_as_you_talk === true);
   };
   const reloadShortcut = () => { void invoke('get_settings').then(shortcutFrom).catch(() => {}); };
   useEvent('hud:look', (payload) => { lookChanged.current = true; setLook(lookFrom(payload)); reloadShortcut(); });
@@ -384,7 +435,43 @@ function useHudSettings(recording: boolean): { shortcut: string; talkShortcut: s
   }, []);
   // Settings may have changed it since: each recording starts from what is saved.
   useEffect(() => { if (recording && tauri()) reloadShortcut(); }, [recording]);
-  return { shortcut, talkShortcut, hideShortcut, clipShortcut, look, typeLive, setTypeLive };
+  return { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look, typeLive, setTypeLive };
+}
+
+interface SessionBadge {
+  active: number;
+  waiting: number;
+  leftovers: number;
+}
+
+function useSessionBadge(): SessionBadge {
+  const [badge, setBadge] = useState<SessionBadge>(() => {
+    if (tauri()) return { active: 0, waiting: 0, leftovers: 0 };
+    const params = new URLSearchParams(window.location.search);
+    return {
+      active: Number(params.get('active') ?? 3),
+      waiting: Number(params.get('waiting') ?? 1),
+      leftovers: Number(params.get('leftovers') ?? 0),
+    };
+  });
+  useEvent('sessions:badge', (payload) => {
+    const raw = payload as Partial<SessionBadge> | null;
+    if (raw && typeof raw.active === 'number') {
+      setBadge({ active: raw.active, waiting: raw.waiting ?? 0, leftovers: raw.leftovers ?? 0 });
+    }
+  });
+  useEffect(() => {
+    if (!tauri()) return;
+    void invoke('sessions_badge')
+      .then((raw) => {
+        const b = raw as Partial<SessionBadge> | null;
+        if (b && typeof b.active === 'number') {
+          setBadge({ active: b.active, waiting: b.waiting ?? 0, leftovers: b.leftovers ?? 0 });
+        }
+      })
+      .catch(() => {});
+  }, []);
+  return badge;
 }
 
 /**
@@ -459,7 +546,43 @@ function Hud() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const { shortcut, talkShortcut, hideShortcut, clipShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
+  const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
+  const sessionBadge = useSessionBadge();
+  // Idle command bar: inline quick-note input, capture menu, and drag-and-drop receipt.
+  const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
+  const [noteFocused, setNoteFocused] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [barStamp, setBarStamp] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('drag'));
+  const noteInputRef = useRef<HTMLInputElement>(null);
+  const barStampTimer = useRef<number | null>(null);
+  const flashBarStamp = useCallback((label: string) => {
+    setBarStamp(label);
+    if (barStampTimer.current !== null) window.clearTimeout(barStampTimer.current);
+    barStampTimer.current = window.setTimeout(() => { setBarStamp(null); barStampTimer.current = null; }, 2200);
+  }, []);
+  useEffect(() => () => { if (barStampTimer.current !== null) window.clearTimeout(barStampTimer.current); }, []);
+  useEvent('hud:drag', (payload) => setDragActive(payload === true));
+  useEvent('hud:dropped', (payload) => {
+    const res = payload as { added?: number; error?: string | null } | null;
+    if (res?.added && res.added > 0) {
+      flashBarStamp(res.added === 1 ? 'Saved file' : `Saved ${res.added} files`);
+    } else if (res?.error) {
+      setActionError(res.error);
+    }
+  });
+  useEvent('hud:focus-note', () => {
+    setCaptureMenu(false);
+    setNoteFocused(true);
+    window.requestAnimationFrame(() => noteInputRef.current?.focus());
+  });
+  useEffect(() => {
+    if (state?.phase && state.phase !== 'idle') {
+      setCaptureMenu(false);
+      setNoteFocused(false);
+    }
+  }, [state?.phase]);
   // How lively the voice is right now, 0–1: a caption arriving lifts it, quiet lets it settle.
   const [voice, setVoice] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -900,14 +1023,23 @@ function Hud() {
   useEffect(() => {
     if (tauri()) return;
     const live = state?.phase === 'recording' || state?.phase === 'transcribing';
-    // Same as `live_size` in hud.rs.
-    const [width, rest] = size === 'wide' && live ? [400, 62 + 20 * look.lines] : PREVIEW_SIZES[size];
-    const height = choosing && state?.phase === 'recording' ? OPTIONS_HEIGHT : rest;
+    // Same as `live_size` and `size_for_mode` in hud.rs.
+    const restSize: [number, number] = look.compact ? [300, 36] : [520, 42];
+    const [width, rest] = size === 'pill'
+      ? restSize
+      : size === 'wide' && live
+        ? [400, 62 + 20 * look.lines]
+        : PREVIEW_SIZES[size];
+    const height = choosing && state?.phase === 'recording'
+      ? OPTIONS_HEIGHT
+      : captureMenu && state?.phase === 'idle'
+        ? CAPTURE_MENU_HEIGHT
+        : rest;
     const root = document.getElementById('root');
     if (root) Object.assign(root.style, { width: `${width}px`, height: `${height}px`, margin: '28px auto 0' });
     document.body.style.background = 'linear-gradient(160deg, #e9e4dc, #cfd6dd)';
     document.body.style.minHeight = '100vh';
-  }, [size, look.lines, state?.phase, choosing]);
+  }, [size, look.lines, look.compact, state?.phase, choosing, captureMenu]);
 
   const snapshotWords = lines.map((line) => line.text).join(' ');
   const heard = snapshotWords || PREVIEW_WORDS;
@@ -970,7 +1102,7 @@ function Hud() {
   const learnedStamp = learned && <Stamp tone={learned.tone} fit title={learned.title}>{learned.text}</Stamp>;
 
   const pressSurface = (e: MouseEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input')) return;
     const origin = { x: e.screenX, y: e.screenY };
     const cleanup = () => {
       window.removeEventListener('mousemove', move);
@@ -1655,12 +1787,17 @@ function Hud() {
   } else if (errorSay) {
     // Idle has no status slot: the error stands in for the capture buttons until it clears.
     top = <>{errorSay}<span className="ctl-fill" />{close}</>;
-  } else {
-    // Open Eavesy leads the pill, away from Hide: a sure way in that can't start a capture or put the control away.
-    // Never disabled: opening the panel is safe to repeat, and it is the way to a capture that is starting or being written.
+  } else if (dragActive) {
     top = (
       <>
-        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Eavesy" title="Open Eavesy" className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
+        <span className="ctl-drop-label">Drop files or images to save to Eavesy</span>
+      </>
+    );
+  } else if (look.compact) {
+    // Classic compact 300×36 pill (Settings → Pill → Compact pill).
+    top = (
+      <>
+        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
         <button type="button" disabled={busy} onClick={() => void startRecording()} aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} className="ctl-btn ctl-talk">
           <AudioLines className="h-3.5 w-3.5" />Talk{shortcut && <kbd className="ctl-kbd">{shortcut}</kbd>}
         </button>
@@ -1672,6 +1809,217 @@ function Hud() {
         {close}
       </>
     );
+  } else {
+    // Expanded Command Bar: Home + Capture menu, inline Quick Note / Drop, Live Sessions overview, Screenshots, Clipboard, Close.
+    const toggleCaptureMenu = () => {
+      const next = !captureMenu;
+      if (!tauri()) {
+        setCaptureMenu(next);
+        return;
+      }
+      void invoke('hud_capture_menu', { open: next })
+        .then((opened) => setCaptureMenu(opened === true))
+        .catch(() => setCaptureMenu(false));
+    };
+    const closeCaptureMenu = () => {
+      if (!captureMenu) return;
+      setCaptureMenu(false);
+      if (tauri()) void invoke('hud_capture_menu', { open: false }).catch(() => {});
+    };
+    const runCapture = (kind?: 'meeting' | 'image' | 'video' | 'assistant') => {
+      closeCaptureMenu();
+      if (kind === 'assistant') {
+        void act('assistant_talk');
+      } else {
+        void startRecording(kind);
+      }
+    };
+    const focusNote = () => {
+      closeCaptureMenu();
+      setNoteFocused(true);
+      if (tauri()) void invoke('focus_hud_input').catch(() => {});
+      window.requestAnimationFrame(() => noteInputRef.current?.focus());
+    };
+    const blurNote = () => {
+      setNoteFocused(false);
+      if (tauri()) void invoke('release_hud_input').catch(() => {});
+    };
+    const submitNote = () => {
+      const text = noteText.trim();
+      if (!text || noteSaving) return;
+      setNoteSaving(true);
+      if (!tauri()) {
+        setNoteText('');
+        setNoteSaving(false);
+        setNoteFocused(false);
+        noteInputRef.current?.blur();
+        flashBarStamp('Saved note');
+        return;
+      }
+      void invoke('save_note', { text })
+        .then(() => {
+          setNoteText('');
+          setNoteFocused(false);
+          noteInputRef.current?.blur();
+          void invoke('release_hud_input').catch(() => {});
+          flashBarStamp('Saved note');
+        })
+        .catch((error: unknown) => setActionError(hudError(error, 'Couldn’t save that note')))
+        .finally(() => setNoteSaving(false));
+    };
+
+    const sessionsLabel = sessionBadge.waiting > 0
+      ? `${sessionBadge.waiting} waiting`
+      : sessionBadge.active > 0
+        ? `${sessionBadge.active} ${sessionBadge.active === 1 ? 'session' : 'sessions'}`
+        : 'Sessions';
+
+    top = (
+      <>
+        <button
+          type="button"
+          onClick={() => { closeCaptureMenu(); void act('show_launcher'); }}
+          aria-label="Open Eavesy"
+          title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`}
+          className="ctl-btn ctl-icon ctl-home ctl-mascot-btn"
+        >
+          <Mascot size={20} state="idle" detail="mini" />
+        </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          aria-haspopup="menu"
+          aria-expanded={captureMenu}
+          onClick={toggleCaptureMenu}
+          title={`New capture (Talk ${shortcut || 'fn'}, Meeting, Screenshot, Video)`}
+          className="ctl-btn ctl-capture-btn"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <ChevronDown className="h-3 w-3 opacity-65" />
+        </button>
+
+        <div className="ctl-note-slot" data-focused={noteFocused || undefined}>
+          {barStamp ? (
+            <Stamp tone="leaf">{barStamp}</Stamp>
+          ) : (
+            <>
+              <PencilLine className="ctl-note-icon h-3.5 w-3.5 shrink-0" aria-hidden />
+              <input
+                ref={noteInputRef}
+                type="text"
+                className="ctl-note-input"
+                value={noteText}
+                disabled={noteSaving}
+                placeholder={noteFocused ? 'Type or paste a note, ↩ to save…' : 'Jot a note or drop…'}
+                aria-label={`Quick note${noteShortcut ? ` (${noteShortcut})` : ''}`}
+                title={`Click or press ${noteShortcut || '⌥⇧N'} to jot a quick note, or drop files anywhere on the bar`}
+                onFocus={() => {
+                  closeCaptureMenu();
+                  if (!noteFocused) {
+                    setNoteFocused(true);
+                    if (tauri()) void invoke('focus_hud_input').catch(() => {});
+                  }
+                }}
+                onClick={focusNote}
+                onBlur={blurNote}
+                onChange={(e) => setNoteText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitNote();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setNoteText('');
+                    noteInputRef.current?.blur();
+                    blurNote();
+                  }
+                }}
+              />
+              {!noteFocused && !noteText && noteShortcut && <kbd className="ctl-kbd ctl-note-kbd">{noteShortcut}</kbd>}
+            </>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => { closeCaptureMenu(); void act('toggle_overview'); }}
+          aria-label={`Sessions overview: ${sessionsLabel}`}
+          title={`Sessions & activity overview${overviewShortcut ? ` (${overviewShortcut})` : ''}`}
+          className="ctl-btn ctl-sessions-btn"
+          data-waiting={sessionBadge.waiting > 0 || undefined}
+          data-active={sessionBadge.active > 0 || undefined}
+        >
+          {sessionBadge.waiting > 0 || sessionBadge.active > 0 ? (
+            <span className="ctl-sess-dot" data-waiting={sessionBadge.waiting > 0 || undefined} aria-hidden />
+          ) : (
+            <Layers className="h-3.5 w-3.5" aria-hidden />
+          )}
+          <span className="ctl-sess-label">{sessionsLabel}</span>
+        </button>
+
+        <span className="ctl-sep" aria-hidden />
+
+        <button
+          type="button"
+          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'screenshots' }); }}
+          aria-label="Screenshots"
+          title={`Screenshots${shotsShortcut ? ` (${shotsShortcut})` : ''}`}
+          className="ctl-btn ctl-icon"
+        >
+          <Images className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'clipboard' }); }}
+          aria-label="Clipboard history"
+          title={`Clipboard history${clipShortcut ? ` (${clipShortcut})` : ''}`}
+          className="ctl-btn ctl-icon"
+        >
+          <ClipboardList className="h-3.5 w-3.5" />
+        </button>
+
+        {close}
+      </>
+    );
+
+    if (captureMenu) {
+      below = (
+        <div className="ctl-cap-menu" role="menu" aria-label="New capture">
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture()}>
+            <AudioLines className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Talk</span>
+            <span className="ctl-cap-hint">Dictate &amp; paste at cursor</span>
+            {shortcut && <kbd className="ctl-kbd">{shortcut}</kbd>}
+          </button>
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture('meeting')}>
+            <Users className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Meeting</span>
+            <span className="ctl-cap-hint">Both sides of a call</span>
+          </button>
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture('image')}>
+            <Camera className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Screenshot</span>
+            <span className="ctl-cap-hint">Pick an area to save</span>
+          </button>
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture('video')}>
+            <Clapperboard className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Screen video</span>
+            <span className="ctl-cap-hint">Screen + mic walkthrough</span>
+            {screenShortcut && <kbd className="ctl-kbd">{screenShortcut}</kbd>}
+          </button>
+          <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture('assistant')}>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="ctl-cap-name">Ask Eavesy</span>
+            <span className="ctl-cap-hint">Voice assistant</span>
+            {talkShortcut && <kbd className="ctl-kbd">{talkShortcut}</kbd>}
+          </button>
+        </div>
+      );
+    }
   }
 
   // The grip in the corner of a meeting's box: drag it to make the box any
@@ -1722,6 +2070,10 @@ function Hud() {
       data-translucent={(look.opacity < 100 && !video) || undefined}
       data-tint={look.tint === DEFAULT_LOOK.tint ? undefined : look.tint}
       data-options={(choosing && state.phase === 'recording') || undefined}
+      data-command={(!look.compact && state.phase === 'idle') || undefined}
+      data-capture-menu={(captureMenu && state.phase === 'idle') || undefined}
+      data-low={(state.low ?? look.low) || undefined}
+      data-drag={dragActive || undefined}
       style={{
         ...(look.opacity < 100 && !video ? { '--ctl-alpha': look.opacity / 100 } : null),
         ...(state.phase === 'recording' || state.phase === 'transcribing' ? { '--ctl-lines': look.lines } : null),

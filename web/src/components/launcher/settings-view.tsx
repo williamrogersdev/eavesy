@@ -526,7 +526,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     void save().catch((error: unknown) => {
       setLookError(errMsg(error, 'Couldn’t change the pill.'));
       void getSettings().then((saved) => setSettings((current) => current && saved
-        ? { ...current, hud_tint: saved.hud_tint, hud_opacity: saved.hud_opacity, hud_translucent: saved.hud_translucent, hud_hidden: saved.hud_hidden, hud_quiet: saved.hud_quiet }
+        ? { ...current, hud_tint: saved.hud_tint, hud_opacity: saved.hud_opacity, hud_translucent: saved.hud_translucent, hud_compact: saved.hud_compact, hud_hidden: saved.hud_hidden, hud_quiet: saved.hud_quiet }
         : current)).catch(() => setLookError('Couldn’t change the pill, or read back what is saved. What you see here may not be saved.'));
     });
   };
@@ -808,6 +808,8 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           <ShortcutRow shortcuts={shortcuts} action="screen" hint="Start a screen recording with your microphone. Press it again to stop." />
           <ShortcutRow shortcuts={shortcuts} action="clipboard" hint="Open what you copied. Press return to paste it where you were." />
           <ShortcutRow shortcuts={shortcuts} action="screenshots" hint="Open your screenshots. Press return to paste one where you were." />
+          <ShortcutRow shortcuts={shortcuts} action="note" hint="Jump straight into the bar’s quick-note field. Type or paste and press return to save." />
+          <ShortcutRow shortcuts={shortcuts} action="overview" hint="Open the sessions and activity overview drawer for running Claude Code, Codex, ChatGPT, and dev ports." />
           <ShortcutRow shortcuts={shortcuts} action="fill" hint="Paste your saved email, name, address or other details into the form field you’re in. Set them up as snippets in Dictionary." />
           <ShortcutRow shortcuts={shortcuts} action="control" hint="Hide the pill while it records, for when you share your screen, and bring it back. The recording carries on." />
           <ShortcutRow shortcuts={shortcuts} action="toggle" hint="Show or hide this panel." />
@@ -829,6 +831,15 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
             </Row>
           </Section>
           <Section title="Look">
+            <Row label="Style" hint="Command bar puts quick notes, active sessions, screenshots and clipboard one click away. Compact keeps the smaller resting pill.">
+              <Segmented
+                label="Floating bar style"
+                size="sm"
+                value={settings?.hud_compact ? 'compact' : 'bar'}
+                options={[{ value: 'bar', label: 'Command bar' }, { value: 'compact', label: 'Compact pill' }]}
+                onChange={(next) => changePill({ hud_compact: next === 'compact' }, () => setHudStyle({ compact: next === 'compact' }))}
+              />
+            </Row>
             <Row label="Colour" hint={TINT_LABELS[tint]}>
               <div role="radiogroup" aria-label="Pill colour" className="ev-pill-swatches">
                 {HUD_TINTS.map((option) => (
@@ -861,7 +872,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           </Section>
           <Section title="Position">
             <PositionPicker
-              value={settings?.launcher_position ?? 'top_center'}
+              value={settings?.launcher_position ?? 'bottom_center'}
               custom={!!settings?.hud_frame}
               disabled={!settings || positionBusy}
               onPick={pickPosition}

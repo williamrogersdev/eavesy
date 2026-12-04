@@ -451,17 +451,17 @@ pub fn set_hud_look(app: AppHandle, lines: u8, translucent: bool, fast_live_word
     Ok(())
 }
 
-/// The pill's colour (one of `settings::HUD_TINTS`) and how solid it is, in
-/// percent; either may be left out.
+/// The pill's colour (one of `settings::HUD_TINTS`), how solid it is in
+/// percent, and compact vs command bar; any may be left out.
 #[tauri::command(async)]
-pub fn set_hud_style(app: AppHandle, tint: Option<String>, opacity: Option<u8>) -> Result<(), String> {
+pub fn set_hud_style(app: AppHandle, tint: Option<String>, opacity: Option<u8>, compact: Option<bool>) -> Result<(), String> {
     if let Some(tint) = tint.as_deref().filter(|tint| !settings::HUD_TINTS.contains(tint)) {
         return Err(format!("the pill doesn't come in {tint}"));
     }
     if let Some(percent) = opacity.filter(|percent| !(settings::HUD_OPACITY.0..=settings::HUD_OPACITY.1).contains(percent)) {
         return Err(format!("the pill is {} to {} percent solid, not {percent}", settings::HUD_OPACITY.0, settings::HUD_OPACITY.1));
     }
-    crate::hud::set_style(&app, tint, opacity);
+    crate::hud::set_style(&app, tint, opacity, compact);
     Ok(())
 }
 
@@ -493,6 +493,36 @@ pub fn resize_meeting_control(app: AppHandle, width: f64, height: f64) -> Result
 #[tauri::command]
 pub async fn hud_options(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_options(&app, open)).await.unwrap_or(false)
+}
+
+/// Opens or closes the idle capture menu on the command bar; returns once the
+/// window has been resized.
+#[tauri::command]
+pub async fn hud_capture_menu(app: AppHandle, open: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || crate::hud::set_capture_menu(&app, open)).await.unwrap_or(false)
+}
+
+/// Gives keyboard focus to the floating bar's inline Quick Note input.
+#[tauri::command]
+pub fn focus_hud_input(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        crate::hud::focus_editor_on_main(&handle);
+    })
+    .map_err(|error| format!("Could not focus the bar: {error}"))
+}
+
+/// Hands keyboard focus back from the floating bar's inline Quick Note input.
+#[tauri::command]
+pub async fn release_hud_input(app: AppHandle) -> Result<(), String> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        crate::hud::release_preview_editor_on_main(&handle);
+        let _ = sender.send(());
+    })
+    .map_err(|error| format!("Could not hand the keyboard back: {error}"))?;
+    receiver.await.map_err(|_| "Could not hand the keyboard back".to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]

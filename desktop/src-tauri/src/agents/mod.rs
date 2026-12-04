@@ -391,6 +391,7 @@ fn emit_state(app: &AppHandle) {
 /// Tells the card, and says what's new once things settle.
 fn refresh(app: &AppHandle) {
     emit_state(app);
+    crate::sessions::notify_agents_changed(app);
     linger_finished(app);
     if with_queue(|queue| queue.head().is_none()) {
         card::hide(app);
@@ -597,6 +598,10 @@ fn install_hooks(hold_secs: u32) -> Result<(), String> {
 #[tauri::command]
 pub fn agents_state() -> Snapshot {
     snapshot()
+}
+
+pub(crate) fn queue_items() -> Vec<queue::Item> {
+    snapshot().items
 }
 
 /// Sends your reply to the session, through its held hook. When the session
