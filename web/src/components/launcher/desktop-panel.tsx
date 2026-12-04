@@ -25,6 +25,7 @@ import {
   setPanelPinned,
   setupStepShown,
   setSetupLayout,
+  toggleOverview,
   type ImportResult,
   type PrivacyPane,
 } from '@/lib/desktop/bridge';
@@ -382,9 +383,12 @@ export function DesktopPanel() {
       if (inMenu || document.querySelector('[role="dialog"][data-state="open"]')) return;
       const meta = e.metaKey || e.ctrlKey;
       // Works from the ask bar too, so you can flip between the two while typing.
-      if (meta && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      if (meta && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'j' || e.key === '1' || e.key === '2')) {
         e.preventDefault();
-        if (conversation) closeConversation();
+        const key = e.key.toLowerCase();
+        if (key === '1') closeConversation();
+        else if (key === '2') openConversation();
+        else if (conversation) closeConversation();
         else openConversation();
         return;
       }
@@ -498,6 +502,10 @@ export function DesktopPanel() {
           disconnect={disconnect}
           runTask={runTask}
           mascot={!live ? 'idle' : live.phase === 'thinking' ? 'thinking' : live.sessionId !== null ? 'listening' : 'idle'}
+          activeTab={conversation ? 'ask' : 'captures'}
+          onTabChange={(tab) => (tab === 'ask' ? openConversation() : closeConversation())}
+          waitingCount={eavesy.state?.cards.length ?? 0}
+          onOpenSessions={() => runTask(toggleOverview, 'Couldn’t open Sessions')}
         />
         {view === 'list' && !conversation && (
           <CaptureToolbar

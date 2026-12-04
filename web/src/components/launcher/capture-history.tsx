@@ -169,20 +169,21 @@ function ImageViewer({ url, label, host, onClose }: { url: string; label: string
   );
 }
 
-function Thumb({ id, video, durationSec, label }: { id: string; video: boolean; durationSec: number; label: string }) {
+function Thumb({ id, video, durationSec, label, compact = false }: { id: string; video: boolean; durationSec: number; label: string; compact?: boolean }) {
   const { url, error } = useMediaUrl(id);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [viewerHost, setViewerHost] = useState<Element | null>(null);
   // The frame keeps its loading height until the image has decoded, so the row resizes once.
   const [decoded, setDecoded] = useState(false);
   if (error) return <p className="ev-sub">Preview unavailable. The file may have been moved.</p>;
-  if (!url) return <div className="ev-thumb" data-kind={video ? undefined : 'image'} data-loading="true" />;
+  if (!url) return <div className="ev-thumb" data-kind={video ? undefined : 'image'} data-compact={compact || undefined} data-loading="true" />;
   if (!video) return (
     <>
       <button
         type="button"
         className="ev-thumb"
         data-kind="image"
+        data-compact={compact || undefined}
         data-loading={!decoded}
         aria-label={`View ${label.toLowerCase()}`}
         title="Click to view"
@@ -271,8 +272,20 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   );
 }
 
-function Body({ text, query, muted, onExpand }: { text: string; query: string; muted?: boolean; onExpand?: () => Promise<void> }) {
-  const [open, setOpen] = useState(false);
+function Body({ text, query, muted, expanded, onToggleExpand, onExpand }: {
+  text: string;
+  query: string;
+  muted?: boolean;
+  expanded?: boolean;
+  onToggleExpand?: (next: boolean) => void;
+  onExpand?: () => Promise<void>;
+}) {
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = expanded ?? localOpen;
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next);
+    onToggleExpand?.(next);
+  };
   const long = text.length > 220 || text.split('\n').length > 3;
   return (
     <>
@@ -292,16 +305,21 @@ function Body({ text, query, muted, onExpand }: { text: string; query: string; m
 }
 
 /** What a meeting was about: the overview, then its decisions and action items behind one line. */
-function Brief({ brief, query }: { brief: MeetingBrief; query: string }) {
+function Brief({ brief, query, expanded, onToggleExpand }: {
+  brief: MeetingBrief;
+  query: string;
+  expanded?: boolean;
+  onToggleExpand?: (next: boolean) => void;
+}) {
   // A search hit in the details opens them, until the user says otherwise.
   const hit = matchesEveryWord(query, brief.sections.flatMap((section) => section.items).join(' '));
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const shown = chosen ?? hit;
+  const shown = chosen ?? (expanded || hit);
   // A new search decides again, so a hit is never left folded away.
   useEffect(() => setChosen(null), [query]);
   return (
     <>
-      {brief.overview && <Body text={brief.overview} query={query} />}
+      {brief.overview && <Body text={brief.overview} query={query} expanded={expanded} onToggleExpand={onToggleExpand} />}
       {brief.sections.length > 0 && (
         <>
           {shown && (
@@ -316,7 +334,16 @@ function Brief({ brief, query }: { brief: MeetingBrief; query: string }) {
               ))}
             </div>
           )}
-          <button type="button" className="ev-more" aria-expanded={shown} onClick={() => setChosen(!shown)}>
+          <button
+            type="button"
+            className="ev-more"
+            aria-expanded={shown}
+            onClick={() => {
+              const next = !shown;
+              setChosen(next);
+              onToggleExpand?.(next);
+            }}
+          >
             {shown ? 'Hide details' : briefCounts(brief)}
           </button>
         </>
@@ -404,6 +431,10 @@ const CaptureRow = memo(function CaptureRow({
   flash,
   runTask,
   attached = false,
+  selected = false,
+  onSelect,
+  expanded = false,
+  onToggleExpand,
   onAskAbout,
   flags = NO_FLAGS,
   onResolveFlags,
@@ -417,6 +448,10 @@ const CaptureRow = memo(function CaptureRow({
   runTask: RunTask;
   /** This capture goes with the next question in the ask bar. */
   attached?: boolean;
+  selected?: boolean;
+  onSelect?: (id: string) => void;
+  expanded?: boolean;
+  onToggleExpand?: (id: string, next: boolean) => void;
   onAskAbout?: AskAbout;
   /** What agents flagged in it over MCP and the user hasn't dealt with. */
   flags?: readonly AgentFeedback[];
@@ -511,15 +546,17 @@ const CaptureRow = memo(function CaptureRow({
 
   const copyLabel = image ? 'Copy image' : video ? 'Copy' : 'Copy text';
 
+  const toggleSelf = (next: boolean) => onToggleExpand?.(rec.id, next);
+
   let body: ReactNode;
-  if (image) body = <Thumb id={rec.id} video={false} durationSec={0} label={kind.label} />;
+  if (image) body = null;
   else if (video) body = <>
     <Thumb id={rec.id} video durationSec={rec.durationSec} label={kind.label} />
     <Evidence id={rec.id} revision={rec.revision} />
-    {text && <div style={{ marginTop: 6 }}><Body key={translation.language ?? ''} text={translation.text} query={query} onExpand={!translation.language && current.transcriptTruncated ? expand : undefined} /></div>}
+    {text && <div style={{ marginTop: 6 }}><Body key={translation.language ?? ''} text={translation.text} query={query} expanded={expanded} onToggleExpand={toggleSelf} onExpand={!translation.language && current.transcriptTruncated ? expand : undefined} /></div>}
   </>;
   else if (text) body = <>
-    {brief && <Brief brief={brief} query={query} />}
+    {brief && <Brief brief={brief} query={query} expanded={expanded} onToggleExpand={toggleSelf} />}
     {brief && (
       <button type="button" className="ev-more ev-more-transcript" aria-expanded={showTranscript} disabled={trayOpen} onClick={() => setTranscriptChosen(!showTranscript)}>
         {showTranscript ? 'Hide transcript' : 'Transcript'}
@@ -529,12 +566,14 @@ const CaptureRow = memo(function CaptureRow({
       key={`${translation.language ?? ''}-${rewrite.text === null ? '' : `${rewrite.version.tone}:${rewrite.version.forAgents}`}`}
       text={shownText}
       query={query}
+      expanded={expanded}
+      onToggleExpand={toggleSelf}
       muted={rewrite.busy || translation.busy}
       onExpand={!changed && current.transcriptTruncated ? expand : undefined}
     />}
     {signedIn === true && rec.status === 'processing' && <div className="ev-sub">First pass. Refining in the cloud…</div>}
   </>;
-  else if (brief) body = <Brief brief={brief} query={query} />;
+  else if (brief) body = <Brief brief={brief} query={query} expanded={expanded} onToggleExpand={toggleSelf} />;
   else if (signedIn === false && spoken && rec.status !== 'complete') body = (
     <div className="ev-body" data-muted="true">
       Saved on this Mac. <button type="button" className="ev-link" onClick={onSignIn}>Sign in</button> to get a transcript.
@@ -547,23 +586,126 @@ const CaptureRow = memo(function CaptureRow({
   else if (spoken) body = <div className="ev-body" data-muted="true">Didn’t hear any words in this one. The audio is still saved.</div>;
   else body = <div className="ev-body" data-muted="true">Saved on this Mac.</div>;
 
-  return (
-    <article className="ev-row" data-menu={menuOpen || trayOpen || attached} data-attached={attached || undefined} data-kind={filterOf(rec)} aria-label={`${kind.label}, ${timeOfDay(rec.startedAt)}`}>
-      <header className="ev-rh">
-        <span className="ev-rh-tab" aria-hidden><Icon size={12} strokeWidth={2} /></span>
-        <span className="ev-rh-kind">{kind.label}</span>
-        {timed && <span>· {clock(rec.durationSec)}</span>}
-        {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
-        <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
-      </header>
-      {title && (
-        <h3 className="ev-row-title" dir="auto">
-          {canOpen
-            ? <button type="button" title="Open this meeting" onClick={open}><Highlighted text={title} query={query} /></button>
-            : <Highlighted text={title} query={query} />}
-        </h3>
+  const actionControls = (
+    <div className="ev-actions-inline">
+      {changed && <IconButton size={24} label="Paste this version at cursor" icon={ClipboardPaste} disabled={translation.busy || rewrite.busy} onClick={() => runTask(() => pasteToFrontmost(shownText, false), 'Couldn’t paste that')} />}
+      {onAskAbout && text && (
+        <IconButton
+          size={24}
+          label={attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this'}
+          icon={MessageCircleQuestion}
+          pressed={attached}
+          onClick={() => onAskAbout(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }))}
+        />
       )}
-      {body}
+      {canOpen && <IconButton size={24} label="Open meeting" icon={ArrowUpRight} onClick={open} />}
+      <IconButton size={24} label={copyLabel} icon={Copy} disabled={translation.busy || rewrite.busy || (!image && !video && !text)} onClick={copy} />
+      {rewritable && <Button size="sm" variant="ghost" className="ev-rewrite-btn" aria-pressed={trayOpen} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
+      <Menu
+        align="end"
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        trigger={<IconButton ref={moreButton} size={24} label="More" icon={MoreHorizontal} />}
+        items={[
+          ...(text && !changed && signedIn && spoken && rec.status !== 'processing'
+            ? [{ label: 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
+            : []),
+          ...(playable
+            ? [{
+                label: player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio',
+                icon: player.playing ? Pause : Play,
+                disabled: player.failed,
+                onSelect: () => void player.toggle(),
+              }]
+            : []),
+          ...(brief && current.summary
+            ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
+                await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
+                flash('Copied');
+              }, 'Couldn’t copy that') }]
+            : []),
+          { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
+          'separator',
+          {
+            label: 'Move to Trash',
+            icon: Trash2,
+            tone: 'warn',
+            onSelect: () => runTask(async () => {
+              await deleteCapture(rec.id);
+              flash('Moved to Trash');
+            }, 'Couldn’t delete that'),
+          },
+        ]}
+      />
+    </div>
+  );
+
+  const onCardClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, summary, input, textarea, [role="menu"], .ev-viewer')) return;
+    onSelect?.(rec.id);
+    if (!image && (text || brief)) {
+      if (!expanded && current.transcriptTruncated) {
+        void expand().then(() => toggleSelf(true)).catch(() => {});
+      } else {
+        toggleSelf(!expanded);
+      }
+    }
+  };
+
+  const mediaTitle = rec.title && rec.title.trim() && rec.title.trim() !== kind.label ? rec.title.trim() : null;
+
+  return (
+    <article
+      className="ev-row"
+      data-capture-id={rec.id}
+      data-menu={menuOpen || trayOpen || attached || undefined}
+      data-attached={attached || undefined}
+      data-selected={selected || undefined}
+      data-media={image ? 'image' : undefined}
+      data-kind={filterOf(rec)}
+      aria-label={`${kind.label}, ${timeOfDay(rec.startedAt)}`}
+      onClick={onCardClick}
+    >
+      {image ? (
+        <div className="ev-row-media">
+          <Thumb id={rec.id} video={false} durationSec={0} label={mediaTitle ?? kind.label} compact />
+          <div className="ev-row-media-info">
+            <header className="ev-rh">
+              <span className="ev-rh-tab" aria-hidden><Icon size={12} strokeWidth={2} /></span>
+              <span className="ev-rh-kind">{kind.label}</span>
+              {rec.device && <span className="ev-rh-device" title={`Captured on ${rec.device}`}>· {rec.device}</span>}
+              <span className="ev-rh-end">
+                <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
+                {actionControls}
+              </span>
+            </header>
+            <div className="ev-row-media-title" dir="auto">{mediaTitle ?? 'Screen capture'}</div>
+            <div className="ev-row-media-sub">Click preview to view full size</div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <header className="ev-rh">
+            <span className="ev-rh-tab" aria-hidden><Icon size={12} strokeWidth={2} /></span>
+            <span className="ev-rh-kind">{kind.label}</span>
+            {timed && <span>· {clock(rec.durationSec)}</span>}
+            {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
+            <span className="ev-rh-end">
+              <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
+              {actionControls}
+            </span>
+          </header>
+          {title && (
+            <h3 className="ev-row-title" dir="auto">
+              {canOpen
+                ? <button type="button" title="Open this meeting" onClick={open}><Highlighted text={title} query={query} /></button>
+                : <Highlighted text={title} query={query} />}
+            </h3>
+          )}
+          {body}
+        </>
+      )}
       {onResolveFlags && <ItemFlags items={flags} onDismiss={(ids) => onResolveFlags(ids, 'dismissed')} onFixed={(ids) => onResolveFlags(ids, 'fixed')} />}
       {trayOpen && (
         <div className="ev-tones" role="group" aria-label="Rewrite">
@@ -605,56 +747,6 @@ const CaptureRow = memo(function CaptureRow({
         }}
       />}
       {trayOpen && translation.error && <p role="alert" className="ev-sub" style={{ color: 'var(--ev-warn-ink)' }}>{translation.error}</p>}
-      <div className="ev-actions">
-        {changed && <IconButton label="Paste this version at cursor" icon={ClipboardPaste} disabled={translation.busy || rewrite.busy} onClick={() => runTask(() => pasteToFrontmost(shownText, false), 'Couldn’t paste that')} />}
-        {onAskAbout && text && (
-          <IconButton
-            label={attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this'}
-            icon={MessageCircleQuestion}
-            pressed={attached}
-            onClick={() => onAskAbout(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }))}
-          />
-        )}
-        {canOpen && <IconButton label="Open meeting" icon={ArrowUpRight} onClick={open} />}
-        <IconButton label={copyLabel} icon={Copy} filled disabled={translation.busy || rewrite.busy || (!image && !video && !text)} onClick={copy} />
-        {rewritable && <Button size="sm" variant="ghost" aria-pressed={trayOpen} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
-        <Menu
-          align="end"
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-          trigger={<IconButton ref={moreButton} label="More" icon={MoreHorizontal} />}
-          items={[
-            ...(text && !changed && signedIn && spoken && rec.status !== 'processing'
-              ? [{ label: 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
-              : []),
-            ...(playable
-              ? [{
-                  label: player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio',
-                  icon: player.playing ? Pause : Play,
-                  disabled: player.failed,
-                  onSelect: () => void player.toggle(),
-                }]
-              : []),
-            ...(brief && current.summary
-              ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
-                  await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
-                  flash('Copied');
-                }, 'Couldn’t copy that') }]
-              : []),
-            { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
-            'separator',
-            {
-              label: 'Move to Trash',
-              icon: Trash2,
-              tone: 'warn',
-              onSelect: () => runTask(async () => {
-                await deleteCapture(rec.id);
-                flash('Moved to Trash');
-              }, 'Couldn’t delete that'),
-            },
-          ]}
-        />
-      </div>
     </article>
   );
 });
@@ -677,16 +769,18 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
         <MessageSquareText className="ev-rh-icon" size={13} strokeWidth={1.75} aria-hidden />
         <span className="ev-rh-kind">{prompt.name}</span>
         <span>· /{prompt.slug}</span>
-        {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
+        <span className="ev-rh-end">
+          {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
+          <div className="ev-actions-inline">
+            <IconButton size={24} label="Paste at cursor" icon={ClipboardPaste} onClick={onPaste} />
+            <IconButton size={24} label="Copy text" icon={Copy} onClick={() => runTask(async () => {
+              await copyText(fillPrompt(prompt.body));
+              flash('Copied');
+            }, 'Couldn’t copy that')} />
+          </div>
+        </span>
       </header>
       <Body text={fillPrompt(prompt.body)} query={promptsOnly(query) ? query.trim().slice(1) : query} />
-      <div className="ev-actions">
-        <IconButton label="Paste at cursor" icon={ClipboardPaste} filled onClick={onPaste} />
-        <IconButton label="Copy text" icon={Copy} onClick={() => runTask(async () => {
-          await copyText(fillPrompt(prompt.body));
-          flash('Copied');
-        }, 'Couldn’t copy that')} />
-      </div>
     </article>
   );
 }
@@ -804,7 +898,6 @@ export const CaptureHistory = memo(function CaptureHistory({
     if (!searchRequest) return;
     setQuery(searchRequest.query);
     setFilter('all');
-    setOpened(true);
     requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
   }, [searchRequest, searchRef]);
 
@@ -841,11 +934,42 @@ export const CaptureHistory = memo(function CaptureHistory({
   const view = historyView(history.page, history.error, hasLive);
   const typed = query.trim() !== '';
   const searching = typed || filter !== 'all';
-  // Opened by a click or "/"; the quiet focus when the panel opens leaves it an icon until you type.
-  const [opened, setOpened] = useState(false);
-  // Each opening starts as an icon. This runs after the commit, before the panel's quiet focus (next frame).
-  useEffect(() => setOpened(false), [openKey]);
-  const expanded = opened || typed;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    setSelectedId(null);
+    setExpandedIds(new Set());
+  }, [openKey]);
+  const selectRow = useCallback((id: string) => setSelectedId(id), []);
+  const toggleExpandRow = useCallback((id: string, next: boolean) => {
+    setExpandedIds((prev) => {
+      const copy = new Set(prev);
+      if (next) copy.add(id);
+      else copy.delete(id);
+      return copy;
+    });
+  }, []);
+  const moveSelection = useCallback((delta: 1 | -1) => {
+    if (!visible.length) return;
+    const currentIdx = selectedId ? visible.findIndex((r) => r.id === selectedId) : -1;
+    const nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : visible.length - 1) : Math.max(0, Math.min(visible.length - 1, currentIdx + delta));
+    const nextRec = visible[nextIdx];
+    if (!nextRec) return;
+    setSelectedId(nextRec.id);
+    const rowEl = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(nextRec.id)}"]`);
+    if (rowEl instanceof HTMLElement) rowEl.scrollIntoView({ block: 'nearest' });
+  }, [visible, selectedId, scrollRef]);
+  const activateSelected = useCallback(() => {
+    if (!selectedId) return;
+    const rec = visible.find((r) => r.id === selectedId);
+    if (!rec) return;
+    if (rec.source === 'screenshot' || rec.source === 'image') {
+      const thumb = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(rec.id)}"] .ev-thumb[data-kind="image"]`);
+      if (thumb instanceof HTMLElement) thumb.click();
+      return;
+    }
+    toggleExpandRow(rec.id, !expandedIds.has(rec.id));
+  }, [selectedId, visible, scrollRef, expandedIds, toggleExpandRow]);
 
   return (
     <>
@@ -856,67 +980,74 @@ export const CaptureHistory = memo(function CaptureHistory({
         </div>
       )}
       {view !== 'empty' && (
-        <div className="ev-listbar" data-search={expanded}>
-        <div className="ev-listbar-types" role="group" aria-label="Show">
-          {FILTERS.map((f) => (
-            <Chip
-              key={f.value}
-              data-all={f.value === 'all' || undefined}
-              data-kind={f.value === 'all' ? undefined : f.value}
-              selected={filter === f.value}
-              count={searching && !onlyPrompts ? counts[f.value] : undefined}
-              onClick={() => setFilter(filter === f.value ? 'all' : f.value)}
-            >
-              {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
-              {f.label}
-            </Chip>
-          ))}
-        </div>
-        <label
-          className="ev-search"
-          data-open={expanded}
-          data-active={typed}
-          onPointerDown={() => setOpened(true)}
-          onFocus={(e) => {
-            if (searchFocusOpens({ asked: askedFocus.has(e.target), quiet: quietFocus.has(e.target), fromElement: e.relatedTarget !== null })) setOpened(true);
-          }}
-          onBlur={(e) => {
-            if (e.currentTarget.contains(e.relatedTarget)) return;
-            setOpened(false);
-          }}
-          title={prompts?.length ? 'Search captures (/), or start with / for prompts' : 'Search captures (/)'}
-        >
-          <Search size={15} strokeWidth={1.75} aria-hidden />
-          <input
-            ref={searchRef}
-            type="search"
-            value={query}
-            placeholder="Search captures or /prompts…"
-            aria-label="Search captures"
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (!e.repeat) pastePrompt(promptHits[0]);
-              } else if (e.key === 'Escape' && query) {
-                e.preventDefault();
-                e.stopPropagation();
-                setQuery('');
+        <div className="ev-search-wrap">
+          <label
+            className="ev-search-bar"
+            data-active={typed}
+            onFocus={(e) => {
+              if (searchFocusOpens({ asked: askedFocus.has(e.target), quiet: quietFocus.has(e.target), fromElement: e.relatedTarget !== null })) {
+                setSelectedId((prev) => prev ?? visible[0]?.id ?? null);
               }
             }}
-          />
-          {typed && (
-            <button
-              type="button"
-              className="ev-search-clear"
-              aria-label="Clear search"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setQuery(''); searchRef.current?.focus(); }}
-            >
-              <X size={13} strokeWidth={2} aria-hidden />
-            </button>
-          )}
-        </label>
+            title={prompts?.length ? 'Search captures (/), or start with / for prompts' : 'Search captures (/)'}
+          >
+            <Search size={14} strokeWidth={1.75} aria-hidden />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              placeholder="Search captures, transcripts, or /prompts…"
+              aria-label="Search captures"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!e.repeat) pastePrompt(promptHits[0]);
+                } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && visible.length) {
+                  e.preventDefault();
+                  moveSelection(1);
+                } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && visible.length) {
+                  e.preventDefault();
+                  moveSelection(-1);
+                } else if (e.key === 'Enter' && !onlyPrompts && selectedId && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  activateSelected();
+                } else if (e.key === 'Escape' && query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
+            />
+            {typed ? (
+              <button
+                type="button"
+                className="ev-search-clear"
+                aria-label="Clear search"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+              >
+                <X size={13} strokeWidth={2} aria-hidden />
+              </button>
+            ) : (
+              <Kbd keys="/" className="ev-search-hint" />
+            )}
+          </label>
+          <div className="ev-filters" role="group" aria-label="Show">
+            {FILTERS.map((f) => (
+              <Chip
+                key={f.value}
+                data-all={f.value === 'all' || undefined}
+                data-kind={f.value === 'all' ? undefined : f.value}
+                selected={filter === f.value}
+                count={!onlyPrompts && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
+                onClick={() => setFilter(filter === f.value ? 'all' : f.value)}
+              >
+                {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
+                {f.label}
+              </Chip>
+            ))}
+          </div>
         </div>
       )}
       {view === 'empty' ? (
@@ -928,7 +1059,19 @@ export const CaptureHistory = memo(function CaptureHistory({
           <span className="ev-empty-pointer" aria-hidden />
         </div>
       ) : (
-        <div ref={scrollRef} data-capture-history className="ev-scroll" aria-busy={view === 'loading' || undefined}>
+        <div
+          ref={scrollRef}
+          data-capture-history
+          className="ev-scroll"
+          tabIndex={-1}
+          aria-busy={view === 'loading' || undefined}
+          onKeyDown={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
+            if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
+            else if (e.key === 'Enter' && selectedId) { e.preventDefault(); activateSelected(); }
+          }}
+        >
           {promptHits.length > 0 && (
             <section className="ev-group" aria-label="Prompts">
               <h2 className="ev-gh">Prompts</h2>
@@ -942,7 +1085,22 @@ export const CaptureHistory = memo(function CaptureHistory({
               <h2 className="ev-gh">{group.label}</h2>
               {group.items.map((rec) => (
                 <div key={rec.id} className={rec.startedAt >= mountedAt ? 'ev-grow' : undefined}>
-                  <CaptureRow rec={rec} query={query} signedIn={signedIn} onSignIn={onSignIn} flash={flash} runTask={runTask} attached={attachedIds.has(rec.id)} onAskAbout={onAskAbout} flags={flagsById.get(rec.id)} onResolveFlags={resolveFlags} />
+                  <CaptureRow
+                    rec={rec}
+                    query={query}
+                    signedIn={signedIn}
+                    onSignIn={onSignIn}
+                    flash={flash}
+                    runTask={runTask}
+                    attached={attachedIds.has(rec.id)}
+                    selected={selectedId === rec.id}
+                    onSelect={selectRow}
+                    expanded={expandedIds.has(rec.id)}
+                    onToggleExpand={toggleExpandRow}
+                    onAskAbout={onAskAbout}
+                    flags={flagsById.get(rec.id)}
+                    onResolveFlags={resolveFlags}
+                  />
                 </div>
               ))}
             </section>

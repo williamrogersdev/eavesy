@@ -245,8 +245,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const lineCount = pasted ? pasted.split('\n').length : 0;
 
   return (
-    <>
-      <div className="ev-composer-fade" aria-hidden />
+    <div className="ev-composer-dock" data-drag={dragActive || undefined}>
       <div className="ev-composer" data-drag={dragActive} data-multiline={multiline}>
         {top && <div className="ev-composer-top">{top}</div>}
         {saved ? (
@@ -337,6 +336,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       </div>
       <span className="sr-only" aria-live="polite">{dragActive ? 'Drop images or files to save' : ''}</span>
-    </>
+    </div>
   );
 });

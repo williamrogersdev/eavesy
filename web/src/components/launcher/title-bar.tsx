@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowDownCircle, FolderOpen, Globe, Laptop, LogOut, Settings, X } from 'lucide-react';
+import { ArrowDownCircle, FolderOpen, Globe, Laptop, Layers, LogOut, Settings, Sparkles, X } from 'lucide-react';
 import { hidePanel, installUpdate, openRecordingsFolder, openSettingsWindow, openWebApp } from '@/lib/desktop/bridge';
 import { type AccountState } from '@/components/launcher/settings-view';
 import { Button, IconButton, Mascot, Menu, type MenuItem } from './ui';
@@ -56,6 +56,10 @@ export function TitleBar({
   disconnect,
   runTask,
   mascot = 'idle',
+  activeTab,
+  onTabChange,
+  waitingCount = 0,
+  onOpenSessions,
 }: {
   /** First-run setup is showing: no update pill or sign-in button. */
   setup: boolean;
@@ -68,6 +72,10 @@ export function TitleBar({
   disconnect: () => void;
   runTask: RunTask;
   mascot?: TitleMascot;
+  activeTab?: 'captures' | 'ask';
+  onTabChange?: (tab: 'captures' | 'ask') => void;
+  waitingCount?: number;
+  onOpenSessions?: () => void;
 }) {
   const folderItem: MenuItem = {
     label: 'Open ~/Eavesy folder',
@@ -93,12 +101,48 @@ export function TitleBar({
         >
           <X size={11} strokeWidth={2.5} aria-hidden />
         </button>
+        <div data-tauri-drag-region className="ev-tb-brand">
+          <Mascot size={20} state={mascot} recording={mascot === 'listening'} />
+          <span data-tauri-drag-region className="ev-tb-word">Eavesy</span>
+        </div>
       </div>
-      <div data-tauri-drag-region className="ev-tb-title">
-        <Mascot size={22} state={mascot} recording={mascot === 'listening'} />
-        <span data-tauri-drag-region className="ev-tb-word">Eavesy</span>
-      </div>
+      {!setup && onTabChange ? (
+        <div className="ev-tb-nav" role="tablist" aria-label="Panel view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'captures'}
+            className="ev-tb-tab"
+            title="Captures (⌘1)"
+            onClick={() => onTabChange('captures')}
+          >
+            Captures
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'ask'}
+            className="ev-tb-tab"
+            title="Ask Eavesy (⌘2 or ⌘J)"
+            onClick={() => onTabChange('ask')}
+          >
+            <Sparkles size={12} strokeWidth={1.85} aria-hidden />
+            Ask Eavesy
+            {waitingCount > 0 && <span className="ev-tb-badge">{waitingCount}</span>}
+          </button>
+        </div>
+      ) : (
+        <div data-tauri-drag-region className="ev-tb-title" />
+      )}
       <div data-tauri-drag-region className="ev-tb-end">
+        {!setup && onOpenSessions && (
+          <IconButton
+            label="Sessions and activity"
+            icon={Layers}
+            title="Sessions & activity (⌥⇧O)"
+            onClick={onOpenSessions}
+          />
+        )}
         {!setup && <UpdateButton runTask={runTask} />}
         {!setup && account === null && (
           <Button size="sm" variant="ghost" loading={connecting} onClick={connect}>
