@@ -29,7 +29,7 @@ function Preferences() {
   const connectingRef = useRef(false);
   const [fnInUse, setFnInUse] = useState(false);
   // The panel can ask for a section (Manage projects… opens Projects).
-  const [section, setSection] = useState<SettingsSection>(() => takeSettingsSection() ?? 'capture');
+  const [section, setSection] = useState<SettingsSection>(() => takeSettingsSection() ?? 'shortcuts');
   const { toast, flash, runTask } = useToastTasks();
   const { setupPermissions, checkingSetupPermissions, requestSetupPermission, openPrivacy } = useSetupPermissions({
     desktop: true, poll: section === 'permissions', fnInUse, flash, runTask,
