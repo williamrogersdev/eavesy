@@ -43,7 +43,7 @@ async function send(args: Record<string, unknown>, token = WRITE_TOKEN) {
   return {
     result: body.result && !body.result.isError ? JSON.parse(body.result.content[0].text) : undefined,
     refused: body.result?.isError ? body.result.content[0].text : undefined,
-    error: body.error,
+    error: body.error ?? (body.result?.isError ? { message: body.result.content[0].text } : undefined),
   };
 }
 

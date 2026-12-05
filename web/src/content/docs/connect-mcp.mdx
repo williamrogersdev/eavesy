@@ -3,7 +3,7 @@ title: Connect an agent over MCP
 description: Add Eavesy to Claude, ChatGPT or Claude Code by URL so your agent can search your recordings and dictations.
 category: Agents
 order: 41
-modified: 2026-10-25
+modified: 2026-12-05
 ---
 
 Eavesy runs a hosted [MCP](https://modelcontextprotocol.io) server at
@@ -50,8 +50,11 @@ claude mcp add --scope user --transport http eavesy https://mcp.eavesy.com
 Then run `/mcp` in Claude Code, pick `eavesy` and authenticate. Your browser
 opens the Eavesy approval page.
 
-Or install the Eavesy plugin, which adds the same server plus a skill that
-tells Claude when to look up your meetings and dictations:
+Or install the Eavesy plugin, which adds the same server plus skills that
+tell Claude when to look in Eavesy, and commands to recap a call
+(`/eavesy:recap`), go through your action items (`/eavesy:action-items`),
+prepare for a meeting (`/eavesy:prep`) and save a session handoff
+(`/eavesy:handoff`):
 
 ```text
 /plugin marketplace add williamrogersdev/eavesy
@@ -114,27 +117,51 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 
 | Tool | What it does |
 |---|---|
-| `search` | Search everything in your library: recordings, dictations, notes, screenshots and other captures. Filter by `kinds`, `project`, and a `since`/`until` date range. |
+| `search` | Find items by topic, person or phrase across your whole library: recordings, dictations, notes, screenshots and other captures. Filter by `kinds`, `project`, and a `since`/`until` date range. |
 | `recent` | List your newest items, with the same filters. Good for "my last call" or "screenshots from this week". |
-| `get` | Get one item by the ID `search` or `recent` returned: a recording with its summary, your notes and the transcript; a dictation; a note's Markdown; or a screenshot with the image itself and any text read from it. |
-| `search_library` | Retrieve source passages from completed account recordings, with segment IDs and timestamps. |
-| `ask_library` | Answer from supported recording evidence when cloud answers are enabled; can abstain or report context limits. |
-| `list_projects` | List the projects available to the connection. |
-| `search_meetings` | Search recordings by title or transcript. Returns matches with an excerpt. |
-| `get_meeting` | Get one recording by ID, with its summary, your notes and full transcript. |
-| `recent_meetings` | List the most recent recordings. |
-| `search_dictations` | Search your dictations. |
-| `get_action_items` | List action items, filterable by status (`open`, `completed`, `all`) and owner. |
+| `get` | Read one item by the ID `search` or `recent` returned: a recording with its summary, your notes and the transcript; a dictation; a note's Markdown; or a screenshot with the image itself and any text read from it. |
+| `search_transcripts` | Find the passages where something was said, each with its recording, start and end time, and the words. |
+| `ask_library` | Answer a question across many recordings, with exact quotes and where they come from. It can abstain. Counts against your daily AI answer quota. |
+| `get_action_items` | List action items by status (`open`, `completed`, `all`), `owner`, `project`, one recording (`meeting_id`) or recordings `since` a date. |
+| `list_projects` | List your projects and the ones your team shares. |
+| `get_account_info` | Show which Eavesy account and connection the agent is using, its access, and when it expires. Useful when results look like they come from the wrong account. |
 | `send_to_human` | Show a message on your Mac and read a one-sentence version aloud. Needs *Claude chat and ChatGPT* turned on in the Mac app. |
 | `ask_human` | Ask you a question on your Mac and wait (2 minutes by default) for the answer you type. Returns `mac_offline` at once when no Mac is listening. |
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |
-| `get_account_info` | Show which Eavesy account and connection the agent is using, its access, and when it expires. Useful when results look like they come from the wrong account. |
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |
 | `save_note` | Save Markdown as a note in your library, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
 | `update_action_item` | Mark an action item done or open again, by the recording's ID and the item's `index` from `get_action_items`. Needs write access. |
 | `set_project` | File a recording, note or capture under a project, or take it out of one. Needs write access. |
 | `rename` | Give a recording, dictation, note or capture a new title. Needs write access. |
+
+Every tool has a title and says whether it only reads, so a client can show
+it by name and choose to run the read-only ones without asking each time.
+
+### Long transcripts come a page at a time
+
+A two-hour call's transcript is longer than most clients accept in one tool
+result. `get` returns long text 40,000 characters at a time. When there is
+more, the result has `next_offset` and a note; the agent calls `get` again
+with that `offset` for the next part. `max_chars` changes the page size
+(1,000 to 120,000), and `include_transcript: false` returns the summary and
+your notes without the transcript, which is often all an agent needs. The
+[REST API](/docs/api-and-webhooks) returns whole items.
+
+### When a call fails
+
+A tool that can't do what was asked says why in its result, marked as an
+error, so the agent can correct the call: an ID that doesn't exist, a project
+name that isn't one of yours (the message lists them), a date it can't read.
+When search by meaning is over its daily limit or unavailable, `search` still
+returns word matches, with a `note` saying so.
+
+### Older tool names
+
+`search_library`, `search_meetings`, `get_meeting`, `recent_meetings` and
+`search_dictations` still answer, so instructions that name them keep
+working, but they are no longer listed to agents: `search`, `recent`, `get`
+and `search_transcripts` cover everything they did.
 
 Library retrieval does not guarantee exhaustive coverage. Inspect quoted passages and retain any warnings about unanswered parts or context limits. Cloud answer availability depends on the deployment and account configuration.
 
@@ -209,10 +236,10 @@ run them without asking each time; whether it asks is up to the client.
 Dates are ISO 8601, like `2026-10-01`; times without an offset are UTC, and a
 bare `until` date includes that whole day. A `search` that includes recordings
 or dictations also matches by meaning and counts against your daily search
-quota; one over notes and captures only does not.
+quota; one over notes and captures only does not. A word match needs every
+word of the query, so a few distinctive words work better than a sentence.
 
-The older tool names say "meetings" because that is the name of a recording in
-the data model. Everything has to be in your account to be found: recordings
+A recording is called a "meeting" in tool results, whatever it was. Everything has to be in your account to be found: recordings
 from a Mac that isn't signed in are not available, nor are notes, screenshots
 and images from a Mac that was signed out when you made them. Screenshots from
 the Mac app are found by title only, since their text is read only in the web

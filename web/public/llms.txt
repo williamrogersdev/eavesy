@@ -66,20 +66,16 @@ Fallback for clients without OAuth: create a key in the web app under Settings >
 ```
 
 Library tools, all read-only. Start with `search` or `recent`, then `get`:
-- `search` (query, kinds, project, since, until, limit): everything in the account library: recordings, dictations, notes, screenshots, images, video and audio captures. Word matches across all, plus matches by meaning for recordings and dictations (counts against the daily search quota). Returns {items: [{id, kind, title, excerpt, project, created_at, duration_sec, url, score}]} as text and structuredContent.
+- `search` (query, kinds, project, since, until, limit): everything in the account library: recordings, dictations, notes, screenshots, images, video and audio captures. Word matches across all (every word of the query must appear), plus matches by meaning for recordings and dictations (counts against the daily search quota). Returns {items: [{id, kind, title, excerpt, project, created_at, duration_sec, url, score}]} as text and structuredContent.
 - `recent` (kinds, project, since, until, limit): newest items, same filters and shape. kinds: meeting, dictation, note, image, video, audio. Dates are ISO 8601 (UTC unless an offset is given; a bare `until` date covers the whole day).
-- `get` (id, transcript_format: agent|raw): one item. A recording with summary, the user's notes and transcript; a dictation's text; a note's Markdown; a screenshot or image with any text read from it plus the image as MCP image content (up to 4 MB).
-
-Older recording-only tools (names say "meeting" because that is the recording type in the data model):
-- `search_library` (query): retrieve source evidence from completed synced account recordings.
-- `ask_library` (question): answer from recording evidence when cloud answers are enabled; may abstain or report unanswered parts and context limits. Each call counts against the user's daily AI answer quota.
-- `list_projects`: list projects available to the connection.
-- `search_meetings` (query, limit): search recordings by title or transcript; returns excerpts.
-- `get_meeting` (id): summary, the user's notes and full transcript.
-- `recent_meetings` (limit): newest recordings.
-- `search_dictations` (query, limit): search dictations.
-- `get_action_items` (status: open|completed|all, owner): action items across recordings, each with its meeting_id and index.
+- `get` (id, include_transcript, transcript_format: agent|raw, include_images, offset, max_chars): one item. A recording with summary, the user's notes and transcript; a dictation's text; a note's Markdown; a screenshot or image with any text read from it and the image. Long text comes 40,000 characters at a time: when the result has `next_offset`, call again with that `offset`. `include_transcript: false` returns the summary and notes only.
+- `search_transcripts` (query): passages from recordings where something was said, as {passages: [{meeting_id, title, start, end, text, url}], truncated}. Counts against the daily search quota.
+- `ask_library` (question): answer across recordings with exact quotes when cloud answers are enabled; may abstain or report unanswered parts and context limits. Each call counts against the user's daily AI answer quota.
+- `get_action_items` (status: open|completed|all, owner, project, meeting_id, since, limit): action items across recordings as {items, truncated}, each with its meeting_id and index.
+- `list_projects`: {projects}, the user's own and their team's.
 - `get_account_info`: which account and connection this is, its access and expiry.
+
+A failed call returns a result marked isError whose text says what was wrong and what to do. Older names (`search_library`, `search_meetings`, `get_meeting`, `recent_meetings`, `search_dictations`) still answer but are not listed.
 
 Tools that are not read-only:
 - `send_to_human` (text, spoken): show a message on the user's Mac and read a short version aloud.

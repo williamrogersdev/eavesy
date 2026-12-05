@@ -149,7 +149,8 @@ describe('REST API', () => {
     expect((await apiJson(key, 'GET', '/projects')).body).toEqual({ projects: [expect.objectContaining({ name: 'Eavesy' })] });
     expect((await apiJson(key, 'GET', '/me')).body).toMatchObject({ connection: { access: ['read'], kind: 'token' } });
     expect((await apiJson(key, 'GET', '/action-items')).body).toEqual({
-      action_items: [expect.objectContaining({ index: 0, text: 'Ship the cask', meeting_id: 'meet_one' })],
+      action_items: [expect.objectContaining({ index: 0, text: 'Ship the cask', meeting_id: 'meet_one', meeting_date: expect.any(String), project: null })],
+      truncated: false,
     });
   });
 
@@ -177,7 +178,7 @@ describe('REST API', () => {
     expect((await apiJson(key, 'PATCH', '/items/meet_one', {})).status).toBe(400);
     // A refused part refuses the whole request: the title is not changed either.
     expect((await apiJson(key, 'PATCH', '/items/dict_one', { title: 'Renamed', project: null })).body).toMatchObject({
-      error: { message: 'dictations have no project' },
+      error: { message: expect.stringContaining('dictations have no project') },
     });
     expect((await apiJson(key, 'PATCH', '/items/meet_one', { title: 'x'.repeat(201), project: null })).status).toBe(400);
     expect(await row(`SELECT title FROM dictations WHERE id = 'dict_one'`)).toEqual({ title: 'Dictation' });

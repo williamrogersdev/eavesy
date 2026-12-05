@@ -104,7 +104,7 @@ function notFound(): never {
 
 export const API_ROUTES: ApiRoute[] = [
   { method: 'GET', path: '/me', scope: 'read', handle: ({ ctx }) => ctx.call('get_account_info', {}) },
-  { method: 'GET', path: '/projects', scope: 'read', handle: async ({ ctx }) => ({ projects: await ctx.call('list_projects', {}) }) },
+  { method: 'GET', path: '/projects', scope: 'read', handle: ({ ctx }) => ctx.call('list_projects', {}) },
   { method: 'GET', path: '/items', scope: 'read', handle: ({ ctx, query }) => ctx.call('recent', itemFilters(query)) },
   {
     method: 'GET',
@@ -176,9 +176,19 @@ export const API_ROUTES: ApiRoute[] = [
     method: 'GET',
     path: '/action-items',
     scope: 'read',
-    handle: async ({ ctx, query }) => ({
-      action_items: await ctx.call('get_action_items', { status: query.get('status') ?? undefined, owner: query.get('owner') ?? undefined }),
-    }),
+    handle: async ({ ctx, query }) => {
+      const param = (name: string) => query.get(name) ?? undefined;
+      const result = (await ctx.call('get_action_items', {
+        status: param('status'),
+        owner: param('owner'),
+        project: param('project'),
+        meeting_id: param('meeting_id'),
+        since: param('since'),
+        // The API has always returned every item it found, up to the cap.
+        limit: query.get('limit') === null ? 200 : Number(query.get('limit')),
+      })) as { items: unknown[]; truncated: boolean };
+      return { action_items: result.items, truncated: result.truncated };
+    },
   },
   {
     method: 'PATCH',

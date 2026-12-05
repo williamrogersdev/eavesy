@@ -71,6 +71,12 @@ async function mint(
   return response.json();
 }
 
+/** A tool that fails answers with a result flagged isError. The tests read that as an error, as a JSON-RPC one used to read. */
+function failuresAsErrors<T extends { result?: { isError?: boolean; content?: { text?: string }[] }; error?: { code: number; message: string } }>(body: T): T {
+  if (!body.error && body.result?.isError) return { ...body, error: { message: body.result.content?.[0]?.text ?? '' } } as unknown as T;
+  return body;
+}
+
 const toolsList = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
 const call = (url: string, headers: Record<string, string> = {}, vars: Record<string, string> = {}) =>
   mcpWorker.fetch(
@@ -214,21 +220,17 @@ describe('MCP scopes', () => {
     const { token } = await mint();
     const tools = (await rpc(token, 'tools/list')).result?.tools ?? [];
     expect(tools.map((tool) => tool.name)).toEqual([
-      'send_to_human',
-      'ask_human',
-      'report_feedback',
       'search',
       'recent',
       'get',
-      'search_library',
+      'search_transcripts',
       'ask_library',
-      'search_meetings',
-      'get_meeting',
-      'recent_meetings',
-      'list_projects',
-      'search_dictations',
       'get_action_items',
+      'list_projects',
       'get_account_info',
+      'send_to_human',
+      'ask_human',
+      'report_feedback',
       'sign_out',
     ]);
     expect(tools.every((tool) => tool.scope === undefined)).toBe(true);
@@ -252,7 +254,7 @@ describe('MCP scopes', () => {
   it('treat an unreadable scopes value as read-only', async () => {
     const { token } = await mint(['write']);
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = 'oops'`).run();
-    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(16);
+    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(12);
   });
 });
 
@@ -276,7 +278,7 @@ describe('MCP account tools', () => {
     const { token } = await mint();
     const tools = (await rpc(token, 'tools/list')).result?.tools ?? [];
     const hints = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
-    expect(hints.search_meetings).toEqual({ readOnlyHint: true, openWorldHint: false });
+    expect(hints.search).toEqual({ title: 'Search library', readOnlyHint: true, openWorldHint: false });
     expect(hints.get_account_info?.readOnlyHint).toBe(true);
     expect(hints.send_to_human).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(hints.ask_human).toMatchObject({ readOnlyHint: false, destructiveHint: false });
@@ -310,7 +312,7 @@ describe('MCP account tools', () => {
     expect((await callJson(first.token, 'sign_out')).status).toBe('signed_out');
     const after = await call('https://mcp.eavesy.com/', { authorization: `Bearer ${first.token}` });
     expect(after.status).toBe(401);
-    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(16);
+    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(12);
   });
 });
 
@@ -377,7 +379,7 @@ Will: Bump it.
     ]);
     try {
       const { token } = await mint();
-      const projects = await call(token, 'list_projects', {});
+      const { projects } = (await call(token, 'list_projects', {})) as unknown as { projects: Record<string, unknown>[] };
       expect(projects).toContainEqual({ name: 'Roadmap', about: 'Next quarter.', terms: [], people: null, recordings: 0, shared_with_team: true });
       expect(projects[0].name).toBe('eavesy');
       const info = await call(token, 'get_account_info', {});
@@ -394,23 +396,23 @@ Will: Bump it.
 
   it('list projects and filter recent meetings by one', async () => {
     const { token } = await mint();
-    expect(await call(token, 'list_projects', {})).toEqual([
-      { name: 'eavesy', about: 'Mac recorder.', terms: ['Tauri'], people: null, recordings: 1 },
-    ]);
+    expect(await call(token, 'list_projects', {})).toEqual({
+      projects: [{ name: 'eavesy', about: 'Mac recorder.', terms: ['Tauri'], people: null, recordings: 1 }],
+    });
     const recent = await call(token, 'recent_meetings', { project: 'Eavesy' });
     expect(recent.map((meeting) => meeting.id)).toEqual(['m1']);
     expect(recent[0].project).toBe('eavesy');
   });
 
   const raw = async (token: string, body: unknown) =>
-    (await mcpWorker.fetch(
+    failuresAsErrors(await (await mcpWorker.fetch(
       new Request('https://mcp.eavesy.com/', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
       }),
       mcpEnv(),
-    )).json<{ result?: { content?: { text: string }[] }; error?: { code: number; message: string } }>();
+    )).json<{ result?: { isError?: boolean; content?: { text: string }[] }; error?: { code: number; message: string } }>());
   const tool = (token: string, name: string, args: unknown) =>
     raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
 
@@ -430,7 +432,7 @@ Will: Bump it.
        VALUES ('m3', 'user_mcp', 'Half imported', ?, 'import', 'processing', ?, ?)`,
     ).bind(now + 1, now, now).run();
     expect((await call(token, 'recent_meetings', {})).map((meeting) => meeting.id)).toEqual(['m1', 'm2']);
-    expect((await tool(token, 'get_meeting', { id: 'm3' })).error?.message).toBe('not found');
+    expect((await tool(token, 'get_meeting', { id: 'm3' })).error?.message).toContain('No item has the id "m3"');
   });
 
   it('match LIKE wildcards literally and refuse a query that is not text', async () => {
@@ -456,18 +458,18 @@ Will: Bump it.
     await testEnv.DB.prepare('INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1000, ?)')
       .bind(`budget:user:search:user_mcp:${day}`, (day + 1) * 86_400_000).run();
     try {
-      const refused = await tool(token, 'search_meetings', { query: 'cask' });
-      expect(refused.error).toEqual({ code: -32602, message: expect.stringContaining('today’s limit') });
+      const passages = await tool(token, 'search_transcripts', { query: 'cask fix' });
+      expect(passages.error?.message).toContain('today’s limit');
       const library = await tool(token, 'search_library', { query: 'cask fix' });
       expect(library.error?.message).toContain('today’s limit');
       // Tools that don't call a model are not counted.
       expect((await tool(token, 'recent_meetings', {})).error).toBeUndefined();
 
-      // A search whose model call fails gives its use back. (The test Worker
-      // has no AI binding, so embedding the query throws.)
+      // A call whose model call fails gives its use back. (The test Worker
+      // has no working AI binding, so the model call throws.)
       await testEnv.DB.prepare('UPDATE rate_limits SET count = 5').run();
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      expect((await tool(token, 'search_meetings', { query: 'cask' })).error?.code).toBe(-32000);
+      expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error?.message).toContain('problem on its side');
       expect(await testEnv.DB.prepare('SELECT count FROM rate_limits').first()).toEqual({ count: 5 });
     } finally {
       await testEnv.DB.prepare('DELETE FROM rate_limits').run();
@@ -479,10 +481,14 @@ Will: Bump it.
     expect((await raw(token, null)).error?.code).toBe(-32600);
     expect((await raw(token, [1, 2])).error?.code).toBe(-32600);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    // The test Worker has no AI binding, so embedding the query throws inside.
-    const failed = await tool(token, 'search_meetings', { query: 'cask' });
-    expect(failed.error).toEqual({ code: -32000, message: 'The tool call failed. Please try again.' });
-    expect((await tool(token, 'no_such_tool', {})).error?.message).toBe('unknown tool: no_such_tool');
+    // The test Worker has no working AI binding, so the model call inside throws.
+    const failed = await raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_transcripts', arguments: { query: 'cask fix' } } });
+    expect(failed.result?.isError).toBe(true);
+    expect(failed.result?.content?.[0]?.text).toMatch(/^Eavesy could not finish search_transcripts because of a problem on its side/);
+    expect(failed.result?.content?.[0]?.text).not.toMatch(/AI|run is not|TypeError/);
+    const unknown = (await raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'no_such_tool', arguments: {} } })).error;
+    expect(unknown?.code).toBe(-32602);
+    expect(unknown?.message).toMatch(/^Unknown tool: no_such_tool/);
   });
 });
 
@@ -509,7 +515,7 @@ describe('MCP library items', () => {
       },
     }) as unknown as Parameters<typeof mcpWorker.fetch>[1];
   const rpc = async (token: string, name: string, args: Record<string, unknown>) =>
-    (await mcpWorker.fetch(
+    failuresAsErrors(await (await mcpWorker.fetch(
       new Request('https://mcp.eavesy.com/', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
@@ -517,9 +523,9 @@ describe('MCP library items', () => {
       }),
       itemsEnv(),
     )).json<{
-      result?: { content?: { type: string; text?: string; data?: string; mimeType?: string }[]; structuredContent?: unknown };
+      result?: { isError?: boolean; content?: { type: string; text?: string; data?: string; mimeType?: string }[]; structuredContent?: unknown };
       error?: { code: number; message: string };
-    }>();
+    }>());
   const call = async (token: string, name: string, args: Record<string, unknown>) =>
     JSON.parse((await rpc(token, name, args)).result?.content?.[0]?.text ?? 'null');
   const ids = async (token: string, name: string, args: Record<string, unknown>) =>
@@ -606,7 +612,7 @@ describe('MCP library items', () => {
     expect((await rpc(token, 'recent', { kinds: ['email'] })).error?.message).toContain('unknown kind "email"');
     expect((await rpc(token, 'recent', { since: 'last week' })).error?.message).toContain('since must be an ISO 8601');
     expect((await rpc(token, 'recent', { since: '2026-10-20', until: '2026-10-01' })).error?.message).toBe('since must be before until');
-    expect((await rpc(token, 'search', { query: 'x', project: 'nope' })).error?.message).toBe('no project named "nope"');
+    expect((await rpc(token, 'search', { query: 'x', project: 'nope' })).error?.message).toContain('No project is named "nope"');
   });
 
   it('search words across every kind and meaning across recordings and dictations, best first', async () => {
@@ -628,7 +634,7 @@ describe('MCP library items', () => {
 
     expect(await ids(token, 'search', { query: 'pricing', kinds: ['image'], project: 'Eavesy' })).toEqual(['cap_shot']);
     expect(await ids(token, 'search', { query: 'pricing', since: '2026-10-19' })).toEqual(['meet_words', 'meet_meaning']);
-    expect(await call(token, 'search', { query: '  ' })).toEqual({ items: [] });
+    expect((await rpc(token, 'search', { query: '  ' })).error?.message).toContain('query is required');
   });
 
   it('search notes and captures without a model call or a quota', async () => {
@@ -669,8 +675,8 @@ describe('MCP library items', () => {
     expect(JSON.parse(big.result?.content?.[0]?.text ?? 'null')).toMatchObject({ text: 'Pricing page: $10 a month', image_attached: false });
     expect(big.result?.content).toHaveLength(1);
 
-    expect((await rpc(token, 'get', { id: 'cap_gone' })).error?.message).toBe('not found');
-    expect((await rpc(token, 'get', { id: 'nope' })).error?.message).toBe('not found');
+    expect((await rpc(token, 'get', { id: 'cap_gone' })).error?.message).toContain('No item has the id "cap_gone"');
+    expect((await rpc(token, 'get', { id: 'nope' })).error?.message).toContain('No item has the id "nope"');
   });
 
   it('never reach another user’s items', async () => {
@@ -688,7 +694,7 @@ describe('MCP library items', () => {
     try {
       expect(await ids(token, 'search', { query: 'pricing', kinds: ['note'] })).toEqual(['cap_note']);
       expect(await ids(token, 'recent', { kinds: ['note'] })).not.toContain('cap_theirs');
-      expect((await rpc(token, 'get', { id: 'cap_theirs' })).error?.message).toBe('not found');
+      expect((await rpc(token, 'get', { id: 'cap_theirs' })).error?.message).toContain('No item has the id "cap_theirs"');
     } finally {
       await testEnv.DB.prepare(`DELETE FROM captures WHERE user_id = 'user_other'`).run();
     }
@@ -709,7 +715,10 @@ describe('MCP write tools', () => {
     )).json<{ result?: { isError?: boolean; content?: { text: string }[] }; error?: { code: number; message: string } }>();
   const call = async (token: string, name: string, args: Record<string, unknown>) =>
     JSON.parse((await rpc(token, name, args)).result?.content?.[0]?.text ?? 'null');
-  const error = async (token: string, name: string, args: Record<string, unknown>) => (await rpc(token, name, args)).error?.message;
+  const error = async (token: string, name: string, args: Record<string, unknown>) => {
+    const body = await rpc(token, name, args);
+    return body.error?.message ?? (body.result?.isError ? body.result.content?.[0]?.text : undefined);
+  };
   const row = (sql: string, ...values: unknown[]) => testEnv.DB.prepare(sql).bind(...values).first();
   /** The rebuild is queued after the response, so the stale copy goes a moment later. */
   const staleCopyDropped = async () => {
@@ -795,7 +804,7 @@ describe('MCP write tools', () => {
     const { token } = await mint(['write']);
     expect(await error(token, 'save_note', { text: '   ' })).toBe('text is required');
     expect(await error(token, 'save_note', { text: 'x'.repeat(1024 * 1024 + 1) })).toContain('text too large');
-    expect(await error(token, 'save_note', { text: 'hi', project: 'nope' })).toBe('no project named "nope"');
+    expect(await error(token, 'save_note', { text: 'hi', project: 'nope' })).toContain('No project is named "nope"');
     expect(await error(token, 'save_note', { text: 'hi', title: 'x'.repeat(201) })).toBe('title must be at most 200 characters');
     expect(await row(`SELECT count(*) AS n FROM captures WHERE kind = 'note'`)).toEqual({ n: 0 });
     expect(await row(`SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'budget:user:capture:%'`)).toEqual({ n: 0 });
@@ -809,7 +818,7 @@ describe('MCP write tools', () => {
 
   it('mark an action item done by the index get_action_items gives, and refuse a stale one', async () => {
     const { token } = await mint(['write']);
-    const open = await call(token, 'get_action_items', {});
+    const open = (await call(token, 'get_action_items', {})).items;
     expect(open.map((item: { index: number; text: string }) => [item.index, item.text])).toEqual([[0, 'Ship the cask'], [2, 'Email Ada']]);
 
     expect(await call(token, 'update_action_item', { meeting_id: 'meet_one', index: 2, completed: true, text: 'Email Ada' })).toEqual({
@@ -832,7 +841,7 @@ describe('MCP write tools', () => {
     expect((await call(token, 'update_action_item', { meeting_id: 'meet_one', index: 0, completed: false })).completed).toBe(false);
     expect(await row(`SELECT user_edited_at FROM summaries WHERE id = 'sum_one'`)).toEqual({ user_edited_at: null });
     await testEnv.DB.prepare(`UPDATE summaries SET user_edited_at = 1 WHERE id = 'sum_one'`).run();
-    expect((await call(token, 'get_action_items', { status: 'completed' })).map((item: { index: number }) => item.index)).toEqual([2]);
+    expect((await call(token, 'get_action_items', { status: 'completed' })).items.map((item: { index: number }) => item.index)).toEqual([2]);
 
     expect(await error(token, 'update_action_item', { meeting_id: 'meet_one', index: 0, completed: true, text: 'Ship the boat' }))
       .toContain('action item 0 reads "Ship the cask" now');
@@ -840,7 +849,7 @@ describe('MCP write tools', () => {
     expect(await error(token, 'update_action_item', { meeting_id: 'meet_one', index: 9, completed: true })).toBe('that recording has no action item 9');
     expect(await error(token, 'update_action_item', { meeting_id: 'meet_one', index: 1.5, completed: true })).toBe('index must be a whole number from 0');
     expect(await error(token, 'update_action_item', { meeting_id: 'meet_one', index: 0, completed: 'yes' })).toBe('completed must be true or false');
-    expect(await error(token, 'update_action_item', { meeting_id: 'meet_theirs', index: 0, completed: true })).toBe('no recording with a summary has that id');
+    expect(await error(token, 'update_action_item', { meeting_id: 'meet_theirs', index: 0, completed: true })).toContain('No recording with a summary has the id "meet_theirs"');
     expect(JSON.parse((await row(`SELECT action_items_json AS j FROM summaries WHERE id = 'sum_theirs'`) as { j: string }).j)[0].completed).toBe(false);
   });
 
@@ -854,10 +863,10 @@ describe('MCP write tools', () => {
     expect(await call(token, 'set_project', { id: 'meet_one', project: null })).toEqual({ id: 'meet_one', kind: 'meeting', project: null });
     expect(await row(`SELECT folder_id FROM meetings WHERE id = 'meet_one'`)).toEqual({ folder_id: null });
 
-    expect(await error(token, 'set_project', { id: 'dict_one', project: 'Eavesy' })).toBe('dictations have no project');
-    expect(await error(token, 'set_project', { id: 'meet_one', project: 'nope' })).toBe('no project named "nope"');
+    expect(await error(token, 'set_project', { id: 'dict_one', project: 'Eavesy' })).toContain('dictations have no project');
+    expect(await error(token, 'set_project', { id: 'meet_one', project: 'nope' })).toContain('No project is named "nope"');
     expect(await error(token, 'set_project', { id: 'meet_one', project: '' })).toContain('project must be a project name, or null');
-    expect(await error(token, 'set_project', { id: 'meet_theirs', project: 'Eavesy' })).toBe('not found');
+    expect(await error(token, 'set_project', { id: 'meet_theirs', project: 'Eavesy' })).toContain('No item has the id "meet_theirs"');
     expect(await row(`SELECT folder_id FROM meetings WHERE id = 'meet_theirs'`)).toEqual({ folder_id: null });
   });
 
@@ -871,7 +880,7 @@ describe('MCP write tools', () => {
 
     expect(await error(token, 'rename', { id: 'meet_one', title: ' ' })).toBe('title is required');
     expect(await error(token, 'rename', { id: 'meet_one', title: 'x'.repeat(201) })).toBe('title must be at most 200 characters');
-    expect(await error(token, 'rename', { id: 'meet_theirs', title: 'Mine now' })).toBe('not found');
+    expect(await error(token, 'rename', { id: 'meet_theirs', title: 'Mine now' })).toContain('No item has the id "meet_theirs"');
     expect(await row(`SELECT title FROM meetings WHERE id = 'meet_theirs'`)).toEqual({ title: 'Theirs' });
   });
 });
@@ -959,7 +968,8 @@ describe('MCP messages to the human', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
       }),
       mcpEnv(),
-    )).json<{ result?: { content?: { text: string }[] }; error?: { message: string } }>();
+    )).json<{ result?: { isError?: boolean; content?: { text: string }[] }; error?: { message: string } }>();
+    if (body.result?.isError) return { error: body.result.content?.[0]?.text ?? '' };
     return body.error ? { error: body.error.message } : (JSON.parse(body.result?.content?.[0]?.text ?? 'null') as Record<string, unknown>);
   };
   const db = () => drizzle(testEnv.DB, { schema });
@@ -1032,7 +1042,10 @@ describe('MCP feedback from agents', () => {
       mcpEnv(),
     )).json<{ result?: { content?: { text: string }[]; isError?: boolean }; error?: { message: string } }>();
     if (body.error) return { error: body.error.message };
-    if (body.result?.isError) return { refused: body.result.content?.[0]?.text ?? '' };
+    if (body.result?.isError) {
+      const text = body.result.content?.[0]?.text ?? '';
+      return text.includes('needs read access') ? { refused: text } : { error: text };
+    }
     return JSON.parse(body.result?.content?.[0]?.text ?? 'null') as Record<string, unknown>;
   };
   const stored = () => testEnv.DB.prepare('SELECT * FROM agent_feedback ORDER BY created_at').all<Record<string, unknown>>().then((r) => r.results);
@@ -1097,8 +1110,8 @@ describe('MCP feedback from agents', () => {
     const { token } = await mint();
     expect((await call(token, { ...report, prompt: 'theirs' })).error).toContain('No saved prompt is called theirs');
     expect((await call(token, { ...report, prompt: 'prm_theirs' })).error).toContain('No saved prompt');
-    expect((await call(token, { kind: 'typo', item_id: 'cap_theirs', explanation: 'x' })).error).toBe('not found');
-    expect((await call(token, { kind: 'typo', item_id: 'cap_nothing', explanation: 'x' })).error).toBe('not found');
+    expect((await call(token, { kind: 'typo', item_id: 'cap_theirs', explanation: 'x' })).error).toContain('No item has the id "cap_theirs"');
+    expect((await call(token, { kind: 'typo', item_id: 'cap_nothing', explanation: 'x' })).error).toContain('No item has the id "cap_nothing"');
     expect(await stored()).toEqual([]);
   });
 
@@ -1140,5 +1153,409 @@ describe('MCP feedback from agents', () => {
     expect((await call(token, report)).status).toBe('full');
     await testEnv.DB.prepare(`UPDATE agent_feedback SET status = 'dismissed' WHERE id = 'afb_old_0'`).run();
     expect((await call(token, report)).status).toBe('recorded');
+  });
+});
+
+describe('MCP tool results and transport', () => {
+  const post = (token: string, body: unknown, headers: Record<string, string> = {}) =>
+    mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
+        body: JSON.stringify(body),
+      }),
+      mcpEnv(),
+    );
+  type Tool = { name: string; title?: string; annotations?: Record<string, unknown> };
+  const listTools = async (token: string) =>
+    ((await (await post(token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json()) as { result: { tools: Tool[] } }).result.tools;
+  const callTool = async (token: string, name: string, args: Record<string, unknown> = {}) =>
+    (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).json()) as {
+      result?: { isError?: boolean; content?: { text: string }[] };
+      error?: { code: number; message: string };
+    };
+
+  it('hand a failed tool call back as a result flagged isError, and only an unknown tool as a protocol error', async () => {
+    const { token } = await mint();
+    const failed = await callTool(token, 'get', {});
+    expect(failed.error).toBeUndefined();
+    expect(failed.result?.isError).toBe(true);
+    expect(failed.result?.content).toEqual([{ type: 'text', text: 'id is required' }]);
+    const missing = await callTool(token, 'get', { id: 'nope' });
+    expect(missing.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('No item has the id "nope"') }] });
+
+    const unknown = await callTool(token, 'no_such_tool');
+    expect(unknown.result).toBeUndefined();
+    expect(unknown.error).toEqual({ code: -32602, message: expect.stringMatching(/^Unknown tool: no_such_tool/) });
+  });
+
+  it('hide the legacy tools from the list but still answer them, and give every listed tool a title', async () => {
+    const { token } = await mint(['write']);
+    const tools = await listTools(token);
+    const names = tools.map((tool) => tool.name);
+    for (const legacy of ['search_library', 'search_meetings', 'get_meeting', 'recent_meetings', 'search_dictations']) {
+      expect(names).not.toContain(legacy);
+    }
+    expect(names).toContain('search_transcripts');
+    for (const tool of tools) {
+      expect(tool.title, tool.name).toEqual(expect.any(String));
+      expect(tool.title, tool.name).not.toBe('');
+      expect(tool.annotations?.title, tool.name).toBe(tool.title);
+      // Either a plain read, or it says outright how destructive it is.
+      expect(tool.annotations?.readOnlyHint === true || typeof tool.annotations?.destructiveHint === 'boolean', tool.name).toBe(true);
+    }
+
+    for (const legacy of ['recent_meetings', 'search_dictations']) {
+      const answer = await callTool(token, legacy, legacy === 'search_dictations' ? { query: 'anything' } : {});
+      expect(answer.result?.isError, legacy).toBeUndefined();
+      expect(JSON.parse(answer.result?.content?.[0]?.text ?? 'null')).toEqual([]);
+    }
+  });
+
+  it('write results as compact JSON', async () => {
+    const { token } = await mint();
+    const text = (await callTool(token, 'list_projects')).result?.content?.[0]?.text;
+    expect(text).toBe('{"projects":[]}');
+  });
+
+  it('answer a message with no id with 202 and no body, and refuse a stream with 405', async () => {
+    const { token } = await mint();
+    for (const body of [{ jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', method: 'tools/list' }]) {
+      const response = await post(token, body);
+      expect(response.status).toBe(202);
+      expect(await response.text()).toBe('');
+    }
+    const stream = await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' } }),
+      mcpEnv(),
+    );
+    expect(stream.status).toBe(405);
+    expect(stream.headers.get('allow')).toBe('POST');
+    // Without the stream header, a GET still lists the server.
+    const listing = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', { headers: { authorization: `Bearer ${token}` } }), mcpEnv());
+    expect(listing.status).toBe(200);
+  });
+
+  it('answer a browser’s preflight and let a browser read every MCP response', async () => {
+    const preflight = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', { method: 'OPTIONS' }), mcpEnv());
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+    expect(preflight.headers.get('access-control-allow-methods')).toContain('POST');
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('authorization');
+
+    const { token } = await mint();
+    expect((await post(token, { jsonrpc: '2.0', id: 1, method: 'ping' })).headers.get('access-control-allow-origin')).toBe('*');
+    expect((await post(token, { jsonrpc: '2.0', method: 'notifications/initialized' })).headers.get('access-control-allow-origin')).toBe('*');
+    const refused = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', { method: 'POST', body: '{}' }), mcpEnv());
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get('access-control-allow-origin')).toBe('*');
+  });
+
+  it('name the server at initialize', async () => {
+    const { token } = await mint();
+    const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
+      result: { serverInfo: unknown };
+    };
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' });
+  });
+});
+
+describe('MCP library search without meaning search, and by every word', () => {
+  const DAY = 86_400_000;
+  const T0 = Date.parse('2026-10-20T12:00:00Z');
+  const rpc = async (token: string, name: string, args: Record<string, unknown>) =>
+    (await (await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      // An AI binding that throws: the meaning step can't run.
+      mcpEnv(),
+    )).json()) as { result?: { isError?: boolean; content?: { text: string }[] }; error?: unknown };
+  const call = async (token: string, name: string, args: Record<string, unknown>) => {
+    const body = await rpc(token, name, args);
+    expect(body.result?.isError, JSON.stringify(body)).toBeUndefined();
+    return JSON.parse(body.result?.content?.[0]?.text ?? 'null');
+  };
+  const ids = async (token: string, query: string) =>
+    ((await call(token, 'search', { query, kinds: ['meeting'] })).items as { id: string }[]).map((item) => item.id);
+
+  beforeEach(async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await testEnv.DB.prepare(
+      `INSERT INTO meetings (id, user_id, title, description, started_at, source, status, agent_transcript_md, created_at, updated_at)
+       VALUES ('m_title', 'user_mcp', 'Acme contract renewal', 'Pricing discussion.', ?, 'desktop', 'complete', NULL, ?, ?),
+              ('m_said', 'user_mcp', 'Weekly sync', '', ?, 'desktop', 'complete', '<transcript>
+Will: Bump the cask before Friday.
+</transcript>', ?, ?)`,
+    ).bind(T0, T0, T0, T0 - DAY, T0, T0).run();
+  });
+
+  afterEach(async () => {
+    await testEnv.DB.batch([testEnv.DB.prepare('DELETE FROM meetings'), testEnv.DB.prepare('DELETE FROM rate_limits')]);
+  });
+
+  it('match a query when every word is somewhere in the title, description or what was said', async () => {
+    const { token } = await mint();
+    expect(await ids(token, 'renewal acme')).toEqual(['m_title']);
+    // The words are in different columns.
+    expect(await ids(token, 'acme discussion')).toEqual(['m_title']);
+    expect(await ids(token, 'acme zebra')).toEqual([]);
+    // Recordings are also found by what was said.
+    expect(await ids(token, 'bump cask')).toEqual(['m_said']);
+    expect(await ids(token, 'cask friday')).toEqual(['m_said']);
+  });
+
+  it('give word matches and a note when the day’s search quota is spent', async () => {
+    const { token } = await mint();
+    const day = Math.floor(Date.now() / DAY);
+    await testEnv.DB.prepare('INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1000, ?)')
+      .bind(`budget:user:search:user_mcp:${day}`, (day + 1) * DAY).run();
+    const found = await call(token, 'search', { query: 'acme renewal' });
+    expect(found.items.map((item: { id: string }) => item.id)).toEqual(['m_title']);
+    expect(found.note).toEqual(expect.stringContaining('word matches only'));
+    expect(found.note).toContain('today');
+
+    const legacy = await call(token, 'search_meetings', { query: 'acme renewal' });
+    expect(legacy.map((meeting: { id: string }) => meeting.id)).toEqual(['m_title']);
+  });
+
+  it('give word matches and a note when the model or the index fails, and give the quota back', async () => {
+    const { token } = await mint();
+    const found = await call(token, 'search', { query: 'acme renewal' });
+    expect(found.items.map((item: { id: string }) => item.id)).toEqual(['m_title']);
+    expect(found.note).toEqual(expect.stringContaining('unavailable'));
+    expect(await testEnv.DB.prepare(`SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'budget:user:search:%' AND count > 0`).first()).toEqual({ n: 0 });
+    expect((await call(token, 'search_meetings', { query: 'acme renewal' })).map((meeting: { id: string }) => meeting.id)).toEqual(['m_title']);
+  });
+});
+
+describe('MCP long text', () => {
+  const LINES = Array.from({ length: 3_200 }, (_, i) => `Will: sentence number ${String(i).padStart(4, '0')} of a long call.`);
+  const FULL = `<transcript>\n${LINES.join('\n')}\n</transcript>`;
+  const T0 = Date.parse('2026-10-20T12:00:00Z');
+  const rpc = async (token: string, name: string, args: Record<string, unknown>) =>
+    (await (await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      mcpEnv({}),
+    )).json()) as { result?: { isError?: boolean; content?: { text: string }[] } };
+  const get = async (token: string, name: string, args: Record<string, unknown>) => {
+    const body = await rpc(token, name, args);
+    expect(body.result?.isError, JSON.stringify(body)).toBeUndefined();
+    return JSON.parse(body.result?.content?.[0]?.text ?? 'null') as Record<string, unknown>;
+  };
+  const rest = async (token: string, path: string) =>
+    (await mcpWorker.fetch(new Request(`https://mcp.eavesy.com/v1${path}`, { headers: { authorization: `Bearer ${token}` } }), mcpEnv({}))).json<Record<string, unknown>>();
+
+  beforeEach(async () => {
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(
+        `INSERT INTO meetings (id, user_id, title, started_at, source, status, agent_transcript_md, transcript_kind, created_at, updated_at)
+         VALUES ('m_long', 'user_mcp', 'Long call', ?, 'desktop', 'complete', ?, 'conversation', ?, ?)`,
+      ).bind(T0, FULL, T0, T0),
+      testEnv.DB.prepare(
+        `INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('seg_long', 'm_long', 0, 1000, 'you', 'raw words')`,
+      ),
+      testEnv.DB.prepare(
+        `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, ax_text, context_md, created_at, updated_at)
+         VALUES ('cap_long', 'user_mcp', 'note', 'note', 'desktop', 'Long note', 'users/user_mcp/captures/cap_long.md', 'text/markdown', 5, ?, ?, ?, ?, ?)`,
+      ).bind('n'.repeat(25_000), 'a'.repeat(20_000), 'c'.repeat(9_000), T0, T0),
+    ]);
+  });
+
+  afterEach(async () => {
+    await testEnv.DB.batch([
+      testEnv.DB.prepare('DELETE FROM transcript_segments'),
+      testEnv.DB.prepare('DELETE FROM captures'),
+      testEnv.DB.prepare('DELETE FROM meetings'),
+    ]);
+  });
+
+  it('page a long transcript by offset until the pages add up to the whole', async () => {
+    const { token } = await mint();
+    expect(FULL.length).toBeGreaterThan(120_000);
+    // The default page is cut short of the whole, and says how to go on.
+    const first = await get(token, 'get', { id: 'm_long' });
+    expect((first.transcript as string).length).toBeLessThanOrEqual(40_000);
+    expect(first).toMatchObject({ transcript_total_chars: FULL.length, next_offset: expect.any(Number), note: expect.stringContaining('offset') });
+
+    let text = '';
+    let offset = 0;
+    let pages = 0;
+    for (;;) {
+      const page = await get(token, 'get', { id: 'm_long', offset, max_chars: 50_000 });
+      expect(page.transcript_total_chars).toBe(FULL.length);
+      text += page.transcript as string;
+      pages += 1;
+      if (page.next_offset === undefined) {
+        expect(page.note).toBeUndefined();
+        break;
+      }
+      expect(page.next_offset as number).toBeGreaterThan(offset);
+      offset = page.next_offset as number;
+      expect(pages).toBeLessThan(20);
+    }
+    expect(pages).toBeGreaterThan(2);
+    expect(text).toBe(FULL);
+
+    // The legacy name pages the same way, and a short max_chars is raised to the minimum.
+    const legacy = await get(token, 'get_meeting', { id: 'm_long', max_chars: 1 });
+    // A page ends at a line end, so it can be a little under the size asked for.
+    expect((legacy.transcript as string).length).toBeGreaterThan(500);
+    expect((legacy.transcript as string).length).toBeLessThanOrEqual(1_000);
+  });
+
+  it('leave the transcript out, and not read the segments, when asked', async () => {
+    const { token } = await mint();
+    const meeting = await get(token, 'get', { id: 'm_long', include_transcript: false });
+    expect(meeting).toMatchObject({ id: 'm_long', title: 'Long call', transcript: null });
+    expect(meeting.transcript_total_chars).toBeUndefined();
+    expect(meeting.next_offset).toBeUndefined();
+  });
+
+  it('page a capture’s text, and cut its side texts', async () => {
+    const { token } = await mint();
+    const page = await get(token, 'get', { id: 'cap_long', max_chars: 10_000 });
+    expect((page.text as string).length).toBe(10_000);
+    expect(page).toMatchObject({ text_total_chars: 25_000, next_offset: 10_000, note: expect.stringContaining('offset 10000') });
+    const rest2 = await get(token, 'get', { id: 'cap_long', offset: 10_000, max_chars: 20_000 });
+    expect(rest2.text).toBe('n'.repeat(15_000));
+    expect(rest2.next_offset).toBeUndefined();
+    expect((page.ax_text as string).startsWith('a'.repeat(8_000))).toBe(true);
+    expect((page.ax_text as string).length).toBeLessThan(8_100);
+    expect(page.ax_text).toContain('[cut: 12000 more characters]');
+    expect(page.context_md).toContain('[cut: 1000 more characters]');
+  });
+
+  it('give the REST API the whole text', async () => {
+    const { token } = await mint();
+    const meeting = await rest(token, '/items/m_long');
+    expect(meeting.transcript).toBe(FULL);
+    expect(meeting.transcript_total_chars).toBeUndefined();
+    expect(meeting.next_offset).toBeUndefined();
+    const capture = await rest(token, '/items/cap_long');
+    expect(capture.text).toBe('n'.repeat(25_000));
+    expect(capture.ax_text).toBe('a'.repeat(20_000));
+    expect(capture.context_md).toBe('c'.repeat(9_000));
+  });
+});
+
+describe('MCP action items and projects', () => {
+  const DAY = 86_400_000;
+  const T0 = Date.parse('2026-10-20T12:00:00Z');
+  const rpc = async (token: string, name: string, args: Record<string, unknown>) =>
+    (await (await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      mcpEnv(),
+    )).json()) as { result?: { isError?: boolean; content?: { text: string }[]; structuredContent?: unknown } };
+  type Item = { index: number; text: string; meeting_id: string; meeting_date: string; project: string | null; owner?: string };
+  const items = async (token: string, args: Record<string, unknown> = {}) => {
+    const body = await rpc(token, 'get_action_items', args);
+    expect(body.result?.isError, JSON.stringify(body)).toBeUndefined();
+    const parsed = JSON.parse(body.result?.content?.[0]?.text ?? 'null') as { items: Item[]; truncated: boolean };
+    expect(body.result?.structuredContent).toEqual(parsed);
+    return parsed;
+  };
+  const texts = (result: { items: Item[] }) => result.items.map((item) => item.text);
+
+  beforeEach(async () => {
+    const list = (rows: Record<string, unknown>[]) => JSON.stringify(rows);
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, about, vocabulary_json, match_json) VALUES ('p1', 'user_mcp', 'Eavesy', '', '[]', '[]')`),
+      testEnv.DB.prepare(
+        `INSERT INTO meetings (id, user_id, title, started_at, source, status, folder_id, created_at, updated_at)
+         VALUES ('m_new', 'user_mcp', 'Planning', ?, 'desktop', 'complete', 'p1', ?, ?),
+                ('m_old', 'user_mcp', 'Retro', ?, 'desktop', 'complete', NULL, ?, ?)`,
+      ).bind(T0, T0, T0, T0 - 10 * DAY, T0, T0),
+      testEnv.DB.prepare(
+        `INSERT INTO summaries (id, meeting_id, tldr, action_items_json, generated_by_model, generated_at)
+         VALUES ('s_new', 'm_new', 'Planned.', ?, 'test', ?), ('s_old', 'm_old', 'Looked back.', ?, 'test', ?)`,
+      ).bind(
+        list([{ text: 'Ship the cask', owner: 'Will Rogers', completed: false }, { text: 'Email Ada', owner: 'Ada', completed: false }, { text: 'Done thing', owner: 'Will', completed: true }]),
+        T0,
+        list([{ text: 'Book a room', owner: 'will', completed: false }]),
+        T0,
+      ),
+    ]);
+  });
+
+  afterEach(async () => {
+    await testEnv.DB.batch([
+      testEnv.DB.prepare('DELETE FROM summaries'),
+      testEnv.DB.prepare('DELETE FROM meetings'),
+      testEnv.DB.prepare('DELETE FROM folders'),
+    ]);
+  });
+
+  it('list the open items with their meeting’s date and project, newest meeting first, as structured content', async () => {
+    const { token } = await mint();
+    const all = await items(token);
+    expect(all.truncated).toBe(false);
+    expect(texts(all)).toEqual(['Ship the cask', 'Email Ada', 'Book a room']);
+    expect(all.items[0]).toEqual({
+      index: 0,
+      text: 'Ship the cask',
+      owner: 'Will Rogers',
+      completed: false,
+      meeting_id: 'm_new',
+      meeting_title: 'Planning',
+      meeting_date: '2026-10-20T12:00:00.000Z',
+      project: 'Eavesy',
+    });
+    expect(all.items[2]).toMatchObject({ meeting_id: 'm_old', project: null });
+    expect(texts(await items(token, { status: 'completed' }))).toEqual(['Done thing']);
+    expect(texts(await items(token, { status: 'all' }))).toEqual(['Ship the cask', 'Email Ada', 'Done thing', 'Book a room']);
+  });
+
+  it('filter by owner, project, meeting and date, and cap with a limit', async () => {
+    const { token } = await mint();
+    // A substring of the owner, in any case.
+    expect(texts(await items(token, { owner: 'WILL' }))).toEqual(['Ship the cask', 'Book a room']);
+    expect(texts(await items(token, { owner: 'ada' }))).toEqual(['Email Ada']);
+    expect(texts(await items(token, { project: 'eavesy' }))).toEqual(['Ship the cask', 'Email Ada']);
+    expect(texts(await items(token, { meeting_id: 'm_old' }))).toEqual(['Book a room']);
+    expect(texts(await items(token, { since: '2026-10-15' }))).toEqual(['Ship the cask', 'Email Ada']);
+    expect(texts(await items(token, { owner: 'will', project: 'Eavesy', status: 'all' }))).toEqual(['Ship the cask', 'Done thing']);
+
+    const limited = await items(token, { limit: 1 });
+    expect(texts(limited)).toEqual(['Ship the cask']);
+    expect(limited.truncated).toBe(true);
+    expect((await items(token, { limit: 3 })).truncated).toBe(false);
+    expect((await items(token, { limit: 100_000 })).items).toHaveLength(3);
+
+    const refused = await rpc(token, 'get_action_items', { project: 'nope' });
+    expect(refused.result?.isError).toBe(true);
+    expect(refused.result?.content?.[0]?.text).toBe('No project is named "nope". The projects are "Eavesy".');
+  });
+
+  it('list projects as an object with structured content, and name the projects when one is not found', async () => {
+    const { token } = await mint();
+    const body = await rpc(token, 'list_projects', {});
+    const parsed = JSON.parse(body.result?.content?.[0]?.text ?? 'null');
+    expect(parsed).toEqual({ projects: [{ name: 'Eavesy', about: '', terms: [], people: null, recordings: 1 }] });
+    expect(body.result?.structuredContent).toEqual(parsed);
+
+    await testEnv.DB.prepare('DELETE FROM meetings').run();
+    await testEnv.DB.prepare('DELETE FROM folders').run();
+    const none = await rpc(token, 'get_action_items', { project: 'nope' });
+    expect(none.result?.content?.[0]?.text).toBe('No project is named "nope". The user has no projects yet.');
+  });
+
+  it('keep the REST shapes: projects unchanged, action items with truncated', async () => {
+    const { token } = await mint();
+    const api = async (path: string) =>
+      (await mcpWorker.fetch(new Request(`https://mcp.eavesy.com/v1${path}`, { headers: { authorization: `Bearer ${token}` } }), mcpEnv())).json<Record<string, unknown>>();
+    expect(await api('/projects')).toEqual({ projects: [expect.objectContaining({ name: 'Eavesy' })] });
+    const body = await api('/action-items?owner=ada');
+    expect(body).toEqual({ action_items: [expect.objectContaining({ text: 'Email Ada', meeting_id: 'm_new' })], truncated: false });
   });
 });

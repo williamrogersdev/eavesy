@@ -200,10 +200,21 @@ export function openApiDocument(origin: string) {
           description: 'From the 200 newest recordings with a summary, at most 200 items.',
           parameters: [
             { name: 'status', in: 'query', schema: { type: 'string', enum: ['open', 'completed', 'all'], default: 'open' } },
-            { name: 'owner', in: 'query', description: 'Only items owned by exactly this name.', schema: { type: 'string' } },
+            { name: 'owner', in: 'query', description: 'Only items whose owner contains this name, in any case.', schema: { type: 'string' } },
+            { name: 'project', in: 'query', description: 'Only recordings filed under this project, by name.', schema: { type: 'string' } },
+            { name: 'meeting_id', in: 'query', description: 'Only this recording’s items.', schema: { type: 'string' } },
+            { name: 'since', in: 'query', description: 'Only recordings from this ISO 8601 date or time on.', schema: { type: 'string', example: '2026-10-01' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 200 } },
           ],
           responses: {
-            '200': json({ type: 'object', properties: { action_items: { type: 'array', items: ref('ActionItem') } }, required: ['action_items'] }),
+            '200': json({
+              type: 'object',
+              properties: {
+                action_items: { type: 'array', items: ref('ActionItem') },
+                truncated: { type: 'boolean', description: 'True when more items matched than `limit` allowed.' },
+              },
+              required: ['action_items', 'truncated'],
+            }),
             ...COMMON_ERRORS,
           },
         },
@@ -460,8 +471,10 @@ export function openApiDocument(origin: string) {
             completed: { type: 'boolean' },
             meeting_id: { type: 'string' },
             meeting_title: { type: 'string' },
+            meeting_date: { type: 'string', description: 'When the recording started (ISO 8601).' },
+            project: { type: ['string', 'null'] },
           },
-          required: ['index', 'text', 'completed', 'meeting_id', 'meeting_title'],
+          required: ['index', 'text', 'completed', 'meeting_id', 'meeting_title', 'meeting_date', 'project'],
         },
         ActionItemUpdate: {
           type: 'object',

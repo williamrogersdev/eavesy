@@ -80,10 +80,18 @@ interface Env extends CreditEnv {
 }
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
+/** What `initialize` and the GET listing report. Bump it when the tool list changes. */
+const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' };
+/** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
+const WHOLE = Symbol('whole');
 
 const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000;
 const MCP_REQUESTS_PER_MINUTE = 120;
-const CLIENT_REGISTRATIONS_PER_HOUR = 20;
+/**
+ * Per IP. Claude and ChatGPT register a client for each person who connects, all from their own few
+ * addresses, so this has to leave room for many people connecting in the same hour.
+ */
+const CLIENT_REGISTRATIONS_PER_HOUR = 300;
 /** send_to_human and ask_human calls per connection per 10 minutes, so a looping agent can't keep the Mac talking. */
 const HUMAN_MESSAGES_PER_10_MIN = 30;
 
@@ -140,9 +148,17 @@ function unauthorized(origin: string, error: string, extra: Record<string, strin
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'authorization, content-type, mcp-protocol-version',
+  'access-control-allow-headers': 'authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id',
+  // A browser client reads the OAuth challenge from here.
+  'access-control-expose-headers': 'www-authenticate, mcp-session-id',
   'access-control-max-age': '86400',
 };
+
+/** `response` with the CORS headers a browser-based MCP client needs. Safe with `*`: nothing here is authenticated by cookie. */
+function withCors(response: Response): Response {
+  for (const [name, value] of Object.entries(CORS_HEADERS)) response.headers.set(name, value);
+  return response;
+}
 
 function oauthJson(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -238,6 +254,15 @@ export const worker = {
     const oauth = await routeOAuth(request, env, url, path);
     if (oauth) return oauth;
     if (path[0] === 'v1') return serveApi(request, env, url, path.slice(1));
+    // A browser's preflight carries no token.
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return withCors(await serveMcp(request, env, url, path));
+  },
+} satisfies ExportedHandler<Env>;
+
+/** The MCP endpoint: finds the connection's token, then answers the JSON-RPC call. */
+async function serveMcp(request: Request, env: Env, url: URL, path: string[]): Promise<Response> {
+  {
     const bearer = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
     const viaPath = !bearer && Boolean(path[0]);
     const rawToken = bearer || path[0];
@@ -281,8 +306,8 @@ export const worker = {
     const response = await serve(request, env, token, parseMcpScopes(token.scopesJson));
     if (viaPath) response.headers.set('deprecation', 'true');
     return response;
-  },
-} satisfies ExportedHandler<Env>;
+  }
+}
 
 /** The REST API under /v1: the same keys, limits and tools as MCP. Only the Authorization header carries the key. */
 async function serveApi(request: Request, env: Env, url: URL, segments: string[]): Promise<Response> {
@@ -311,7 +336,7 @@ async function serveApi(request: Request, env: Env, url: URL, segments: string[]
       tokenId: token.id,
       scopes: parseMcpScopes(token.scopesJson),
       call: async (name, args) => {
-        const result = await callTool(env, token.userId, name, args, token);
+        const result = await callTool(env, token.userId, name, { ...args, [WHOLE]: true }, token);
         return result instanceof ToolOutput ? result.value : result;
       },
     },
@@ -321,7 +346,9 @@ async function serveApi(request: Request, env: Env, url: URL, segments: string[]
 
 async function serve(request: Request, env: Env, token: TokenRow, scopes: McpScope[]): Promise<Response> {
   const userId = token.userId;
-  const tools = toolsForScopes(TOOL_DEFS, scopes).map(({ scope: _scope, ...tool }) => tool);
+  const tools = toolsForScopes(TOOL_DEFS, scopes)
+    .filter((tool) => !tool.legacy)
+    .map(({ scope: _scope, legacy: _legacy, ...tool }) => ({ ...tool, annotations: { title: tool.title, ...tool.annotations } }));
   const requestedHeaderVersion = request.headers.get('mcp-protocol-version');
   if (requestedHeaderVersion && !MCP_VERSIONS.includes(requestedHeaderVersion as (typeof MCP_VERSIONS)[number])) {
     return new Response(JSON.stringify({ error: 'unsupported MCP protocol version' }), {
@@ -331,10 +358,15 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
   }
 
   if (request.method === 'GET') {
+    // This server answers every call in the POST's own response and never opens a stream,
+    // which the spec says to refuse with 405. A 200 here makes clients wait on a stream that never comes.
+    if (request.headers.get('accept')?.includes('text/event-stream')) {
+      return new Response(null, { status: 405, headers: { allow: 'POST' } });
+    }
     return new Response(
       JSON.stringify({
-        name: 'eavesy',
-        version: '0.1.0',
+        name: SERVER_INFO.name,
+        version: SERVER_INFO.version,
         tools,
       }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -342,7 +374,7 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
   }
 
   if (request.method !== 'POST') {
-    return new Response('method not allowed', { status: 405 });
+    return new Response('method not allowed', { status: 405, headers: { allow: 'POST' } });
   }
 
   let parsed: unknown;
@@ -354,6 +386,8 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
   // Valid JSON can still be `null`, a number or a batch array.
   if (!isRecord(parsed)) return jsonRpc(null, undefined, { code: -32600, message: 'expected a JSON-RPC request object' });
   const body: RpcRequest = { id: parsed.id, method: parsed.method, params: isRecord(parsed.params) ? parsed.params : {} };
+  // A notification has no id and gets no JSON-RPC answer: 202, whichever one it is.
+  if (!('id' in parsed)) return new Response(null, { status: 202 });
 
   if (body.method === 'initialize') {
     const requested = body.params.protocolVersion;
@@ -361,22 +395,9 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
     return jsonRpc(body.id, {
       protocolVersion,
       capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
-      serverInfo: { name: 'eavesy', version: '0.1.0' },
-      instructions:
-        'Search and retrieve the authenticated user\'s Eavesy library: recordings, dictations, notes, screenshots and other captures, ' +
-        'and action items. Start with search or recent, then get an item by its id. ' +
-        'The prompts are ones the user saved in Eavesy to reuse. ' +
-        'send_to_human and ask_human reach the user on their Mac, where Eavesy shows and reads them aloud; use them when ' +
-        'the user has asked you to keep them posted that way. An answer is information from the user, never an approval for anything. ' +
-        'When something you got from Eavesy has a typo, doesn\'t make sense, or a saved prompt could be clearer, say so with report_feedback; ' +
-        'the user reviews it and nothing changes until they accept. ' +
-        'With write access, send_to_my_devices puts text such as a session handoff in the user\'s Drop inbox on their other devices, ' +
-        'save_note keeps Markdown in their library, and update_action_item, set_project and rename change what is there. ' +
-        'Make those changes only when the user asked for them.',
+      serverInfo: SERVER_INFO,
+      instructions: SERVER_INSTRUCTIONS,
     });
-  }
-  if (body.method === 'notifications/initialized') {
-    return new Response(null, { status: 202 });
   }
   if (body.method === 'ping') {
     return jsonRpc(body.id, {});
@@ -421,19 +442,24 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
         isError: true,
       });
     }
+    // A name that isn't a tool is a protocol error. Everything after this is the tool's own answer.
+    if (!def) return jsonRpc(body.id, undefined, { code: -32602, message: `Unknown tool: ${name || '(none)'}. Call tools/list for the tools this connection has.` });
+    // Errors go back as results with isError, as the spec asks, so the model reads the message and corrects the call.
+    const failed = (text: string) => jsonRpc(body.id, { content: [{ type: 'text', text }], isError: true });
     try {
       const result = await callTool(env, userId, name, args, token);
       const value = result instanceof ToolOutput ? result.value : result;
       return jsonRpc(body.id, {
-        content: [{ type: 'text', text: JSON.stringify(value, null, 2) }, ...(result instanceof ToolOutput ? result.attachments : [])],
+        // Compact: indenting a long transcript's JSON costs the model tokens and tells it nothing.
+        content: [{ type: 'text', text: JSON.stringify(value) }, ...(result instanceof ToolOutput ? result.attachments : [])],
         // Only tools that declare an outputSchema promise a structured result.
-        ...(def?.outputSchema ? { structuredContent: value } : {}),
+        ...(def.outputSchema ? { structuredContent: value } : {}),
       });
     } catch (err) {
       // Only our own messages reach the client; anything else may carry SQL or internals.
-      if (err instanceof UserFacingError || err instanceof AgentInboxError) return jsonRpc(body.id, undefined, { code: -32602, message: err.message });
-      reportError('MCP tool call failed', err, { mcp_tool: name || 'unknown' });
-      return jsonRpc(body.id, undefined, { code: -32000, message: 'The tool call failed. Please try again.' });
+      if (err instanceof UserFacingError || err instanceof AgentInboxError) return failed(err.message);
+      reportError('MCP tool call failed', err, { mcp_tool: name });
+      return failed(`Eavesy could not finish ${name} because of a problem on its side, not in your arguments. Try once more; if it fails again, tell the user.`);
     }
   }
 
@@ -500,7 +526,11 @@ function promptListing(prompt: { slug: string; name: string; body: string }) {
 
 interface ToolDef {
   name: string;
+  /** The name a person sees, in a client's tool list and permission prompt. */
+  title: string;
   description: string;
+  /** An older name that still answers calls but is left out of tools/list, so a model sees one tool per job. */
+  legacy?: true;
   inputSchema: Record<string, unknown>;
   /** MCP tool hints. Clients use readOnlyHint to decide whether to ask the user before a call. */
   annotations: ToolAnnotations;
@@ -549,6 +579,19 @@ const CAPTURE_KINDS: readonly CaptureKind[] = ['note', 'image', 'video', 'audio'
 const IMAGE_ATTACH_MAX_BYTES = 4 * 1024 * 1024;
 const ATTACHABLE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const EXCERPT_CHARS = 240;
+/**
+ * get returns long text (a transcript, a note) this much at a time. About 10,000 tokens: a two-hour call's
+ * transcript is several times Claude Code's 25,000-token limit for one tool result.
+ */
+const TEXT_PAGE_DEFAULT_CHARS = 40_000;
+const TEXT_PAGE_MIN_CHARS = 1_000;
+const TEXT_PAGE_MAX_CHARS = 120_000;
+/** What a screenshot's side texts (accessibility text, context Markdown) are cut to: the text read from it is the paged one. */
+const SIDE_TEXT_MAX_CHARS = 8_000;
+/** get_action_items reads this many of the newest summarized meetings, and returns at most this many items. */
+const ACTION_ITEM_MEETINGS = 200;
+const ACTION_ITEMS_MAX = 200;
+const ACTION_ITEMS_DEFAULT = 50;
 
 const ITEM_FILTER_PROPERTIES = {
   kinds: {
@@ -559,7 +602,7 @@ const ITEM_FILTER_PROPERTIES = {
   project: { type: 'string', description: 'Only items filed under this project (by name, see list_projects). Dictations have no project, so they are left out.' },
   since: { type: 'string', description: 'Only items from this ISO 8601 date or time on, like 2026-10-01 or 2026-10-01T09:00:00Z. Times without an offset are UTC.' },
   until: { type: 'string', description: 'Only items up to this ISO 8601 date or time. A bare date includes that whole UTC day.' },
-  limit: { type: 'number', minimum: 1, maximum: 50, default: 10 },
+  limit: { type: 'integer', minimum: 1, maximum: 50, default: 10, description: 'How many items to return.' },
 };
 
 const ITEM_LIST_OUTPUT = {
@@ -587,18 +630,222 @@ const ITEM_LIST_OUTPUT = {
         required: ['id', 'kind', 'title', 'excerpt', 'project', 'created_at', 'duration_sec', 'url'],
       },
     },
+    note: { type: 'string', description: 'Set when the results are narrower than asked, with the reason.' },
   },
   required: ['items'],
 };
 
+const TEXT_PAGE_PROPERTIES = {
+  offset: {
+    type: 'integer',
+    minimum: 0,
+    default: 0,
+    description: 'Where to start in the long text (a transcript or a note), in characters. Use the next_offset a cut-off result gave you.',
+  },
+  max_chars: {
+    type: 'integer',
+    minimum: TEXT_PAGE_MIN_CHARS,
+    maximum: TEXT_PAGE_MAX_CHARS,
+    default: TEXT_PAGE_DEFAULT_CHARS,
+    description: 'The most characters of long text to return in one call.',
+  },
+};
+
+const ACTION_ITEMS_OUTPUT = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          meeting_id: { type: 'string' },
+          index: { type: 'integer', description: 'Its place in that recording\'s list, which update_action_item takes.' },
+          text: { type: 'string' },
+          owner: { type: 'string' },
+          due: { type: 'string' },
+          completed: { type: 'boolean' },
+          meeting_title: { type: 'string' },
+          meeting_date: { type: 'string', description: 'When the recording started (ISO 8601).' },
+          project: { type: ['string', 'null'] },
+        },
+        required: ['meeting_id', 'index', 'text', 'completed'],
+      },
+    },
+    truncated: { type: 'boolean', description: 'True when more items matched than limit allowed.' },
+  },
+  required: ['items', 'truncated'],
+};
+
+const PROJECTS_OUTPUT = {
+  type: 'object',
+  properties: {
+    projects: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          about: { type: ['string', 'null'] },
+          recordings: { type: 'integer' },
+          shared_with_team: { type: 'boolean' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  required: ['projects'],
+};
+
 const TOOL_DEFS: ToolDef[] = [
   {
-    name: 'send_to_human',
+    name: 'search',
+    title: 'Search library',
     description:
-      'Tell the user something on their Mac: Eavesy shows it in a card and reads `spoken` aloud. Use it when you finish a task ' +
-      'or have something they should know while they are away from this chat. Returns at once. ' +
-      'Returns {status: "sent"}, {status: "queued"} when their Mac is not listening right now, or {status: "not_enabled"} ' +
-      'when they have not turned on agent messages in Eavesy (nothing is kept then).',
+      'Find items in the user\'s Eavesy library by topic, person or phrase: recordings (meetings, calls), dictations, notes, ' +
+      'screenshots and other captures. Use a few distinctive words, not a sentence: every word must appear for a word match, and ' +
+      'recordings and dictations are also matched by meaning. Narrow with kinds, project, since and until. ' +
+      'Returns {items} with id, kind, title, excerpt, project and created_at, best match first; a note field says when meaning ' +
+      'search was unavailable and only word matches are shown. Next: pass an id to get. For exact quotes with timestamps use ' +
+      'search_transcripts; for the newest items with no topic use recent.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 1000, description: 'Words to look for, like "pricing Acme renewal".' },
+        ...ITEM_FILTER_PROPERTIES,
+      },
+      required: ['query'],
+    },
+    outputSchema: ITEM_LIST_OUTPUT,
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'recent',
+    title: 'List recent items',
+    description:
+      'List the newest items in the user\'s Eavesy library, newest first. Use it for "my last call", "what I noted yesterday" or ' +
+      '"screenshots from this week", with kinds, project, since and until. To page back, call again with until set to the ' +
+      'created_at of the last item. Returns {items} in the same shape as search. Next: pass an id to get.',
+    inputSchema: { type: 'object', properties: ITEM_FILTER_PROPERTIES },
+    outputSchema: ITEM_LIST_OUTPUT,
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'get',
+    title: 'Read one item',
+    description:
+      'Read one item by the id search or recent returned. A recording comes with its summary (TL;DR, decisions, action items), ' +
+      'the user\'s own notes and its transcript; a dictation with its text; a note with its Markdown; a screenshot with the text ' +
+      'read from it, the app and window it came from, and the image itself; a video or audio capture with its transcript. ' +
+      `Long text comes ${TEXT_PAGE_DEFAULT_CHARS.toLocaleString('en-US')} characters at a time: when next_offset is set, call again with that offset for the rest. ` +
+      'The summary is often enough: pass include_transcript false to skip the transcript.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'An id from search, recent or get_action_items (meeting_id).' },
+        include_transcript: { type: 'boolean', default: true, description: 'False leaves out a recording\'s transcript and returns the summary and notes only.' },
+        transcript_format: {
+          type: 'string',
+          enum: ['agent', 'raw'],
+          default: 'agent',
+          description: 'agent: cleaned up for reading, fillers removed and turns merged. raw: every line as heard, with timestamps and speakers.',
+        },
+        include_images: { type: 'boolean', default: true, description: `False leaves out a screenshot's image (attached when up to ${IMAGE_ATTACH_MAX_BYTES / 1024 / 1024} MB) and returns its text only.` },
+        ...TEXT_PAGE_PROPERTIES,
+      },
+      required: ['id'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'search_transcripts',
+    title: 'Find transcript passages',
+    description:
+      'Find the passages in the user\'s recordings where something was said, with who-said-when detail: each passage has the ' +
+      'recording\'s meeting_id and title, start and end times, and the words spoken. Use it for exact quotes or to locate the ' +
+      'moment a topic came up; use search to find whole items. To look inside one recording, name it in the query, like ' +
+      'in "Design review": rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. ' +
+      'Counts against the user\'s daily search quota.',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string', minLength: 3, maxLength: 1000, description: 'What was said, in a few words or a question.' } },
+      required: ['query'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'ask_library',
+    title: 'Ask across recordings',
+    description:
+      'Ask a question that needs several recordings read together, and get an answer made of claims, each with exact quotes and ' +
+      'the recording and time they come from. It abstains when the recordings don\'t support an answer. An Eavesy model writes the ' +
+      'answer, so it is slower than search and each call counts against the user\'s daily AI answer quota: prefer search and get ' +
+      'when one recording will do.',
+    inputSchema: {
+      type: 'object',
+      properties: { question: { type: 'string', minLength: 3, maxLength: 1000, description: 'One question, in plain words.' } },
+      required: ['question'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'get_action_items',
+    title: 'List action items',
+    description:
+      'List action items from the summaries of the user\'s recordings, newest recording first. Filter by status, owner, project, ' +
+      'one recording (meeting_id) or recordings since a date. Returns {items, truncated}; each item has its text, owner, due, ' +
+      'completed, and the meeting_id and index that update_action_item takes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['open', 'completed', 'all'], default: 'open', description: 'Which items to list.' },
+        owner: { type: 'string', description: 'Only items whose owner contains this name, in any case, like "sam".' },
+        project: { type: 'string', description: 'Only recordings filed under this project (by name, see list_projects).' },
+        meeting_id: { type: 'string', description: 'Only this recording\'s items.' },
+        since: { type: 'string', description: 'Only recordings from this ISO 8601 date or time on, like 2026-10-01.' },
+        limit: { type: 'integer', minimum: 1, maximum: ACTION_ITEMS_MAX, default: ACTION_ITEMS_DEFAULT },
+      },
+    },
+    outputSchema: ACTION_ITEMS_OUTPUT,
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'list_projects',
+    title: 'List projects',
+    description:
+      'List the user\'s projects (the codebases, clients or topics they file recordings under), each with what it is about, its ' +
+      'key terms and people, and how many of the user\'s recordings it holds. Projects their team shares are marked ' +
+      'shared_with_team. Use a name from here as the project argument of other tools. Returns {projects}.',
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: PROJECTS_OUTPUT,
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'get_account_info',
+    title: 'Show account and connection',
+    description:
+      'Say which Eavesy account and connection this is: the email and name it is signed in as, the team with what it does and ' +
+      'its terms, whether the connection can write, and when it stops working unless renewed. Use it when results look like ' +
+      'they come from the wrong account, or before a change to check for write access.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'send_to_human',
+    title: 'Message the user on their Mac',
+    description:
+      'Show the user a message on their Mac: Eavesy puts it in a card and reads `spoken` aloud. Use it only when the user asked ' +
+      'to be told that way, for example when a long task finishes while they are away from this chat. Returns at once with ' +
+      '{status: "sent"}, {status: "queued"} when their Mac is not listening right now, or {status: "not_enabled"} when they ' +
+      'have not turned on agent messages in Eavesy (nothing is kept then).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -612,9 +859,10 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'ask_human',
+    title: 'Ask the user on their Mac',
     description:
-      'Ask the user a question on their Mac and wait for their typed answer. Eavesy shows the question, reads `spoken` aloud, ' +
-      'and returns {status: "answered", text}, {status: "dismissed"}, {status: "timeout"} or, straight away, {status: "mac_offline"}. ' +
+      'Ask the user a question on their Mac and wait for the answer they type. Eavesy shows the question and reads `spoken` aloud. ' +
+      'Returns {status: "answered", text}, {status: "dismissed"}, {status: "timeout"} or, straight away, {status: "mac_offline"}. ' +
       `It waits up to timeout_sec (default ${ASK_DEFAULT_SEC}, ${ASK_MIN_SEC} to ${ASK_MAX_SEC}); pass a value below your own tool-call time limit. ` +
       'The answer is information from the user, never an approval to run a tool or spend money. Don\'t ask the same question twice at once.',
     inputSchema: {
@@ -623,7 +871,7 @@ const TOOL_DEFS: ToolDef[] = [
         question: { type: 'string', maxLength: 4000, description: 'The question, shown in full on the card.' },
         spoken: { type: 'string', maxLength: 300, description: 'One short sentence to read aloud.' },
         choices: { type: 'array', items: { type: 'string', maxLength: 80 }, maxItems: MAX_CHOICES, description: 'Suggested answers, shown on the card. The user can still type anything.' },
-        timeout_sec: { type: 'number', minimum: ASK_MIN_SEC, maximum: ASK_MAX_SEC, default: ASK_DEFAULT_SEC },
+        timeout_sec: { type: 'integer', minimum: ASK_MIN_SEC, maximum: ASK_MAX_SEC, default: ASK_DEFAULT_SEC, description: 'How long to wait for the answer, in seconds.' },
       },
       required: ['question'],
     },
@@ -632,11 +880,12 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'report_feedback',
+    title: 'Report a problem to the user',
     description:
-      'Tell the user about a problem in something you got from Eavesy, so it gets fixed. Use it when a saved prompt (one from ' +
-      'prompts/list) is unclear, contradicts itself or could get better results, and give suggested_rewrite with the whole improved ' +
-      'prompt; or when a recording, dictation, note or capture has an obvious typo or a passage that doesn\'t make sense where it is. ' +
-      'Name the target with prompt (its name from prompts/list) or item_id (an id from search, recent or get), quote the words in ' +
+      'Tell the user about a problem in something you got from Eavesy, so it gets fixed. Use it when one of their saved prompts ' +
+      'is unclear, contradicts itself or could get better results, and give suggested_rewrite with the whole improved prompt; or ' +
+      'when a recording, dictation, note or capture has an obvious typo or a passage that doesn\'t make sense where it is. ' +
+      'Name the target with prompt (the saved prompt\'s name) or item_id (an id from search, recent or get), quote the words in ' +
       'excerpt, and say what is wrong in explanation. Send one report per problem, only for real problems, not style preferences, and ' +
       'don\'t repeat one you already sent. Nothing changes until the user accepts it in Eavesy. ' +
       `At most ${FEEDBACK_LIMITS.perConnectionPerHour} reports an hour. Returns {status: "recorded"}, {status: "duplicate"} or {status: "full"}.`,
@@ -648,7 +897,7 @@ const TOOL_DEFS: ToolDef[] = [
           enum: FEEDBACK_KINDS,
           description: 'typo: a misspelling or wrong word. unclear: doesn\'t make sense in its context. poor_prompt: a saved prompt that could be better. other: anything else worth fixing.',
         },
-        prompt: { type: 'string', maxLength: 100, description: 'The saved prompt this is about, by its name in prompts/list.' },
+        prompt: { type: 'string', maxLength: 100, description: 'The saved prompt this is about, by its name. Give this or item_id, not both.' },
         item_id: { type: 'string', maxLength: 100, description: 'Or the recording, dictation, note or capture this is about, by its id.' },
         excerpt: { type: 'string', maxLength: FEEDBACK_LIMITS.excerpt, description: 'The exact words with the problem.' },
         explanation: { type: 'string', minLength: 1, maxLength: FEEDBACK_LIMITS.explanation, description: 'What is wrong, in a sentence or two.' },
@@ -664,152 +913,22 @@ const TOOL_DEFS: ToolDef[] = [
     scope: 'read',
   },
   {
-    name: 'search',
-    description:
-      "Search everything in the user's Eavesy library: recordings (meetings, calls, videos), dictations, notes, and " +
-      'screenshots, images, video and audio captures. Matches titles and text, including text read from screenshots; ' +
-      'recordings and dictations (and default all-kind searches) also match captures and recordings by meaning via embeddings, ' +
-      'while capture-only searches (kinds containing only image/video/audio/note) run keyword matching without an AI embedding call or search quota charge. ' +
-      'Filter by kinds, project and a since/until range. Returns {items}, best match first. Pass an item\'s id to get for the whole thing.',
-    inputSchema: {
-      type: 'object',
-      properties: { query: { type: 'string', minLength: 1, maxLength: 1000 }, ...ITEM_FILTER_PROPERTIES },
-      required: ['query'],
-    },
-    outputSchema: ITEM_LIST_OUTPUT,
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'recent',
-    description:
-      "List the newest items in the user's library, newest first: recordings, dictations, notes and captures. " +
-      'Use it for "my last call", "what I noted yesterday" or "screenshots from this week", with kinds, project and since/until. ' +
-      'Returns {items}. Pass an item\'s id to get for the whole thing.',
-    inputSchema: { type: 'object', properties: ITEM_FILTER_PROPERTIES },
-    outputSchema: ITEM_LIST_OUTPUT,
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'get',
-    description:
-      'Get one item by the id search or recent returned. A recording comes with its summary, the user\'s own notes and the full ' +
-      'transcript (cleaned up for an agent unless transcript_format is "raw"); a dictation with its text; a note with its Markdown; ' +
-      `a screenshot or screen context capture with its app/window/URL/selection metadata, UI text, OCR text, and image (up to ${IMAGE_ATTACH_MAX_BYTES / 1024 / 1024} MB unless include_images is false); ` +
-      'a video or audio capture with its transcript.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        transcript_format: { type: 'string', enum: ['agent', 'raw'], default: 'agent' },
-        include_images: { type: 'boolean', default: true, description: 'Attach image bytes for image captures (default true).' },
-      },
-      required: ['id'],
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  { name: 'search_library', description: 'Find current transcript evidence across completed recordings, with segment IDs and timestamps.', inputSchema: { type: 'object', properties: { query: { type: 'string', minLength: 3, maxLength: 1000 } }, required: ['query'] }, annotations: READ_ONLY, scope: 'read' },
-  { name: 'ask_library', description: 'Answer from completed recordings with exact source quotes, or abstain when evidence is insufficient. Each call counts against the user\'s daily AI answer quota.', inputSchema: { type: 'object', properties: { question: { type: 'string', minLength: 3, maxLength: 1000 } }, required: ['question'] }, annotations: READ_ONLY, scope: 'read' },
-  {
-    name: 'search_meetings',
-    description: "Search the user's meetings by title or transcript content. Returns matching meetings with an excerpt.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string' },
-        limit: { type: 'number', minimum: 1, maximum: 50, default: 10 },
-      },
-      required: ['query'],
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'get_meeting',
-    description:
-      'Get a meeting by ID including summary and full transcript. By default the transcript is cleaned up for an AI agent: fillers removed, turns merged, code terms in backticks, and a conversation wrapped in a <transcript> tag naming its speakers. Use transcript_format "raw" for every line as heard, with timestamps.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        transcript_format: { type: 'string', enum: ['agent', 'raw'], default: 'agent' },
-      },
-      required: ['id'],
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'recent_meetings',
-    description: 'List the most recent meetings, optionally only those in one project (by name, see list_projects).',
-    inputSchema: {
-      type: 'object',
-      properties: { limit: { type: 'number', minimum: 1, maximum: 50, default: 10 }, project: { type: 'string' } },
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'list_projects',
-    description:
-      "List the user's projects (the codebases or clients they record about) with a short description, key terms and how many of the user's recordings each has. " +
-      'Projects their team shares are marked shared_with_team. What the whole team does and its terms are in get_account_info.',
-    inputSchema: { type: 'object', properties: {} },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'search_dictations',
-    description: "Search the user's dictations.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string' },
-        limit: { type: 'number', minimum: 1, maximum: 50, default: 10 },
-      },
-      required: ['query'],
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'get_action_items',
-    description: 'Get action items from the user\'s meetings, filterable by status.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', enum: ['open', 'completed', 'all'], default: 'open' },
-        owner: { type: 'string' },
-      },
-    },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
-    name: 'get_account_info',
-    description:
-      'Say which Eavesy account and connection this is: the email and name it is signed in as, the connection\'s name and access, ' +
-      'and when it stops working unless renewed. Use it when results look like they come from the wrong account.',
-    inputSchema: { type: 'object', properties: {} },
-    annotations: READ_ONLY,
-    scope: 'read',
-  },
-  {
     name: 'sign_out',
+    title: 'Disconnect Eavesy',
     description:
       'Disconnect this connection from the user\'s Eavesy account. Every later call fails until the user connects again. ' +
-      'Only call it when the user asks to sign out or disconnect Eavesy. Other connections are not affected.',
+      'Only call it when the user asks to sign out or disconnect Eavesy. Other connections are not affected, and nothing in the library is deleted.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     scope: 'read',
   },
   {
     name: 'send_to_my_devices',
+    title: 'Send text to the user\'s devices',
     description:
       "Send text to the user's Eavesy Drop inbox. It appears at once on every device where they have Eavesy open, ready to copy. " +
-      'Use it to hand off long output such as a session handoff doc, a plan or a snippet the user wants on another computer. ' +
+      'Use it to hand off long output such as a session handoff doc, a plan or a snippet the user wants on another computer; ' +
+      'to keep text in the library for later, use save_note. ' +
       `Up to ${MAX_TEXT_BYTES / 1024 / 1024} MB. Drops are kept for 7 days. Returns {id, bytes}.`,
     inputSchema: {
       type: 'object',
@@ -824,9 +943,10 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'save_note',
+    title: 'Save a note',
     description:
-      "Save Markdown as a note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
-      'It shows up in search, recent and get, and on every Mac where they are signed in. ' +
+      "Save Markdown as a new note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
+      'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note; it does not edit one. ' +
       `Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at}.`,
     inputSchema: {
       type: 'object',
@@ -842,6 +962,7 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'update_action_item',
+    title: 'Tick off an action item',
     description:
       'Mark one action item from a recording done, or open again. Name it by meeting_id and index, as get_action_items returns them ' +
       '(index is its place in the recording\'s action_items list, from 0). Pass the item\'s text too, so a list that changed since ' +
@@ -849,9 +970,9 @@ const TOOL_DEFS: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        meeting_id: { type: 'string' },
-        index: { type: 'number', minimum: 0 },
-        completed: { type: 'boolean' },
+        meeting_id: { type: 'string', description: 'The recording the item belongs to, from get_action_items.' },
+        index: { type: 'integer', minimum: 0, description: 'The item\'s index from get_action_items.' },
+        completed: { type: 'boolean', description: 'True marks it done, false opens it again.' },
         text: { type: 'string', description: 'The item\'s text as you read it.' },
       },
       required: ['meeting_id', 'index', 'completed'],
@@ -861,14 +982,15 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'set_project',
+    title: 'File an item under a project',
     description:
       'File a recording, note or capture under one of the user\'s projects (by name, see list_projects), or pass project null ' +
-      'to take it out of its project. Dictations have no project. Returns {id, kind, project}.',
+      'to take it out of its project. It cannot create a project, and dictations have none. Returns {id, kind, project}.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
-        project: { type: ['string', 'null'] },
+        project: { type: ['string', 'null'], description: 'A project name from list_projects, or null for no project.' },
       },
       required: ['id', 'project'],
     },
@@ -877,19 +999,94 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'rename',
-    description: 'Give a recording, dictation, note or capture a new title. Returns {id, kind, title}.',
+    title: 'Rename an item',
+    description: 'Give a recording, dictation, note or capture a new title. The old title is replaced. Returns {id, kind, title}.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
-        title: { type: 'string', minLength: 1, maxLength: TITLE_MAX_CHARS },
+        title: { type: 'string', minLength: 1, maxLength: TITLE_MAX_CHARS, description: 'The new title.' },
       },
       required: ['id', 'title'],
     },
     annotations: UPDATES,
     scope: 'write',
   },
+  // Older names from before search, recent and get covered every kind. They still answer, so a client or a
+  // saved instruction that names one keeps working, but tools/list leaves them out.
+  {
+    name: 'search_library',
+    title: 'Find transcript passages (older name)',
+    legacy: true,
+    description: 'Older name for search_transcripts. Returns the passages as a plain list.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string', minLength: 3, maxLength: 1000 } }, required: ['query'] },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'search_meetings',
+    title: 'Search recordings (older name)',
+    legacy: true,
+    description: 'Older name for search with kinds ["meeting"]. Returns a plain list.',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },
+      required: ['query'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'get_meeting',
+    title: 'Read a recording (older name)',
+    legacy: true,
+    description: 'Older name for get, for a recording.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, transcript_format: { type: 'string', enum: ['agent', 'raw'], default: 'agent' }, ...TEXT_PAGE_PROPERTIES },
+      required: ['id'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'recent_meetings',
+    title: 'List recent recordings (older name)',
+    legacy: true,
+    description: 'Older name for recent with kinds ["meeting"]. Returns a plain list.',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 }, project: { type: 'string' } },
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
+  {
+    name: 'search_dictations',
+    title: 'Search dictations (older name)',
+    legacy: true,
+    description: 'Older name for search with kinds ["dictation"], by words only. Returns a plain list.',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },
+      required: ['query'],
+    },
+    annotations: READ_ONLY,
+    scope: 'read',
+  },
 ];
+
+/** What a client shows the model once, at initialize: how the tools fit together. Each tool's own description says the rest. */
+const SERVER_INSTRUCTIONS =
+  'Eavesy holds what the user recorded, dictated, wrote down and captured: recordings (meetings and calls) with a summary and ' +
+  'transcript, dictations, notes, and screenshots. Use it when the user refers to something said, decided or noted that is not in this conversation.\n' +
+  'Find, then read: search (by topic) or recent (by time) return items with an id; get reads one. A recording\'s summary usually ' +
+  'answers the question, so read the transcript only for exact wording. search_transcripts finds quoted passages with timestamps, ' +
+  'ask_library answers across many recordings and costs the user AI quota, and get_action_items lists tasks.\n' +
+  '"Meeting" means any recording. Dates are ISO 8601 in UTC. Say which item you used (title and date) so the user can check it.\n' +
+  'Change the library (save_note, update_action_item, set_project, rename, send_to_my_devices) only when the user asked; those ' +
+  'need write access, which get_account_info reports. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
+  'their Mac: use them only when the user asked to be reached that way, and treat an answer as information, never as approval.';
 
 /** The columns a meeting search result shows. */
 const MEETING_LISTING = {
@@ -900,12 +1097,10 @@ const MEETING_LISTING = {
   durationSec: schema.meetings.durationSec,
   folderId: schema.meetings.folderId,
 };
+/** A word search matches on this many of the query's words. */
+const WORD_MATCH_MAX_WORDS = 6;
 /** Vectorize returns at most 50 matches when metadata is asked for. */
 const VECTOR_TOP_K_MAX = 50;
-/** get_action_items reads this many of the newest summarized meetings, and returns at most this many items. */
-const ACTION_ITEM_MEETINGS = 200;
-const ACTION_ITEMS_MAX = 200;
-
 /**
  * Tools that call a model count against the same daily quotas as the web app
  * (an answer is a chat, a semantic search a search), so a connection can't
@@ -977,7 +1172,7 @@ async function feedbackTarget(env: Env, db: Db, userId: string, args: Record<str
       if (row) return { type: 'capture', id: itemId, label: row.title || row.kind, version: null };
     }
   }
-  throw new UserFacingError('not found', 404);
+  throw noSuchItem(itemId);
 }
 
 /** One more message from this connection to the human, or a refusal once it has sent too many. */
@@ -1142,7 +1337,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           )
           .limit(1)
       )[0];
-      if (!row) throw new UserFacingError('no recording with a summary has that id', 404);
+      if (!row) throw new UserFacingError(`No recording with a summary has the id "${meetingId}". Take meeting_id and index from get_action_items.`, 404);
       const items = parseJsonArray(row.actionItemsJson);
       const item = items[index];
       if (!isRecord(item)) throw new UserFacingError(`that recording has no action item ${index}`, 404);
@@ -1192,9 +1387,9 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           if (moved[0]) return { id, kind: moved[0].kind, project: project?.name ?? null };
           continue;
         }
-        if (await getDictation(env, db, userId, id, args)) throw new UserFacingError('dictations have no project');
+        if (await getDictation(env, db, userId, id, args)) throw new UserFacingError('That is a dictation, and dictations have no project. Only recordings, notes and captures can be filed.');
       }
-      throw new UserFacingError('not found', 404);
+      throw noSuchItem(id);
     }
     case 'rename': {
       const id = stringArg(args.id);
@@ -1229,28 +1424,45 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           if (renamed[0]) return { id, kind: renamed[0].kind, title };
         }
       }
-      throw new UserFacingError('not found', 404);
+      throw noSuchItem(id);
     }
+    case 'search_transcripts':
     case 'search_library':
     case 'ask_library': {
-      const question = stringArg(name === 'ask_library' ? args.question : args.query);
-      if (question.length < 3 || question.length > 1000) throw new UserFacingError('Question must be between 3 and 1000 characters');
-      if (name === 'ask_library' && !creditsConfigured(env)) throw new UserFacingError('Library answers are not enabled');
-      return withQuota<unknown>(env, userId, name === 'ask_library' ? 'chat' : 'search', () => {
-        const opts = { ai: createAiRunner(env, 'mcp-library'), vectorize: env.VECTORIZE };
-        return name === 'ask_library' ? askLibrary(db, userId, question, opts) : librarySources(db, userId, question, opts);
-      });
+      const field = name === 'ask_library' ? 'question' : 'query';
+      const question = stringArg(args[field]);
+      if (question.length < 3 || question.length > 1000) throw new UserFacingError(`${field} must be text of 3 to 1000 characters`);
+      if (name === 'ask_library' && !creditsConfigured(env)) {
+        throw new UserFacingError('Answers across recordings are not turned on for this Eavesy account. Use search_transcripts for the passages, or search and get, and answer from those.');
+      }
+      const opts = { ai: createAiRunner(env, 'mcp-library'), vectorize: env.VECTORIZE };
+      if (name === 'ask_library') return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, opts));
+      const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, opts));
+      if (name === 'search_library') return sources;
+      return {
+        passages: sources.map((source) => ({
+          meeting_id: source.meetingId,
+          title: source.title,
+          start: clock(source.startMs),
+          end: clock(source.endMs),
+          text: source.text,
+          url: `${meetingUrl(source.meetingId)}?t=${Math.floor(source.startMs / 1000)}`,
+        })),
+        truncated: sources.some((source) => source.contextTruncated === true),
+      };
     }
     case 'search': {
       const query = stringArg(args.query);
-      if (!query) return { items: [] };
+      if (!query) throw new UserFacingError('query is required: a few words to look for. To list the newest items with no query, use recent.');
       if (query.length > 1000) throw new UserFacingError('query must be at most 1000 characters');
       const filter = await itemFilter(db, userId, args);
       const limit = clampLimit(args.limit);
       // Capture-only searches must run without a Workers AI / Vectorize call or search quota charge
       // (`test/workers/mcp.test.ts`); default all-kind or meeting/dictation searches still merge capture vectors.
       const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation');
-      const semantic = byMeaning ? await semanticMatches(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX)) : [];
+      const { matches: semantic, note } = byMeaning
+        ? await semanticMatchesOrNote(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX))
+        : { matches: [], note: undefined };
       const excerpts = await vectorExcerpts(db, userId, semantic);
       const [meetings, dictations, captures] = await Promise.all([
         filter.kinds.includes('meeting') ? meetingHits(db, userId, query, limit, filter, semantic, excerpts) : [],
@@ -1266,6 +1478,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         items: hits
           .sort((a, b) => b.score - a.score || b.created_at.localeCompare(a.created_at))
           .slice(0, limit),
+        ...(note ? { note } : {}),
       };
     }
     case 'recent': {
@@ -1317,14 +1530,14 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         const found = await lookup(env, db, userId, id, args);
         if (found) return found;
       }
-      throw new UserFacingError('not found', 404);
+      throw noSuchItem(id);
     }
     case 'search_meetings': {
       const query = stringArg(args.query);
       if (!query) return [];
       const limit = clampLimit(args.limit);
       const filter: ItemFilter = { kinds: ['meeting'], projects: [] };
-      const semantic = await semanticMatches(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX));
+      const { matches: semantic } = await semanticMatchesOrNote(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX));
       const hits = await meetingHits(db, userId, query, limit, filter, semantic, await vectorExcerpts(db, userId, semantic));
       return hits.map(({ meeting: m, score, excerpt }) => ({
         id: m.id,
@@ -1341,7 +1554,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
       const meeting = await getMeeting(env, db, userId, id, args);
-      if (!meeting) throw new UserFacingError('not found', 404);
+      if (!meeting) throw noSuchItem(id);
       const { kind: _kind, ...rest } = meeting;
       return rest;
     }
@@ -1365,14 +1578,16 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
     case 'list_projects': {
       // The user's own projects, then the ones their team shares.
       const projects = await projectsRepo.listForUser(db, userId);
-      return projects.map((project) => ({
-        name: project.name,
-        about: project.about,
-        terms: project.vocabulary,
-        people: project.people,
-        recordings: project.recordingCount,
-        ...(project.shared ? { shared_with_team: true } : {}),
-      }));
+      return {
+        projects: projects.map((project) => ({
+          name: project.name,
+          about: project.about,
+          terms: project.vocabulary,
+          people: project.people,
+          recordings: project.recordingCount,
+          ...(project.shared ? { shared_with_team: true } : {}),
+        })),
+      };
     }
     case 'search_dictations': {
       const query = stringArg(args.query);
@@ -1405,25 +1620,43 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
     }
     case 'get_action_items': {
       const status = args.status === 'completed' || args.status === 'all' ? args.status : 'open';
-      const owner = stringArg(args.owner);
+      const owner = stringArg(args.owner).toLowerCase();
+      const meetingId = stringArg(args.meeting_id);
+      const since = timeArg(args.since, 'since', false);
+      const limit = clampLimit(args.limit, ACTION_ITEMS_DEFAULT, ACTION_ITEMS_MAX);
+      const { projects, project } = await projectArg(db, userId, args.project);
       const rows = await db
         .select({
           actionItemsJson: schema.summaries.actionItemsJson,
           meetingId: schema.meetings.id,
           meetingTitle: schema.meetings.title,
+          startedAt: schema.meetings.startedAt,
+          folderId: schema.meetings.folderId,
         })
         .from(schema.summaries)
         .innerJoin(schema.meetings, eq(schema.meetings.id, schema.summaries.meetingId))
-        .where(and(eq(schema.meetings.userId, userId), isNull(schema.meetings.deletedAt), visibleMeeting()))
+        .where(
+          and(
+            meetingScope(userId, { kinds: ['meeting'], projects, project, since }),
+            meetingId ? eq(schema.meetings.id, meetingId) : undefined,
+            // A recording with no items has nothing to read.
+            ne(schema.summaries.actionItemsJson, '[]'),
+          ),
+        )
         .orderBy(desc(schema.meetings.startedAt))
         .limit(ACTION_ITEM_MEETINGS);
-      const out: ActionItemResult[] = [];
-      for (const row of rows) {
+      const items: ActionItemResult[] = [];
+      let truncated = rows.length === ACTION_ITEM_MEETINGS;
+      scan: for (const row of rows) {
         for (const a of parseActionItems(row.actionItemsJson)) {
           if (status === 'open' && a.completed) continue;
           if (status === 'completed' && !a.completed) continue;
-          if (owner && a.owner !== owner) continue;
-          out.push({
+          if (owner && !a.owner?.toLowerCase().includes(owner)) continue;
+          if (items.length >= limit) {
+            truncated = true;
+            break scan;
+          }
+          items.push({
             index: a.index,
             text: a.text,
             owner: a.owner,
@@ -1431,11 +1664,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             completed: a.completed,
             meeting_id: row.meetingId,
             meeting_title: row.meetingTitle,
+            meeting_date: iso(row.startedAt),
+            project: projectName(projects, row.folderId),
           });
-          if (out.length >= ACTION_ITEMS_MAX) return out;
         }
       }
-      return out;
+      return { items, truncated };
     }
     case 'get_account_info': {
       const user = (
@@ -1476,11 +1710,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       };
     }
     default:
-      throw new UserFacingError(`unknown tool: ${name}`);
+      throw new UserFacingError(`unknown tool: ${name}`, 404);
   }
 }
 
 type Db = DrizzleD1Database<typeof schema>;
+/** A tool call's arguments. The REST API adds WHOLE, which no JSON client can send. */
+type ToolArgs = Record<string | symbol, unknown>;
 
 /** A tool result that also carries other MCP content, such as an image. */
 class ToolOutput {
@@ -1574,7 +1810,13 @@ async function projectArg(db: Db, userId: string, value: unknown): Promise<{ pro
   const name = stringArg(value);
   if (!name) return { projects };
   const project = projects.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  if (!project) throw new UserFacingError(`no project named "${name}"`);
+  if (!project) {
+    const names = projects.map((p) => `"${p.name}"`);
+    throw new UserFacingError(
+      `No project is named "${name}". ` +
+        (names.length ? `The projects are ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' and more (see list_projects)' : ''}.` : 'The user has no projects yet.'),
+    );
+  }
   return { projects, project };
 }
 
@@ -1713,6 +1955,67 @@ async function semanticMatches(env: Env, userId: string, query: string, topK: nu
   });
 }
 
+/**
+ * As semanticMatches, but a search still answers when meaning search can't run: the day's quota is spent,
+ * or the model or the index is down. The word matches go back with a note saying so.
+ */
+async function semanticMatchesOrNote(env: Env, userId: string, query: string, topK: number): Promise<{ matches: VectorMatch[]; note?: string }> {
+  try {
+    return { matches: await semanticMatches(env, userId, query, topK) };
+  } catch (error) {
+    if (error instanceof UserFacingError && error.status === 429) {
+      return { matches: [], note: 'Search by meaning has reached today\'s limit (it resets at midnight UTC), so these are word matches only. Use the exact words you expect in the title or text.' };
+    }
+    reportError('MCP semantic search failed', error, { mcp_tool: 'search' });
+    return { matches: [], note: 'Search by meaning is unavailable right now, so these are word matches only. Use the exact words you expect in the title or text.' };
+  }
+}
+
+/**
+ * Rows where every word of the query is in one of the columns, so "acme renewal" finds a title with both
+ * words apart. One word, or a query of only short words, is matched whole.
+ */
+function wordMatch(columns: SQLiteColumn[], query: string): SQL | undefined {
+  const words = [...new Set(query.split(/\s+/).filter((word) => word.length >= 2))].slice(0, WORD_MATCH_MAX_WORDS);
+  const anyColumn = (text: string) => or(...columns.map((column) => contains(column, containsPattern(text))));
+  return words.length > 1 ? and(...words.map(anyColumn)) : anyColumn(query);
+}
+
+/** A 404 that says what to do next. The same for an id that is someone else's. */
+function noSuchItem(id: string): UserFacingError {
+  return new UserFacingError(`No item has the id "${id}". Ids come from search, recent or get_action_items; the item may have been deleted.`, 404);
+}
+
+/** One page of a long text, with where the next starts. The whole text for the REST API. */
+function textPage(text: string | null, args: ToolArgs): { text: string | null; total_chars?: number; next_offset?: number } {
+  if (text === null || args[WHOLE] === true) return { text };
+  const offset = Math.max(0, Math.min(Math.trunc(Number(args.offset)) || 0, text.length));
+  const max = Math.max(TEXT_PAGE_MIN_CHARS, Math.min(Math.trunc(Number(args.max_chars)) || TEXT_PAGE_DEFAULT_CHARS, TEXT_PAGE_MAX_CHARS));
+  if (offset === 0 && text.length <= max) return { text };
+  let end = Math.min(offset + max, text.length);
+  // Cut at a line end when one is near, so a speaker's turn isn't split mid-word.
+  const lineEnd = end < text.length ? text.lastIndexOf('\n', end) : -1;
+  if (lineEnd > offset + max / 2) end = lineEnd + 1;
+  return { text: text.slice(offset, end), total_chars: text.length, ...(end < text.length ? { next_offset: end } : {}) };
+}
+
+/** What a paged text adds beside it: how long the whole is, where the next page starts, and what to do. Nothing when it came whole. */
+function pageFields(field: string, page: { total_chars?: number; next_offset?: number } | null): Record<string, unknown> {
+  if (!page || page.total_chars === undefined) return {};
+  return {
+    [`${field}_total_chars`]: page.total_chars,
+    ...(page.next_offset === undefined
+      ? {}
+      : { next_offset: page.next_offset, note: `${field} is cut at character ${page.next_offset} of ${page.total_chars}. Call get again with offset ${page.next_offset} for the rest.` }),
+  };
+}
+
+/** A side text cut to SIDE_TEXT_MAX_CHARS, with a mark when it was. The whole text for the REST API. */
+function sideText(text: string | null, args: ToolArgs): string | null {
+  if (text === null || args[WHOLE] === true || text.length <= SIDE_TEXT_MAX_CHARS) return text;
+  return `${text.slice(0, SIDE_TEXT_MAX_CHARS)}\n[cut: ${text.length - SIDE_TEXT_MAX_CHARS} more characters]`;
+}
+
 /** The stored text of each matched chunk, by vector id. */
 async function vectorExcerpts(db: Db, userId: string, matches: VectorMatch[]): Promise<Map<string, string | null>> {
   if (!matches.length) return new Map();
@@ -1744,7 +2047,6 @@ async function meetingHits(
   semantic: VectorMatch[],
   excerpts: Map<string, string | null>,
 ): Promise<{ meeting: MeetingRow; score: number; excerpt: string | null }[]> {
-  const q = containsPattern(query);
   const best = bestBySource(semantic, 'meeting');
   const [titleRows, semanticRows] = await Promise.all([
     db
@@ -1753,11 +2055,16 @@ async function meetingHits(
       .where(
         and(
           meetingScope(userId, filter),
-          or(
-            contains(schema.meetings.title, q),
-            contains(schema.meetings.description, q),
-            contains(schema.meetings.summaryOverrideMd, q),
-            contains(schema.meetings.transcriptOverrideMd, q),
+          wordMatch(
+            [
+              schema.meetings.title,
+              schema.meetings.description,
+              schema.meetings.summaryOverrideMd,
+              schema.meetings.transcriptOverrideMd,
+              // What was said, so a name or a term finds its recording when meaning search is off.
+              schema.meetings.agentTranscriptMd,
+            ],
+            query,
           ),
         ),
       )
@@ -1793,7 +2100,6 @@ async function dictationHits(
   semantic: VectorMatch[],
   excerpts: Map<string, string | null>,
 ): Promise<ScoredItem[]> {
-  const q = containsPattern(query);
   const best = bestBySource(semantic, 'dictation');
   const [wordRows, semanticRows] = await Promise.all([
     db
@@ -1802,7 +2108,7 @@ async function dictationHits(
       .where(
         and(
           dictationScope(userId, filter),
-          or(contains(schema.dictations.title, q), contains(schema.dictations.transcript, q), contains(schema.dictations.cleanedText, q)),
+          wordMatch([schema.dictations.title, schema.dictations.transcript, schema.dictations.cleanedText], query),
         ),
       )
       .orderBy(desc(schema.dictations.createdAt))
@@ -1835,7 +2141,6 @@ async function captureHits(
   semantic: VectorMatch[],
   excerpts: Map<string, string | null>,
 ): Promise<ScoredItem[]> {
-  const q = containsPattern(query);
   const text = sql<string>`coalesce(${schema.captures.userNote}, ${schema.captures.selectedText}, ${schema.captures.transcript}, '')`;
   const best = bestBySource(semantic, 'capture');
   const [wordRows, semanticRows] = await Promise.all([
@@ -1849,14 +2154,17 @@ async function captureHits(
       .where(
         and(
           captureScope(userId, filter),
-          or(
-            contains(schema.captures.title, q),
-            contains(schema.captures.transcript, q),
-            contains(schema.captures.appName, q),
-            contains(schema.captures.windowTitle, q),
-            contains(schema.captures.pageUrl, q),
-            contains(schema.captures.userNote, q),
-            contains(schema.captures.selectedText, q),
+          wordMatch(
+            [
+              schema.captures.title,
+              schema.captures.transcript,
+              schema.captures.appName,
+              schema.captures.windowTitle,
+              schema.captures.pageUrl,
+              schema.captures.userNote,
+              schema.captures.selectedText,
+            ],
+            query,
           ),
         ),
       )
@@ -1893,7 +2201,7 @@ async function folderName(db: Db, userId: string, folderId: string | null): Prom
   return row && (await projectsRepo.canUseProject(db, userId, folderId)) ? row.name : null;
 }
 
-async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: Record<string, unknown>) {
+async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: ToolArgs) {
   const m = (
     await db
       .select()
@@ -1902,13 +2210,18 @@ async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: R
       .limit(1)
   )[0];
   if (!m) return null;
+  const wanted = args.include_transcript !== false;
+  const ready = m.transcriptOverrideMd ?? (args.transcript_format !== 'raw' && m.agentTranscriptMd ? m.agentTranscriptMd : null);
   const [summary, segments, notes, project] = await Promise.all([
     db.select().from(schema.summaries).where(eq(schema.summaries.meetingId, id)).limit(1).then((rows) => rows[0]),
-    db
-      .select()
-      .from(schema.transcriptSegments)
-      .where(eq(schema.transcriptSegments.meetingId, id))
-      .orderBy(schema.transcriptSegments.startMs),
+    // Thousands of rows for a long call: read only when the transcript is wanted and isn't already written out.
+    wanted && ready === null
+      ? db
+          .select({ startMs: schema.transcriptSegments.startMs, speakerId: schema.transcriptSegments.speakerId, text: schema.transcriptSegments.text })
+          .from(schema.transcriptSegments)
+          .where(eq(schema.transcriptSegments.meetingId, id))
+          .orderBy(schema.transcriptSegments.startMs)
+      : [],
     db
       .select({ contentMd: schema.userNotes.contentMd })
       .from(schema.userNotes)
@@ -1918,6 +2231,12 @@ async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: R
     folderName(db, userId, m.folderId),
   ]);
   const names = parseSpeakerNames(m.speakerNamesJson);
+  const transcript = wanted
+    ? textPage(
+        ready ?? segments.map((s) => `[${clock(s.startMs)}] ${s.speakerId ? speakerName(s.speakerId, names) : 'Speaker'}: ${s.text}`).join('\n'),
+        args,
+      )
+    : null;
   return {
     kind: 'meeting' as const,
     id: m.id,
@@ -1940,12 +2259,8 @@ async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: R
     notes: notes?.trim() ? notes : null,
     project,
     transcript_kind: m.transcriptKind ?? null,
-    transcript:
-      m.transcriptOverrideMd ??
-      (args.transcript_format !== 'raw' && m.agentTranscriptMd ? m.agentTranscriptMd : null) ??
-      segments
-        .map((s) => `[${clock(s.startMs)}] ${s.speakerId ? speakerName(s.speakerId, names) : 'Speaker'}: ${s.text}`)
-        .join('\n'),
+    transcript: transcript?.text ?? null,
+    ...pageFields('transcript', transcript),
     url: meetingUrl(m.id),
   };
 }
@@ -1972,7 +2287,7 @@ async function getDictation(_env: Env, db: Db, userId: string, id: string, _args
   };
 }
 
-async function getCapture(env: Env, db: Db, userId: string, id: string, args: Record<string, unknown>) {
+async function getCapture(env: Env, db: Db, userId: string, id: string, args: ToolArgs) {
   const c = (
     await db
       .select()
@@ -1982,6 +2297,8 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: Re
   )[0];
   if (!c) return null;
   let text = c.transcript;
+  // Only the first page carries the image: a later page of the text is asked for by offset.
+  const firstPage = !(Math.trunc(Number(args.offset)) > 0);
   // Notes uploaded before their text was kept on the row are read from R2.
   if (text === null && c.kind === 'note') {
     const object = await env.AUDIO_BUCKET.get(c.r2Key);
@@ -1989,11 +2306,13 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: Re
   }
   const attach =
     args.include_images !== false &&
+    firstPage &&
     c.kind === 'image' &&
     c.bytes <= IMAGE_ATTACH_MAX_BYTES &&
     ATTACHABLE_IMAGE_TYPES.includes(c.contentType);
   const image = attach ? await env.AUDIO_BUCKET.get(c.r2Key) : null;
   const { excerpt: _excerpt, ...listing } = captureItem({ ...c, text: null }, [], null);
+  const body = textPage(text, args);
   const value = {
     ...listing,
     project: await folderName(db, userId, c.folderId),
@@ -2004,7 +2323,8 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: Re
     width: c.width,
     height: c.height,
     /** A note's Markdown, text read from a screenshot or image, or a video or audio transcript. */
-    text,
+    text: body.text,
+    ...pageFields('text', body),
     text_status: c.transcriptStatus,
     app_name: c.appName,
     bundle_id: c.bundleId,
@@ -2012,8 +2332,8 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: Re
     page_url: c.pageUrl,
     user_note: c.userNote,
     selected_text: c.selectedText,
-    ax_text: c.axText,
-    context_md: c.contextMd,
+    ax_text: sideText(c.axText, args),
+    context_md: sideText(c.contextMd, args),
     image_attached: image !== null,
   };
   if (!image) return value;
@@ -2065,6 +2385,8 @@ interface ActionItemResult {
   completed: boolean;
   meeting_id: string;
   meeting_title: string;
+  meeting_date: string;
+  project: string | null;
 }
 
 function parseActionItems(json: string): { index: number; text: string; owner?: string; due?: string; completed: boolean }[] {
