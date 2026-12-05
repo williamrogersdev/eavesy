@@ -60,9 +60,8 @@ const MAC_WRITABLE = new Set([
 ]);
 
 function isCleanApiKey(value: string): boolean {
-  const trimmed = value.trim();
-  for (let i = 0; i < trimmed.length; i++) {
-    const code = trimmed.charCodeAt(i);
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
     if (code <= 32 || code === 127) return false;
   }
   return true;

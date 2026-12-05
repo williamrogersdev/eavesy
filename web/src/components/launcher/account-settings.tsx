@@ -191,14 +191,33 @@ export function useAccountPrefs(accountKey: string | null) {
   }, [saveWords]);
 
   const saveProviderKey = useCallback(async (field: ProviderKeyField, value: string | null) => {
+    const requestAccountKey = prevAccountKeyRef.current;
     const ok = await patch({ [field]: value });
-    if (!ok || !mounted.current) return ok;
+    if (!ok || !mounted.current || prevAccountKeyRef.current !== requestAccountKey) return ok;
     try {
       const me = await accountCall('GET', '/api/me');
       const parsed = parseAccountPrefs(me);
-      if (parsed && mounted.current) setPrefs(parsed);
+      if (parsed && mounted.current && prevAccountKeyRef.current === requestAccountKey) {
+        setPrefs((current) =>
+          current
+            ? {
+                ...current,
+                hasAnthropicKey: parsed.hasAnthropicKey,
+                anthropicKeyHint: parsed.anthropicKeyHint,
+                hasOpenAiKey: parsed.hasOpenAiKey,
+                openAiKeyHint: parsed.openAiKeyHint,
+                hasGeminiKey: parsed.hasGeminiKey,
+                geminiKeyHint: parsed.geminiKeyHint,
+                hasOpenRouterKey: parsed.hasOpenRouterKey,
+                openRouterKeyHint: parsed.openRouterKeyHint,
+              }
+            : parsed,
+        );
+      }
     } catch (e: unknown) {
-      if (mounted.current) setError(errMsg(e, 'Saved key, but couldn’t refresh status.'));
+      if (mounted.current && prevAccountKeyRef.current === requestAccountKey) {
+        setError(errMsg(e, 'Saved key, but couldn’t refresh status.'));
+      }
     }
     return ok;
   }, [patch]);

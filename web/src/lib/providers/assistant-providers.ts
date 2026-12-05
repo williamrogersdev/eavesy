@@ -255,7 +255,7 @@ export function createOpenAiCompatAssistantClient(opts: {
         });
 
         if (!res.ok) {
-          const rawErr = (await res.text().catch(() => '')).slice(0, 400);
+          const rawErr = (await res.text().catch(() => '')).slice(0, 4_000);
           let detail = rawErr.trim();
           try {
             const parsedErr: unknown = JSON.parse(rawErr);
@@ -268,7 +268,10 @@ export function createOpenAiCompatAssistantClient(opts: {
           if (opts.apiKey) {
             detail = detail.split(opts.apiKey).join('[redacted]');
           }
-          detail = detail.replace(/\s+/g, ' ').slice(0, 200);
+          detail = detail
+            .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g, '[redacted]')
+            .replace(/\s+/g, ' ')
+            .slice(0, 200);
           throw new Error(`${opts.provider} chat failed (${res.status})${detail ? `: ${detail}` : ''}`);
         }
 

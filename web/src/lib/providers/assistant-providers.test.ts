@@ -232,6 +232,21 @@ describe('createOpenAiCompatAssistantClient', () => {
         messages: [{ role: 'user', content: 'hi' }],
       }),
     ).rejects.toThrow('openai chat failed (401): Incorrect API key provided: [redacted]. Quota check failed.');
+
+    const longPadding = 'x'.repeat(390);
+    const plainClient = createOpenAiCompatAssistantClient({
+      provider: 'gemini',
+      apiKey: 'AIzaTestSecret123456',
+      fetchImpl: async () =>
+        new Response(`${longPadding} key=AIzaTestSecret123456 failed`, { status: 403 }),
+    });
+    await expect(
+      plainClient.messages.create({
+        model: 'gemini-2.5-pro',
+        max_tokens: 1000,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    ).rejects.toThrow(/^gemini chat failed \(403\): x{190,200}$/);
   });
 });
 
