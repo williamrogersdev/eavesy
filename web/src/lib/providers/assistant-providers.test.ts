@@ -213,6 +213,41 @@ describe('createOpenAiCompatAssistantClient', () => {
     });
     expect(res.stop_reason).toBe('end_turn');
   });
+
+  test('includes sanitized provider error message and redacts the API key on non-OK responses', async () => {
+    const secret = 'sk-secret-key-999';
+    const client = createOpenAiCompatAssistantClient({
+      provider: 'openai',
+      apiKey: secret,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ error: { message: `Incorrect API key provided: ${secret}. Quota check failed.` } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+    await expect(
+      client.messages.create({
+        model: 'gpt-5.4',
+        max_tokens: 1000,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    ).rejects.toThrow('openai chat failed (401): Incorrect API key provided: [redacted]. Quota check failed.');
+
+    const longPadding = 'x'.repeat(390);
+    const plainClient = createOpenAiCompatAssistantClient({
+      provider: 'gemini',
+      apiKey: 'AIzaTestSecret123456',
+      fetchImpl: async () =>
+        new Response(`${longPadding} key=AIzaTestSecret123456 failed`, { status: 403 }),
+    });
+    await expect(
+      plainClient.messages.create({
+        model: 'gemini-2.5-pro',
+        max_tokens: 1000,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    ).rejects.toThrow(/^gemini chat failed \(403\): x{190,200}$/);
+  });
 });
 
 describe('resolveAssistantRuntime', () => {

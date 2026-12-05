@@ -104,6 +104,28 @@ export function connectedProvidersOf(prefs: AccountPrefs | null | undefined) {
   };
 }
 
+function parseAccountPrefs(me: unknown): AccountPrefs | null {
+  if (!isRecord(me)) return null;
+  return {
+    languages: strings(me.spokenLanguages),
+    words: strings(me.customVocabulary),
+    style: dictationStyle(me.dictationStyle),
+    forAgents: me.dictationForAgents === true,
+    attachTranscript: me.dictationAttachTranscript === true,
+    notesModel: isModelChoice(me.notesModel) ? me.notesModel : null,
+    assistantModel: isAssistantModelId(me.assistantModel) ? me.assistantModel : null,
+    assistantEffort: isAssistantEffort(me.assistantEffort) ? me.assistantEffort : null,
+    hasAnthropicKey: me.hasAnthropicKey === true,
+    anthropicKeyHint: nullableString(me.anthropicKeyHint),
+    hasOpenAiKey: me.hasOpenAiKey === true,
+    openAiKeyHint: nullableString(me.openAiKeyHint),
+    hasGeminiKey: me.hasGeminiKey === true,
+    geminiKeyHint: nullableString(me.geminiKeyHint),
+    hasOpenRouterKey: me.hasOpenRouterKey === true,
+    openRouterKeyHint: nullableString(me.openRouterKeyHint),
+  };
+}
+
 /**
  * Loads the settings of the account named by `accountKey` (null when signed out),
  * again whenever it changes, and saves changes in order, putting a field back
@@ -127,25 +149,9 @@ export function useAccountPrefs(accountKey: string | null) {
     let live = true;
     void accountCall('GET', '/api/me')
       .then((me) => {
-        if (!live || !isRecord(me)) return;
-        setPrefs({
-          languages: strings(me.spokenLanguages),
-          words: strings(me.customVocabulary),
-          style: dictationStyle(me.dictationStyle),
-          forAgents: me.dictationForAgents === true,
-          attachTranscript: me.dictationAttachTranscript === true,
-          notesModel: isModelChoice(me.notesModel) ? me.notesModel : null,
-          assistantModel: isAssistantModelId(me.assistantModel) ? me.assistantModel : null,
-          assistantEffort: isAssistantEffort(me.assistantEffort) ? me.assistantEffort : null,
-          hasAnthropicKey: me.hasAnthropicKey === true,
-          anthropicKeyHint: nullableString(me.anthropicKeyHint),
-          hasOpenAiKey: me.hasOpenAiKey === true,
-          openAiKeyHint: nullableString(me.openAiKeyHint),
-          hasGeminiKey: me.hasGeminiKey === true,
-          geminiKeyHint: nullableString(me.geminiKeyHint),
-          hasOpenRouterKey: me.hasOpenRouterKey === true,
-          openRouterKeyHint: nullableString(me.openRouterKeyHint),
-        });
+        if (!live) return;
+        const parsed = parseAccountPrefs(me);
+        if (parsed) setPrefs(parsed);
       })
       .catch((e: unknown) => { if (live) setError(errMsg(e, 'Couldn’t load your settings.')); });
     return () => { live = false; };
@@ -185,8 +191,34 @@ export function useAccountPrefs(accountKey: string | null) {
   }, [saveWords]);
 
   const saveProviderKey = useCallback(async (field: ProviderKeyField, value: string | null) => {
+    const requestAccountKey = prevAccountKeyRef.current;
     const ok = await patch({ [field]: value });
-    if (ok && mounted.current) setLoadAttempt((value2) => value2 + 1);
+    if (!ok || !mounted.current || prevAccountKeyRef.current !== requestAccountKey) return ok;
+    try {
+      const me = await accountCall('GET', '/api/me');
+      const parsed = parseAccountPrefs(me);
+      if (parsed && mounted.current && prevAccountKeyRef.current === requestAccountKey) {
+        setPrefs((current) =>
+          current
+            ? {
+                ...current,
+                hasAnthropicKey: parsed.hasAnthropicKey,
+                anthropicKeyHint: parsed.anthropicKeyHint,
+                hasOpenAiKey: parsed.hasOpenAiKey,
+                openAiKeyHint: parsed.openAiKeyHint,
+                hasGeminiKey: parsed.hasGeminiKey,
+                geminiKeyHint: parsed.geminiKeyHint,
+                hasOpenRouterKey: parsed.hasOpenRouterKey,
+                openRouterKeyHint: parsed.openRouterKeyHint,
+              }
+            : parsed,
+        );
+      }
+    } catch (e: unknown) {
+      if (mounted.current && prevAccountKeyRef.current === requestAccountKey) {
+        setError(errMsg(e, 'Saved key, but couldn’t refresh status.'));
+      }
+    }
     return ok;
   }, [patch]);
 
