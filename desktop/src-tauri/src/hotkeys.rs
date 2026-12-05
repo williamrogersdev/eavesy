@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::panel;
-use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
+use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
 
 pub const EVENT_LAUNCHER_OPENED: &str = "launcher:opened";
 /// Emitted when the screen-context shortcut captures the focused window.
@@ -45,10 +45,16 @@ pub enum Action {
     Overview,
     /// Capture focused window context (app, URL, selection, text, screenshot) for AI agents.
     ScreenContext,
+    /// Take a screenshot into Eavesy.
+    Screenshot,
+    /// Record a meeting (mic and computer audio): press to start, press again to stop.
+    Meeting,
+    /// Record a voice note (mic only, kept, not pasted): press to start, press again to stop.
+    VoiceNote,
 }
 
 impl Action {
-    pub const ALL: [Action; 12] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext];
+    pub const ALL: [Action; 15] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext, Action::Screenshot, Action::Meeting, Action::VoiceNote];
 
     pub fn parse(s: &str) -> Result<Self, HotkeyError> {
         match s {
@@ -64,6 +70,9 @@ impl Action {
             "note" => Ok(Action::Note),
             "overview" => Ok(Action::Overview),
             "screen_context" => Ok(Action::ScreenContext),
+            "screenshot" => Ok(Action::Screenshot),
+            "meeting" => Ok(Action::Meeting),
+            "voice_note" => Ok(Action::VoiceNote),
             other => Err(HotkeyError::invalid(format!("unknown shortcut action '{other}'"))),
         }
     }
@@ -72,7 +81,7 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Toggle => "Open Eavesy",
-            Action::Spotlight => "Spotlight search",
+            Action::Spotlight => "Search",
             Action::Dictation => "Talk",
             Action::Assistant => "Talk to Eavesy",
             Action::Screen => "Record screen",
@@ -83,6 +92,9 @@ impl Action {
             Action::Note => "Quick note",
             Action::Overview => "Sessions overview",
             Action::ScreenContext => "Capture screen context",
+            Action::Screenshot => "Take screenshot",
+            Action::Meeting => "Record meeting",
+            Action::VoiceNote => "Record voice note",
         }
     }
 
@@ -101,12 +113,15 @@ impl Action {
             Action::Note => "note",
             Action::Overview => "overview",
             Action::ScreenContext => "screen_context",
+            Action::Screenshot => "screenshot",
+            Action::Meeting => "meeting",
+            Action::VoiceNote => "voice_note",
         }
     }
 
     /// Pressed, not held: fn belongs to talking, so these never take it.
     fn press_only(self) -> bool {
-        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext)
+        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote)
     }
 
     /// What Settings says when one of those is given fn.
@@ -128,6 +143,9 @@ impl Action {
             Action::Note => DEFAULT_NOTE_HOTKEY,
             Action::Overview => DEFAULT_OVERVIEW_HOTKEY,
             Action::ScreenContext => DEFAULT_SCREEN_CONTEXT_HOTKEY,
+            Action::Screenshot => DEFAULT_SCREENSHOT_HOTKEY,
+            Action::Meeting => DEFAULT_MEETING_HOTKEY,
+            Action::VoiceNote => DEFAULT_VOICE_NOTE_HOTKEY,
         }
     }
 }
@@ -148,6 +166,9 @@ pub enum TakenBy {
     Note,
     Overview,
     ScreenContext,
+    Screenshot,
+    Meeting,
+    VoiceNote,
     /// Another app or macOS registered it first.
     Other,
 }
@@ -167,6 +188,9 @@ impl From<Action> for TakenBy {
             Action::Note => TakenBy::Note,
             Action::Overview => TakenBy::Overview,
             Action::ScreenContext => TakenBy::ScreenContext,
+            Action::Screenshot => TakenBy::Screenshot,
+            Action::Meeting => TakenBy::Meeting,
+            Action::VoiceNote => TakenBy::VoiceNote,
         }
     }
 }
@@ -187,6 +211,9 @@ impl TakenBy {
             TakenBy::Note => Some(Action::Note),
             TakenBy::Overview => Some(Action::Overview),
             TakenBy::ScreenContext => Some(Action::ScreenContext),
+            TakenBy::Screenshot => Some(Action::Screenshot),
+            TakenBy::Meeting => Some(Action::Meeting),
+            TakenBy::VoiceNote => Some(Action::VoiceNote),
             TakenBy::Other => None,
         }
     }
@@ -367,6 +394,9 @@ pub struct Bindings {
     pub note: String,
     pub overview: String,
     pub screen_context: String,
+    pub screenshot: String,
+    pub meeting: String,
+    pub voice_note: String,
 }
 
 impl Bindings {
@@ -384,6 +414,9 @@ impl Bindings {
             note: DEFAULT_NOTE_HOTKEY.into(),
             overview: DEFAULT_OVERVIEW_HOTKEY.into(),
             screen_context: DEFAULT_SCREEN_CONTEXT_HOTKEY.into(),
+            screenshot: DEFAULT_SCREENSHOT_HOTKEY.into(),
+            meeting: DEFAULT_MEETING_HOTKEY.into(),
+            voice_note: DEFAULT_VOICE_NOTE_HOTKEY.into(),
         }
     }
 
@@ -401,6 +434,9 @@ impl Bindings {
             note: settings.note_hotkey.clone(),
             overview: settings.overview_hotkey.clone(),
             screen_context: settings.screen_context_hotkey.clone(),
+            screenshot: settings.screenshot_hotkey.clone(),
+            meeting: settings.meeting_hotkey.clone(),
+            voice_note: settings.voice_note_hotkey.clone(),
         }
     }
 
@@ -418,6 +454,9 @@ impl Bindings {
             Action::Note => &self.note,
             Action::Overview => &self.overview,
             Action::ScreenContext => &self.screen_context,
+            Action::Screenshot => &self.screenshot,
+            Action::Meeting => &self.meeting,
+            Action::VoiceNote => &self.voice_note,
         }
     }
 
@@ -435,6 +474,9 @@ impl Bindings {
             Action::Note => self.note = accelerator,
             Action::Overview => self.overview = accelerator,
             Action::ScreenContext => self.screen_context = accelerator,
+            Action::Screenshot => self.screenshot = accelerator,
+            Action::Meeting => self.meeting = accelerator,
+            Action::VoiceNote => self.voice_note = accelerator,
         }
     }
 }
@@ -575,6 +617,15 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
                     }
                 });
             }
+        }),
+        Action::Screenshot => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed { crate::visual::take_screenshot_from_shortcut(app); }
+        }),
+        Action::Meeting => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed { crate::audio::toggle_meeting(app); }
+        }),
+        Action::VoiceNote => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed { crate::audio::toggle_voice_note(app); }
         }),
         Action::Control => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
@@ -747,6 +798,9 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
         config.note_hotkey = next.note.clone();
         config.overview_hotkey = next.overview.clone();
         config.screen_context_hotkey = next.screen_context.clone();
+        config.screenshot_hotkey = next.screenshot.clone();
+        config.meeting_hotkey = next.meeting.clone();
+        config.voice_note_hotkey = next.voice_note.clone();
         // Someone who chose their Talk to Eavesy shortcut keeps it.
         if next.assistant != current.assistant { config.assistant_hotkey_settled = Some(true); }
     });
@@ -790,17 +844,44 @@ pub fn migrate_assistant_default(settings: &mut Settings, holder: impl FnOnce(&s
     ))
 }
 
-/// Moves an old ⌥Space default (see `migrate_assistant_default`) before the
-/// shortcuts are registered. Returns the settings to register and what to say.
+/// The capture shortcuts (take screenshot, record meeting, voice note) came
+/// later than the rest. The first time they are seen, each default that is
+/// already another Eavesy shortcut, or another installed app's, is left
+/// unset instead of failing at every launch. Returns whether anything changed.
+pub fn settle_capture_defaults(settings: &mut Settings, holder: impl Fn(&str) -> Option<String>) -> bool {
+    if settings.capture_hotkeys_settled == Some(true) { return false; }
+    let mut bindings = Bindings::of(settings);
+    for action in [Action::Screenshot, Action::Meeting, Action::VoiceNote] {
+        let accelerator = bindings.get(action).to_string();
+        if accelerator.is_empty() { continue; }
+        let clash = Action::ALL.into_iter().any(|other| other != action && same_keys(bindings.get(other), &accelerator));
+        if clash || holder(&accelerator).is_some() { bindings.set(action, String::new()); }
+    }
+    settings.screenshot_hotkey = bindings.screenshot;
+    settings.meeting_hotkey = bindings.meeting;
+    settings.voice_note_hotkey = bindings.voice_note;
+    settings.capture_hotkeys_settled = Some(true);
+    true
+}
+
+/// Moves an old ⌥Space default (see `migrate_assistant_default`) and settles
+/// the capture shortcuts (see `settle_capture_defaults`) before the shortcuts
+/// are registered. Returns the settings to register and what to say.
 pub fn migrate_defaults(app: &AppHandle, settings: Settings) -> (Settings, Option<String>) {
     let mut moved = settings.clone();
-    let Some(note) = migrate_assistant_default(&mut moved, crate::shortcut_conflicts::app_holding) else { return (settings, None) };
+    let note = migrate_assistant_default(&mut moved, crate::shortcut_conflicts::app_holding);
+    let settled = settle_capture_defaults(&mut moved, crate::shortcut_conflicts::app_holding);
+    if note.is_none() && !settled { return (settings, None); }
     let saved = settings::update(app, |config| {
         config.assistant_hotkey = moved.assistant_hotkey.clone();
-        config.assistant_hotkey_settled = Some(true);
+        config.assistant_hotkey_settled = moved.assistant_hotkey_settled;
+        config.screenshot_hotkey = moved.screenshot_hotkey.clone();
+        config.meeting_hotkey = moved.meeting_hotkey.clone();
+        config.voice_note_hotkey = moved.voice_note_hotkey.clone();
+        config.capture_hotkeys_settled = moved.capture_hotkeys_settled;
     });
     match saved {
-        Ok(saved) => (saved, Some(note)),
+        Ok(saved) => (saved, note),
         Err(error) => {
             crate::telemetry::capture("hotkeys.migrate_default", &error);
             (settings, None)
@@ -1076,5 +1157,26 @@ mod tests {
         let mut clash = Settings { assistant_hotkey: OLD_ASSISTANT_HOTKEY.into(), toggle_hotkey: DEFAULT_ASSISTANT_HOTKEY.into(), ..Settings::default() };
         assert_eq!(migrate_assistant_default(&mut clash, raycast), None);
         assert_eq!(clash.assistant_hotkey, OLD_ASSISTANT_HOTKEY);
+    }
+
+    #[test]
+    fn capture_defaults_are_dropped_once_when_taken_and_kept_otherwise() {
+        let nobody = |_: &str| None;
+        let mut fresh = Settings::default();
+        assert!(settle_capture_defaults(&mut fresh, nobody));
+        assert_eq!((fresh.screenshot_hotkey.as_str(), fresh.meeting_hotkey.as_str(), fresh.voice_note_hotkey.as_str()), (DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY));
+        assert_eq!(fresh.capture_hotkeys_settled, Some(true));
+        // Someone who already gave ⌥⇧M to another action keeps it there.
+        let mut taken = Settings { note_hotkey: DEFAULT_MEETING_HOTKEY.into(), ..Settings::default() };
+        let zoom = |accelerator: &str| (accelerator == DEFAULT_VOICE_NOTE_HOTKEY).then(|| "Zoom".to_string());
+        assert!(settle_capture_defaults(&mut taken, zoom));
+        assert_eq!(taken.note_hotkey, DEFAULT_MEETING_HOTKEY);
+        assert_eq!(taken.meeting_hotkey, "", "another Eavesy shortcut has it");
+        assert_eq!(taken.voice_note_hotkey, "", "another app has it");
+        assert_eq!(taken.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
+        // Once settled, a shortcut chosen later is never touched.
+        taken.meeting_hotkey = DEFAULT_MEETING_HOTKEY.into();
+        assert!(!settle_capture_defaults(&mut taken, zoom));
+        assert_eq!(taken.meeting_hotkey, DEFAULT_MEETING_HOTKEY);
     }
 }

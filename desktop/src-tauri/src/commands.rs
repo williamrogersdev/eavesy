@@ -1068,6 +1068,21 @@ pub fn check_all_hotkeys(app: AppHandle) -> crate::shortcut_conflicts::SavedConf
     crate::shortcut_conflicts::check_saved(&hotkeys::Bindings::of(&settings))
 }
 
+/// Turns off the macOS shortcut on `action`'s keys (like Spotlight's ⌘Space)
+/// and registers `action` again, so Eavesy gets them. Returns what macOS
+/// called the shortcut it turned off.
+#[tauri::command(async)]
+pub fn release_system_shortcut(app: AppHandle, action: String) -> Result<String, String> {
+    let action = Action::parse(&action).map_err(|_| format!("Unknown shortcut '{action}'."))?;
+    let accelerator = hotkeys::Bindings::of(&settings::load(&app)).get(action).to_string();
+    let name = crate::shortcut_conflicts::release_system(&accelerator)?;
+    if let Err(error) = hotkeys::set_hotkey(&app, action, &accelerator, false) {
+        crate::telemetry::capture("hotkeys.release_system", &format!("{accelerator}: {error:?}"));
+    }
+    hotkeys_changed(&app);
+    Ok(name)
+}
+
 #[tauri::command]
 // Shell::open is deprecated in favour of tauri-plugin-opener; migrating adds a plugin and capability change, so it is left for a separate change.
 #[allow(deprecated)]

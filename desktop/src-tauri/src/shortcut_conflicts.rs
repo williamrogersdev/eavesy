@@ -92,6 +92,9 @@ pub fn check_saved(current: &Bindings) -> SavedConflicts {
         note: lookup(current.get(Action::Note), false),
         overview: lookup(current.get(Action::Overview), false),
         screen_context: lookup(current.get(Action::ScreenContext), false),
+        screenshot: lookup(current.get(Action::Screenshot), false),
+        meeting: lookup(current.get(Action::Meeting), false),
+        voice_note: lookup(current.get(Action::VoiceNote), false),
     }
 }
 
@@ -108,6 +111,9 @@ pub struct SavedConflicts {
     pub note: Option<Conflict>,
     pub overview: Option<Conflict>,
     pub screen_context: Option<Conflict>,
+    pub screenshot: Option<Conflict>,
+    pub meeting: Option<Conflict>,
+    pub voice_note: Option<Conflict>,
 }
 
 /// Sentences for the startup notice about saved shortcuts another app also
@@ -131,20 +137,60 @@ pub fn new_app_conflicts(current: &Bindings, noted: &mut Vec<String>, holder: im
     lines
 }
 
+/// macOS's keyboard shortcuts (System Settings → Keyboard Shortcuts), as JSON.
 #[cfg(target_os = "macos")]
-fn system_match(mods: Modifiers, key: Code) -> Option<String> {
+fn symbolic_hotkeys() -> Option<serde_json::Value> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let code = keycode(key)?;
     let export = Command::new("/usr/bin/defaults").args(["export", "com.apple.symbolichotkeys", "-"]).output().ok()?;
     if !export.status.success() { return None; }
     let mut convert = Command::new("/usr/bin/plutil").args(["-convert", "json", "-o", "-", "--", "-"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     if let Some(mut input) = convert.stdin.take() { let _ = input.write_all(&export.stdout); }
     let output = convert.wait_with_output().ok()?;
-    let value = serde_json::from_slice(&output.stdout).ok()?;
-    let id = symbolic_match(&value, code, flags(mods))?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn system_match(mods: Modifiers, key: Code) -> Option<String> {
+    let code = keycode(key)?;
+    let id = symbolic_match(&symbolic_hotkeys()?, code, flags(mods))?;
     Some(system_name(&id).into())
+}
+
+/// Turns off the macOS keyboard shortcut on `accelerator` (like Spotlight's
+/// ⌘Space), the same as unticking it in System Settings → Keyboard
+/// Shortcuts, so an Eavesy shortcut gets the keys. Returns its name.
+#[cfg(target_os = "macos")]
+pub fn release_system(accelerator: &str) -> Result<String, String> {
+    use std::process::Command;
+    let Ok(Some(Keys::Plain { mods, key })) = keys(accelerator) else { return Err("Only a shortcut with ⌘, ⌃ or ⌥ can be one of macOS's.".into()) };
+    let code = keycode(key).ok_or("macOS doesn't use that key for a shortcut.")?;
+    let value = symbolic_hotkeys().ok_or("Couldn't read macOS's keyboard shortcuts.")?;
+    let id = symbolic_match(&value, code, flags(mods)).ok_or("macOS isn't using this shortcut.")?;
+    let params: Vec<u64> = value
+        .pointer(&format!("/AppleSymbolicHotKeys/{id}/value/parameters"))
+        .and_then(|params| params.as_array())
+        .map(|params| params.iter().filter_map(serde_json::Value::as_u64).collect())
+        .unwrap_or_default();
+    let written = Command::new("/usr/bin/defaults")
+        .args(["write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", &id, &disabled_entry(&params)])
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !written.success() { return Err("Couldn't change macOS's keyboard shortcuts.".into()); }
+    // Applies the change now instead of at the next login.
+    let _ = Command::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings").arg("-u").status();
+    Ok(system_name(&id).into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn release_system(_: &str) -> Result<String, String> { Err("Only macOS has these shortcuts.".into()) }
+
+/// A symbolic hotkey entry, turned off, keeping its keys so it can be turned
+/// back on in System Settings.
+fn disabled_entry(params: &[u64]) -> String {
+    let values: String = params.iter().map(|value| format!("<integer>{value}</integer>")).collect();
+    format!("<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array>{values}</array><key>type</key><string>standard</string></dict></dict>")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -320,6 +366,14 @@ mod tests {
     use crate::settings::DEFAULT_ASSISTANT_HOTKEY;
 
     #[test]
+    fn a_released_system_shortcut_is_written_off_with_its_keys_kept() {
+        assert_eq!(
+            disabled_entry(&[32, 49, 1048576]),
+            "<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array><key>type</key><string>standard</string></dict></dict>",
+        );
+    }
+
+    #[test]
     fn only_enabled_matching_system_binding_warns() {
         let prefs=serde_json::json!({"AppleSymbolicHotKeys":{
             "64":{"enabled":true,"value":{"parameters":[32,49,1048576]}},
@@ -402,7 +456,7 @@ mod tests {
 
     #[test]
     fn startup_says_once_which_saved_shortcut_another_app_uses() {
-        let now = Bindings { toggle: "Cmd+Shift+Space".into(), spotlight: String::new(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new() };
+        let now = Bindings { toggle: "Cmd+Shift+Space".into(), spotlight: String::new(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new(), screenshot: String::new(), meeting: String::new(), voice_note: String::new() };
         let raycast = |accelerator: &str| (accelerator == "Alt+Space").then(|| "Raycast".to_string());
         let mut noted = Vec::new();
         let first = new_app_conflicts(&now, &mut noted, raycast);
