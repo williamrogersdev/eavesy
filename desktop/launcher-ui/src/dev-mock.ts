@@ -70,7 +70,7 @@ export function installDevMock(): void {
   let copiedText = '';
   const live = params.has('live');
   const settings = {
-    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
+    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', screenshot_hotkey: 'Alt+Shift+4', meeting_hotkey: 'Alt+Shift+M', voice_note_hotkey: 'Alt+Shift+A', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
     recordings_root: '~/Eavesy/Recordings', launcher_position: 'bottom_center', live_captions: true, add_screenshots: true,
     hud_preview_lines: params.has('lines') ? Number(params.get('lines')) : undefined, hud_translucent: params.has('solid') ? false : undefined,
     hud_tint: undefined as string | undefined, hud_opacity: undefined as number | undefined, hud_compact: false, hud_hidden: false, hud_quiet: false,

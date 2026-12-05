@@ -647,6 +647,80 @@ pub fn toggle_screen_recording(app: &AppHandle) {
     });
 }
 
+/// Record meeting shortcut: press to start a meeting (mic and computer audio),
+/// press again to stop the meeting that is running, however it was started.
+pub fn toggle_meeting(app: &AppHandle) {
+    toggle_audio(app, AudioKey::Meeting);
+}
+
+/// Record voice note shortcut: press to start a voice note (mic only, kept in
+/// history, not pasted), press again to stop the one this shortcut started.
+pub fn toggle_voice_note(app: &AppHandle) {
+    toggle_audio(app, AudioKey::VoiceNote);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum AudioKey {
+    Meeting,
+    VoiceNote,
+}
+
+/// The voice note the shortcut started, so its next press stops that one and
+/// never a dictation that happens to be running.
+static VOICE_NOTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn toggle_audio(app: &AppHandle, key: AudioKey) {
+    // One press at a time, as with Record screen.
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let ours = VOICE_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let press = audio_press(&crate::hud::current(), key, ours.as_deref());
+        let source = if key == AudioKey::Meeting { "mixed" } else { "mic" };
+        let result = match &press {
+            AudioPress::Stop(session_id) => stop_capture(app.clone(), app.state::<Captures>(), session_id.clone()).map(|_| {
+                // Forgotten only once it has stopped, so a failed stop can be retried with the key.
+                if key == AudioKey::VoiceNote { *VOICE_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None; }
+            }),
+            AudioPress::Start => start_audio_capture(&app, &app.state::<Captures>(), Some(source.into()), None, Some(false), None, Instant::now()).map(|session| {
+                if key == AudioKey::VoiceNote { *VOICE_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.session_id); }
+            }),
+            AudioPress::Nothing => Ok(()),
+        };
+        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Err(error) = result {
+            let what = if key == AudioKey::Meeting { "the meeting" } else { "the voice note" };
+            let title = if press == AudioPress::Start { format!("Eavesy couldn't start {what}") } else { format!("Eavesy couldn't stop {what}") };
+            crate::commands::show_notice(app, title, error);
+        }
+    });
+}
+
+#[derive(Debug, PartialEq)]
+enum AudioPress {
+    Start,
+    Stop(String),
+    Nothing,
+}
+
+/// What a press of Record meeting or Record voice note does: start when
+/// nothing is being captured; stop the meeting that is running (Record
+/// meeting) or the voice note this shortcut started (Record voice note); and
+/// nothing during any other capture or one that is still starting.
+fn audio_press(now: &crate::hud::HudState, key: AudioKey, voice_note: Option<&str>) -> AudioPress {
+    if now.phase != crate::hud::Phase::Recording {
+        return AudioPress::Start;
+    }
+    match (key, now.mode.as_deref(), now.session_id.as_deref()) {
+        (AudioKey::Meeting, Some(crate::hud::MEETING_MODE), Some(id)) => AudioPress::Stop(id.to_string()),
+        (AudioKey::VoiceNote, _, Some(id)) if voice_note == Some(id) => AudioPress::Stop(id.to_string()),
+        _ => AudioPress::Nothing,
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum ScreenPress {
     Start,
@@ -2196,6 +2270,13 @@ mod tests {
         assert_eq!(screen_press(&live("video", Some("s1"))), ScreenPress::Stop("s1".into()));
         assert_eq!(screen_press(&live("video", None)), ScreenPress::Nothing, "still starting");
         assert_eq!(screen_press(&live("audio", Some("s2"))), ScreenPress::Nothing, "a dictation or meeting");
+        assert_eq!(audio_press(&HudState::idle(), AudioKey::Meeting, None), AudioPress::Start);
+        assert_eq!(audio_press(&live("meeting", Some("m1")), AudioKey::Meeting, None), AudioPress::Stop("m1".into()));
+        assert_eq!(audio_press(&live("meeting", None), AudioKey::Meeting, None), AudioPress::Nothing, "still starting");
+        assert_eq!(audio_press(&live("video", Some("v1")), AudioKey::Meeting, None), AudioPress::Nothing, "a screen recording");
+        assert_eq!(audio_press(&live("audio", Some("d1")), AudioKey::VoiceNote, None), AudioPress::Nothing, "a dictation it didn't start");
+        assert_eq!(audio_press(&live("audio", Some("n1")), AudioKey::VoiceNote, Some("n1")), AudioPress::Stop("n1".into()));
+        assert_eq!(audio_press(&live("meeting", Some("m1")), AudioKey::VoiceNote, Some("n1")), AudioPress::Nothing);
     }
 
     #[test]

@@ -1020,6 +1020,10 @@ export interface Settings {
   note_hotkey?: string;
   overview_hotkey?: string;
   screen_context_hotkey?: string;
+  /** Missing from Mac apps older than the capture shortcuts. */
+  screenshot_hotkey?: string;
+  meeting_hotkey?: string;
+  voice_note_hotkey?: string;
   device_id: string;
   local_mcp_token?: string;
   setup_completed: boolean;
@@ -1149,7 +1153,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context';
+export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context' | 'screenshot' | 'meeting' | 'voice_note';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1192,7 +1196,7 @@ export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, Ho
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C' };
+  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C', screenshot: 'Alt+Shift+4', meeting: 'Alt+Shift+M', voice_note: 'Alt+Shift+A' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }
@@ -1224,6 +1228,16 @@ export async function onFnChord(cb: (accelerator: string) => void): Promise<Unli
   const t = tauri();
   if (!t) return () => {};
   return t.event.listen<string>('hotkeys:fn-chord', (event) => { if (typeof event.payload === 'string') cb(event.payload); });
+}
+
+/**
+ * Turns off the macOS keyboard shortcut on `accelerator` (default: `action`'s
+ * saved keys), like Spotlight's ⌘Space, then gives `action` those keys.
+ * Resolves to the macOS shortcut's name; rejects with a sentence to show.
+ */
+export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<string | null> {
+  if (!isDesktop()) return null;
+  return invoke<string>('release_system_shortcut', { action, accelerator });
 }
 
 export async function openKeyboardSettings(inputMonitoring = false): Promise<void> {
