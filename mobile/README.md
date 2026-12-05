@@ -1,9 +1,10 @@
 # Eavesy for iPhone
 
-Open it and capture: a voice note, a typed note, a picture or a screenshot.
-Everything is written to the phone first and then synced to your account, so
-it shows up on your Mac and at eavesy.com, and what you saved there shows up
-here.
+Open it and capture: a meeting or a voice note, a typed note, a picture or a
+screenshot. Everything is written to the phone first and then synced to your
+account, so it shows up on your Mac and at eavesy.com, and what you saved
+there shows up here. Recordings come back with a summary (decisions, who does
+what, follow-ups, open questions), and you can ask Eavesy about any of it.
 
 | Path | What it is |
 |---|---|
@@ -43,6 +44,15 @@ here.
   (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
   `?thumb=1`. Thumbnails and fetched originals are kept in Caches
   (`MediaCache`), originals up to 500 MB.
+- **Ask Eavesy** (`AskView`). The sparkle beside search, or a question typed
+  into search. The conversation goes to `POST /api/assistant/turn` with
+  `features: ["phone"]`; the server searches the account's library itself and
+  returns the answer. From a recording's page the question goes to
+  `/api/meetings/{id}/chat` and is answered from that recording alone.
+- **Meetings.** `GET /api/calendar-events` gives the meeting under way or
+  starting within 30 minutes; the library shows it with a Record button. That
+  recording is sent with `kind: "meeting"` and the event's title, so the
+  account links it to the event and its attendees.
 - **Screenshots.** iOS doesn't let an app capture other apps' screens. The
   Screenshot button opens your recent screenshots to pick from, and the share
   extension takes one straight from the screenshot preview. Shared items wait

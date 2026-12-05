@@ -136,12 +136,14 @@ public struct EavesyAPI: Sendable {
     // MARK: Recordings
 
     /// Creates the cloud recording for `clientSessionId`, or finds the one already made for it.
-    public func createSession(clientSessionId: UUID, title: String?, startedAt: Date) async throws -> String {
+    /// `meeting`: link it to the calendar event it falls in, which also names it.
+    public func createSession(clientSessionId: UUID, title: String?, startedAt: Date, meeting: Bool = false) async throws -> String {
         var body: [String: Any] = [
             "clientSessionId": clientSessionId.uuidString.lowercased(),
             "startedAt": Int(startedAt.timeIntervalSince1970 * 1000),
         ]
         if let title, !title.isEmpty { body["title"] = title }
+        if meeting { body["kind"] = "meeting" }
         let created: SessionCreated = try await json("POST", "/api/sessions", json: body)
         return created.meetingId
     }
@@ -172,6 +174,26 @@ public struct EavesyAPI: Sendable {
     public func sessions(limit: Int = 100) async throws -> [RemoteSession] {
         let list: Items<RemoteSession> = try await json("GET", "/api/sessions?all=1&limit=\(limit)")
         return list.items
+    }
+
+    // MARK: Meetings and asking
+
+    public func calendar() async throws -> CalendarNow {
+        try await json("GET", "/api/calendar-events")
+    }
+
+    /// Eavesy's answer to the last question in `thread`, read from everything in the account.
+    public func ask(_ thread: [AskMessage], now: Date = Date(), timeZone: TimeZone = .current) async throws -> String {
+        let reply: TurnReply = try await json("POST", "/api/assistant/turn", json: Ask.turnBody(thread, now: now, timeZone: timeZone))
+        let text = reply.content.compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw APIError.decoding("empty answer") }
+        return text
+    }
+
+    /// The same, about one recording: answered from its transcript and summary.
+    public func ask(aboutRecording id: String, _ thread: [AskMessage]) async throws -> String {
+        let answer: MeetingReply = try await json("POST", "/api/meetings/\(id)/chat", json: Ask.meetingBody(thread))
+        return answer.reply.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: Live
@@ -239,5 +261,10 @@ private struct ErrorBody: Decodable { let error: String? }
 private struct Created: Decodable { let id: String }
 private struct SessionCreated: Decodable { let meetingId: String }
 private struct PairingStatus: Decodable { let status: String; let token: String? }
+private struct MeetingReply: Decodable { let reply: String }
+private struct TurnReply: Decodable {
+    struct Block: Decodable { let type: String; let text: String? }
+    let content: [Block]
+}
 private struct LiveTicket: Decodable { let userId: String; let ticket: String }
 private struct Items<T: Decodable>: Decodable { let items: [T] }

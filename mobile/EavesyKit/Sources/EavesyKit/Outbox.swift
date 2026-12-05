@@ -52,6 +52,9 @@ public struct OutboxItem: Codable, Identifiable, Sendable, Equatable {
     /// An image's small picture has been given to the account. Optional so
     /// items saved by an earlier build still load.
     public var thumbUploaded: Bool?
+    /// A recording of a meeting: the account links it to the calendar event it
+    /// falls in and names it after that. Optional for the same reason.
+    public var meeting: Bool?
     public var attempts = 0
     public var nextAttemptAt: Date?
     public var lastError: String?

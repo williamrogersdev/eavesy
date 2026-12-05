@@ -151,7 +151,7 @@ public actor SyncEngine {
     private func uploadSegments(_ item: OutboxItem) async throws -> OutboxItem {
         var item = item
         if item.remoteId == nil {
-            let meetingId = try await api.createSession(clientSessionId: item.id, title: nil, startedAt: item.createdAt)
+            let meetingId = try await api.createSession(clientSessionId: item.id, title: item.meeting == true ? item.title : nil, startedAt: item.createdAt, meeting: item.meeting == true)
             item = try store.update(item.id) { $0.remoteId = meetingId } ?? item
         }
         guard let meetingId = item.remoteId else { return item }

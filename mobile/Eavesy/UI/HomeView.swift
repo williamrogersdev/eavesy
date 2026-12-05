@@ -21,6 +21,14 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !model.signedIn { SignInRow().padding(.top, 10) }
+                    if !searching, !model.isRecording {
+                        TimelineView(.periodic(from: .now, by: 30)) { clock in
+                            if let meeting = model.calendar?.upNext(at: clock.date) {
+                                MeetingCard(meeting: meeting, now: clock.date).padding(.top, 10)
+                            }
+                        }
+                    }
+                    if searching, model.signedIn, asked.count > 2 { AskRow(question: asked).padding(.top, 6) }
                     LibraryList()
                 }
                 .padding(.horizontal, Ev.gutter)
@@ -51,6 +59,7 @@ struct HomeView: View {
         .onChange(of: filter) { narrow() }
         .onChange(of: query) { narrow() }
         .sheet(isPresented: $showingSettings) { SettingsView() }
+        .sheet(item: $model.asking) { AskView(scope: $0) }
         .sheet(isPresented: $model.composingNote) { NoteComposer() }
         .sheet(isPresented: Binding(get: { model.signIn != .idle }, set: { if !$0 { model.cancelSignIn() } })) {
             SignInSheet()
@@ -79,6 +88,8 @@ struct HomeView: View {
             Text(model.notice ?? "")
         }
     }
+
+    private var asked: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The list is read from the phone's library for the kind and words chosen.
     private func narrow() {
@@ -142,6 +153,7 @@ private struct TitleBar: View {
 
 /// Narrows the list: a pill per kind, and search, which is an icon until used.
 private struct ListBar: View {
+    @Environment(AppModel.self) private var model
     @Binding var filter: EvKind?
     @Binding var query: String
     @Binding var searching: Bool
@@ -152,7 +164,7 @@ private struct ListBar: View {
             if searching {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ev.ink3)
-                    TextField("Search", text: $query)
+                    TextField("Search or ask", text: $query)
                         .font(Ev.ui)
                         .foregroundStyle(Ev.ink)
                         .focused($focused)
@@ -191,6 +203,17 @@ private struct ListBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search")
+                Button {
+                    model.asking = .everything()
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Ev.ink2)
+                        .frame(width: 44, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ask Eavesy")
             }
         }
         .animation(.easeOut(duration: 0.16), value: searching)
@@ -350,6 +373,69 @@ private struct LiveCard: View {
             levels.removeFirst()
             levels.append(level)
         }
+    }
+}
+
+/// The meeting in the calendar that is on now or about to be, and the one tap
+/// that records it under its own name.
+private struct MeetingCard: View {
+    @Environment(AppModel.self) private var model
+    let meeting: CalendarEvent
+    let now: Date
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(when).font(Ev.small).foregroundStyle(Ev.meeting)
+                Text(meeting.title).font(Ev.head).foregroundStyle(Ev.ink).lineLimit(2)
+                if meeting.people > 1 {
+                    Text("\(meeting.people) people").font(Ev.small).foregroundStyle(Ev.ink3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                Task { await model.startRecording(for: meeting) }
+            } label: {
+                Label("Record", systemImage: "mic")
+            }
+            .buttonStyle(WellButtonStyle())
+            .accessibilityHint("Records this meeting")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 10)
+        .background(Ev.meetingSoft, in: RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous))
+    }
+
+    private var when: String {
+        if meeting.startsAt <= now { return "On now" }
+        let minutes = max(1, Int((meeting.startsAt.timeIntervalSince(now) / 60).rounded(.up)))
+        return minutes == 1 ? "In 1 minute" : "In \(minutes) minutes"
+    }
+}
+
+/// While searching: the same words, put to Eavesy as a question.
+private struct AskRow: View {
+    @Environment(AppModel.self) private var model
+    let question: String
+
+    var body: some View {
+        Button {
+            model.asking = .everything(start: question)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles").font(.system(size: 15, weight: .semibold)).foregroundStyle(Ev.meeting)
+                (Text("Ask Eavesy: ").foregroundStyle(Ev.ink2) + Text(question).foregroundStyle(Ev.ink))
+                    .font(Ev.ui)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Ev.ink3)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .background(Ev.well, in: RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
