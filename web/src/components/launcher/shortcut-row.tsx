@@ -197,7 +197,8 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
 
 type Notice =
   | { kind: 'error'; text: string }
-  | { kind: 'info'; text: string }
+  /** `keys`: the binding it is about, so saving those keys doesn't clear it. */
+  | { kind: 'info'; text: string; keys: string }
   | { kind: 'conflict'; accelerator: string; conflict: HotkeyConflict }
   | { kind: 'taken'; accelerator: string; by: HotkeyAction };
 
@@ -230,7 +231,7 @@ export function ShortcutRow({
   const [noticeFor, setNoticeFor] = useState(value);
   if (noticeFor !== value) {
     setNoticeFor(value);
-    setNotice(null);
+    if (!(notice?.kind === 'info' && notice.keys === value)) setNotice(null);
   }
   const rowRef = useRef<HTMLDivElement>(null);
   const fnArmedRef = useRef(shortcuts.fnArmed);
@@ -268,13 +269,12 @@ export function ShortcutRow({
     try {
       const released = await releaseSystemShortcut(action, accelerator);
       next = released && !released.appliedNow
-        ? { kind: 'info', text: `macOS’s ${released.name} shortcut is off. Eavesy gets ${keysText(accelerator)} after you next log in.` }
+        ? { kind: 'info', keys: accelerator, text: `macOS’s ${released.name} shortcut is off. Eavesy gets ${keysText(accelerator)} after you next log in.` }
         : null;
       changed();
     } catch (error) {
       next = { kind: 'error', text: errMsg(error, 'Couldn’t turn off the macOS shortcut.') };
     }
-    // Reloaded first: a new binding clears the row's notice, and this one must stay.
     await reload().catch(() => {});
     setNotice(next);
     setBusy(false);

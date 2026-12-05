@@ -195,8 +195,16 @@ pub enum Restored {
 /// Turns a released macOS shortcut back on, as it was.
 #[cfg(target_os = "macos")]
 pub fn restore_system(released: &Released) -> Restored {
-    if write_symbolic(&released.release.id, &released.release.restore).is_err() { return Restored::Failed; }
-    if activate_settings("hotkeys.restore_system") { Restored::Now } else { Restored::AtLogin }
+    let written = write_symbolic(&released.release.id, &released.release.restore).is_ok();
+    restored(written, || activate_settings("hotkeys.restore_system"))
+}
+
+/// Where macOS's shortcut stands after putting it back: off if the write
+/// failed, else on now if macOS reloaded its shortcuts (`activate`, only run
+/// after a write), else on after the next login.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn restored(written: bool, activate: impl FnOnce() -> bool) -> Restored {
+    if !written { Restored::Failed } else if activate() { Restored::Now } else { Restored::AtLogin }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -434,8 +442,15 @@ mod tests {
     fn a_failed_take_says_where_macos_shortcut_stands() {
         let why = "⌥⇧4 is taken.";
         assert_eq!(rollback_message(why, "Spotlight", Restored::Now), "⌥⇧4 is taken. macOS's Spotlight shortcut is back on.");
-        assert!(rollback_message(why, "Spotlight", Restored::AtLogin).ends_with("back on after you next log in."));
-        assert!(rollback_message(why, "Spotlight", Restored::Failed).contains("still off: turn it back on in System Settings"));
+        assert_eq!(rollback_message(why, "Spotlight", Restored::AtLogin), "⌥⇧4 is taken. macOS's Spotlight shortcut is back on after you next log in.");
+        assert_eq!(rollback_message(why, "Spotlight", Restored::Failed), "⌥⇧4 is taken. macOS's Spotlight shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts.");
+    }
+
+    #[test]
+    fn putting_macos_shortcut_back_reports_write_and_reload_results() {
+        assert_eq!(restored(true, || true), Restored::Now);
+        assert_eq!(restored(true, || false), Restored::AtLogin);
+        assert_eq!(restored(false, || panic!("no reload after a failed write")), Restored::Failed);
     }
 
     #[test]
