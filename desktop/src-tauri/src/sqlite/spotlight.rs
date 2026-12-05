@@ -56,7 +56,8 @@ fn load_usage_from(conn: &Connection) -> Result<Vec<SpotlightUsageRow>, String> 
         .prepare(
             "SELECT item_key, item_kind, launch_count, last_used_at, frecency, query_affinities_json
              FROM spotlight_usage
-             ORDER BY frecency DESC, last_used_at DESC",
+             ORDER BY frecency DESC, last_used_at DESC
+             LIMIT 500",
         )
         .map_err(|e| format!("prepare spotlight usage query: {e}"))?;
     let rows = stmt
@@ -112,7 +113,7 @@ fn record_usage_in(
         *entry = (*entry + 1).min(50);
         if affinities.len() > 24 {
             let mut pairs: Vec<(String, i64)> = affinities.into_iter().collect();
-            pairs.sort_by(|a, b| b.1.cmp(&a.1));
+            pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
             pairs.truncate(24);
             affinities = pairs.into_iter().collect();
         }
@@ -195,7 +196,7 @@ fn toggle_favorite_in(
             [],
             |row| row.get(0),
         )
-        .unwrap_or(0);
+        .map_err(|e| format!("read max spotlight favorite order: {e}"))?;
 
     conn.execute(
         "INSERT INTO spotlight_favorites (item_key, item_kind, sort_order, created_at)

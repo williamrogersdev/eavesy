@@ -1303,4 +1303,17 @@ mod tests {
             Some(Credential { base: "https://new.example".into(), token: "tok".into() })
         );
     }
+
+    #[test]
+    fn local_mcp_token_is_persisted_on_first_load_and_never_rotates() {
+        let dir = temp_dir();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"toggle_hotkey":"Cmd+K","dictation_hotkey":"Cmd+D","device_id":"dev-1"}"#).unwrap();
+        let kc = FakeKeychain::default();
+        let first = load_at(&path, &kc);
+        assert!(first.local_mcp_token.starts_with("emcp_"));
+        let second = load_at(&path, &kc);
+        assert_eq!(first.local_mcp_token, second.local_mcp_token);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

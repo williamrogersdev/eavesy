@@ -3,11 +3,16 @@ import { evaluateCalculation } from './calculator';
 import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from './fuzzy';
 
 describe('evaluateCalculation', () => {
-  test('evaluates arithmetic, operator precedence, and parentheses', () => {
+  test('evaluates arithmetic, operator precedence, unary powers, and function args', () => {
     expect(evaluateCalculation('24 * 17')?.value).toBe(408);
     expect(evaluateCalculation('(1500 / 12) + 45')?.value).toBe(170);
     expect(evaluateCalculation('2^10')?.value).toBe(1024);
+    expect(evaluateCalculation('-2^2')?.value).toBe(-4);
+    expect(evaluateCalculation('(-2)^2')?.value).toBe(4);
+    expect(evaluateCalculation('2^-3')?.value).toBeCloseTo(0.125, 6);
     expect(evaluateCalculation('1,500 * 2')?.value).toBe(3000);
+    expect(evaluateCalculation('min(1,200)')?.value).toBe(1);
+    expect(evaluateCalculation('max(3,100)')?.value).toBe(100);
     expect(evaluateCalculation('sqrt(144) + 8')?.value).toBe(20);
   });
 
@@ -53,10 +58,12 @@ describe('fuzzyMatch & ranking helpers', () => {
     expect(queryAffinityBonus('x', affinities)).toBe(0);
   });
 
-  test('detects quick navigable URLs while ignoring plain search terms', () => {
+  test('detects quick navigable URLs while ignoring plain search terms and filenames', () => {
     expect(parseQuickUrl('github.com/eavesy')).toBe('https://github.com/eavesy');
     expect(parseQuickUrl('https://eavesy.com')).toBe('https://eavesy.com');
     expect(parseQuickUrl('meeting notes')).toBeNull();
     expect(parseQuickUrl('slack')).toBeNull();
+    expect(parseQuickUrl('report.pdf')).toBeNull();
+    expect(parseQuickUrl('notes.txt')).toBeNull();
   });
 });

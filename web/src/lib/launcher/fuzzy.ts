@@ -138,14 +138,29 @@ export function queryAffinityBonus(
   return Math.min(bonus, 2200);
 }
 
+const FILE_EXTENSIONS = new Set([
+  'pdf', 'txt', 'md', 'markdown', 'rtf', 'doc', 'docx', 'pages', 'xls', 'xlsx', 'csv',
+  'numbers', 'ppt', 'pptx', 'key', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic',
+  'avif', 'mp4', 'mov', 'mkv', 'webm', 'avi', 'mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg',
+  'zip', 'tar', 'gz', 'dmg', 'pkg', 'json', 'yaml', 'yml', 'toml', 'xml', 'sql', 'py',
+  'rs', 'ts', 'tsx', 'js', 'jsx', 'css', 'html', 'swift', 'rb', 'go', 'sh', 'log', 'env',
+  'lock', 'conf', 'ini', 'plist', 'app',
+]);
+
 /** Detects whether a query looks like a navigable URL (e.g. github.com/foo). */
 export function parseQuickUrl(raw: string): string | null {
   const q = raw.trim();
   if (!q || /\s/.test(q)) return null;
   if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(q)) return q;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[^\s]*)?$/i.test(q)) {
-    const tld = q.split('/')[0].split('.').pop()?.toLowerCase() ?? '';
-    if (tld.length >= 2 && tld.length <= 12 && /^[a-z]+$/.test(tld)) {
+    const host = q.split('/')[0];
+    const tld = host.split('.').pop()?.toLowerCase() ?? '';
+    if (
+      tld.length >= 2 &&
+      tld.length <= 12 &&
+      /^[a-z]+$/.test(tld) &&
+      !FILE_EXTENSIONS.has(tld)
+    ) {
       return `https://${q}`;
     }
   }

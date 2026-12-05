@@ -444,7 +444,7 @@ fn discover_apps_fallback() -> Vec<RawDiscoveredApp> {
     if finder.exists() {
         push_fallback_app(&finder, &mut seen, &mut out);
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 
@@ -1312,6 +1312,32 @@ pub fn open_app_path(
     {
         Err("Launching applications is supported on macOS.".to_string())
     }
+}
+
+/// Resolve an app ONLY by exact path, bundle ID, or case-insensitive name and open it.
+/// Returns `Ok(None)` when no exact installed app matches, avoiding accidental fuzzy launches.
+pub async fn open_app_exact(app: &AppHandle, target: &str) -> Result<Option<MacApp>, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Provide an application name, bundle ID, or path.".to_string());
+    }
+    let snapshot = build_snapshot(app, false).await?;
+    let matched = snapshot
+        .apps
+        .iter()
+        .find(|a| {
+            a.path.eq_ignore_ascii_case(trimmed)
+                || a.bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(trimmed))
+                || a.name.eq_ignore_ascii_case(trimmed)
+        })
+        .cloned();
+    let Some(found) = matched else {
+        return Ok(None);
+    };
+    open_app_path(app, &found.path, Some(trimmed), false)?;
+    Ok(Some(found))
 }
 
 /// Resolve an app by exact path, bundle ID, or fuzzy name and open it.

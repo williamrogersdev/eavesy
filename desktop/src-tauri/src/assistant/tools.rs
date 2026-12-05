@@ -1133,15 +1133,24 @@ impl Action for OpenApp {
         #[cfg(target_os = "macos")]
         {
             if let Some(app) = &self.app {
-                if let Ok(launched) = tauri::async_runtime::block_on(crate::spotlight::open_app_by_query(app, &self.name)) {
-                    return Ran {
-                        summary: format!("Opened {}", launched.name),
-                        detail: serde_json::json!({
-                            "name": launched.name,
-                            "path": launched.path,
-                            "bundleId": launched.bundle_id,
-                        }),
-                    };
+                match tauri::async_runtime::block_on(crate::spotlight::open_app_exact(app, &self.name)) {
+                    Ok(Some(launched)) => {
+                        return Ran {
+                            summary: format!("Opened {}", launched.name),
+                            detail: serde_json::json!({
+                                "name": launched.name,
+                                "path": launched.path,
+                                "bundleId": launched.bundle_id,
+                            }),
+                        };
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        return Ran {
+                            summary: format!("Couldn't open {}: {error}", self.name),
+                            detail: serde_json::Value::Null,
+                        };
+                    }
                 }
             }
             let mut cmd = Command::new("open");

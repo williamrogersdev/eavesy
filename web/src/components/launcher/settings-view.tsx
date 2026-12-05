@@ -1033,13 +1033,24 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
 
 function LocalMcpCard({ active }: { active: boolean }) {
   const [info, setInfo] = useState<LocalMcpInfo | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState<'url' | 'json' | null>(null);
+
+  const refresh = useCallback(() => {
+    setLoaded(false);
+    void getLocalMcpInfo().then((next) => {
+      setInfo(next);
+      setLoaded(true);
+    });
+  }, []);
 
   useEffect(() => {
     if (!active) return;
     let live = true;
     void getLocalMcpInfo().then((next) => {
-      if (live) setInfo(next);
+      if (!live) return;
+      setInfo(next);
+      setLoaded(true);
     });
     return () => { live = false; };
   }, [active]);
@@ -1051,7 +1062,10 @@ function LocalMcpCard({ active }: { active: boolean }) {
       : JSON.stringify({
           mcpServers: {
             'eavesy-local': {
-              url: info.url,
+              url: `http://${info.address}/mcp`,
+              headers: {
+                Authorization: `Bearer ${info.token}`,
+              },
             },
           },
         }, null, 2);
@@ -1061,20 +1075,34 @@ function LocalMcpCard({ active }: { active: boolean }) {
     }).catch(() => {});
   };
 
+  const failed = loaded && (!info || !info.running);
+
   return (
     <Section title="Local Spotlight MCP (AI Agents)">
       <Row
-        label={info?.running ? `Running on ${info.address}` : 'Starting local MCP server…'}
-        hint="Lets AI agents search apps, files, and Eavesy captures/uploads or launch apps on this Mac."
+        label={
+          info?.running
+            ? `Running on ${info.address}`
+            : failed
+              ? 'Local MCP server not running'
+              : 'Starting local MCP server…'
+        }
+        hint="Lets AI agents search apps, files, and Eavesy captures/uploads on this Mac. URL includes your private local auth token."
       >
         <div className="flex items-center gap-2">
           <StatusDisc status={info?.running ? 'granted' : 'pending'} />
-          <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
-            {copied === 'url' ? 'Copied URL' : 'Copy URL'}
-          </Button>
-          <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
-            {copied === 'json' ? 'Copied JSON' : 'Copy MCP JSON'}
-          </Button>
+          {failed ? (
+            <Button variant="outline" size="sm" onClick={refresh}>Retry</Button>
+          ) : (
+            <>
+              <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
+                {copied === 'url' ? 'Copied URL' : 'Copy URL'}
+              </Button>
+              <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
+                {copied === 'json' ? 'Copied JSON' : 'Copy MCP JSON'}
+              </Button>
+            </>
+          )}
         </div>
       </Row>
     </Section>

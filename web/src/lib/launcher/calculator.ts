@@ -65,12 +65,11 @@ function preprocess(raw: string): string | null {
     s = `(${pctAddSub[1]}) * (1 ${pctAddSub[2]} (${pctAddSub[3]} / 100))`;
   }
 
-  // Replace unicode operators and thousands commas inside numbers
+  // Replace unicode operators
   s = s
     .replace(/[×·]/g, '*')
     .replace(/÷/g, '/')
-    .replace(/[−–]/g, '-')
-    .replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+    .replace(/[−–]/g, '-');
 
   // Require at least one operator or function call so plain numbers/words
   // like "2026" or "1password" do not trigger the calculator.
@@ -83,6 +82,7 @@ function preprocess(raw: string): string | null {
 
 function tokenize(input: string): Token[] | null {
   const tokens: Token[] = [];
+  const parenStack: ('call' | 'group')[] = [];
   let i = 0;
   while (i < input.length) {
     const ch = input[i];
@@ -91,13 +91,33 @@ function tokenize(input: string): Token[] | null {
       continue;
     }
     if (/\d/.test(ch) || (ch === '.' && i + 1 < input.length && /\d/.test(input[i + 1]))) {
+      const inCall = parenStack[parenStack.length - 1] === 'call';
       let j = i;
       let seenDot = false;
-      while (j < input.length && (/\d/.test(input[j]) || (input[j] === '.' && !seenDot))) {
-        if (input[j] === '.') seenDot = true;
-        j++;
+      let rawNum = '';
+      while (j < input.length) {
+        const cur = input[j];
+        if (/\d/.test(cur)) {
+          rawNum += cur;
+          j++;
+        } else if (cur === '.' && !seenDot) {
+          seenDot = true;
+          rawNum += cur;
+          j++;
+        } else if (
+          !inCall &&
+          !seenDot &&
+          cur === ',' &&
+          j + 3 < input.length &&
+          /^\d{3}(?!\d)/.test(input.slice(j + 1))
+        ) {
+          // Thousands separator outside function argument lists (e.g. "1,500 * 2")
+          j++;
+        } else {
+          break;
+        }
       }
-      const num = Number(input.slice(i, j));
+      const num = Number(rawNum);
       if (!Number.isFinite(num)) return null;
       tokens.push({ kind: 'num', value: num });
       i = j;
@@ -126,11 +146,14 @@ function tokenize(input: string): Token[] | null {
       continue;
     }
     if (ch === '(') {
+      const prev = tokens[tokens.length - 1];
+      parenStack.push(prev?.kind === 'id' ? 'call' : 'group');
       tokens.push({ kind: 'lparen' });
       i++;
       continue;
     }
     if (ch === ')') {
+      parenStack.pop();
       tokens.push({ kind: 'rparen' });
       i++;
       continue;
@@ -175,13 +198,13 @@ export function evaluateCalculation(raw: string): CalcResult | null {
   }
 
   function parseMulDiv(): number {
-    let left = parsePow();
+    let left = parseUnary();
     while (true) {
       const t = peek();
       if (t?.kind === 'op' && (t.value === '*' || t.value === '/' || t.value === '%')) {
         consume();
         didOperate = true;
-        const right = parsePow();
+        const right = parseUnary();
         if (t.value === '*') left *= right;
         else if (t.value === '/') {
           if (right === 0) return Number.NaN;
@@ -197,18 +220,6 @@ export function evaluateCalculation(raw: string): CalcResult | null {
     return left;
   }
 
-  function parsePow(): number {
-    let base = parseUnary();
-    const t = peek();
-    if (t?.kind === 'op' && t.value === '^') {
-      consume();
-      didOperate = true;
-      const exp = parsePow();
-      base = base ** exp;
-    }
-    return base;
-  }
-
   function parseUnary(): number {
     const t = peek();
     if (t?.kind === 'op' && (t.value === '+' || t.value === '-')) {
@@ -216,7 +227,19 @@ export function evaluateCalculation(raw: string): CalcResult | null {
       const val = parseUnary();
       return t.value === '-' ? -val : val;
     }
-    return parsePrimary();
+    return parsePow();
+  }
+
+  function parsePow(): number {
+    let base = parsePrimary();
+    const t = peek();
+    if (t?.kind === 'op' && t.value === '^') {
+      consume();
+      didOperate = true;
+      const exp = parseUnary();
+      base = base ** exp;
+    }
+    return base;
   }
 
   function parsePrimary(): number {
