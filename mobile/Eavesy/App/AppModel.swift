@@ -431,8 +431,10 @@ final class AppModel {
                     if file.pathExtension == "txt" { return .note(String(decoding: data, as: UTF8.self)) }
                     // A PNG from the share sheet is almost always a screenshot, kept as it is.
                     if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
-                    // Anything else is a picture, sized and made a JPEG like one from the camera.
-                    return ImageEncoder.photo(from: data).map { .image($0, .photo) } ?? .unreadable
+                    guard ImageEncoder.isImage(data) else { return .unreadable }
+                    // Any other picture is sized like one from the camera. One that couldn't be
+                    // made this time (nil) stays in the inbox.
+                    return ImageEncoder.photo(from: data).map { .image($0, .photo) }
                 }.value
                 do {
                     switch shared {
@@ -440,7 +442,7 @@ final class AppModel {
                     case .image(let data, let kind): try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind, at: date)
                     // Not a picture and never will be: nothing to keep.
                     case .unreadable: break
-                    // Couldn't be read just now: left in the inbox for the next launch.
+                    // Couldn't be read or sized just now: left in the inbox for the next launch.
                     case nil: continue
                     }
                     try FileManager.default.removeItem(at: file)

@@ -10,17 +10,23 @@ public enum ImageEncoder {
     public static let photoMaxPixel = 3_072
     public static let photoQuality = 0.8
 
+    /// Whether the bytes are a picture at all, whatever happens when it is sized.
+    public static func isImage(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
+    }
+
     /// Image bytes as picked or shared, made ready to keep as a picture.
-    /// A camera format (JPEG or HEIC) comes back as a JPEG no longer than
-    /// `maxPixel` on its long edge: JPEG because every browser can show it.
-    /// A JPEG already that small, and any other format (a PNG's sharp text, a
-    /// GIF's frames), comes back untouched. Nil when the bytes aren't an image.
+    /// What every browser shows and the account takes is kept as it is: a
+    /// JPEG no longer than `maxPixel` on its long edge, a PNG (sharp text), a
+    /// GIF (its frames) and a WebP. Everything else (a larger JPEG, HEIC,
+    /// TIFF, a raw frame) comes back as a JPEG of at most that size.
+    /// Nil when the bytes aren't an image or it couldn't be made (`isImage`
+    /// tells the two apart).
     public static func photo(from data: Data, maxPixel: Int = photoMaxPixel, quality: Double = photoQuality) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
-        let isJPEG = type.conforms(to: .jpeg)
-        guard isJPEG || type.conforms(to: .heic) || type.conforms(to: .heif) else { return data }
-        if isJPEG, let longest = longestEdge(source), longest <= maxPixel { return data }
+        if type.conforms(to: .png) || type.conforms(to: .gif) || type.conforms(to: .webP) { return data }
+        if type.conforms(to: .jpeg), let longest = longestEdge(source), longest <= maxPixel { return data }
         return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
     }
 

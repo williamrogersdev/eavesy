@@ -284,6 +284,7 @@ pub fn run() {
             commands::set_hotkey,
             commands::check_hotkey,
             commands::check_all_hotkeys,
+            commands::release_system_shortcut,
             commands::get_hotkey_defaults,
             commands::reset_hotkey,
             commands::reset_all_hotkeys,
@@ -462,7 +463,7 @@ pub fn run() {
             audio::prepare_speech_model(&handle);
             let (settings, moved) = hotkeys::migrate_defaults(&handle, settings);
             let failures = hotkeys::register_all(&handle, &settings);
-            let notes: Vec<String> = moved.into_iter().collect();
+            let notes = moved;
             if let Some(body) = hotkeys::startup_notice(&failures, &notes) {
                 if !failures.is_empty() { telemetry::capture("hotkeys.register", &body); }
                 use tauri_plugin_notification::NotificationExt;

@@ -43,6 +43,7 @@
 /* Sections are filed in groups, each with an index-tab colour its icons wear. */
 .ev-settings-group + .ev-settings-group { margin-top: 12px; }
 .ev-settings-group > h2 { margin: 0 0 3px; padding: 0 10px; color: var(--ev-ink-3); font: 600 11.5px/16px var(--ev-font-text); }
+[data-group='shortcuts'] { --evs-tab: var(--ev-ink-2); --evs-tab-soft: color-mix(in srgb, var(--ev-ink) 9%, transparent); }
 [data-group='recording'] { --evs-tab: var(--ev-voice); --evs-tab-soft: var(--ev-voice-soft); }
 [data-group='words'] { --evs-tab: var(--ev-note); --evs-tab-soft: var(--ev-note-soft); }
 [data-group='connected'] { --evs-tab: var(--ev-meeting); --evs-tab-soft: var(--ev-meeting-soft); }
@@ -64,6 +65,14 @@
 .ev-settings-nav-foot { margin: auto 0 0; padding: 16px 10px 0; color: var(--ev-ink-3); font: var(--ev-t-small); }
 
 .ev-settings-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ev-paper); }
+/* A page with several sections: jump links under the heading, sections stacked with their names. */
+.ev-settings-jump { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 32px 4px; }
+.ev-settings-jump button { padding: 4px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ev-ink) 6%, transparent); color: var(--ev-ink-2); font: 500 12px/16px var(--ev-font-text); transition: background var(--ev-d-state), color var(--ev-d-state); }
+.ev-settings-jump button:hover { background: var(--ev-hover); color: var(--ev-ink); }
+.ev-settings-jump button[aria-current] { background: var(--evs-tab-soft); color: var(--ev-ink); }
+.ev-settings-jump button:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+.ev-settings-pane .ev-settings { display: flex; flex-direction: column; gap: 30px; }
+.ev-settings[data-stacked] > [data-label]::before { content: attr(data-label); display: block; margin: 0 0 10px 2px; color: var(--ev-ink); font: var(--ev-t-head); }
 .ev-settings-heading { flex: none; display: flex; align-items: center; gap: 12px; padding: 22px 32px 6px; }
 .ev-preferences[data-standalone='true'] .ev-settings-heading { padding-top: 34px; }
 .ev-settings-heading h1 { margin: 0; font: var(--ev-t-title); color: var(--ev-ink); }
@@ -160,9 +169,10 @@
   .ev-settings-nav button[aria-current]::before { display: none; }
   .ev-settings-heading { padding: 18px 16px; }
   .ev-settings-pane .ev-settings { padding: 16px 16px 24px; }
+  .ev-settings-jump { padding: 0 16px 4px; flex-wrap: nowrap; overflow-x: auto; }
   .ev-preferences-notice { left: 16px; right: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { .ev-settings-nav button, .ev-settings-nav button svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ev-settings-nav button, .ev-settings-nav button svg, .ev-settings-jump button { transition: none; } }
 
 /* This Mac: leftovers from agent sessions. */
 /* Drawn from the tokens: the system checkbox is a stark white square in the dark. */

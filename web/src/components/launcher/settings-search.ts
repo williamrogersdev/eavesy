@@ -10,7 +10,7 @@ const SECTION_KEYWORDS: Record<SettingsSection, string> = {
   dictation: 'tone style format for agents dictate typing paste',
   transcription: 'languages language notes translate ai models model claude sonnet opus haiku gpt openai gemini assistant',
   dictionary: 'custom words vocabulary spelling replacements swap snippets text expansion autofill form fill email address',
-  shortcuts: 'hotkey keybind keybinding keyboard keys spotlight raycast cmd space fn talk push to talk toggle panel',
+  shortcuts: 'hotkey keybind keybinding keyboard keys spotlight search cmd space fn talk push to talk toggle panel screenshot meeting voice note record conflict',
   prompts: 'snippets templates slash commands saved text',
   projects: 'codebase client topic folder group',
   connections: 'mcp claude code chatgpt connector integration plugin token oauth api key keys openai gemini anthropic openrouter model models provider providers gateway cursor codex calendar',

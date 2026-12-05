@@ -147,8 +147,11 @@ public final class OutboxStore: @unchecked Sendable {
     }
 
     public func remove(_ id: UUID) {
-        lock.withLock { _ = cache.removeValue(forKey: id) }
-        try? FileManager.default.removeItem(at: folder(for: id))
+        // The folder goes under the lock too, so `load` never finds it without its cache entry.
+        lock.withLock {
+            cache.removeValue(forKey: id)
+            try? FileManager.default.removeItem(at: folder(for: id))
+        }
         notify()
     }
 
