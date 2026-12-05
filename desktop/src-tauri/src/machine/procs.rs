@@ -183,8 +183,33 @@ pub fn parse_procargs(buf: &[u8]) -> Option<AgentTag> {
 #[cfg(target_os = "macos")]
 mod sys {
     use super::{parse_procargs, AgentTag, Proc};
+    use std::collections::{HashMap, HashSet};
     use std::ffi::CStr;
     use std::mem::{size_of, zeroed};
+    use std::sync::Mutex;
+
+    /// What `read` learned about a process that can't change while it runs:
+    /// its executable and the environment it was started with. The sessions
+    /// badge reads every process every few seconds, and reading the
+    /// environment (`KERN_PROCARGS2`, often tens of KB) was most of that work.
+    /// Keyed by pid, and only reused for the same start time and name, since
+    /// `exec` keeps the pid and start time but changes the name.
+    struct Known {
+        started_us: u64,
+        name: String,
+        exe: String,
+        tag: Option<AgentTag>,
+    }
+
+    static KNOWN: Mutex<Option<HashMap<u32, Known>>> = Mutex::new(None);
+
+    /// Forgets processes that are gone.
+    pub fn retain(live: &[u32]) {
+        let live: HashSet<u32> = live.iter().copied().collect();
+        if let Some(known) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            known.retain(|pid, _| live.contains(pid));
+        }
+    }
 
     fn c_string(bytes: &[libc::c_char]) -> String {
         let bytes: Vec<u8> = bytes.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
@@ -217,16 +242,39 @@ mod sys {
         };
         let own = info.pbi_uid == own_uid;
         let zombie = info.pbi_status == libc::SZOMB;
+        let started_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+        let wants_tag = own && !zombie;
+        let cached = {
+            let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+            known
+                .as_ref()
+                .and_then(|known| known.get(&pid))
+                .filter(|k| k.started_us == started_us && k.name == name)
+                .map(|k| (k.exe.clone(), k.tag.clone()))
+        };
+        let (exe, tag) = match cached {
+            Some(found) => found,
+            None => {
+                let exe = exe(pid).unwrap_or_default();
+                let tag = if wants_tag { tag(pid) } else { None };
+                KNOWN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(pid, Known { started_us, name: name.clone(), exe: exe.clone(), tag: tag.clone() });
+                (exe, tag)
+            }
+        };
         Some(Proc {
             pid,
             ppid: info.pbi_ppid,
             uid: info.pbi_uid,
-            started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+            started_us,
             zombie,
             name,
-            exe: exe(pid).unwrap_or_default(),
-            cwd: if own && !zombie { cwd(pid) } else { None },
-            tag: if own && !zombie { tag(pid) } else { None },
+            exe,
+            cwd: if wants_tag { cwd(pid) } else { None },
+            tag: if wants_tag { tag } else { None },
         })
     }
 
@@ -277,7 +325,9 @@ pub fn snapshot() -> Vec<Proc> {
     #[cfg(target_os = "macos")]
     {
         let uid = own_uid();
-        sys::all_pids().into_iter().filter_map(|pid| sys::read(pid, uid)).collect()
+        let pids = sys::all_pids();
+        sys::retain(&pids);
+        pids.into_iter().filter_map(|pid| sys::read(pid, uid)).collect()
     }
     #[cfg(not(target_os = "macos"))]
     Vec::new()
@@ -475,5 +525,22 @@ mod tests {
         assert!(terminate(pid, me.started_us + 1).is_err(), "a different start time is a different process");
         terminate(pid, me.started_us).unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    /// What the sessions poll costs on this machine's process table: the first
+    /// read, then the ones after it, which reuse what didn't change.
+    /// `cargo test --release --lib snapshot_cost -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn snapshot_cost() {
+        let time = || {
+            let started = std::time::Instant::now();
+            let n = snapshot().len();
+            (n, started.elapsed())
+        };
+        let (n, first) = time();
+        let later: Vec<_> = (0..5).map(|_| time().1).collect();
+        eprintln!("{n} processes: first read {first:?}, then {later:?}");
     }
 }
