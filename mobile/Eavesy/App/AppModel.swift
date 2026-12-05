@@ -153,7 +153,10 @@ final class AppModel {
         signedIn = box.value != nil
 
         store.observe { [weak self] in
-            Task { @MainActor in self?.items = self?.store.items ?? [] }
+            Task { @MainActor in
+                self?.items = self?.store.items ?? []
+                self?.readWords()
+            }
         }
         path.pathUpdateHandler = { [weak self] update in
             guard update.status == .satisfied else { return }
@@ -246,6 +249,9 @@ final class AppModel {
     }
 
     /// Reads the loaded rows again after something changed, keeping as many as were loaded.
+    private var readingWords = false
+    private var wordsTried: Set<UUID> = []
+
     private func reload() {
         guard let library, signedIn else {
             (remote, hasMore, remoteCount) = ([], false, 0)
@@ -413,6 +419,31 @@ final class AppModel {
             $0.lastError = nil
         }
         sync()
+    }
+
+    /// Reads the words in pictures that haven't been read yet, one at a time
+    /// and off the main thread, so they search on this phone whether or not it
+    /// is signed in. One that was already in the account goes up again with its words.
+    private func readWords() {
+        guard !readingWords,
+              let item = items.first(where: { ($0.kind == .photo || $0.kind == .screenshot) && $0.text == nil && !wordsTried.contains($0.id) }),
+              let file = store.fileURL(item) else { return }
+        readingWords = true
+        wordsTried.insert(item.id)
+        let store = store
+        Task {
+            let words = await Task.detached(priority: .utility) { TextReader.read(file) ?? "" }.value
+            readingWords = false
+            let saved = try? store.update(item.id) {
+                guard $0.text == nil else { return }
+                $0.text = words
+                if !words.isEmpty, $0.state == .synced, $0.textUploaded != true { $0.state = .pending }
+            }
+            if saved?.state == .pending { sync() }
+            // Saving tells the observer, which comes back here for the next one;
+            // when nothing was saved, ask for it directly.
+            if saved == nil { readWords() }
+        }
     }
 
     private func keep(_ save: () throws -> OutboxItem) {

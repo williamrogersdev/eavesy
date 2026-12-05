@@ -118,6 +118,11 @@ public struct EavesyAPI: Sendable {
         _ = try await raw("PUT", Self.capturePath(id) + "/thumb", headers: ["content-type": "image/jpeg"], body: .data(jpeg))
     }
 
+    /// Gives the account the words this phone read in an image, so every device can search them.
+    public func uploadText(id: String, text: String) async throws {
+        _ = try await raw("PUT", Self.capturePath(id) + "/text", headers: ["content-type": "text/plain"], body: .data(Data(text.utf8)))
+    }
+
     private static func capturePath(_ id: String) -> String {
         "/api/devices/captures/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "_-"))) ?? id)
     }

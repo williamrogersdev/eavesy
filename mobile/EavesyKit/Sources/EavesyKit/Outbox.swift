@@ -42,7 +42,7 @@ public struct OutboxItem: Codable, Identifiable, Sendable, Equatable {
     /// The note or image file, inside the item's folder.
     public var file: String?
     public var contentType: String?
-    /// A note's text, or what the cloud wrote about a recording.
+    /// A note's text, the words read in a picture, or what the cloud wrote about a recording.
     public var text: String?
     public var segments: [Segment] = []
     public var durationMs = 0
@@ -52,6 +52,9 @@ public struct OutboxItem: Codable, Identifiable, Sendable, Equatable {
     /// An image's small picture has been given to the account. Optional so
     /// items saved by an earlier build still load.
     public var thumbUploaded: Bool?
+    /// The words read in an image (kept in `text`) have been given to the
+    /// account. Optional for the same reason.
+    public var textUploaded: Bool?
     /// A recording of a meeting: the account links it to the calendar event it
     /// falls in and names it after that. Optional for the same reason.
     public var meeting: Bool?

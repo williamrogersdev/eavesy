@@ -61,6 +61,7 @@ struct DetailView: View {
                 NoteText(text: Self.body(of: item.text ?? "", titled: item.title))
             case .photo, .screenshot:
                 if let image = look.image { Picture(source: image) }
+                WordsInPicture(words: item.text)
             case .recording:
                 if let meetingId = item.remoteId, item.finalized { RecordingBody(meetingId: meetingId) }
             }
@@ -72,10 +73,7 @@ struct DetailView: View {
                 RemoteNote(item: item)
             case .photo, .screenshot:
                 Picture(source: .remote(item.remoteId))
-                if let words = item.preview, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SectionLabel("Words in this picture")
-                    NoteText(text: words)
-                }
+                WordsInPicture(words: item.preview)
             }
         }
     }
@@ -376,6 +374,18 @@ private struct Transcript: View {
 
     private static func clock(_ ms: Int) -> String {
         String(format: "%d:%02d", ms / 60_000, (ms / 1_000) % 60)
+    }
+}
+
+/// What was read in a picture, when it has any words.
+private struct WordsInPicture: View {
+    let words: String?
+
+    var body: some View {
+        if let words, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            SectionLabel("Words in this picture")
+            NoteText(text: words)
+        }
     }
 }
 

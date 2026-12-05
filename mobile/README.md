@@ -44,6 +44,11 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
   `?thumb=1`. Thumbnails and fetched originals are kept in Caches
   (`MediaCache`), originals up to 500 MB.
+- **Words in pictures.** `TextReader` reads the text in each photo and
+  screenshot on the phone (Vision, nothing downloaded). The words are kept
+  with the picture, so it searches here whether or not the phone is signed in,
+  and `SyncEngine` sends them once to `PUT /api/devices/captures/{id}/text` so
+  the Mac, the site and Ask Eavesy can use them too.
 - **Ask Eavesy** (`AskView`). The Ask button in the title bar, or a question typed
   into search. The conversation goes to `POST /api/assistant/turn` with
   `features: ["phone"]`; the server searches the account's library itself and
