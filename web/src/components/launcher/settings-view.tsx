@@ -2,7 +2,7 @@
 
 import './preferences.css';
 
-import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Cable, Check, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Bot, Cable, Check, Disc3, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, Card, IconButton, Mascot, Row, Segmented, Select, StatusDisc, Switch } from '@/components/launcher/ui';
 import { ShortcutsPanel, useShortcuts } from '@/components/launcher/shortcut-row';
@@ -64,13 +64,19 @@ import { useSavedPrompts } from './use-saved-prompts';
 
 export type AccountState = AccountInfo | null | undefined;
 
-/** How the sidebar files its sections; each group has its own index-tab colour. */
-type SettingsGroup = 'recording' | 'words' | 'connected' | 'app';
-const SETTINGS_GROUPS: { id: SettingsGroup; label: string }[] = [
-  { id: 'recording', label: 'Recording' },
-  { id: 'words', label: 'Your words' },
-  { id: 'connected', label: 'Connected' },
-  { id: 'app', label: 'This app' },
+/**
+ * The five pages the sidebar lists, in order: Shortcuts first, because they
+ * are how most people drive Eavesy. Each page stacks its sections, which keep
+ * their own ids so other windows and search can still open one directly.
+ * Each page has its own index-tab colour.
+ */
+type SettingsGroup = 'shortcuts' | 'recording' | 'words' | 'connected' | 'app';
+const SETTINGS_GROUPS: { id: SettingsGroup; label: string; icon: typeof SlidersHorizontal; hint: string }[] = [
+  { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard, hint: 'Every key Eavesy answers to. Click a key to change it.' },
+  { id: 'recording', label: 'Recording', icon: Disc3, hint: 'Screenshots, screen and meeting recording, dictation, and the floating pill.' },
+  { id: 'words', label: 'Words', icon: BookOpen, hint: 'Your dictionary, the prompts you reuse, and projects.' },
+  { id: 'connected', label: 'AI and agents', icon: Bot, hint: 'AI models and keys, the assistant, and the agent sessions on this Mac.' },
+  { id: 'app', label: 'Account', icon: UserRound, hint: 'Your account, what Eavesy may use on this Mac, and updates.' },
 ];
 
 const PREVIEW_OPTIONS: { value: string; label: string }[] = [
@@ -378,7 +384,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
   const [settings, setSettings] = useState<(Settings & { hud_frame?: unknown }) | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [loadingLocal, setLoadingLocal] = useState(true);
-  const [ownSection, setOwnSection] = useState<SettingsSection>('capture');
+  const [ownSection, setOwnSection] = useState<SettingsSection>('shortcuts');
   const section = shownSection ?? ownSection;
   const setSection = (id: SettingsSection) => { setOwnSection(id); onSection?.(id); };
   const [openProject, setOpenProject] = useState<string | null>(null);
@@ -388,11 +394,11 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
   const prompts = useSavedPrompts(!!account);
   const [openPrompt, setOpenPrompt] = useState<string | null>(null);
   const sections: { id: SettingsSection; group: SettingsGroup; label: string; icon: typeof SlidersHorizontal; hint: string }[] = [
+    { id: 'shortcuts', group: 'shortcuts' as const, label: 'Shortcuts', icon: Keyboard, hint: 'Make Eavesy work the way you do.' },
     { id: 'capture', group: 'recording' as const, label: 'Capture', icon: SlidersHorizontal, hint: 'Recording, screenshots, and where things are saved.' },
     ...(isDesktop() ? [{ id: 'pill' as const, group: 'recording' as const, label: 'Pill', icon: RectangleHorizontal, hint: 'The floating control: when it shows, how it looks while you talk, and where it sits.' }] : []),
     { id: 'dictation', group: 'recording' as const, label: 'Dictation', icon: AudioLines, hint: 'How your words are written when Eavesy types them for you.' },
     { id: 'transcription', group: 'recording' as const, label: 'Transcription', icon: Languages, hint: 'The languages Eavesy listens for, and the AI models it uses.' },
-    { id: 'shortcuts', group: 'recording' as const, label: 'Shortcuts', icon: Keyboard, hint: 'Make Eavesy work the way you do.' },
     { id: 'dictionary', group: 'words' as const, label: 'Dictionary', icon: BookOpen, hint: 'Words to spell your way, words to swap for others, and snippets you can say.' },
     { id: 'prompts', group: 'words' as const, label: 'Prompts', icon: MessageSquareText, hint: 'Text you send often, ready to paste or to run as a slash command.' },
     { id: 'projects', group: 'words' as const, label: 'Projects', icon: FolderOpen, hint: 'Group recordings, words and dictation style by codebase, client or topic.' },
@@ -400,10 +406,27 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     ...(isDesktop() ? [{ id: 'agents' as const, group: 'connected' as const, label: 'Agent notifications', icon: BellRing, hint: 'What your Claude Code sessions and other agents tell you: on a card at the top right, and out loud when they need you.' }] : []),
     ...(isDesktop() ? [{ id: 'assistant' as const, group: 'connected' as const, label: 'Assistant', icon: MessageCircle, hint: 'How Eavesy talks, its voice, how much it does without asking, and what it did.' }] : []),
     ...(isDesktop() ? [{ id: 'machine' as const, group: 'connected' as const, label: 'This Mac', icon: Laptop, hint: 'Worktrees and processes your agent sessions left behind, and cleaning them up.' }] : []),
-    { id: 'permissions', group: 'app' as const, label: 'Permissions', icon: ShieldCheck, hint: 'What Eavesy can use on this Mac, and what it’s connected to.' },
     { id: 'account', group: 'app' as const, label: 'Account', icon: UserRound, hint: 'Your account, connection, and app updates.' },
+    { id: 'permissions', group: 'app' as const, label: 'Permissions', icon: ShieldCheck, hint: 'What Eavesy can use on this Mac, and what it’s connected to.' },
   ];
   const activeSection = sections.find((item) => item.id === section) ?? sections[0];
+  const activePage = SETTINGS_GROUPS.find((group) => group.id === activeSection.group) ?? SETTINGS_GROUPS[0];
+  const pageSections = sections.filter((item) => item.group === activePage.id);
+  /** Whether section `id` is on the page on screen (its page shows all of its sections). */
+  const onPage = (id: SettingsSection) => sections.find((item) => item.id === id)?.group === activePage.id;
+  /** Stacks a page's sections in the sidebar's order, whatever their order in the markup. */
+  const paneStyle = (id: SettingsSection): CSSProperties => ({ order: sections.findIndex((item) => item.id === id) });
+  const paneRef = useRef<HTMLDivElement>(null);
+  // Opening a section scrolls its page to it; the first one sits at the top.
+  useEffect(() => {
+    const pane = paneRef.current;
+    const target = document.getElementById(`settings-${section}`);
+    if (!pane || !target) return;
+    const first = pageSections[0]?.id === section;
+    pane.scrollTop = first ? 0 : Math.max(0, target.offsetTop - pane.offsetTop - 8);
+    // Only when the section changes, not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const shown = query.trim() ? sections.filter((item) => settingsMatch(query, item)) : sections;
@@ -659,7 +682,16 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
             />
           </label>
           {!shown.length && <p className="ev-settings-nav-empty">No settings match “{query.trim()}”.</p>}
-          {SETTINGS_GROUPS.map((group) => {
+          {!query.trim() && (
+            <div className="ev-settings-group" role="group" aria-label="Settings pages">
+              {SETTINGS_GROUPS.filter((group) => sections.some((item) => item.group === group.id)).map(({ id, label, icon: Icon }) => (
+                <button key={id} type="button" data-group={id} aria-current={activePage.id === id ? 'page' : undefined} onClick={() => go(sections.find((item) => item.group === id)!.id)}>
+                  <span className="ev-settings-tile" aria-hidden><Icon size={14} strokeWidth={2} /></span>{label}
+                </button>
+              ))}
+            </div>
+          )}
+          {query.trim() && SETTINGS_GROUPS.map((group) => {
             const items = shown.filter((item) => item.group === group.id);
             if (!items.length) return null;
             return (
@@ -676,23 +708,30 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           <p className="ev-settings-nav-foot">Changes save as you make them.</p>
         </nav>
         <div className="ev-settings-pane">
-          <header className="ev-settings-heading" data-group={activeSection.group} data-tauri-drag-region={standalone || undefined}>
-            <span className="ev-settings-tile" data-size="lg" aria-hidden><activeSection.icon size={19} strokeWidth={1.9} /></span>
+          <header className="ev-settings-heading" data-group={activePage.id} data-tauri-drag-region={standalone || undefined}>
+            <span className="ev-settings-tile" data-size="lg" aria-hidden><activePage.icon size={19} strokeWidth={1.9} /></span>
             <div className="min-w-0 flex-1">
-              <h1>{activeSection.label}</h1>
-              <p>{activeSection.hint}</p>
+              <h1>{activePage.label}</h1>
+              <p>{activePage.hint}</p>
             </div>
           </header>
-          <div className="ev-settings">
+          {pageSections.length > 1 && (
+            <nav className="ev-settings-jump" aria-label={`${activePage.label} sections`} data-group={activePage.id}>
+              {pageSections.map(({ id, label }) => (
+                <button key={id} type="button" aria-current={section === id ? 'location' : undefined} onClick={() => go(id)}>{label}</button>
+              ))}
+            </nav>
+          )}
+          <div className="ev-settings" ref={paneRef} data-stacked={pageSections.length > 1 || undefined}>
         {loadingLocal && <p role="status" className="ev-set-hint">Loading Mac preferences…</p>}
         {localError && <div role="alert" className="ev-settings-feedback"><p>{localError}</p>{!settings && <Button variant="outline" size="sm" loading={loadingLocal} onClick={() => void loadLocal()}>Retry</Button>}</div>}
-        <div id="settings-account" hidden={section !== 'account'}>
+        <div id="settings-account" role="region" aria-label="Account" hidden={!onPage('account')} style={paneStyle('account')}>
         <Section title="Account">
           <AccountCard account={account} connecting={connecting} onConnect={onConnect} onCancelConnect={onCancelConnect} onDisconnect={onDisconnect} onOpenWeb={onOpenWeb} />
         </Section>
 
         </div>
-        <div id="settings-dictation" hidden={section !== 'dictation'}>
+        <div id="settings-dictation" role="region" aria-label="Dictation" data-label="Dictation" hidden={!onPage('dictation')} style={paneStyle('dictation')}>
           {account
             ? <DictationCard account={accountPrefs} projects={projects} onOpenProject={(id) => { setOpenProject(id); setSection('projects'); }} />
             : signInFirst('choose how dictation is written')}
@@ -709,31 +748,31 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
             </Section>
           )}
         </div>
-        <div id="settings-transcription" hidden={section !== 'transcription'}>
+        <div id="settings-transcription" role="region" aria-label="Transcription" data-label="Transcription" hidden={!onPage('transcription')} style={paneStyle('transcription')}>
           {account ? <LanguagesCard account={accountPrefs} /> : signInFirst('choose the languages Eavesy listens for')}
           {account ? <ModelsCard account={accountPrefs} /> : null}
         </div>
-        <div id="settings-dictionary" hidden={section !== 'dictionary'}>
-          {account ? <><WordsCard account={accountPrefs} /><DictionarySettings active={section === 'dictionary'} /><SnippetsSettings /></> : signInFirst('keep a dictionary')}
+        <div id="settings-dictionary" role="region" aria-label="Dictionary" data-label="Dictionary" hidden={!onPage('dictionary')} style={paneStyle('dictionary')}>
+          {account ? <><WordsCard account={accountPrefs} /><DictionarySettings active={onPage('dictionary')} /><SnippetsSettings /></> : signInFirst('keep a dictionary')}
         </div>
-        <div id="settings-prompts" hidden={section !== 'prompts'}>
+        <div id="settings-prompts" role="region" aria-label="Prompts" data-label="Prompts" hidden={!onPage('prompts')} style={paneStyle('prompts')}>
           {account
-            ? <PromptsSettings state={prompts} open={openPrompt} onOpen={setOpenPrompt} onOpenConnections={() => go('connections')} active={section === 'prompts'} />
+            ? <PromptsSettings state={prompts} open={openPrompt} onOpen={setOpenPrompt} onOpenConnections={() => go('connections')} active={onPage('prompts')} />
             : signInFirst('save prompts')}
         </div>
-        <div id="settings-projects" hidden={section !== 'projects'}>
+        <div id="settings-projects" role="region" aria-label="Projects" data-label="Projects" hidden={!onPage('projects')} style={paneStyle('projects')}>
           {account
             ? <ProjectsSettings account={accountPrefs.prefs} state={projects} open={openProject} onOpen={setOpenProject} onOpenDictation={() => go('dictation')} />
             : signInFirst('make projects')}
         </div>
 
-        <div id="settings-connections" hidden={section !== 'connections'}>
-          {isDesktop() ? <LocalMcpCard active={section === 'connections'} /> : null}
+        <div id="settings-connections" role="region" aria-label="Connections" data-label="Connections" hidden={!onPage('connections')} style={paneStyle('connections')}>
+          {isDesktop() ? <LocalMcpCard active={onPage('connections')} /> : null}
           {account ? <AiProvidersCard account={accountPrefs} /> : signInFirst('connect OpenAI, Gemini, Anthropic, or OpenRouter API keys')}
-          <ConnectionsSettings signedIn={!!account} active={section === 'connections'} />
+          <ConnectionsSettings signedIn={!!account} active={onPage('connections')} />
         </div>
 
-        <div id="settings-agents" hidden={section !== 'agents'}>
+        <div id="settings-agents" role="region" aria-label="Agent notifications" data-label="Agent notifications" hidden={!onPage('agents')} style={paneStyle('agents')}>
             {isDesktop() && (
               <>
               <Section title="Claude Code sessions">
@@ -797,21 +836,21 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
 
         {isDesktop() && (
           <>
-          <div id="settings-assistant" hidden={section !== 'assistant'}>
+          <div id="settings-assistant" role="region" aria-label="Assistant" data-label="Assistant" hidden={!onPage('assistant')} style={paneStyle('assistant')}>
             {account ? <ModelsCard account={accountPrefs} /> : null}
-            <AssistantSettings active={section === 'assistant'} settings={settings} onSettings={(change) => setSettings((current) => current ? { ...current, ...change(current) } : current)} />
+            <AssistantSettings active={onPage('assistant')} settings={settings} onSettings={(change) => setSettings((current) => current ? { ...current, ...change(current) } : current)} />
           </div>
-          <div id="settings-machine" hidden={section !== 'machine'}>
-            <MachineSettings active={section === 'machine'} />
+          <div id="settings-machine" role="region" aria-label="This Mac" data-label="This Mac" hidden={!onPage('machine')} style={paneStyle('machine')}>
+            <MachineSettings active={onPage('machine')} />
           </div>
           </>
         )}
 
-        <div id="settings-shortcuts" hidden={section !== 'shortcuts'}>
+        <div id="settings-shortcuts" role="region" aria-label="Shortcuts" data-label="Shortcuts" hidden={!onPage('shortcuts')} style={paneStyle('shortcuts')}>
           <ShortcutsPanel shortcuts={shortcuts} />
         </div>
         {isDesktop() && (
-        <div id="settings-pill" hidden={section !== 'pill'}>
+        <div id="settings-pill" role="region" aria-label="Pill" data-label="Pill" hidden={!onPage('pill')} style={paneStyle('pill')}>
           <div className="ev-pill-stage" aria-hidden>
             <span className="ev-pill-sample" data-tint={tint} style={{ '--pill-alpha': opacity / 100 } as CSSProperties}>
               <i /><b>0:12</b><em /><span>Stop</span>
@@ -875,7 +914,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           {(lookError || typeLiveError) && <p role="alert" className="ev-set-hint">{lookError ?? typeLiveError}</p>}
         </div>
         )}
-        <div id="settings-capture" hidden={section !== 'capture'}>
+        <div id="settings-capture" role="region" aria-label="Capture" data-label="Capture" hidden={!onPage('capture')} style={paneStyle('capture')}>
         {isDesktop() && (
           <Section title="Meetings">
             <Switch
@@ -998,7 +1037,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         )}
 
         </div>
-        <div id="settings-permissions" hidden={section !== 'permissions'}>
+        <div id="settings-permissions" role="region" aria-label="Permissions" data-label="Permissions" hidden={!onPage('permissions')} style={paneStyle('permissions')}>
         {isDesktop() && (
           <PermissionsPage
             permissions={permissions}
@@ -1016,7 +1055,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         )}
 
         </div>
-        <div hidden={section !== 'account'}>
+        <div hidden={!onPage('account')} style={paneStyle('account')}>
         {isDesktop() && (
           <Section title="Updates">
             <UpdatesCard />

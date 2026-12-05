@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   AppWindow,
   AudioLines,
+  AudioWaveform,
   Camera,
   ClipboardList,
   EyeOff,
+  Images,
   Layers,
   Mic,
+  Radio,
   RotateCcw,
   ScanText,
   Search,
@@ -34,6 +37,7 @@ import {
   openKeyboardSettings,
   openPrivacySettings,
   relaunchApp,
+  releaseSystemShortcut,
   requestAccessibility,
   requestInputMonitoring,
   resetAllHotkeys,
@@ -74,6 +78,9 @@ const FALLBACK_DEFAULTS: HotkeyBindings = {
   note: 'Alt+Shift+N',
   overview: 'Alt+Shift+O',
   screen_context: 'Alt+Shift+C',
+  screenshot: 'Alt+Shift+4',
+  meeting: 'Alt+Shift+M',
+  voice_note: 'Alt+Shift+A',
 };
 
 const NOTHING_HELD: HeldModifiers = { meta: false, ctrl: false, alt: false, shift: false };
@@ -127,6 +134,9 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
           note: settings.note_hotkey ?? '',
           overview: settings.overview_hotkey ?? '',
           screen_context: settings.screen_context_hotkey ?? '',
+          screenshot: settings.screenshot_hotkey ?? '',
+          meeting: settings.meeting_hotkey ?? '',
+          voice_note: settings.voice_note_hotkey ?? '',
         }
       : FALLBACK_DEFAULTS;
     bindingsRef.current = next;
@@ -191,7 +201,7 @@ type Notice =
   | { kind: 'taken'; accelerator: string; by: HotkeyAction };
 
 /**
- * Compact Raycast / game-style keybinding row:
+ * Compact keybinding row:
  * [Icon] Command name ··· [hover Clear / Reset] [⌘ Space | Add Hotkey]
  */
 export function ShortcutRow({
@@ -249,6 +259,22 @@ export function ShortcutRow({
       setBusy(false);
     }
   }, [action, reload, recheckFn, changed, fail]);
+
+  /** Saves `accelerator` (when given) and turns off the macOS shortcut that has the same keys. */
+  const takeFromMacos = useCallback(async (accelerator?: string) => {
+    setBusy(true);
+    try {
+      if (accelerator !== undefined) await setHotkey(action, accelerator);
+      await releaseSystemShortcut(action);
+      setNotice(null);
+      await reload();
+      changed();
+    } catch (error) {
+      fail(error, accelerator ?? '');
+    } finally {
+      setBusy(false);
+    }
+  }, [action, reload, changed, fail]);
 
   const propose = useCallback(async (accelerator: string) => {
     setNotice(null);
@@ -374,8 +400,11 @@ export function ShortcutRow({
                 <button
                   type="button"
                   className="ev-kb-conflict-badge"
-                  title={`${keysText(value)} conflicts with ${shortConflictLabel(savedConflict)}. Click to rebind.`}
-                  onClick={savedConflict.kind === 'system' ? () => { void openKeyboardSettings().catch(() => {}); } : record}
+                  title={savedConflict.kind === 'system'
+                    ? `${keysText(value)} is also ${shortConflictLabel(savedConflict)}. Click to turn that off in macOS so Eavesy gets it.`
+                    : `${keysText(value)} conflicts with ${shortConflictLabel(savedConflict)}. Click to pick other keys.`}
+                  disabled={busy}
+                  onClick={savedConflict.kind === 'system' ? () => { void takeFromMacos(); } : record}
                 >
                   <AlertTriangle size={11} strokeWidth={2.2} aria-hidden />
                   <span>{shortConflictLabel(savedConflict)}</span>
@@ -467,9 +496,13 @@ export function ShortcutRow({
           <span>Conflicts with <strong>{shortConflictLabel(notice.conflict)}</strong></span>
           <span className="ev-kb-inline-actions">
             {notice.conflict.kind === 'system' ? (
-              <Button variant="outline" size="sm" onClick={() => { void openKeyboardSettings().catch(() => {}); }}>Keyboard Settings</Button>
-            ) : null}
-            <Button variant="primary" size="sm" loading={busy} onClick={() => { void commit(notice.accelerator); }}>Use anyway</Button>
+              <>
+                <Button variant="primary" size="sm" loading={busy} onClick={() => { void takeFromMacos(notice.accelerator); }}>Turn off in macOS</Button>
+                <Button variant="quiet" size="sm" onClick={() => { void openKeyboardSettings().catch(() => {}); }}>Keyboard Settings</Button>
+              </>
+            ) : (
+              <Button variant="primary" size="sm" loading={busy} onClick={() => { void commit(notice.accelerator); }}>Use anyway</Button>
+            )}
             <Button variant="quiet" size="sm" disabled={busy} onClick={() => setNotice(null)}>Cancel</Button>
           </span>
         </div>
@@ -511,39 +544,42 @@ interface ShortcutSpec {
 
 const SHORTCUT_GROUPS: { id: string; title: string; items: ShortcutSpec[] }[] = [
   {
-    id: 'search',
-    title: 'Search & Panels',
+    id: 'capture',
+    title: 'Capture',
     items: [
-      { action: 'spotlight', label: 'Spotlight search', tooltip: 'Search apps, files, captures, and calculator (Raycast replacement)', keywords: 'spotlight raycast search launcher apps files cmd space', icon: Search },
-      { action: 'toggle', label: 'Open Eavesy', tooltip: 'Show or hide the Eavesy history panel', keywords: 'open eavesy panel window toggle history', icon: AppWindow },
-      { action: 'control', label: 'Show or hide pill', tooltip: 'Hide or restore the floating capture bar', keywords: 'hide show pill hud bar control screen share', icon: EyeOff },
-      { action: 'overview', label: 'Sessions overview', tooltip: 'Toggle the AI sessions and dev ports drawer', keywords: 'sessions overview drawer claude codex ports', icon: Layers },
+      { action: 'screenshot', label: 'Take screenshot', tooltip: 'Save a screenshot to Eavesy. During a meeting it joins the meeting.', keywords: 'screenshot take capture screen image snap picture', icon: Camera },
+      { action: 'screen', label: 'Record screen', tooltip: 'Press to start a screen recording with audio, press again to stop', keywords: 'record screen video loom capture', icon: Video },
+      { action: 'meeting', label: 'Record meeting', tooltip: 'Press to record both sides of a call, press again to stop', keywords: 'record meeting call audio system zoom meet teams', icon: Radio },
+      { action: 'voice_note', label: 'Record voice note', tooltip: 'Press to record a voice note you keep, press again to stop', keywords: 'voice note memo record audio mic', icon: AudioWaveform },
+      { action: 'screen_context', label: 'Capture screen context', tooltip: 'Snapshot the active window, URL and text for AI agents', keywords: 'screen context window snapshot agent', icon: ScanText },
     ],
   },
   {
     id: 'voice',
-    title: 'Voice & AI',
+    title: 'Talk and write',
     items: [
-      { action: 'dictation', label: 'Dictate (Talk)', tooltip: 'Hold or tap to dictate into the active app', keywords: 'talk dictate voice mic type speech', icon: Mic },
+      { action: 'dictation', label: 'Talk', tooltip: 'Hold or tap to dictate into the app you are in', keywords: 'talk dictate voice mic type speech', icon: Mic },
       { action: 'assistant', label: 'Talk to Eavesy', tooltip: 'Ask Eavesy by voice', keywords: 'assistant ask ai voice talk to eavesy', icon: AudioLines },
-      { action: 'note', label: 'Quick note', tooltip: 'Focus the quick-note box in the floating bar', keywords: 'quick note jot text capture', icon: StickyNote },
-      { action: 'fill', label: 'Fill field', tooltip: 'Paste saved snippet into the focused form field', keywords: 'fill form snippet autofill paste email', icon: TextCursorInput },
+      { action: 'note', label: 'Quick note', tooltip: 'Jump to the note box in the floating bar', keywords: 'quick note jot text capture', icon: StickyNote },
+      { action: 'fill', label: 'Fill field', tooltip: 'Paste a saved value into the form field you are in', keywords: 'fill form snippet autofill paste email', icon: TextCursorInput },
     ],
   },
   {
-    id: 'capture',
-    title: 'Capture & History',
+    id: 'open',
+    title: 'Open',
     items: [
-      { action: 'screen', label: 'Record screen', tooltip: 'Start or stop a screen recording with audio', keywords: 'record screen video loom capture', icon: Video },
-      { action: 'screen_context', label: 'Capture screen context', tooltip: 'Snapshot active window, URL, and text for AI agents', keywords: 'screen context window snapshot agent', icon: ScanText },
+      { action: 'spotlight', label: 'Search', tooltip: 'Search your captures and Eavesy commands', keywords: 'spotlight search launcher find commands cmd space', icon: Search },
+      { action: 'toggle', label: 'Open Eavesy', tooltip: 'Show or hide the Eavesy panel', keywords: 'open eavesy panel window toggle history', icon: AppWindow },
+      { action: 'screenshots', label: 'Screenshot history', tooltip: 'Browse and paste recent screenshots', keywords: 'screenshots images history snaps', icon: Images },
       { action: 'clipboard', label: 'Clipboard history', tooltip: 'Browse and paste recently copied items', keywords: 'clipboard history copy paste', icon: ClipboardList },
-      { action: 'screenshots', label: 'Screenshot history', tooltip: 'Browse and paste recent screenshots', keywords: 'screenshots images history snaps', icon: Camera },
+      { action: 'overview', label: 'Sessions overview', tooltip: 'Show your AI agent sessions and dev ports', keywords: 'sessions overview drawer claude codex ports agents', icon: Layers },
+      { action: 'control', label: 'Show or hide pill', tooltip: 'Hide the floating bar, or bring it back', keywords: 'hide show pill hud bar control screen share', icon: EyeOff },
     ],
   },
 ];
 
 /**
- * Full Raycast / game-style keybinding table for Settings → Shortcuts.
+ * Keybinding table for Settings → Shortcuts, grouped by what you're doing.
  * Clean filter bar, compact icon + command rows, click-to-rebind pills, zero prose walls.
  */
 export function ShortcutsPanel({ shortcuts }: { shortcuts: Shortcuts }) {

@@ -284,6 +284,7 @@ pub fn run() {
             commands::set_hotkey,
             commands::check_hotkey,
             commands::check_all_hotkeys,
+            commands::release_system_shortcut,
             commands::get_hotkey_defaults,
             commands::reset_hotkey,
             commands::reset_all_hotkeys,
