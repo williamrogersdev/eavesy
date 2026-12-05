@@ -354,7 +354,7 @@ private struct Transcript: View {
 /// read from the account when it doesn't or the note has changed.
 private struct RemoteNote: View {
     @Environment(AppModel.self) private var model
-    let item: LibraryItem
+    let item: LibraryRow
     @State private var text: String?
     @State private var failed = false
 

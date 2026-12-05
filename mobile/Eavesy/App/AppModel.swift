@@ -34,7 +34,7 @@ final class QuickActions {
 /// something in the account.
 enum LibraryEntry: Identifiable {
     case local(OutboxItem)
-    case remote(LibraryItem)
+    case remote(LibraryRow)
 
     var id: String {
         switch self {
@@ -83,7 +83,7 @@ final class AppModel {
     private var boot: Task<Void, Never>?
     /// The rows of the account's library that are loaded: the newest page,
     /// and each page scrolled to since.
-    private(set) var remote: [LibraryItem] = []
+    private(set) var remote: [LibraryRow] = []
     private(set) var hasMore = false
     private(set) var remoteCount = 0
     private(set) var filter = LibraryFilter.all
@@ -204,7 +204,7 @@ final class AppModel {
             .map(LibraryEntry.remote)
         // Below the last loaded row the list isn't known yet; older outbox items wait for their page.
         let floor = hasMore ? remote.last?.date : nil
-        rows += items.filter { matches($0) && (floor.map { floor in $0.createdAt >= floor } ?? true) }.map(LibraryEntry.local)
+        rows += items.filter { item in matches(item) && (floor.map { item.createdAt >= $0 } ?? true) }.map(LibraryEntry.local)
         return rows.sorted { $0.date > $1.date }
     }
 
@@ -287,7 +287,7 @@ final class AppModel {
     }
 
     /// Keeps a note's text once it has been read, so it opens and searches offline.
-    func remember(text: String, for item: LibraryItem) {
+    func remember(text: String, for item: LibraryRow) {
         library?.setBody(text, for: item.id)
     }
 

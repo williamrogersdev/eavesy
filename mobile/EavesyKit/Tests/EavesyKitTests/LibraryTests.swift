@@ -55,7 +55,7 @@ final class LibraryTests: XCTestCase {
         let changes = (0..<7).map { change("capture", "n\($0)", title: "Note \($0)", at: $0 < 3 ? 5_000 : Double(1_000 + $0)) }
         try library.apply(changes, cursor: "c")
         var seen: [String] = []
-        var last: LibraryItem?
+        var last: LibraryRow?
         while true {
             let page = library.page(after: last, limit: 2)
             if page.isEmpty { break }

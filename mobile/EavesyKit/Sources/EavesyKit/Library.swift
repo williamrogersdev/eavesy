@@ -3,7 +3,7 @@ import SQLite3
 
 /// One thing in the account as this phone knows it: a recording or a capture,
 /// from any device.
-public struct LibraryItem: Sendable, Identifiable, Equatable {
+public struct LibraryRow: Sendable, Identifiable, Equatable {
     public enum Kind: String, Sendable, Codable { case recording, note, photo, screenshot }
 
     /// `session:<id>` or `capture:<id>`: the two kinds of thing have separate ids.
@@ -92,8 +92,8 @@ public final class LibraryStore: @unchecked Sendable {
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try open(url)
         do {
+            try open(url)
             try migrate()
         } catch {
             // A file this build can't read is a cache gone bad: the account still has everything.
@@ -226,7 +226,7 @@ public final class LibraryStore: @unchecked Sendable {
         ])
     }
 
-    private static func kind(of change: LibraryChange) -> LibraryItem.Kind? {
+    private static func kind(of change: LibraryChange) -> LibraryRow.Kind? {
         if change.type == "session" { return .recording }
         switch change.kind {
         case "note": return .note
@@ -237,7 +237,7 @@ public final class LibraryStore: @unchecked Sendable {
         }
     }
 
-    private static func untitled(_ kind: LibraryItem.Kind) -> String {
+    private static func untitled(_ kind: LibraryRow.Kind) -> String {
         switch kind {
         case .recording: "Recording"
         case .note: "Note"
@@ -249,7 +249,7 @@ public final class LibraryStore: @unchecked Sendable {
     // MARK: Reading
 
     /// A page of the list, newest first. `after` is the last row of the page before.
-    public func page(_ filter: LibraryFilter = .all, after: LibraryItem? = nil, limit: Int = 50) -> [LibraryItem] {
+    public func page(_ filter: LibraryFilter = .all, after: LibraryRow? = nil, limit: Int = 50) -> [LibraryRow] {
         var clauses: [String] = []
         var values: [Any?] = []
         if let sql = filter.sql { clauses.append("(\(sql))") }
@@ -263,7 +263,7 @@ public final class LibraryStore: @unchecked Sendable {
 
     /// Items whose title, preview or text has every word of `text`, best match first.
     /// The last word matches as a prefix, so results arrive while typing.
-    public func search(_ text: String, filter: LibraryFilter = .all, limit: Int = 50) -> [LibraryItem] {
+    public func search(_ text: String, filter: LibraryFilter = .all, limit: Int = 50) -> [LibraryRow] {
         let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { "\"\($0)\"" }
         guard !words.isEmpty else { return [] }
         let match = words.joined(separator: " ") + "*"
@@ -276,12 +276,12 @@ public final class LibraryStore: @unchecked Sendable {
         """, [match, limit])
     }
 
-    public func item(_ id: String) -> LibraryItem? {
+    public func item(_ id: String) -> LibraryRow? {
         rows("SELECT \(Self.columns) FROM items WHERE key = ?", [id]).first
     }
 
     /// The row for something a device captured under this id (an outbox item's own id).
-    public func item(clientId: String) -> LibraryItem? {
+    public func item(clientId: String) -> LibraryRow? {
         rows("SELECT \(Self.columns) FROM items WHERE client_id = ? LIMIT 1", [clientId.lowercased()]).first
     }
 
@@ -331,12 +331,12 @@ public final class LibraryStore: @unchecked Sendable {
         "created_at", "updated_at", "has_thumb", "device_name", "this_device", "source",
     ].map { "items.\($0)" }.joined(separator: ", ")
 
-    private func rows(_ sql: String, _ values: [Any?]) -> [LibraryItem] {
-        var out: [LibraryItem] = []
+    private func rows(_ sql: String, _ values: [Any?]) -> [LibraryRow] {
+        var out: [LibraryRow] = []
         try? query(sql, values) { row in
             guard let key = Self.text(row, 0), let remoteId = Self.text(row, 1),
-                  let kind = Self.text(row, 4).flatMap(LibraryItem.Kind.init(rawValue:)) else { return }
-            out.append(LibraryItem(
+                  let kind = Self.text(row, 4).flatMap(LibraryRow.Kind.init(rawValue:)) else { return }
+            out.append(LibraryRow(
                 id: key,
                 remoteId: remoteId,
                 clientId: Self.text(row, 2),
