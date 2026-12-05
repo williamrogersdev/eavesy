@@ -108,6 +108,8 @@ final class AppModel {
 
     /// The meeting under way or about to start, from the account's calendars.
     private(set) var calendar: CalendarNow?
+    /// What the user's meetings left open, a group per meeting.
+    private(set) var todo: [TodoGroup] = []
     /// The conversation with Eavesy that is open, if one is.
     var asking: AskScope?
 
@@ -286,8 +288,10 @@ final class AppModel {
         do {
             // The calendar is a nicety: its failure never hides the library.
             async let meetings = try? api.calendar()
+            async let open = try? api.todo()
             try await librarySync.pull()
             calendar = await meetings ?? calendar
+            todo = await open.map(Todo.groups) ?? todo
             if account == nil, let account = try? await api.account() {
                 self.account = account
                 UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: "account")
@@ -700,6 +704,7 @@ final class AppModel {
         signedIn = false
         account = nil
         calendar = nil
+        todo = []
         UserDefaults.standard.removeObject(forKey: "account")
         library?.clear()
         media.clear()

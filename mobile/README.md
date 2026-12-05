@@ -54,6 +54,10 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   `features: ["phone"]`; the server searches the account's library itself and
   returns the answer. From a recording's page the question goes to
   `/api/meetings/{id}/chat` and is answered from that recording alone.
+- **To do** (`TodoView`). What the user's meetings left open, a group per
+  meeting, read with `POST /api/assistant/library` (`action_items`, open) on
+  each refresh. A row on the first page says how many; a meeting's name opens
+  its page. Read-only for now.
 - **Meetings.** `GET /api/calendar-events` gives the meeting under way or
   starting within 30 minutes; the library shows it with a Record button. That
   recording is sent with `kind: "meeting"` and the event's title, so the

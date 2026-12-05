@@ -201,6 +201,12 @@ public struct EavesyAPI: Sendable {
         return answer.reply.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// What the user's meetings left still to do, newest meeting first.
+    public func todo(limit: Int = 50) async throws -> [TodoItem] {
+        let answer: LibraryAnswer<Items<TodoItem>> = try await json("POST", "/api/assistant/library", json: Todo.body(limit: limit))
+        return answer.data.items
+    }
+
     // MARK: Live
 
     /// A one-time ticket and the socket URL that says when another device saved something.
@@ -271,5 +277,6 @@ private struct TurnReply: Decodable {
     struct Block: Decodable { let type: String; let text: String? }
     let content: [Block]
 }
+private struct LibraryAnswer<T: Decodable>: Decodable { let data: T }
 private struct LiveTicket: Decodable { let userId: String; let ticket: String }
 private struct Items<T: Decodable>: Decodable { let items: [T] }
