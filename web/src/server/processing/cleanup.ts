@@ -129,11 +129,11 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
   // Objects first, rows after: if an R2 delete fails, the rows are still
   // there for the next run to find.
   const deletedCaptures = await db
-    .select({ id: captures.id, r2Key: captures.r2Key })
+    .select({ id: captures.id, r2Key: captures.r2Key, thumbR2Key: captures.thumbR2Key })
     .from(captures)
     .where(lte(captures.deletedAt, cutoff))
     .limit(200);
-  await deleteObjects(env, deletedCaptures.map((capture) => capture.r2Key));
+  await deleteObjects(env, deletedCaptures.flatMap((capture) => (capture.thumbR2Key ? [capture.r2Key, capture.thumbR2Key] : [capture.r2Key])));
   await deleteRows(db, captures, captures.id, deletedCaptures.map((capture) => capture.id));
 
   const deletedDictations = await db

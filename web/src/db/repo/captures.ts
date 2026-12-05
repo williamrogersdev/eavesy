@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { pid } from '../ids';
 import { captures, devices } from '../schema';
@@ -197,6 +197,8 @@ export async function replaceNote(
     r2Key: string;
     /** Only while the row still points at this object: null when another edit moved it first. */
     ifR2Key?: string;
+    /** Only while the note has not changed after this time: null when someone edited it since. */
+    ifNotUpdatedAfter?: number;
     title?: string | null;
   },
 ): Promise<number | null> {
@@ -219,6 +221,7 @@ export async function replaceNote(
         eq(captures.kind, 'note'),
         isNull(captures.deletedAt),
         args.ifR2Key === undefined ? undefined : eq(captures.r2Key, args.ifR2Key),
+        args.ifNotUpdatedAfter === undefined ? undefined : lte(captures.updatedAt, args.ifNotUpdatedAfter),
       ),
     )
     .returning({ updatedAt: captures.updatedAt });
@@ -362,12 +365,65 @@ export async function rename(
     .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId)));
 }
 
+/** False when there was no such capture. */
 export async function softDelete(
   db: AppDb,
   args: { captureId: string; userId: string },
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const now = Date.now();
+  const rows = await db
     .update(captures)
-    .set({ deletedAt: Date.now(), updatedAt: Date.now() })
-    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId)));
+    .set({ deletedAt: now, updatedAt: now })
+    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId)))
+    .returning({ id: captures.id });
+  return rows.length > 0;
+}
+
+/**
+ * Records the small JPEG the uploading device cut for an image. Does not touch
+ * `updatedAt`: a thumbnail changes nothing a client lists, and its arrival must
+ * not move the change feed.
+ */
+export async function setThumb(
+  db: AppDb,
+  args: { captureId: string; userId: string; thumbR2Key: string },
+): Promise<boolean> {
+  const rows = await db
+    .update(captures)
+    .set({ thumbR2Key: args.thumbR2Key })
+    .where(
+      and(
+        eq(captures.id, args.captureId),
+        eq(captures.userId, args.userId),
+        eq(captures.kind, 'image'),
+        isNull(captures.deletedAt),
+      ),
+    )
+    .returning({ id: captures.id });
+  return rows.length > 0;
+}
+
+/**
+ * The text a phone recognized in a picture, kept in `transcript` (unused for
+ * images until now). Returns the change time, or null when there is no such
+ * live image.
+ */
+export async function setImageText(
+  db: AppDb,
+  args: { captureId: string; userId: string; text: string },
+): Promise<number | null> {
+  const now = Date.now();
+  const rows = await db
+    .update(captures)
+    .set({ transcript: args.text, transcriptStatus: 'complete', transcriptError: null, updatedAt: now })
+    .where(
+      and(
+        eq(captures.id, args.captureId),
+        eq(captures.userId, args.userId),
+        eq(captures.kind, 'image'),
+        isNull(captures.deletedAt),
+      ),
+    )
+    .returning({ updatedAt: captures.updatedAt });
+  return rows[0]?.updatedAt ?? null;
 }

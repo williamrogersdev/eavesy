@@ -5,6 +5,8 @@ import { readCappedBody } from '@/lib/http/cap-body';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { pid } from '@/db/ids';
+import { devices } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import * as capturesRepo from '@/db/repo/captures';
 import { resolveIngestActor } from '@/server/device-auth';
 import { publishSync } from '@/server/drops-hub';
@@ -28,6 +30,14 @@ const TYPES: Record<string, { ext: string } & (typeof IMAGE | typeof NOTE)> = {
 };
 
 const clientIdSchema = z.string().uuid();
+
+// What an image was taken with, when the uploader says. Without it, a screenshot.
+const imageModeSchema = z.enum(['photo', 'screenshot']);
+
+async function devicePlatform(db: ReturnType<typeof getDb>, deviceId: string | undefined): Promise<string | undefined> {
+  if (!deviceId) return undefined;
+  return (await db.select({ platform: devices.platform }).from(devices).where(eq(devices.id, deviceId)).limit(1))[0]?.platform;
+}
 
 // Screenshots, pasted images and notes from the Mac app, so the user's other Macs can
 // show them in their history. Device-token auth, like /api/sessions.
@@ -85,11 +95,15 @@ export const Route = createFileRoute('/api/devices/captures/')({
           return Response.json({ error: `${type.kind} too large (${type.maxBytes / (1024 * 1024)} MB max)` }, { status: 413 });
         }
         if (!request.body) return Response.json({ error: 'empty upload' }, { status: 400 });
+        const modeHeader = request.headers.get('x-capture-mode');
+        const mode = modeHeader === null ? null : imageModeSchema.safeParse(modeHeader.trim().toLowerCase());
+        if (mode && !mode.success) return Response.json({ error: 'invalid x-capture-mode' }, { status: 400 });
 
         const db = getDb();
         const existing = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
         if (existing) return Response.json({ id: existing.id, idempotent: true });
 
+        const source = (await devicePlatform(db, actor.deviceId)) === 'ios' ? 'ios' : 'desktop';
         const chargedAt = Date.now();
         const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
         if (overQuota) return overQuota;
@@ -136,8 +150,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
             id: captureId,
             userId: actor.userId,
             kind: type.kind,
-            captureMode: type.captureMode,
-            source: 'desktop',
+            captureMode: type.kind === 'image' && mode?.success ? mode.data : type.captureMode,
+            source,
             title,
             r2Key,
             contentType,
@@ -187,11 +201,20 @@ export const Route = createFileRoute('/api/devices/captures/')({
         if (!Number.isFinite(bytes) || bytes <= 0) return Response.json({ error: 'empty or unsized upload' }, { status: 411 });
         if (bytes > NOTE.maxBytes) return Response.json({ error: `note too large (${NOTE.maxBytes / (1024 * 1024)} MB max)` }, { status: 413 });
         if (!request.body) return Response.json({ error: 'empty upload' }, { status: 400 });
+        // The change time the editor started from: a note changed since is not overwritten.
+        const ifHeader = request.headers.get('x-if-updated-at');
+        const ifUpdatedAt = ifHeader === null ? undefined : Number(ifHeader);
+        if (ifUpdatedAt !== undefined && (!Number.isSafeInteger(ifUpdatedAt) || ifUpdatedAt < 0)) {
+          return Response.json({ error: 'invalid x-if-updated-at' }, { status: 400 });
+        }
 
         const db = getDb();
         const existing = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
         if (!existing || existing.deletedAt !== null || existing.kind !== 'note') {
           return Response.json({ error: 'not found' }, { status: 404 });
+        }
+        if (ifUpdatedAt !== undefined && existing.updatedAt > ifUpdatedAt) {
+          return Response.json({ error: 'conflict', updatedAt: existing.updatedAt }, { status: 409 });
         }
         // Read (at most 1 MB) before anything is charged or stored. Null when the
         // body runs past content-length; any other failure is left to throw.
@@ -227,6 +250,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
               bytes,
               r2Key,
               ifR2Key: current.r2Key,
+              ifNotUpdatedAfter: ifUpdatedAt,
               title: headerText(request.headers.get('x-title')),
             });
             if (updatedAt !== null) {
@@ -239,6 +263,11 @@ export const Route = createFileRoute('/api/devices/captures/')({
             if (!now || now.deletedAt !== null || now.kind !== 'note') {
               await discard();
               return Response.json({ error: 'not found' }, { status: 404 });
+            }
+            // Edited elsewhere since the editor read it: nothing of this edit is kept.
+            if (ifUpdatedAt !== undefined && now.updatedAt > ifUpdatedAt) {
+              await discard();
+              return Response.json({ error: 'conflict', updatedAt: now.updatedAt }, { status: 409 });
             }
             current = now;
           }

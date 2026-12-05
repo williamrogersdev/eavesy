@@ -283,6 +283,20 @@ Session routes derive the user from that token and do not accept a caller-
 supplied user ID. Legacy one-shot desktop transcription still has a separate
 shared-token compatibility route; it is not used for long-form recording.
 
+Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
+
+- `GET /api/devices/changes?cursor=&limit=` is one feed of finished recordings
+  and device-shared captures (images, notes) from every device, deletions
+  included (`deletedAt`), oldest change first. The cursor is opaque: one
+  `(updated_at, id)` position per table.
+- `GET/POST/PUT /api/devices/captures` list, upload and edit captures. A note
+  `PUT` with `x-if-updated-at` answers 409 when the note changed since.
+- `GET` or `DELETE /api/devices/captures/:id`; `?thumb=1` returns the small
+  JPEG the uploading device sent with `PUT /api/devices/captures/:id/thumb`
+  (no server-side resizing). `PUT .../text` stores text a phone recognized in
+  a picture as its transcript.
+- `GET /api/search` also accepts device tokens.
+
 ## Search and MCP
 
 Completed meetings are embedded with Workers AI using 1024 dimensions and
