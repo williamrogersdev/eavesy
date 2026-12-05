@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, type CSSProperties } from 'react';
 
 /**
  * Eavesy's mascot: a marigold bean in a navy hat. The hat lifts off
@@ -56,7 +56,8 @@ const CSS = `
 .evm-eyes{transform-origin:50% 50%}
 .evm-pupils{transition:transform 400ms cubic-bezier(.2,.8,.2,1)}
 
-.evm-idle .evm-eyes,.evm-listening .evm-eyes{animation:evm-blink 8.3s infinite}
+.evm[data-blink="a"] .evm-eyes{animation:evm-blink-a 249ms 1}
+.evm[data-blink="b"] .evm-eyes{animation:evm-blink-b 415ms 1}
 .evm-full.evm-idle .evm-pupils{animation:evm-glance 13.1s ease-in-out infinite}
 .evm-full.evm-idle .evm-breathe{animation:evm-breathe 4.1s ease-in-out infinite}
 .evm-thinking .evm-pupils{animation:evm-ponder 3s ease-in-out infinite alternate}
@@ -67,7 +68,8 @@ const CSS = `
 .evm-z:nth-of-type(2){animation-delay:1.5s;font-size:7px}
 .evm-q{fill:var(--evm-smoke);font:800 13px ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif}
 
-@keyframes evm-blink{0%,57%,60%,95%,100%{transform:scaleY(1)}58.5%,96.5%{transform:scaleY(.1)}}
+@keyframes evm-blink-a{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.1)}}
+@keyframes evm-blink-b{0%,100%{transform:scaleY(1)}30%{transform:scaleY(.1)}}
 @keyframes evm-glance{0%,40%,100%{transform:translate(0,0)}46%,62%{transform:translate(1.3px,-.3px)}68%,74%{transform:translate(-1px,0)}}
 @keyframes evm-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-.6px)}}
 @keyframes evm-ponder{0%{transform:translate(-1.4px,-.8px)}100%{transform:translate(1.4px,-.8px)}}
@@ -82,6 +84,44 @@ const CSS = `
   .evm-listening .evm-hat{transform:translateY(-3px) rotate(-3deg)!important}
 }
 `;
+
+/**
+ * The blink: two per 8.3 s, a quick one and a slow one. A timer starts each
+ * as a short one-off animation rather than one endless keyframe loop, because
+ * WebKit can't hand an SVG group's transform to the compositor: an endless
+ * loop repaints the page every frame, though the eyes only move for 8% of it.
+ * In the idle HUD, which is always on screen, that loop alone kept WebKit
+ * busy at about 4% CPU.
+ *
+ * The timing is the old loop's: a quick blink 57% of the way in, a slower
+ * one at 95%. Each entry is a blink and the time since the one before it.
+ */
+const FIRST_BLINK_MS = 4731;
+const BLINKS: ReadonlyArray<readonly ['a' | 'b', number]> = [['a', 5146], ['b', 3154]];
+
+function useBlink(enabled: boolean) {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const svg = ref.current;
+    if (!enabled || !svg || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let timer: number | undefined;
+    // Timed against when each blink is due, so a late timer doesn't drift.
+    const blinkAt = (step: number, due: number) => {
+      timer = window.setTimeout(() => {
+        svg.setAttribute('data-blink', BLINKS[step][0]);
+        const next = (step + 1) % BLINKS.length;
+        blinkAt(next, due + BLINKS[next][1]);
+      }, Math.max(0, due - performance.now()));
+    };
+    blinkAt(0, performance.now() + FIRST_BLINK_MS);
+    return () => {
+      window.clearTimeout(timer);
+      svg.removeAttribute('data-blink');
+    };
+  }, [enabled]);
+  return ref;
+}
 
 function clamp01(n: number) {
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
@@ -108,12 +148,14 @@ export function Mascot({
   const lift = state === 'listening' ? 2 + lvl * 4 : state === 'sleeping' ? -3 : 0;
   const tilt = state === 'confused' ? 6 : state === 'listening' ? -3 : 0;
   const bob = -lvl * 2.5;
+  const blinkRef = useBlink(state === 'idle' || state === 'listening');
 
   return (
     <>
       {/* Hoisted and deduped by React 19: one copy in <head> however many mascots render. */}
       <style href="ev-mascot" precedence="default">{CSS}</style>
       <svg
+        ref={blinkRef}
         viewBox="-4 -8 72 72"
         width={size}
         height={size}

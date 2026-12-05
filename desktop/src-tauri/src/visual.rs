@@ -37,6 +37,17 @@ pub async fn capture_screenshot(app: AppHandle) -> Result<String, String> {
     Ok(id)
 }
 
+/// Take screenshot shortcut: same as the command, off the shortcut thread,
+/// with a notice when it can't.
+pub fn take_screenshot_from_shortcut(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = capture_screenshot(app.clone()).await {
+            crate::commands::show_notice(app, "Eavesy couldn't take a screenshot".into(), error);
+        }
+    });
+}
+
 /// Takes a screenshot into the meeting being recorded. Returns the meeting's id.
 /// The control and the panel stay as they are: capture never interrupts.
 async fn attach_to_meeting(app: &AppHandle, recording: &crate::meeting_attachments::Recording) -> Result<String, String> {

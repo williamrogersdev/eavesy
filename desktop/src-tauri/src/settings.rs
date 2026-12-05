@@ -29,6 +29,12 @@ pub const DEFAULT_NOTE_HOTKEY: &str = "Alt+Shift+N";
 pub const DEFAULT_OVERVIEW_HOTKEY: &str = "Alt+Shift+O";
 /// Focused-window screen context capture for AI agents (`Alt+Shift+C`).
 pub const DEFAULT_SCREEN_CONTEXT_HOTKEY: &str = "Alt+Shift+C";
+/// Take a screenshot: 4, like macOS's own ⌘⇧4, in the ⌥⇧ family.
+pub const DEFAULT_SCREENSHOT_HOTKEY: &str = "Alt+Shift+4";
+/// Record a meeting: M, in the ⌥⇧ family.
+pub const DEFAULT_MEETING_HOTKEY: &str = "Alt+Shift+M";
+/// Record a voice note: A as in audio, in the ⌥⇧ family.
+pub const DEFAULT_VOICE_NOTE_HOTKEY: &str = "Alt+Shift+A";
 /// What Talk to Eavesy defaulted to before; `hotkeys::migrate_assistant_default`
 /// moves it when another app also uses it.
 pub const OLD_ASSISTANT_HOTKEY: &str = "Alt+Space";
@@ -105,6 +111,12 @@ pub struct Settings {
     pub overview_hotkey: String,
     #[serde(default = "default_screen_context_hotkey")]
     pub screen_context_hotkey: String,
+    #[serde(default = "default_screenshot_hotkey")]
+    pub screenshot_hotkey: String,
+    #[serde(default = "default_meeting_hotkey")]
+    pub meeting_hotkey: String,
+    #[serde(default = "default_voice_note_hotkey")]
+    pub voice_note_hotkey: String,
     #[serde(default = "new_device_id")]
     pub device_id: String,
     #[serde(default = "new_local_mcp_token")]
@@ -223,6 +235,10 @@ pub struct Settings {
     /// Eavesy moved it off the old ⌥Space default: never move it again.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub assistant_hotkey_settled: Option<bool>,
+    /// Set once the capture shortcuts' defaults were checked against the
+    /// others and other apps (`hotkeys::settle_capture_defaults`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub capture_hotkeys_settled: Option<bool>,
     /// "action:accelerator:app" for each shortcut another app also uses that
     /// Eavesy has already said so about at startup, so it says so once.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
@@ -385,6 +401,18 @@ fn default_screen_context_hotkey() -> String {
     DEFAULT_SCREEN_CONTEXT_HOTKEY.to_string()
 }
 
+fn default_screenshot_hotkey() -> String {
+    DEFAULT_SCREENSHOT_HOTKEY.to_string()
+}
+
+fn default_meeting_hotkey() -> String {
+    DEFAULT_MEETING_HOTKEY.to_string()
+}
+
+fn default_voice_note_hotkey() -> String {
+    DEFAULT_VOICE_NOTE_HOTKEY.to_string()
+}
+
 fn new_device_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -408,6 +436,9 @@ impl Default for Settings {
             note_hotkey: DEFAULT_NOTE_HOTKEY.to_string(),
             overview_hotkey: DEFAULT_OVERVIEW_HOTKEY.to_string(),
             screen_context_hotkey: DEFAULT_SCREEN_CONTEXT_HOTKEY.to_string(),
+            screenshot_hotkey: DEFAULT_SCREENSHOT_HOTKEY.to_string(),
+            meeting_hotkey: DEFAULT_MEETING_HOTKEY.to_string(),
+            voice_note_hotkey: DEFAULT_VOICE_NOTE_HOTKEY.to_string(),
             device_id: new_device_id(),
             local_mcp_token: new_local_mcp_token(),
             setup_completed: false,
@@ -443,6 +474,7 @@ impl Default for Settings {
             assistant_voice_rate: None,
             assistant_memory: None,
             assistant_hotkey_settled: None,
+            capture_hotkeys_settled: None,
             shortcut_conflicts_noted: None,
         }
     }

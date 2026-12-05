@@ -848,6 +848,9 @@ impl Action for MyCapabilities {
                 "sessionsOverview": settings.overview_hotkey,
                 "screenRecording": settings.screen_hotkey,
                 "screenshots": settings.screenshots_hotkey,
+                "takeScreenshot": settings.screenshot_hotkey,
+                "recordMeeting": settings.meeting_hotkey,
+                "voiceNote": settings.voice_note_hotkey,
                 "clipboard": settings.clipboard_hotkey,
             },
             "permissions": {
