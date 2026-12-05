@@ -37,7 +37,11 @@ import { reconcileCalendarBots } from '@/server/meeting-bots/calendar-plan';
 import type { MeetingBotsEnv } from '@/server/meeting-bots/control';
 import { botsAvailable } from '@/server/meeting-bots/service';
 
-/** What the Mac app may change with its device token; the rest needs a web sign-in. */
+/**
+ * What the Mac app may change with its Keychain-stored paired device token;
+ * the rest needs a web sign-in. BYO provider keys stay here so users can
+ * configure OpenAI/Gemini/Anthropic/OpenRouter directly in Mac Settings -> Connections.
+ */
 const MAC_WRITABLE = new Set([
   'notesModel',
   'assistantModel',
@@ -55,6 +59,17 @@ const MAC_WRITABLE = new Set([
   'notetakerName',
 ]);
 
+function isCleanApiKey(value: string): boolean {
+  const trimmed = value.trim();
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 32 || code === 127) return false;
+  }
+  return true;
+}
+
+const optionalApiKey = z.string().max(250).refine(isCleanApiKey, 'invalid key').nullable().optional();
+
 const updateSchema = z.object({
   displayName: z.string().max(100).optional(),
   companyName: z.string().max(120).nullable().optional(),
@@ -68,10 +83,10 @@ const updateSchema = z.object({
   assistantModel: z.string().refine(isAssistantModelId, 'unsupported model').nullable().optional(),
   assistantEffort: z.enum(ASSISTANT_EFFORTS).nullable().optional(),
   spokenLanguages: z.array(z.string().max(12)).max(MAX_SPOKEN_LANGUAGES * 2).optional(),
-  byoAnthropicKey: z.string().max(250).nullable().optional(),
-  byoOpenAiKey: z.string().max(250).nullable().optional(),
-  byoGeminiKey: z.string().max(250).nullable().optional(),
-  byoOpenRouterKey: z.string().max(250).nullable().optional(),
+  byoAnthropicKey: optionalApiKey,
+  byoOpenAiKey: optionalApiKey,
+  byoGeminiKey: optionalApiKey,
+  byoOpenRouterKey: optionalApiKey,
   dictationStyle: z.string().refine(isDictationStyle, 'unsupported style').optional(),
   dictationForAgents: z.boolean().optional(),
   dictationAttachTranscript: z.boolean().optional(),
@@ -191,7 +206,11 @@ export const Route = createFileRoute('/api/me')({
         if (body.defaultLanguage) patch.defaultLanguage = body.defaultLanguage;
         if (body.notesLanguage !== undefined) patch.notesLanguage = body.notesLanguage;
         if (body.notesModel !== undefined) patch.notesModel = body.notesModel;
-        if (body.assistantModel !== undefined) patch.assistantModel = body.assistantModel;
+        if (body.assistantModel !== undefined) {
+          patch.assistantModel = body.assistantModel?.toLowerCase().startsWith('openrouter:')
+            ? body.assistantModel.trim().toLowerCase()
+            : body.assistantModel;
+        }
         if (body.assistantEffort !== undefined) patch.assistantEffort = body.assistantEffort;
         if (body.spokenLanguages) {
           const spoken = normalizeSpokenLanguages(body.spokenLanguages);

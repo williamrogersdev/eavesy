@@ -37,9 +37,13 @@ export interface AssistantRuntime {
   effort: AssistantEffort;
 }
 
+type UserContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 interface ChatMessageOut {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | UserContentPart[] | null;
   tool_call_id?: string;
   tool_calls?: {
     id: string;
@@ -104,7 +108,8 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
     }
 
     if (msg.role === 'user') {
-      const textParts: string[] = [];
+      const parts: UserContentPart[] = [];
+      let hasImage = false;
       for (const block of msg.content) {
         if (block.type === 'tool_result') {
           const resultText =
@@ -119,11 +124,32 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
             content: resultText || (block.is_error ? 'Tool failed.' : ''),
           });
         } else if (block.type === 'text' && block.text) {
-          textParts.push(block.text);
+          parts.push({ type: 'text', text: block.text });
+        } else if (block.type === 'image') {
+          if (block.source.type === 'base64') {
+            hasImage = true;
+            parts.push({
+              type: 'image_url',
+              image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` },
+            });
+          } else if (block.source.type === 'url' && block.source.url) {
+            hasImage = true;
+            parts.push({ type: 'image_url', image_url: { url: block.source.url } });
+          }
         }
       }
-      if (textParts.length) {
-        out.push({ role: 'user', content: textParts.join('\n\n') });
+      if (parts.length) {
+        if (hasImage) {
+          out.push({ role: 'user', content: parts });
+        } else {
+          out.push({
+            role: 'user',
+            content: parts
+              .filter((p): p is Extract<UserContentPart, { type: 'text' }> => p.type === 'text')
+              .map((p) => p.text)
+              .join('\n\n'),
+          });
+        }
       }
       continue;
     }
@@ -147,7 +173,7 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
     }
     out.push({
       role: 'assistant',
-      content: textParts.length ? textParts.join('\n') : null,
+      content: textParts.length ? textParts.join('\n') : toolCalls.length ? null : '',
       ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
     });
   }
@@ -188,10 +214,11 @@ export function createOpenAiCompatAssistantClient(opts: {
   env?: ProviderEnv;
   fetchImpl?: typeof fetch;
 }): AssistantClient {
+  const usingGateway = !opts.baseUrl && Boolean(gatewayBase(opts.env));
   const url = opts.baseUrl ?? providerEndpoint(opts.provider, opts.env);
   const fetcher = opts.fetchImpl ?? fetch;
   const extraHeaders: Record<string, string> = {
-    ...gatewayAuthHeader(opts.env),
+    ...(usingGateway ? gatewayAuthHeader(opts.env) : {}),
     ...(opts.provider === 'openrouter' ? { 'HTTP-Referer': 'https://eavesy.com', 'X-Title': 'Eavesy' } : {}),
   };
 
@@ -200,7 +227,7 @@ export function createOpenAiCompatAssistantClient(opts: {
       create: async (params, reqOpts) => {
         const effort = (params.output_config as { effort?: string } | undefined)?.effort;
         const isReasoningOpenAi = opts.provider === 'openai' && (/^(gpt-5|o\d)/i.test(params.model));
-        const sendReasoningEffort = Boolean(effort && (opts.supportsThinking ?? isReasoningOpenAi));
+        const sendThinking = Boolean(effort && (opts.supportsThinking ?? isReasoningOpenAi));
         const body: Record<string, unknown> = {
           model: params.model,
           messages: toChatMessages(params),
@@ -208,8 +235,12 @@ export function createOpenAiCompatAssistantClient(opts: {
         };
         const tools = toChatTools(params.tools);
         if (tools) body.tools = tools;
-        if (sendReasoningEffort) {
-          body.reasoning_effort = effort;
+        if (sendThinking) {
+          if (opts.provider === 'openrouter') {
+            body.reasoning = { effort };
+          } else {
+            body.reasoning_effort = effort;
+          }
         }
 
         const res = await fetcher(url, {
@@ -244,6 +275,7 @@ export function createOpenAiCompatAssistantClient(opts: {
           content.push({ type: 'text', text: rawText, citations: [] });
         }
 
+        let pushedToolCalls = 0;
         const rawToolCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls : [];
         for (const call of rawToolCalls) {
           if (!isRecord(call)) continue;
@@ -251,6 +283,7 @@ export function createOpenAiCompatAssistantClient(opts: {
           const name = fn && typeof fn.name === 'string' ? fn.name : '';
           if (!name) continue;
           const id = typeof call.id === 'string' && call.id ? call.id : `call_${crypto.randomUUID()}`;
+          pushedToolCalls += 1;
           content.push({
             type: 'tool_use',
             id,
@@ -259,11 +292,15 @@ export function createOpenAiCompatAssistantClient(opts: {
           } as unknown as Anthropic.ContentBlock);
         }
 
-        const stopReason: Anthropic.Message['stop_reason'] = rawToolCalls.length
+        const stopReason: Anthropic.Message['stop_reason'] = pushedToolCalls > 0
           ? 'tool_use'
           : finishReason === 'length'
             ? 'max_tokens'
             : 'end_turn';
+
+        const usageObj = isRecord(json) && isRecord(json.usage) ? json.usage : undefined;
+        const inputTokens = usageObj && typeof usageObj.prompt_tokens === 'number' ? usageObj.prompt_tokens : 0;
+        const outputTokens = usageObj && typeof usageObj.completion_tokens === 'number' ? usageObj.completion_tokens : 0;
 
         return {
           id: isRecord(json) && typeof json.id === 'string' ? json.id : `msg_${crypto.randomUUID()}`,
@@ -274,8 +311,8 @@ export function createOpenAiCompatAssistantClient(opts: {
           stop_reason: stopReason,
           stop_sequence: null,
           usage: {
-            input_tokens: 0,
-            output_tokens: 0,
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
             cache_creation_input_tokens: null,
             cache_read_input_tokens: null,
             cache_creation: null,

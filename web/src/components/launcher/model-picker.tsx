@@ -156,6 +156,14 @@ export function ModelPicker({ model, connected, onSelect, onManageKeys, disabled
             })}
           </DropdownMenu.RadioGroup>
           <DropdownMenu.Separator className="ev-menu-sep" />
+          {model !== null ? (
+            <DropdownMenu.Item className="ev-menu-item" onSelect={() => onSelect(null)}>
+              <span className="ev-model-check" aria-hidden="true" />
+              <span className="ev-model-item-main">
+                <span className="ev-model-item-name">Reset to platform default</span>
+              </span>
+            </DropdownMenu.Item>
+          ) : null}
           <DropdownMenu.Item className="ev-menu-item ev-model-manage" onSelect={onManageKeys}>
             <KeyRound size={12} strokeWidth={1.9} aria-hidden="true" />
             <span>Manage API keys &amp; custom models…</span>

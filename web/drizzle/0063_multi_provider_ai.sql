@@ -1,4 +1,4 @@
-DROP INDEX `users_byo_keys_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `users_byo_keys_idx`;--> statement-breakpoint
 ALTER TABLE `users` ADD `byo_openai_key` text;--> statement-breakpoint
 ALTER TABLE `users` ADD `byo_gemini_key` text;--> statement-breakpoint
 ALTER TABLE `users` ADD `assistant_effort` text;--> statement-breakpoint

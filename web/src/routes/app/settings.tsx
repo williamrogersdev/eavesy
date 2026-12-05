@@ -15,6 +15,7 @@ import {
   assistantModelInfo,
   chosenAssistantModel,
   chosenEffort,
+  DEFAULT_ASSISTANT_MODEL,
   DEFAULT_NOTES_MODEL,
   hasProviderKeyForModel,
   isAssistantEffort,
@@ -22,6 +23,7 @@ import {
   isModelChoice,
   modelNote,
   modelOptions,
+  rawProviderModel,
   type AssistantEffort,
 } from '@/lib/ai/model-choice';
 import { ATTACH_TRANSCRIPT_HINT, dictationStyle, isWritingChoice, WRITING_CHOICES, writingChoice, writingFor, type DictationStyle } from '@/lib/transcription/dictation-style';
@@ -431,9 +433,11 @@ function SettingsPage() {
                         onChange={(e) => void saveLanguage({ assistantModel: e.target.value || null })}
                         className={`${input} sm:w-56`}
                       >
-                        <option value="">Default (Claude Sonnet 5.5)</option>
+                        <option value="">Default ({assistantModelInfo(DEFAULT_ASSISTANT_MODEL).name})</option>
                         {customSelected && me.assistantModel ? (
-                          <option value={me.assistantModel}>{activeInfo.name} (Custom OpenRouter)</option>
+                          <option value={me.assistantModel}>
+                            {rawProviderModel(me.assistantModel)} (Custom OpenRouter{me.hasOpenRouterKey ? '' : ' — connect OpenRouter'})
+                          </option>
                         ) : null}
                         <optgroup label="Built-in · Anthropic">
                           {ASSISTANT_MODEL_CATALOG.filter((m) => m.provider === 'anthropic').map((m) => (

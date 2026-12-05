@@ -10,6 +10,7 @@ import {
   assistantModelInfo,
   chosenEffort,
   DEFAULT_ASSISTANT_EFFORT,
+  DEFAULT_ASSISTANT_MODEL,
   DEFAULT_NOTES_MODEL,
   hasProviderKeyForModel,
   isAssistantEffort,
@@ -112,10 +113,15 @@ export function useAccountPrefs(accountKey: string | null) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [prefs, setPrefs] = useState<AccountPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const prevAccountKeyRef = useRef<string | null>(accountKey);
 
   useEffect(() => {
-    // Signed out: nothing to show, and nothing from the last account.
-    setPrefs(null);
+    const switchedAccount = prevAccountKeyRef.current !== accountKey;
+    prevAccountKeyRef.current = accountKey;
+    if (accountKey === null || switchedAccount) {
+      // Signed out or switched account: clear stale state while loading the new one.
+      setPrefs(null);
+    }
     setError(null);
     if (accountKey === null) return;
     let live = true;
@@ -415,7 +421,7 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
               update({ assistantModel: next || null }, { assistantModel: next || null });
             }}
           >
-            <option value="">Default (Sonnet 5.5)</option>
+            <option value="">Default ({assistantModelInfo(DEFAULT_ASSISTANT_MODEL).name.replace(/^Claude\s+/, '')})</option>
             {PROVIDER_GROUPS.map((group) => (
               <optgroup key={group.id} label={group.label}>
                 {ASSISTANT_MODEL_CATALOG.filter((item) => item.provider === group.id).map((item) => {
@@ -454,7 +460,7 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
             className="flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              const raw = customOpenRouter.trim().replace(/^openrouter:/, '');
+              const raw = customOpenRouter.trim().replace(/^openrouter:/i, '').toLowerCase();
               if (!raw) return;
               const id = `openrouter:${raw}`;
               if (!isAssistantModelId(id)) return;

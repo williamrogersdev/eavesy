@@ -100,12 +100,18 @@ describe('createOpenAiCompatAssistantClient', () => {
     ] as never);
   });
 
-  test('sends reasoning_effort for thinking-enabled Gemini and omits it for non-thinking OpenRouter models', async () => {
+  test('sends reasoning_effort for Gemini thinking, reasoning.effort for OpenRouter thinking, and neither for non-thinking OpenRouter', async () => {
     const sentBodies: Record<string, unknown>[] = [];
+    const sentHeaders: Record<string, string>[] = [];
     const mockFetch: typeof fetch = async (_url, init) => {
+      sentHeaders.push((init?.headers ?? {}) as Record<string, string>);
       sentBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
       return new Response(
-        JSON.stringify({ id: 'c1', choices: [{ finish_reason: 'stop', message: { content: 'Done.' } }] }),
+        JSON.stringify({
+          id: 'c1',
+          choices: [{ finish_reason: 'stop', message: { content: 'Done.' } }],
+          usage: { prompt_tokens: 42, completion_tokens: 17 },
+        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
     };
@@ -114,10 +120,33 @@ describe('createOpenAiCompatAssistantClient', () => {
       provider: 'gemini',
       apiKey: 'AIza-test',
       supportsThinking: true,
+      env: { CF_AIG_TOKEN: 'cf-secret' },
       fetchImpl: mockFetch,
     });
-    await gemini.messages.create({
+    const geminiMsg = await gemini.messages.create({
       model: 'gemini-2.5-pro',
+      max_tokens: 4000,
+      output_config: { effort: 'high' } as never,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Look at this screen' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'QUJD' } },
+          ],
+        },
+        { role: 'assistant', content: [{ type: 'thinking', thinking: 'hmm', signature: 's' } as never] },
+      ],
+    });
+
+    const openrouterThinking = createOpenAiCompatAssistantClient({
+      provider: 'openrouter',
+      apiKey: 'sk-or-test',
+      supportsThinking: true,
+      fetchImpl: mockFetch,
+    });
+    await openrouterThinking.messages.create({
+      model: 'openai/gpt-5.4',
       max_tokens: 4000,
       output_config: { effort: 'high' } as never,
       messages: [{ role: 'user', content: 'hi' }],
@@ -136,8 +165,53 @@ describe('createOpenAiCompatAssistantClient', () => {
       messages: [{ role: 'user', content: 'hi' }],
     });
 
+    // F2: cf-aig-authorization must not leak to direct provider URLs when CF_AI_GATEWAY_BASE_URL is unset
+    expect('cf-aig-authorization' in (sentHeaders[0] ?? {})).toBe(false);
+    // F3: Gemini uses reasoning_effort; OpenRouter thinking uses reasoning: { effort }; non-thinking omits both
     expect(sentBodies[0]?.reasoning_effort).toBe('high');
+    expect(sentBodies[1]?.reasoning).toEqual({ effort: 'high' });
     expect('reasoning_effort' in (sentBodies[1] ?? {})).toBe(false);
+    expect('reasoning_effort' in (sentBodies[2] ?? {})).toBe(false);
+    expect('reasoning' in (sentBodies[2] ?? {})).toBe(false);
+    // F5 + F19: image blocks preserved as image_url; empty assistant turn becomes '' instead of null
+    const geminiMsgs = sentBodies[0]?.messages as { role: string; content: unknown }[];
+    expect(geminiMsgs[0]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Look at this screen' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } },
+      ],
+    });
+    expect(geminiMsgs[1]).toEqual({ role: 'assistant', content: '' });
+    // F8: usage mapped from prompt_tokens/completion_tokens
+    expect(geminiMsg.usage.input_tokens).toBe(42);
+    expect(geminiMsg.usage.output_tokens).toBe(17);
+  });
+
+  test('uses end_turn when tool_calls entries lack function names instead of returning empty tool_use', async () => {
+    const client = createOpenAiCompatAssistantClient({
+      provider: 'openai',
+      apiKey: 'sk-test',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            id: 'c2',
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: { content: 'Done', tool_calls: [{ id: 'bad', type: 'function', function: { name: '' } }] },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+    const res = await client.messages.create({
+      model: 'gpt-4.1',
+      max_tokens: 1000,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(res.stop_reason).toBe('end_turn');
   });
 });
 
