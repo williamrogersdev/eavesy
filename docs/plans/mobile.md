@@ -221,11 +221,15 @@ voice note is ready", sent when the summary lands, opening straight to it.
 Everything else is silent. Before building, confirm with a short spike that a
 Worker can reach `api.push.apple.com` (APNs requires HTTP/2).
 
-**Thumbnails (new).** `GET /api/devices/captures/{id}?w=320` returns a small
-image, made once at upload time or on first request and stored in R2 beside
-the original. List rows use it; the original loads only in the detail view.
-For a capture made on this phone, the thumbnail is cut locally at save time
-and never downloaded.
+**Thumbnails (new).** The device that makes an image capture also makes a
+small JPEG of it (800 px on the long edge, under 256 KB) and gives it to the
+account with `PUT /api/devices/captures/{id}/thumb`. Other devices read it
+with `GET /api/devices/captures/{id}?thumb=1`. The server does no image work:
+there is no resizing binding in `web/`, and the phone already has the pixels.
+A capture with no thumbnail (an older one, or one from a device that doesn't
+send them yet) answers 404, and the phone makes one from the original, once,
+and keeps it. List rows use the thumbnail; the original loads only in the
+detail view. For a capture made on this phone, nothing is downloaded at all.
 
 **Edits and conflicts.** Pictures, screenshots and recordings never change
 after capture, so they cannot conflict. Notes can be edited on any device
@@ -309,7 +313,7 @@ All in `web/`, all additive, all behind the existing device-token auth
 |---|---|
 | `GET /api/devices/changes` (unified feed with deletions) | Medium |
 | Deletes bump `updated_at`; device-token `DELETE /api/devices/captures/{id}` | Small |
-| Thumbnails: `?w=` on `GET /api/devices/captures/{id}` | Small |
+| Thumbnails: `PUT /api/devices/captures/{id}/thumb` and `?thumb=1` on the `GET` | Small |
 | `x-if-updated-at` on note `PUT`, answering 409 | Small |
 | Device tokens on `/api/search` | Small |
 | Store recognized text for an image capture | Small |
