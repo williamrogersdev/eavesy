@@ -203,8 +203,9 @@ export const Route = createFileRoute('/api/devices/captures/')({
         if (!request.body) return Response.json({ error: 'empty upload' }, { status: 400 });
         // The change time the editor started from: a note changed since is not overwritten.
         const ifHeader = request.headers.get('x-if-updated-at');
-        const ifUpdatedAt = ifHeader === null ? undefined : Number(ifHeader);
-        if (ifUpdatedAt !== undefined && (!Number.isSafeInteger(ifUpdatedAt) || ifUpdatedAt < 0)) {
+        // Digits only: Number('') is 0, which every note is newer than.
+        const ifUpdatedAt = ifHeader === null ? undefined : /^\d+$/.test(ifHeader.trim()) ? Number(ifHeader.trim()) : NaN;
+        if (ifUpdatedAt !== undefined && !Number.isSafeInteger(ifUpdatedAt)) {
           return Response.json({ error: 'invalid x-if-updated-at' }, { status: 400 });
         }
 

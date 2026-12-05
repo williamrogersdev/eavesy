@@ -27,8 +27,8 @@ export const Route = createFileRoute('/api/devices/captures/$id')({
             headers: {
               'content-type': 'image/jpeg',
               'content-length': String(thumb.size),
-              // A thumbnail is never replaced by different pixels under the same id.
-              'cache-control': 'private, max-age=31536000, immutable',
+              // The same key is written again when a device sends its thumbnail twice.
+              'cache-control': 'private, max-age=86400',
               'x-content-type-options': 'nosniff',
             },
           });
@@ -56,10 +56,10 @@ export const Route = createFileRoute('/api/devices/captures/$id')({
         const db = getDb();
         const capture = await capturesRepo.get(db, { captureId: params.id, userId: actor.userId });
         if (!capture || !capturesRepo.isDeviceShared(capture.kind)) return Response.json({ error: 'not found' }, { status: 404 });
-        if (!(await capturesRepo.softDelete(db, { captureId: capture.id, userId: actor.userId }))) {
-          return Response.json({ error: 'not found' }, { status: 404 });
+        // Deleted by another request in between: gone either way, and already announced.
+        if (await capturesRepo.softDelete(db, { captureId: capture.id, userId: actor.userId })) {
+          await publishSync(actor.userId, actor.deviceId);
         }
-        await publishSync(actor.userId, actor.deviceId);
         return Response.json({ ok: true });
       },
     },

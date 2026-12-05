@@ -295,7 +295,7 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
   JPEG the uploading device sent with `PUT /api/devices/captures/:id/thumb`
   (no server-side resizing). `PUT .../text` stores text a phone recognized in
   a picture as its transcript.
-- `GET /api/search` also accepts device tokens.
+- `GET /api/search` also accepts device tokens (a paired device can already read the whole library through `/api/assistant/library`); the website's session works as before.
 
 ## Search and MCP
 

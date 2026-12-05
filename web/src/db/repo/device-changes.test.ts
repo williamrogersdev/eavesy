@@ -132,14 +132,25 @@ describe('what moves a capture in the feed', () => {
     expect((await get(t.db, { captureId: id, userId: 'u2' }))?.deletedAt).toBeNull();
   });
 
-  test('a thumbnail shows in the feed without moving updated_at', async () => {
+  test('a thumbnail reaches a device that already read the image without one', async () => {
     const t = setup();
     const id = await t.capture('image');
     t.setUpdated(id, 70);
     expect(await setThumb(t.db, { captureId: id, userId: 'u1', thumbR2Key: 'users/u1/captures/x.thumb.jpg' })).toBe(true);
-    const [row] = await listCaptureChanges(t.db, { userId: 'u1', after: null, limit: 10 });
-    expect(row.updatedAt).toBe(70);
+    const [row] = await listCaptureChanges(t.db, { userId: 'u1', after: { updatedAt: 70, id }, limit: 10 });
+    expect(row.id).toBe(id);
     expect(row.hasThumb).toBe(true);
+    expect(row.updatedAt).toBeGreaterThan(70);
+  });
+
+  test('only the first delete of a capture counts', async () => {
+    const t = setup();
+    const id = await t.capture('note');
+    expect(await softDelete(t.db, { captureId: id, userId: 'u1' })).toBe(true);
+    t.setUpdated(id, 90);
+    expect(await softDelete(t.db, { captureId: id, userId: 'u1' })).toBe(false);
+    const [row] = await listCaptureChanges(t.db, { userId: 'u1', after: null, limit: 10 });
+    expect(row.updatedAt).toBe(90);
   });
 
   test('a thumbnail goes only to an image of the caller', async () => {

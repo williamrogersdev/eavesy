@@ -9,8 +9,9 @@ const MAX_THUMB_BYTES = 256 * 1024;
 
 // The small JPEG a device cut for one of its pictures (there is no image resizing
 // on the server). Stored beside the original and read back with `?thumb=1`.
-// Idempotent: the same key is written again. It changes nothing a client lists,
-// so it neither moves `updated_at` nor wakes the other devices.
+// Idempotent: the same key is written again. The row's `updated_at` moves so the
+// change feed gives it out again with `hasThumb`, but nobody is woken for it:
+// the other devices pick it up on their next read.
 export const Route = createFileRoute('/api/devices/captures/$id/thumb')({
   server: {
     handlers: {

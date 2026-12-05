@@ -365,7 +365,7 @@ export async function rename(
     .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId)));
 }
 
-/** False when there was no such capture. */
+/** False when there was no such capture, or it was already deleted. */
 export async function softDelete(
   db: AppDb,
   args: { captureId: string; userId: string },
@@ -374,15 +374,15 @@ export async function softDelete(
   const rows = await db
     .update(captures)
     .set({ deletedAt: now, updatedAt: now })
-    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId)))
+    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId), isNull(captures.deletedAt)))
     .returning({ id: captures.id });
   return rows.length > 0;
 }
 
 /**
- * Records the small JPEG the uploading device cut for an image. Does not touch
- * `updatedAt`: a thumbnail changes nothing a client lists, and its arrival must
- * not move the change feed.
+ * Records the small JPEG the uploading device cut for an image. Moves
+ * `updatedAt`, so a device that read the row before the thumbnail arrived is
+ * given it again with `hasThumb` set.
  */
 export async function setThumb(
   db: AppDb,
@@ -390,7 +390,7 @@ export async function setThumb(
 ): Promise<boolean> {
   const rows = await db
     .update(captures)
-    .set({ thumbR2Key: args.thumbR2Key })
+    .set({ thumbR2Key: args.thumbR2Key, updatedAt: Date.now() })
     .where(
       and(
         eq(captures.id, args.captureId),
