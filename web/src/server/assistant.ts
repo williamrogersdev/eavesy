@@ -713,11 +713,13 @@ export async function runTurnWithLibrary(
   // library is read here, and anything but words is left out of what goes back.
   const reply = await runLibraryTurn(client, { ...input, features: ['phone'] }, opts);
   const words = reply.content.filter((part) => part.type === 'text' && part.text.trim());
-  return {
-    ...reply,
-    content: words.length ? words : [{ type: 'text', text: 'I couldn’t find an answer to that. Try asking another way.' }],
-    stopReason: 'end_turn',
-  };
+  // Only a stop for a tool call is rewritten, since the call is not passed on:
+  // an answer cut short (max_tokens) still says so.
+  const stopReason = reply.stopReason === 'tool_use' ? 'end_turn' : reply.stopReason;
+  if (words.length) return { ...reply, content: words, stopReason };
+  // Metadata only: never log the conversation.
+  console.warn(JSON.stringify({ message: 'phone turn had no words', stopReason: reply.stopReason }));
+  return { ...reply, content: [{ type: 'text', text: 'I couldn’t put an answer together for that. Try asking again, or another way.' }], stopReason };
 }
 
 async function runLibraryTurn(

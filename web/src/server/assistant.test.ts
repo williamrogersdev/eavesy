@@ -567,6 +567,22 @@ describe('memory', () => {
     expect(reply.content[0]).toMatchObject({ type: 'text' });
     expect((reply.content[0] as { text: string }).text).toBe('You agreed to hold the price.');
     expect(JSON.stringify(calls[1].messages)).toContain('is not available here');
+
+    // An answer cut short still says so, and a turn with no words says something.
+    const cut = await runTurnWithLibrary(
+      { messages: { create: async () => ({ stop_reason: 'max_tokens', content: [text('You agreed to')] }) as unknown as Anthropic.Message } },
+      turnInput.parse({ features: ['phone'], messages }),
+      { executeLibraryTool: async () => ({ content: 'ok' }) },
+    );
+    expect(cut.stopReason).toBe('max_tokens');
+    const empty = await runTurnWithLibrary(
+      { messages: { create: async () => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name: 'open_app', input: {} }] }) as unknown as Anthropic.Message } },
+      turnInput.parse({ features: ['phone'], messages }),
+      { executeLibraryTool: async () => ({ content: 'ok' }) },
+    );
+    expect(empty.stopReason).toBe('end_turn');
+    expect(empty.content).toHaveLength(1);
+    expect(empty.content[0].type).toBe('text');
   });
 
   test('remember is offered to the model', () => {
