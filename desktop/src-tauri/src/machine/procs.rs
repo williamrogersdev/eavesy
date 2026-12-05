@@ -223,6 +223,11 @@ mod sys {
 
     static KNOWN: Mutex<Option<HashMap<u32, Known>>> = Mutex::new(None);
 
+    /// Forgets every environment read, so the next reads are fresh.
+    pub fn forget() {
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
     /// Forgets processes that are gone.
     pub fn retain(live: &[u32]) {
         let live: HashSet<u32> = live.iter().copied().collect();
@@ -367,6 +372,16 @@ pub fn snapshot() -> Vec<Proc> {
     }
     #[cfg(not(target_os = "macos"))]
     Vec::new()
+}
+
+/// [`snapshot`] with every environment read again rather than reused. For
+/// decisions that stop a process: a re-exec can keep the pid, start time,
+/// name and path but change the session it belongs to, and the poll's cache
+/// would only notice within a minute.
+pub fn fresh_snapshot() -> Vec<Proc> {
+    #[cfg(target_os = "macos")]
+    sys::forget();
+    snapshot()
 }
 
 pub fn read_one(pid: u32) -> Option<Proc> {
@@ -579,7 +594,11 @@ mod tests {
     #[test]
     fn a_settled_process_is_read_once_then_reused() {
         let me = std::process::id();
-        // This test process is past its exec by the time tests run.
+        // Only a process past its first second is kept: wait until this one is.
+        let now_us = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
+        while read_one(me).is_some_and(|proc| now_us().saturating_sub(proc.started_us) < SETTLED_US + 50_000) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let first = read_one(me).expect("this process is listed");
         match sys::cached_tag(me) {
             Some(tag) => assert_eq!(tag, first.tag),
