@@ -6,6 +6,17 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-05 - desktop
+
+### Added
+
+- Mac app: multi-provider models, API key settings, and upgraded chat composer ([#451](https://github.com/williamrogersdev/eavesy/pull/451))
+- Mac app: add Screen Awareness context capture for AI agents ([#447](https://github.com/williamrogersdev/eavesy/pull/447))
+
+### Fixed
+
+- Mac app: make HUD omni-drawer opaque obsidian and sync top/bottom anchoring ([#450](https://github.com/williamrogersdev/eavesy/pull/450))
+
 ## [0.15.0] - 2026-12-04 - desktop
 
 ### Added
