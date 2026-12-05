@@ -43,6 +43,9 @@ export function useEvent(event: string, handler: (payload: unknown) => void, onL
     let off: (() => void) | undefined;
     void tauri()?.event?.listen(event, (e) => callback.current(e.payload)).then((unlisten) => {
       if (disposed) unlisten(); else { off = unlisten; onListening?.(); }
+    }).catch((error: unknown) => {
+      // Without the listener the panel can't open: say why in the log.
+      console.error(`Eavesy couldn't listen for ${event}:`, error);
     });
     return () => { disposed = true; off?.(); };
   }, [event]);
