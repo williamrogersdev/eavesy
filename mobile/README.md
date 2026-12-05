@@ -64,6 +64,8 @@ Both arguments are read by debug builds only.
 
 ## Not built yet
 
+What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md).
+
 - App Store / TestFlight release (signing team, CI archive).
 - The share extension uploading by itself, without opening the app.
 - Editing or deleting synced items, audio playback, search, the Drop inbox.
