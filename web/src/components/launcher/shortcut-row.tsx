@@ -264,13 +264,15 @@ export function ShortcutRow({
   const takeFromMacos = useCallback(async (accelerator: string) => {
     setBusy(true);
     try {
-      await releaseSystemShortcut(action, accelerator);
-      setNotice(null);
+      const released = await releaseSystemShortcut(action, accelerator);
+      setNotice(released && !released.appliedNow
+        ? { kind: 'error', text: `macOS’s ${released.name} shortcut is off. Eavesy gets ${keysText(accelerator)} after you next log in.` }
+        : null);
       await reload();
       changed();
     } catch (error) {
       setNotice({ kind: 'error', text: errMsg(error, 'Couldn’t turn off the macOS shortcut.') });
-      await reload();
+      await reload().catch(() => {});
     } finally {
       setBusy(false);
     }
