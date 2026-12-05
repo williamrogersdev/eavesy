@@ -1091,15 +1091,16 @@ pub fn release_system_shortcut(app: AppHandle, action: String, accelerator: Opti
     hotkeys::plan(&hotkeys::Bindings::of(&settings::load(&app)), action, &accelerator, false).map_err(|error| error.describe(action, &accelerator))?;
     let released = crate::shortcut_conflicts::release_system(&accelerator)?;
     let saved = hotkeys::set_hotkey(&app, action, &accelerator, false);
+    // Restored before telling listeners, so they only ever see the final state.
+    let result = match saved {
+        Err(error) => {
+            let restored = crate::shortcut_conflicts::restore_system(&released);
+            Err(crate::shortcut_conflicts::rollback_message(&error.describe(action, &accelerator), &released.name, restored))
+        }
+        Ok(_) => Ok(()),
+    };
     hotkeys_changed(&app);
-    if let Err(error) = saved {
-        let why = error.describe(action, &accelerator);
-        return Err(if crate::shortcut_conflicts::restore_system(&released) {
-            format!("{why} macOS's {} shortcut is back on.", released.name)
-        } else {
-            format!("{why} macOS's {} shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts.", released.name)
-        });
-    }
+    result?;
     Ok(ReleasedShortcut { name: released.name, applied_now: released.applied_now })
 }
 
