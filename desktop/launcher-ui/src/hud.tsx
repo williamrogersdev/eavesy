@@ -85,7 +85,7 @@ const OPTIONS_HEIGHT = 292;
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** The window's height with the idle Omni-Drawer open (`OMNI_DRAWER_HEIGHT` in hud.rs). */
-const OMNI_DRAWER_HEIGHT = 296;
+const OMNI_DRAWER_HEIGHT = 336;
 
 interface OmniHit {
   id: string;
@@ -423,7 +423,7 @@ function useHudSettings(recording: boolean): {
       tint: params.get('tint') ?? undefined,
       opacity: params.has('opacity') ? Number(params.get('opacity')) : undefined,
       compact: params.has('compact'),
-      low: !params.has('top'),
+      low: params.has('low'),
     });
   });
   const lookChanged = useRef(false);
@@ -580,6 +580,11 @@ function useLearned(): { text: string; title?: string; tone: 'leaf' | 'warn' } |
 
 function Hud() {
   const [state, setState] = useState<HudState | null>(browserPreviewState);
+  const [lowPos, setLowPos] = useState<boolean | null>(null);
+  useEvent('hud:position', (payload) => {
+    const low = (payload as { low?: unknown } | null)?.low;
+    if (typeof low === 'boolean') setLowPos(low);
+  });
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -762,12 +767,20 @@ function Hud() {
     let unlisten: (() => void) | undefined;
     void (async () => {
       const off = await tauri()?.event?.listen('hud:state', (e) => {
-        received = true; setActionError(null); setState(e.payload as HudState);
+        const next = e.payload as HudState;
+        received = true;
+        setActionError(null);
+        setState(next);
+        if (typeof next?.low === 'boolean') setLowPos(next.low);
       });
       if (disposed) { off?.(); return; }
       unlisten = off;
       const initial = await invoke('get_hud_state');
-      if (!disposed && !received && initial) setState(initial as HudState);
+      if (!disposed && !received && initial) {
+        const next = initial as HudState;
+        setState(next);
+        if (typeof next?.low === 'boolean') setLowPos(next.low);
+      }
     })().catch(() => setActionError('Status unavailable'));
     return () => { disposed = true; unlisten?.(); };
   }, []);
@@ -2469,7 +2482,7 @@ function Hud() {
       data-command={(!look.compact && state.phase === 'idle') || undefined}
       data-capture-menu={(captureMenu && state.phase === 'idle') || undefined}
       data-omni-drawer={(omniOpen && state.phase === 'idle') || undefined}
-      data-low={(state.low ?? look.low) || undefined}
+      data-low={(lowPos ?? state.low ?? look.low) || undefined}
       data-drag={anyDragActive || undefined}
       style={{
         ...(look.opacity < 100 && !video ? { '--ctl-alpha': look.opacity / 100 } : null),

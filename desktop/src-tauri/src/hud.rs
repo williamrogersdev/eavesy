@@ -271,7 +271,7 @@ const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 const CAPTURE_MENU_HEIGHT: f64 = 246.0;
 /// The resting bar with the unified Omni-Drawer (actions + matching captures) open.
 /// Keep in step with `OMNI_DRAWER_HEIGHT` in launcher-ui/src/hud.tsx.
-const OMNI_DRAWER_HEIGHT: f64 = 296.0;
+const OMNI_DRAWER_HEIGHT: f64 = 336.0;
 
 pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
     if compact { DEFAULT_SIZE } else { COMMAND_BAR_SIZE }
@@ -346,7 +346,7 @@ pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, com
         // have it typed for you"): room for it, like Failed.
         Phase::Saved if state.notice.is_some() => WIDE,
         Phase::Idle if capture_menu => (rest.0.max(320.0), CAPTURE_MENU_HEIGHT),
-        Phase::Idle if omni_drawer => (rest.0.max(460.0), OMNI_DRAWER_HEIGHT),
+        Phase::Idle if omni_drawer => (rest.0.max(480.0), OMNI_DRAWER_HEIGHT),
         Phase::Idle | Phase::Saved => rest,
         Phase::Recording if video => VIDEO_LIVE,
         Phase::Transcribing if video => rest,
@@ -472,10 +472,11 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
     // Otherwise the toolbar can still render inside the resting pill's width.
     let webview: &tauri::Webview = window.as_ref();
     let _ = webview.set_size(tauri::LogicalSize::new(size.0, size.1));
+    let low = crate::placement::in_lower_half(app, from.0 + from.2 / 2.0, from.1, from.3);
+    emit_low(app, low);
     if (from.2 - size.0).abs() < 1.0 && (from.3 - size.1).abs() < 1.0 {
         return;
     }
-    let low = crate::placement::in_lower_half(app, from.0 + from.2 / 2.0, from.1, from.3);
     imp::resize(&window, size, resting_size(prefs.compact), low);
     note_placed(&window);
 }
@@ -706,6 +707,10 @@ fn is_low(app: &AppHandle) -> bool {
         }
     }
     settings::load(app).launcher_position.is_bottom()
+}
+
+fn emit_low(app: &AppHandle, low: bool) {
+    let _ = app.emit_to("hud", "hud:position", serde_json::json!({ "low": low }));
 }
 
 /// Brings up the resting bar (if hidden) and focuses its inline Omni-Bar input.
@@ -1133,6 +1138,7 @@ fn save_frame(app: &AppHandle) {
         }
     }
     let low = crate::placement::in_lower_half(app, current.0 + current.2 / 2.0, current.1, current.3);
+    emit_low(app, low);
     let frame = resting_for(current, low, resting_size(prefs(app).compact));
     if prefs(app).frame != Some(frame) {
         update_prefs(app, |config| config.hud_frame = Some(frame));
@@ -1644,7 +1650,8 @@ mod tests {
         assert_eq!(size_for_mode(&idle, 0, false, false, false, false, false), COMMAND_BAR_SIZE);
         assert_eq!(size_for_mode(&idle, 0, false, false, true, false, false), DEFAULT_SIZE);
         assert_eq!(size_for_mode(&idle, 0, false, false, false, true, false), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
-        assert_eq!(size_for_mode(&idle, 0, false, false, false, false, true), (COMMAND_BAR_SIZE.0, OMNI_DRAWER_HEIGHT));
+        assert_eq!(size_for_mode(&idle, 0, false, false, false, false, true), (COMMAND_BAR_SIZE.0.max(480.0), OMNI_DRAWER_HEIGHT));
+        assert_eq!(size_for_mode(&idle, 0, false, false, true, false, true), (480.0, OMNI_DRAWER_HEIGHT));
         // Capture menu takes precedence over omni drawer if both flags are true.
         assert_eq!(size_for_mode(&idle, 0, false, false, false, true, true), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
         // Recording ignores the idle capture menu and omni drawer flags.
