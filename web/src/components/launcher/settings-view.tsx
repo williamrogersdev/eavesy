@@ -2,7 +2,7 @@
 
 import './preferences.css';
 
-import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Cable, Check, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Bot, Cable, Check, Disc3, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, Card, IconButton, Mascot, Row, Segmented, Select, StatusDisc, Switch } from '@/components/launcher/ui';
 import { ShortcutsPanel, useShortcuts } from '@/components/launcher/shortcut-row';
@@ -64,13 +64,19 @@ import { useSavedPrompts } from './use-saved-prompts';
 
 export type AccountState = AccountInfo | null | undefined;
 
-/** How the sidebar files its sections; each group has its own index-tab colour. */
-type SettingsGroup = 'recording' | 'words' | 'connected' | 'app';
-const SETTINGS_GROUPS: { id: SettingsGroup; label: string }[] = [
-  { id: 'recording', label: 'Recording' },
-  { id: 'words', label: 'Your words' },
-  { id: 'connected', label: 'Connected' },
-  { id: 'app', label: 'This app' },
+/**
+ * The five pages the sidebar lists, in order: Shortcuts first, because they
+ * are how most people drive Eavesy. Each page stacks its sections, which keep
+ * their own ids so other windows and search can still open one directly.
+ * Each page has its own index-tab colour.
+ */
+type SettingsGroup = 'shortcuts' | 'recording' | 'words' | 'connected' | 'app';
+const SETTINGS_GROUPS: { id: SettingsGroup; label: string; icon: typeof SlidersHorizontal; hint: string }[] = [
+  { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard, hint: 'Every key Eavesy answers to. Click a key to change it.' },
+  { id: 'recording', label: 'Recording', icon: Disc3, hint: 'Screenshots, screen and meeting recording, dictation, and the floating pill.' },
+  { id: 'words', label: 'Words', icon: BookOpen, hint: 'Your dictionary, the prompts you reuse, and projects.' },
+  { id: 'connected', label: 'AI and agents', icon: Bot, hint: 'AI models and keys, the assistant, and the agent sessions on this Mac.' },
+  { id: 'app', label: 'Account', icon: UserRound, hint: 'Your account, what Eavesy may use on this Mac, and updates.' },
 ];
 
 const PREVIEW_OPTIONS: { value: string; label: string }[] = [
@@ -378,7 +384,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
   const [settings, setSettings] = useState<(Settings & { hud_frame?: unknown }) | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [loadingLocal, setLoadingLocal] = useState(true);
-  const [ownSection, setOwnSection] = useState<SettingsSection>('capture');
+  const [ownSection, setOwnSection] = useState<SettingsSection>('shortcuts');
   const section = shownSection ?? ownSection;
   const setSection = (id: SettingsSection) => { setOwnSection(id); onSection?.(id); };
   const [openProject, setOpenProject] = useState<string | null>(null);
@@ -388,11 +394,11 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
   const prompts = useSavedPrompts(!!account);
   const [openPrompt, setOpenPrompt] = useState<string | null>(null);
   const sections: { id: SettingsSection; group: SettingsGroup; label: string; icon: typeof SlidersHorizontal; hint: string }[] = [
+    { id: 'shortcuts', group: 'shortcuts' as const, label: 'Shortcuts', icon: Keyboard, hint: 'Make Eavesy work the way you do.' },
     { id: 'capture', group: 'recording' as const, label: 'Capture', icon: SlidersHorizontal, hint: 'Recording, screenshots, and where things are saved.' },
     ...(isDesktop() ? [{ id: 'pill' as const, group: 'recording' as const, label: 'Pill', icon: RectangleHorizontal, hint: 'The floating control: when it shows, how it looks while you talk, and where it sits.' }] : []),
     { id: 'dictation', group: 'recording' as const, label: 'Dictation', icon: AudioLines, hint: 'How your words are written when Eavesy types them for you.' },
     { id: 'transcription', group: 'recording' as const, label: 'Transcription', icon: Languages, hint: 'The languages Eavesy listens for, and the AI models it uses.' },
-    { id: 'shortcuts', group: 'recording' as const, label: 'Shortcuts', icon: Keyboard, hint: 'Make Eavesy work the way you do.' },
     { id: 'dictionary', group: 'words' as const, label: 'Dictionary', icon: BookOpen, hint: 'Words to spell your way, words to swap for others, and snippets you can say.' },
     { id: 'prompts', group: 'words' as const, label: 'Prompts', icon: MessageSquareText, hint: 'Text you send often, ready to paste or to run as a slash command.' },
     { id: 'projects', group: 'words' as const, label: 'Projects', icon: FolderOpen, hint: 'Group recordings, words and dictation style by codebase, client or topic.' },
@@ -400,10 +406,25 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     ...(isDesktop() ? [{ id: 'agents' as const, group: 'connected' as const, label: 'Agent notifications', icon: BellRing, hint: 'What your Claude Code sessions and other agents tell you: on a card at the top right, and out loud when they need you.' }] : []),
     ...(isDesktop() ? [{ id: 'assistant' as const, group: 'connected' as const, label: 'Assistant', icon: MessageCircle, hint: 'How Eavesy talks, its voice, how much it does without asking, and what it did.' }] : []),
     ...(isDesktop() ? [{ id: 'machine' as const, group: 'connected' as const, label: 'This Mac', icon: Laptop, hint: 'Worktrees and processes your agent sessions left behind, and cleaning them up.' }] : []),
-    { id: 'permissions', group: 'app' as const, label: 'Permissions', icon: ShieldCheck, hint: 'What Eavesy can use on this Mac, and what it’s connected to.' },
     { id: 'account', group: 'app' as const, label: 'Account', icon: UserRound, hint: 'Your account, connection, and app updates.' },
+    { id: 'permissions', group: 'app' as const, label: 'Permissions', icon: ShieldCheck, hint: 'What Eavesy can use on this Mac, and what it’s connected to.' },
   ];
   const activeSection = sections.find((item) => item.id === section) ?? sections[0];
+  const activePage = SETTINGS_GROUPS.find((group) => group.id === activeSection.group) ?? SETTINGS_GROUPS[0];
+  const pageSections = sections.filter((item) => item.group === activePage.id);
+  /** Whether section `id` is on the page on screen (its page shows all of its sections). */
+  const onPage = (id: SettingsSection) => sections.find((item) => item.id === id)?.group === activePage.id;
+  const paneRef = useRef<HTMLDivElement>(null);
+  // Opening a section scrolls its page to it; the first one sits at the top.
+  // The markup lists sections in the sidebar's order, so what is read and
+  // tabbed through matches what is on screen.
+  useEffect(() => {
+    const pane = paneRef.current;
+    const target = document.getElementById(`settings-${section}`);
+    if (!pane || !target) return;
+    const first = pane.querySelector('[role="region"]:not([hidden])') === target;
+    pane.scrollTop = first ? 0 : Math.max(0, pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 8);
+  }, [section]);
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const shown = query.trim() ? sections.filter((item) => settingsMatch(query, item)) : sections;
@@ -659,7 +680,16 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
             />
           </label>
           {!shown.length && <p className="ev-settings-nav-empty">No settings match “{query.trim()}”.</p>}
-          {SETTINGS_GROUPS.map((group) => {
+          {!query.trim() && (
+            <div className="ev-settings-group" role="group" aria-label="Settings pages">
+              {SETTINGS_GROUPS.filter((group) => sections.some((item) => item.group === group.id)).map(({ id, label, icon: Icon }) => (
+                <button key={id} type="button" data-group={id} aria-current={activePage.id === id ? 'page' : undefined} onClick={() => go(sections.find((item) => item.group === id)!.id)}>
+                  <span className="ev-settings-tile" aria-hidden><Icon size={14} strokeWidth={2} /></span>{label}
+                </button>
+              ))}
+            </div>
+          )}
+          {query.trim() && SETTINGS_GROUPS.map((group) => {
             const items = shown.filter((item) => item.group === group.id);
             if (!items.length) return null;
             return (
@@ -676,206 +706,30 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           <p className="ev-settings-nav-foot">Changes save as you make them.</p>
         </nav>
         <div className="ev-settings-pane">
-          <header className="ev-settings-heading" data-group={activeSection.group} data-tauri-drag-region={standalone || undefined}>
-            <span className="ev-settings-tile" data-size="lg" aria-hidden><activeSection.icon size={19} strokeWidth={1.9} /></span>
+          <header className="ev-settings-heading" data-group={activePage.id} data-tauri-drag-region={standalone || undefined}>
+            <span className="ev-settings-tile" data-size="lg" aria-hidden><activePage.icon size={19} strokeWidth={1.9} /></span>
             <div className="min-w-0 flex-1">
-              <h1>{activeSection.label}</h1>
-              <p>{activeSection.hint}</p>
+              <h1>{activePage.label}</h1>
+              <p>{activePage.hint}</p>
             </div>
           </header>
-          <div className="ev-settings">
+          {pageSections.length > 1 && (
+            <nav className="ev-settings-jump" aria-label={`${activePage.label} sections`} data-group={activePage.id}>
+              {pageSections.map(({ id, label }) => (
+                <button key={id} type="button" aria-current={section === id ? 'location' : undefined} onClick={() => go(id)}>{label}</button>
+              ))}
+            </nav>
+          )}
+          <div className="ev-settings" ref={paneRef} data-stacked={pageSections.length > 1 || undefined}>
         {loadingLocal && <p role="status" className="ev-set-hint">Loading Mac preferences…</p>}
         {localError && <div role="alert" className="ev-settings-feedback"><p>{localError}</p>{!settings && <Button variant="outline" size="sm" loading={loadingLocal} onClick={() => void loadLocal()}>Retry</Button>}</div>}
-        <div id="settings-account" hidden={section !== 'account'}>
+        <div id="settings-account" role="region" aria-label="Account" hidden={!onPage('account')}>
         <Section title="Account">
           <AccountCard account={account} connecting={connecting} onConnect={onConnect} onCancelConnect={onCancelConnect} onDisconnect={onDisconnect} onOpenWeb={onOpenWeb} />
         </Section>
 
         </div>
-        <div id="settings-dictation" hidden={section !== 'dictation'}>
-          {account
-            ? <DictationCard account={accountPrefs} projects={projects} onOpenProject={(id) => { setOpenProject(id); setSection('projects'); }} />
-            : signInFirst('choose how dictation is written')}
-          {isDesktop() && (
-            <Section title="While you talk">
-              <Switch
-                checked={typeLive}
-                onCheckedChange={toggleTypeLive}
-                disabled={!settings || typeLiveBusy}
-                label="Type as I talk"
-                hint="Your words appear where your cursor is as you say them, then tidy up when you stop. Apps Eavesy can’t read back still get the words at the end."
-              />
-              {typeLiveError && <p role="alert" className="ev-set-hint">{typeLiveError}</p>}
-            </Section>
-          )}
-        </div>
-        <div id="settings-transcription" hidden={section !== 'transcription'}>
-          {account ? <LanguagesCard account={accountPrefs} /> : signInFirst('choose the languages Eavesy listens for')}
-          {account ? <ModelsCard account={accountPrefs} /> : null}
-        </div>
-        <div id="settings-dictionary" hidden={section !== 'dictionary'}>
-          {account ? <><WordsCard account={accountPrefs} /><DictionarySettings active={section === 'dictionary'} /><SnippetsSettings /></> : signInFirst('keep a dictionary')}
-        </div>
-        <div id="settings-prompts" hidden={section !== 'prompts'}>
-          {account
-            ? <PromptsSettings state={prompts} open={openPrompt} onOpen={setOpenPrompt} onOpenConnections={() => go('connections')} active={section === 'prompts'} />
-            : signInFirst('save prompts')}
-        </div>
-        <div id="settings-projects" hidden={section !== 'projects'}>
-          {account
-            ? <ProjectsSettings account={accountPrefs.prefs} state={projects} open={openProject} onOpen={setOpenProject} onOpenDictation={() => go('dictation')} />
-            : signInFirst('make projects')}
-        </div>
-
-        <div id="settings-connections" hidden={section !== 'connections'}>
-          {isDesktop() ? <LocalMcpCard active={section === 'connections'} /> : null}
-          {account ? <AiProvidersCard account={accountPrefs} /> : signInFirst('connect OpenAI, Gemini, Anthropic, or OpenRouter API keys')}
-          <ConnectionsSettings signedIn={!!account} active={section === 'connections'} />
-        </div>
-
-        <div id="settings-agents" hidden={section !== 'agents'}>
-            {isDesktop() && (
-              <>
-              <Section title="Claude Code sessions">
-                <div className="ev-set-row flex-col">
-                  <Switch
-                    checked={agentsOn}
-                    onCheckedChange={toggleAgents}
-                    disabled={!settings || agentsBusy}
-                    label="Tell me when a Claude Code session finishes or needs you"
-                    hint="A card at the top right names the session (its folder, branch and app) and what it needs, and suggests a reply. Nothing is sent until you press Send or say “send it”."
-                  />
-                  <details className="ev-conn-about">
-                    <summary>How it works</summary>
-                    <p className="ev-set-hint">Eavesy adds hooks to Claude Code on this Mac. Right after it reads out a question, your next dictation (started while it’s talking or up to 30 seconds after) answers that question instead of typing into your app: say “send it”, “later” or “dismiss”, or say your own reply and Eavesy reads it back before sending. Approvals always need a click. When you’re signed in, each session’s last message and your prompt go to Eavesy’s cloud, where Anthropic’s Claude writes the summary and suggestion.</p>
-                  </details>
-                  {agentsOn && (
-                    <div className="mt-3">
-                      <Switch
-                        checked={speakFinished}
-                        onCheckedChange={toggleSpeakFinished}
-                        disabled={!settings}
-                        label="Also say it out loud when a session finishes"
-                        hint="Off: Eavesy only speaks when a session needs you, and finished sessions just show on the card. Several at once are said as one line."
-                      />
-                    </div>
-                  )}
-                  {agentsOn && (
-                    <div className="mt-3">
-                      <Segmented label="How long a finished session waits for your reply" value={agentHold} onChange={pickHold} options={AGENT_HOLDS} size="sm" />
-                      <p className="ev-set-hint mt-2">While it waits, the session looks busy in Claude. Press Esc there to take it back.</p>
-                    </div>
-                  )}
-                  {agentsError && <p className="ev-set-hint mt-2">{agentsError}</p>}
-                </div>
-              </Section>
-              <Section title="Messages from your agents">
-                <div className="ev-set-row flex-col">
-                  <Switch
-                    checked={messagesOn}
-                    onCheckedChange={toggleMessages}
-                    disabled={!settings || !account || messagesBusy}
-                    label="Show and say what your agents send you"
-                    hint={account ? 'Messages and questions from agents connected over MCP, at the top right of your screen.' : 'Sign in first: messages come through your Eavesy account.'}
-                  />
-                  <details className="ev-conn-about">
-                    <summary>How it works</summary>
-                    <p className="ev-set-hint">Agents tell you when they finish (send_to_human) or ask you something (ask_human). This Mac checks your Eavesy account every few seconds, shows each message and reads it aloud. Your typed answer goes back only to the agent that asked, as text: it never approves anything.</p>
-                  </details>
-                  {messagesOn && (
-                    <div className="mt-3">
-                      <p className="ev-set-hint">So Claude or ChatGPT knows to use it, paste these instructions into a project or custom instructions.</p>
-                      <Button variant="outline" size="sm" className="mt-2" onClick={copyInstructions}>Copy instructions</Button>
-                    </div>
-                  )}
-                  {messagesNote && <p className="ev-set-hint mt-2">{messagesNote}</p>}
-                </div>
-              </Section>
-              </>
-            )}
-        </div>
-
-        {isDesktop() && (
-          <>
-          <div id="settings-assistant" hidden={section !== 'assistant'}>
-            {account ? <ModelsCard account={accountPrefs} /> : null}
-            <AssistantSettings active={section === 'assistant'} settings={settings} onSettings={(change) => setSettings((current) => current ? { ...current, ...change(current) } : current)} />
-          </div>
-          <div id="settings-machine" hidden={section !== 'machine'}>
-            <MachineSettings active={section === 'machine'} />
-          </div>
-          </>
-        )}
-
-        <div id="settings-shortcuts" hidden={section !== 'shortcuts'}>
-          <ShortcutsPanel shortcuts={shortcuts} />
-        </div>
-        {isDesktop() && (
-        <div id="settings-pill" hidden={section !== 'pill'}>
-          <div className="ev-pill-stage" aria-hidden>
-            <span className="ev-pill-sample" data-tint={tint} style={{ '--pill-alpha': opacity / 100 } as CSSProperties}>
-              <i /><b>0:12</b><em /><span>Stop</span>
-            </span>
-          </div>
-          <Section title="When it shows">
-            <Row label="Show the pill" hint={VISIBILITY_HINTS[visibility]}>
-              <Segmented label="When the pill is on screen" size="sm" value={visibility} options={VISIBILITY_OPTIONS}
-                onChange={(next) => changePill({ hud_hidden: next !== 'always', hud_quiet: next === 'never' }, () => setHudVisibility(next))} />
-            </Row>
-          </Section>
-          <Section title="Look">
-            <Row label="Style" hint="Command bar puts quick notes, active sessions, screenshots and clipboard one click away. Compact keeps the smaller resting pill.">
-              <Segmented
-                label="Floating bar style"
-                size="sm"
-                value={settings?.hud_compact ? 'compact' : 'bar'}
-                options={[{ value: 'bar', label: 'Command bar' }, { value: 'compact', label: 'Compact pill' }]}
-                onChange={(next) => changePill({ hud_compact: next === 'compact' }, () => setHudStyle({ compact: next === 'compact' }))}
-              />
-            </Row>
-            <Row label="Colour" hint={TINT_LABELS[tint]}>
-              <div role="radiogroup" aria-label="Pill colour" className="ev-pill-swatches">
-                {HUD_TINTS.map((option) => (
-                  <button key={option} type="button" role="radio" aria-checked={option === tint} aria-label={TINT_LABELS[option]} title={TINT_LABELS[option]}
-                    disabled={!settings} data-tint={option} className="ev-pill-swatch"
-                    onClick={() => changePill({ hud_tint: option }, () => setHudStyle({ tint: option }))} />
-                ))}
-              </div>
-            </Row>
-            <Row label="Transparency" hint="How much of the screen shows through. A screen recording’s controls stay solid.">
-              <Select label="How see-through the pill is" value={opacityLevel} options={OPACITY_OPTIONS} disabled={!settings}
-                onChange={(next) => changePill({ hud_opacity: Number(next), hud_translucent: Number(next) < 100 }, () => setHudStyle({ opacity: Number(next) }))} />
-            </Row>
-          </Section>
-          <Section title="While you talk">
-            <Row label="Live words" hint={captionsOn ? 'What you say, under the timer, as you say it. 8 lines keeps the most of it in view, and scrolls.' : 'Off while live captions are off (Capture → Live captions).'}>
-              <Select label="Lines of live words while recording" value={String(previewLines)} options={PREVIEW_OPTIONS} disabled={!settings || !captionsOn} onChange={next => changeLook(Number(next) as HudPreviewLines, translucent)} />
-            </Row>
-            <Switch checked={fastWords} disabled={!settings} onCheckedChange={next => changeLook(previewLines, translucent, next)} label="Faster live words" hint="Shows words about a second sooner. Turn off if live words look jumpy or your Mac runs hot." />
-            <Switch
-              checked={typeLive}
-              onCheckedChange={toggleTypeLive}
-              disabled={!settings || typeLiveBusy}
-              label="Type as I talk"
-              hint="Your words appear where your cursor is as you say them, then tidy up when you stop. Also on the pill while you record, under how it’s written."
-            />
-          </Section>
-          <Section title="When it’s done">
-            <Switch checked={resultPreview} disabled={!settings} onCheckedChange={next => changeLook(previewLines, translucent, undefined, next)} label="Show the words when it's done" hint="After a dictation, the words open under the pill so you can fix them or change the tone. Off: just a Pasted stamp." />
-          </Section>
-          <Section title="Position">
-            <PositionPicker
-              value={settings?.launcher_position ?? 'bottom_center'}
-              custom={!!settings?.hud_frame}
-              disabled={!settings || positionBusy}
-              onPick={pickPosition}
-            />
-            {positionError ? <p role="alert" className="ev-set-hint mt-2 text-center text-[var(--ev-warn-ink)]">{positionError}</p> : null}
-          </Section>
-          {(lookError || typeLiveError) && <p role="alert" className="ev-set-hint">{lookError ?? typeLiveError}</p>}
-        </div>
-        )}
-        <div id="settings-capture" hidden={section !== 'capture'}>
+        <div id="settings-capture" role="region" aria-label="Capture" data-label="Capture" hidden={!onPage('capture')}>
         {isDesktop() && (
           <Section title="Meetings">
             <Switch
@@ -998,7 +852,190 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         )}
 
         </div>
-        <div id="settings-permissions" hidden={section !== 'permissions'}>
+        {isDesktop() && (
+        <div id="settings-pill" role="region" aria-label="Pill" data-label="Pill" hidden={!onPage('pill')}>
+          <div className="ev-pill-stage" aria-hidden>
+            <span className="ev-pill-sample" data-tint={tint} style={{ '--pill-alpha': opacity / 100 } as CSSProperties}>
+              <i /><b>0:12</b><em /><span>Stop</span>
+            </span>
+          </div>
+          <Section title="When it shows">
+            <Row label="Show the pill" hint={VISIBILITY_HINTS[visibility]}>
+              <Segmented label="When the pill is on screen" size="sm" value={visibility} options={VISIBILITY_OPTIONS}
+                onChange={(next) => changePill({ hud_hidden: next !== 'always', hud_quiet: next === 'never' }, () => setHudVisibility(next))} />
+            </Row>
+          </Section>
+          <Section title="Look">
+            <Row label="Style" hint="Command bar puts quick notes, active sessions, screenshots and clipboard one click away. Compact keeps the smaller resting pill.">
+              <Segmented
+                label="Floating bar style"
+                size="sm"
+                value={settings?.hud_compact ? 'compact' : 'bar'}
+                options={[{ value: 'bar', label: 'Command bar' }, { value: 'compact', label: 'Compact pill' }]}
+                onChange={(next) => changePill({ hud_compact: next === 'compact' }, () => setHudStyle({ compact: next === 'compact' }))}
+              />
+            </Row>
+            <Row label="Colour" hint={TINT_LABELS[tint]}>
+              <div role="radiogroup" aria-label="Pill colour" className="ev-pill-swatches">
+                {HUD_TINTS.map((option) => (
+                  <button key={option} type="button" role="radio" aria-checked={option === tint} aria-label={TINT_LABELS[option]} title={TINT_LABELS[option]}
+                    disabled={!settings} data-tint={option} className="ev-pill-swatch"
+                    onClick={() => changePill({ hud_tint: option }, () => setHudStyle({ tint: option }))} />
+                ))}
+              </div>
+            </Row>
+            <Row label="Transparency" hint="How much of the screen shows through. A screen recording’s controls stay solid.">
+              <Select label="How see-through the pill is" value={opacityLevel} options={OPACITY_OPTIONS} disabled={!settings}
+                onChange={(next) => changePill({ hud_opacity: Number(next), hud_translucent: Number(next) < 100 }, () => setHudStyle({ opacity: Number(next) }))} />
+            </Row>
+          </Section>
+          <Section title="While you talk">
+            <Row label="Live words" hint={captionsOn ? 'What you say, under the timer, as you say it. 8 lines keeps the most of it in view, and scrolls.' : 'Off while live captions are off (Capture → Live captions).'}>
+              <Select label="Lines of live words while recording" value={String(previewLines)} options={PREVIEW_OPTIONS} disabled={!settings || !captionsOn} onChange={next => changeLook(Number(next) as HudPreviewLines, translucent)} />
+            </Row>
+            <Switch checked={fastWords} disabled={!settings} onCheckedChange={next => changeLook(previewLines, translucent, next)} label="Faster live words" hint="Shows words about a second sooner. Turn off if live words look jumpy or your Mac runs hot." />
+            <Switch
+              checked={typeLive}
+              onCheckedChange={toggleTypeLive}
+              disabled={!settings || typeLiveBusy}
+              label="Type as I talk"
+              hint="Your words appear where your cursor is as you say them, then tidy up when you stop. Also on the pill while you record, under how it’s written."
+            />
+          </Section>
+          <Section title="When it’s done">
+            <Switch checked={resultPreview} disabled={!settings} onCheckedChange={next => changeLook(previewLines, translucent, undefined, next)} label="Show the words when it's done" hint="After a dictation, the words open under the pill so you can fix them or change the tone. Off: just a Pasted stamp." />
+          </Section>
+          <Section title="Position">
+            <PositionPicker
+              value={settings?.launcher_position ?? 'bottom_center'}
+              custom={!!settings?.hud_frame}
+              disabled={!settings || positionBusy}
+              onPick={pickPosition}
+            />
+            {positionError ? <p role="alert" className="ev-set-hint mt-2 text-center text-[var(--ev-warn-ink)]">{positionError}</p> : null}
+          </Section>
+          {(lookError || typeLiveError) && <p role="alert" className="ev-set-hint">{lookError ?? typeLiveError}</p>}
+        </div>
+        )}
+        <div id="settings-dictation" role="region" aria-label="Dictation" data-label="Dictation" hidden={!onPage('dictation')}>
+          {account
+            ? <DictationCard account={accountPrefs} projects={projects} onOpenProject={(id) => { setOpenProject(id); setSection('projects'); }} />
+            : signInFirst('choose how dictation is written')}
+          {isDesktop() && (
+            <Section title="While you talk">
+              <Switch
+                checked={typeLive}
+                onCheckedChange={toggleTypeLive}
+                disabled={!settings || typeLiveBusy}
+                label="Type as I talk"
+                hint="Your words appear where your cursor is as you say them, then tidy up when you stop. Apps Eavesy can’t read back still get the words at the end."
+              />
+              {typeLiveError && <p role="alert" className="ev-set-hint">{typeLiveError}</p>}
+            </Section>
+          )}
+        </div>
+        <div id="settings-transcription" role="region" aria-label="Transcription" data-label="Transcription" hidden={!onPage('transcription')}>
+          {account ? <LanguagesCard account={accountPrefs} /> : signInFirst('choose the languages Eavesy listens for')}
+          {account ? <ModelsCard account={accountPrefs} /> : null}
+        </div>
+        <div id="settings-dictionary" role="region" aria-label="Dictionary" data-label="Dictionary" hidden={!onPage('dictionary')}>
+          {account ? <><WordsCard account={accountPrefs} /><DictionarySettings active={onPage('dictionary')} /><SnippetsSettings /></> : signInFirst('keep a dictionary')}
+        </div>
+        <div id="settings-prompts" role="region" aria-label="Prompts" data-label="Prompts" hidden={!onPage('prompts')}>
+          {account
+            ? <PromptsSettings state={prompts} open={openPrompt} onOpen={setOpenPrompt} onOpenConnections={() => go('connections')} active={onPage('prompts')} />
+            : signInFirst('save prompts')}
+        </div>
+        <div id="settings-projects" role="region" aria-label="Projects" data-label="Projects" hidden={!onPage('projects')}>
+          {account
+            ? <ProjectsSettings account={accountPrefs.prefs} state={projects} open={openProject} onOpen={setOpenProject} onOpenDictation={() => go('dictation')} />
+            : signInFirst('make projects')}
+        </div>
+
+        <div id="settings-connections" role="region" aria-label="Connections" data-label="Connections" hidden={!onPage('connections')}>
+          {isDesktop() ? <LocalMcpCard active={onPage('connections')} /> : null}
+          {account ? <AiProvidersCard account={accountPrefs} /> : signInFirst('connect OpenAI, Gemini, Anthropic, or OpenRouter API keys')}
+          <ConnectionsSettings signedIn={!!account} active={onPage('connections')} />
+        </div>
+
+        <div id="settings-agents" role="region" aria-label="Agent notifications" data-label="Agent notifications" hidden={!onPage('agents')}>
+            {isDesktop() && (
+              <>
+              <Section title="Claude Code sessions">
+                <div className="ev-set-row flex-col">
+                  <Switch
+                    checked={agentsOn}
+                    onCheckedChange={toggleAgents}
+                    disabled={!settings || agentsBusy}
+                    label="Tell me when a Claude Code session finishes or needs you"
+                    hint="A card at the top right names the session (its folder, branch and app) and what it needs, and suggests a reply. Nothing is sent until you press Send or say “send it”."
+                  />
+                  <details className="ev-conn-about">
+                    <summary>How it works</summary>
+                    <p className="ev-set-hint">Eavesy adds hooks to Claude Code on this Mac. Right after it reads out a question, your next dictation (started while it’s talking or up to 30 seconds after) answers that question instead of typing into your app: say “send it”, “later” or “dismiss”, or say your own reply and Eavesy reads it back before sending. Approvals always need a click. When you’re signed in, each session’s last message and your prompt go to Eavesy’s cloud, where Anthropic’s Claude writes the summary and suggestion.</p>
+                  </details>
+                  {agentsOn && (
+                    <div className="mt-3">
+                      <Switch
+                        checked={speakFinished}
+                        onCheckedChange={toggleSpeakFinished}
+                        disabled={!settings}
+                        label="Also say it out loud when a session finishes"
+                        hint="Off: Eavesy only speaks when a session needs you, and finished sessions just show on the card. Several at once are said as one line."
+                      />
+                    </div>
+                  )}
+                  {agentsOn && (
+                    <div className="mt-3">
+                      <Segmented label="How long a finished session waits for your reply" value={agentHold} onChange={pickHold} options={AGENT_HOLDS} size="sm" />
+                      <p className="ev-set-hint mt-2">While it waits, the session looks busy in Claude. Press Esc there to take it back.</p>
+                    </div>
+                  )}
+                  {agentsError && <p className="ev-set-hint mt-2">{agentsError}</p>}
+                </div>
+              </Section>
+              <Section title="Messages from your agents">
+                <div className="ev-set-row flex-col">
+                  <Switch
+                    checked={messagesOn}
+                    onCheckedChange={toggleMessages}
+                    disabled={!settings || !account || messagesBusy}
+                    label="Show and say what your agents send you"
+                    hint={account ? 'Messages and questions from agents connected over MCP, at the top right of your screen.' : 'Sign in first: messages come through your Eavesy account.'}
+                  />
+                  <details className="ev-conn-about">
+                    <summary>How it works</summary>
+                    <p className="ev-set-hint">Agents tell you when they finish (send_to_human) or ask you something (ask_human). This Mac checks your Eavesy account every few seconds, shows each message and reads it aloud. Your typed answer goes back only to the agent that asked, as text: it never approves anything.</p>
+                  </details>
+                  {messagesOn && (
+                    <div className="mt-3">
+                      <p className="ev-set-hint">So Claude or ChatGPT knows to use it, paste these instructions into a project or custom instructions.</p>
+                      <Button variant="outline" size="sm" className="mt-2" onClick={copyInstructions}>Copy instructions</Button>
+                    </div>
+                  )}
+                  {messagesNote && <p className="ev-set-hint mt-2">{messagesNote}</p>}
+                </div>
+              </Section>
+              </>
+            )}
+        </div>
+
+        {isDesktop() && (
+          <>
+          <div id="settings-assistant" role="region" aria-label="Assistant" data-label="Assistant" hidden={!onPage('assistant')}>
+            {account ? <ModelsCard account={accountPrefs} /> : null}
+            <AssistantSettings active={onPage('assistant')} settings={settings} onSettings={(change) => setSettings((current) => current ? { ...current, ...change(current) } : current)} />
+          </div>
+          <div id="settings-machine" role="region" aria-label="This Mac" data-label="This Mac" hidden={!onPage('machine')}>
+            <MachineSettings active={onPage('machine')} />
+          </div>
+          </>
+        )}
+
+        <div id="settings-shortcuts" role="region" aria-label="Shortcuts" data-label="Shortcuts" hidden={!onPage('shortcuts')}>
+          <ShortcutsPanel shortcuts={shortcuts} />
+        </div>
+        <div id="settings-permissions" role="region" aria-label="Permissions" data-label="Permissions" hidden={!onPage('permissions')}>
         {isDesktop() && (
           <PermissionsPage
             permissions={permissions}
@@ -1016,7 +1053,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         )}
 
         </div>
-        <div hidden={section !== 'account'}>
+        <div hidden={!onPage('account')}>
         {isDesktop() && (
           <Section title="Updates">
             <UpdatesCard />
