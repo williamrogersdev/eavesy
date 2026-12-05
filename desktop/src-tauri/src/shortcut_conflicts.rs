@@ -167,30 +167,47 @@ pub fn release_system(accelerator: &str) -> Result<String, String> {
     let Ok(Some(Keys::Plain { mods, key })) = keys(accelerator) else { return Err("Only a shortcut with ⌘, ⌃ or ⌥ can be one of macOS's.".into()) };
     let code = keycode(key).ok_or("macOS doesn't use that key for a shortcut.")?;
     let value = symbolic_hotkeys().ok_or("Couldn't read macOS's keyboard shortcuts.")?;
-    let id = symbolic_match(&value, code, flags(mods)).ok_or("macOS isn't using this shortcut.")?;
-    let params: Vec<u64> = value
-        .pointer(&format!("/AppleSymbolicHotKeys/{id}/value/parameters"))
-        .and_then(|params| params.as_array())
-        .map(|params| params.iter().filter_map(serde_json::Value::as_u64).collect())
-        .unwrap_or_default();
+    let release = plan_release(&value, code, flags(mods))?;
     let written = Command::new("/usr/bin/defaults")
-        .args(["write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", &id, &disabled_entry(&params)])
+        .args(["write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", &release.id, &release.entry])
         .status()
         .map_err(|error| error.to_string())?;
     if !written.success() { return Err("Couldn't change macOS's keyboard shortcuts.".into()); }
-    // Applies the change now instead of at the next login.
-    let _ = Command::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings").arg("-u").status();
-    Ok(system_name(&id).into())
+    // Applies the change now instead of at the next login. Without it the
+    // change is saved and takes effect when you next log in.
+    let activate = std::path::Path::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings");
+    let applied = activate.exists() && Command::new(activate).arg("-u").status().is_ok_and(|status| status.success());
+    if !applied { crate::telemetry::capture("hotkeys.release_system", "activateSettings unavailable; applies at next login"); }
+    Ok(system_name(&release.id).into())
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn release_system(_: &str) -> Result<String, String> { Err("Only macOS has these shortcuts.".into()) }
 
-/// A symbolic hotkey entry, turned off, keeping its keys so it can be turned
-/// back on in System Settings.
-fn disabled_entry(params: &[u64]) -> String {
+/// Which macOS shortcut to turn off, and the entry to write in its place.
+#[derive(Debug, PartialEq)]
+struct Release {
+    id: String,
+    entry: String,
+}
+
+/// The enabled macOS shortcut on `code` + `mods`, written back turned off with
+/// its keys and type kept, so it can be turned on again in System Settings.
+/// Refuses an entry it can't copy whole rather than write a partial one.
+fn plan_release(value: &serde_json::Value, code: u64, mods: u64) -> Result<Release, String> {
+    let id = symbolic_match(value, code, mods).ok_or("macOS isn't using this shortcut.")?;
+    let entry = value.pointer(&format!("/AppleSymbolicHotKeys/{id}/value")).ok_or("Couldn't read that macOS shortcut.")?;
+    let params = entry.get("parameters").and_then(|params| params.as_array()).ok_or("Couldn't read that macOS shortcut.")?;
+    let params: Vec<u64> = params.iter().map(serde_json::Value::as_u64).collect::<Option<_>>().ok_or("Couldn't read that macOS shortcut.")?;
+    if params.len() != 3 { return Err("Couldn't read that macOS shortcut.".into()); }
+    let kind = entry.get("type").and_then(|kind| kind.as_str()).unwrap_or("standard");
+    if !kind.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("Couldn't read that macOS shortcut.".into()); }
+    Ok(Release { entry: disabled_entry(&params, kind), id })
+}
+
+fn disabled_entry(params: &[u64], kind: &str) -> String {
     let values: String = params.iter().map(|value| format!("<integer>{value}</integer>")).collect();
-    format!("<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array>{values}</array><key>type</key><string>standard</string></dict></dict>")
+    format!("<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array>{values}</array><key>type</key><string>{kind}</string></dict></dict>")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -367,10 +384,21 @@ mod tests {
 
     #[test]
     fn a_released_system_shortcut_is_written_off_with_its_keys_kept() {
-        assert_eq!(
-            disabled_entry(&[32, 49, 1048576]),
-            "<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array><key>type</key><string>standard</string></dict></dict>",
-        );
+        let prefs = serde_json::json!({"AppleSymbolicHotKeys":{
+            "60":{"enabled":true,"value":{"parameters":[32,49,262144],"type":"standard"}},
+            "64":{"enabled":true,"value":{"parameters":[32,49,1048576],"type":"standard"}},
+            "65":{"enabled":false,"value":{"parameters":[32,49,1572864],"type":"standard"}},
+        }});
+        assert_eq!(plan_release(&prefs, 49, 1 << 20), Ok(Release {
+            id: "64".into(),
+            entry: "<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array><key>type</key><string>standard</string></dict></dict>".into(),
+        }));
+        assert!(plan_release(&prefs, 49, (1 << 20) | (1 << 19)).is_err(), "Finder search is already off");
+        // An entry it can't copy whole is left alone, never written back short.
+        let short = serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"parameters":[32,"x",1048576]}}}});
+        assert!(plan_release(&short, 49, 1 << 20).is_err());
+        let missing = serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"type":"standard"}}}});
+        assert!(plan_release(&missing, 49, 1 << 20).is_err());
     }
 
     #[test]

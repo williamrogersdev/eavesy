@@ -847,31 +847,41 @@ pub fn migrate_assistant_default(settings: &mut Settings, holder: impl FnOnce(&s
 /// The capture shortcuts (take screenshot, record meeting, voice note) came
 /// later than the rest. The first time they are seen, each default that is
 /// already another Eavesy shortcut, or another installed app's, is left
-/// unset instead of failing at every launch. Returns whether anything changed.
-pub fn settle_capture_defaults(settings: &mut Settings, holder: impl Fn(&str) -> Option<String>) -> bool {
-    if settings.capture_hotkeys_settled == Some(true) { return false; }
+/// unset instead of failing at every launch. Returns `None` once settled,
+/// else a sentence for each shortcut left unset, saying why.
+pub fn settle_capture_defaults(settings: &mut Settings, holder: impl Fn(&str) -> Option<String>) -> Option<Vec<String>> {
+    if settings.capture_hotkeys_settled == Some(true) { return None; }
     let mut bindings = Bindings::of(settings);
+    let mut lines = Vec::new();
     for action in [Action::Screenshot, Action::Meeting, Action::VoiceNote] {
         let accelerator = bindings.get(action).to_string();
         if accelerator.is_empty() { continue; }
-        let clash = Action::ALL.into_iter().any(|other| other != action && same_keys(bindings.get(other), &accelerator));
-        if clash || holder(&accelerator).is_some() { bindings.set(action, String::new()); }
+        let owner = Action::ALL
+            .into_iter()
+            .find(|other| *other != action && same_keys(bindings.get(*other), &accelerator))
+            .map(|other| format!("your {} shortcut", other.label()))
+            .or_else(|| holder(&accelerator).map(|app| format!("{app}’s shortcut")));
+        if let Some(owner) = owner {
+            bindings.set(action, String::new());
+            lines.push(format!("{} has no shortcut yet: {} is {owner}.", action.label(), crate::tray::glyphs(&accelerator)));
+        }
     }
     settings.screenshot_hotkey = bindings.screenshot;
     settings.meeting_hotkey = bindings.meeting;
     settings.voice_note_hotkey = bindings.voice_note;
     settings.capture_hotkeys_settled = Some(true);
-    true
+    Some(lines)
 }
 
 /// Moves an old ⌥Space default (see `migrate_assistant_default`) and settles
 /// the capture shortcuts (see `settle_capture_defaults`) before the shortcuts
 /// are registered. Returns the settings to register and what to say.
-pub fn migrate_defaults(app: &AppHandle, settings: Settings) -> (Settings, Option<String>) {
+pub fn migrate_defaults(app: &AppHandle, settings: Settings) -> (Settings, Vec<String>) {
     let mut moved = settings.clone();
     let note = migrate_assistant_default(&mut moved, crate::shortcut_conflicts::app_holding);
     let settled = settle_capture_defaults(&mut moved, crate::shortcut_conflicts::app_holding);
-    if note.is_none() && !settled { return (settings, None); }
+    if note.is_none() && settled.is_none() { return (settings, Vec::new()); }
+    let notes: Vec<String> = note.into_iter().chain(settled.into_iter().flatten()).collect();
     let saved = settings::update(app, |config| {
         config.assistant_hotkey = moved.assistant_hotkey.clone();
         config.assistant_hotkey_settled = moved.assistant_hotkey_settled;
@@ -881,10 +891,10 @@ pub fn migrate_defaults(app: &AppHandle, settings: Settings) -> (Settings, Optio
         config.capture_hotkeys_settled = moved.capture_hotkeys_settled;
     });
     match saved {
-        Ok(saved) => (saved, note),
+        Ok(saved) => (saved, notes),
         Err(error) => {
             crate::telemetry::capture("hotkeys.migrate_default", &error);
-            (settings, None)
+            (settings, Vec::new())
         }
     }
 }
@@ -1163,20 +1173,23 @@ mod tests {
     fn capture_defaults_are_dropped_once_when_taken_and_kept_otherwise() {
         let nobody = |_: &str| None;
         let mut fresh = Settings::default();
-        assert!(settle_capture_defaults(&mut fresh, nobody));
+        assert_eq!(settle_capture_defaults(&mut fresh, nobody), Some(vec![]));
         assert_eq!((fresh.screenshot_hotkey.as_str(), fresh.meeting_hotkey.as_str(), fresh.voice_note_hotkey.as_str()), (DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY));
         assert_eq!(fresh.capture_hotkeys_settled, Some(true));
         // Someone who already gave ⌥⇧M to another action keeps it there.
         let mut taken = Settings { note_hotkey: DEFAULT_MEETING_HOTKEY.into(), ..Settings::default() };
         let zoom = |accelerator: &str| (accelerator == DEFAULT_VOICE_NOTE_HOTKEY).then(|| "Zoom".to_string());
-        assert!(settle_capture_defaults(&mut taken, zoom));
+        let lines = settle_capture_defaults(&mut taken, zoom).unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with("Record meeting has no shortcut yet") && lines[0].contains("your Quick note shortcut"), "{lines:?}");
+        assert!(lines[1].contains("Zoom’s shortcut"), "{lines:?}");
         assert_eq!(taken.note_hotkey, DEFAULT_MEETING_HOTKEY);
         assert_eq!(taken.meeting_hotkey, "", "another Eavesy shortcut has it");
         assert_eq!(taken.voice_note_hotkey, "", "another app has it");
         assert_eq!(taken.screenshot_hotkey, DEFAULT_SCREENSHOT_HOTKEY);
         // Once settled, a shortcut chosen later is never touched.
         taken.meeting_hotkey = DEFAULT_MEETING_HOTKEY.into();
-        assert!(!settle_capture_defaults(&mut taken, zoom));
+        assert_eq!(settle_capture_defaults(&mut taken, zoom), None);
         assert_eq!(taken.meeting_hotkey, DEFAULT_MEETING_HOTKEY);
     }
 }

@@ -681,10 +681,10 @@ fn toggle_audio(app: &AppHandle, key: AudioKey) {
         let press = audio_press(&crate::hud::current(), key, ours.as_deref());
         let source = if key == AudioKey::Meeting { "mixed" } else { "mic" };
         let result = match &press {
-            AudioPress::Stop(session_id) => {
+            AudioPress::Stop(session_id) => stop_capture(app.clone(), app.state::<Captures>(), session_id.clone()).map(|_| {
+                // Forgotten only once it has stopped, so a failed stop can be retried with the key.
                 if key == AudioKey::VoiceNote { *VOICE_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None; }
-                stop_capture(app.clone(), app.state::<Captures>(), session_id.clone()).map(|_| ())
-            }
+            }),
             AudioPress::Start => start_audio_capture(&app, &app.state::<Captures>(), Some(source.into()), None, Some(false), None, Instant::now()).map(|session| {
                 if key == AudioKey::VoiceNote { *VOICE_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.session_id); }
             }),
