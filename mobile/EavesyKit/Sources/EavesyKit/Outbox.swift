@@ -95,7 +95,10 @@ public final class OutboxStore: @unchecked Sendable {
             found.append(item)
         }
         lock.withLock {
-            for item in found where cache[item.id] == nil { cache[item.id] = item }
+            // Not one saved since (it is newer than the disk), nor one removed while this was reading.
+            for item in found where cache[item.id] == nil && FileManager.default.fileExists(atPath: folder(for: item.id).path) {
+                cache[item.id] = item
+            }
         }
         notify()
     }

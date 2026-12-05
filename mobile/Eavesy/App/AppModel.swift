@@ -1,5 +1,4 @@
 import EavesyKit
-import ImageIO
 import Network
 import Observation
 import SwiftUI
@@ -91,6 +90,7 @@ final class AppModel {
     private var revokeFailures = 0
     private var revokeRetryAt = Date.distantPast
     private var startingRecording = false
+    private var importing = false
     private(set) var recordingSince: Date?
     private(set) var level = 0.0
     var isRecording: Bool { recorder != nil }
@@ -139,6 +139,8 @@ final class AppModel {
         path.pathUpdateHandler = { [weak self] update in
             guard update.status == .satisfied else { return }
             Task { @MainActor in
+                // Not before the outbox has been read: there would be nothing to send.
+                await self?.boot?.value
                 self?.revokePending()
                 self?.sync()
             }
@@ -285,21 +287,33 @@ final class AppModel {
 
     /// Keeps image bytes as picked. A picture is first sized for the account
     /// (`ImageEncoder`); a screenshot is kept exactly as it is.
+    /// The sizing takes a moment off the main thread, so the outbox write
+    /// follows the tap by a few tens of milliseconds rather than blocking it.
     func saveImage(_ data: Data, kind: OutboxItem.Kind) {
+        guard kind == .photo else {
+            keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+            return
+        }
         Task {
-            let bytes = kind == .photo ? await Task.detached(priority: .userInitiated) { ImageEncoder.photo(from: data) ?? data }.value : data
-            keep { try store.addImage(bytes, contentType: ImageBytes.contentType(bytes), kind: kind) }
+            // Never the bytes as they came: an unconverted HEIC is a picture most browsers can't show.
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: data) }).value else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: ImageBytes.contentType(bytes), kind: .photo) }
         }
     }
 
     /// Keeps a frame from the camera.
     func savePhoto(_ image: UIImage) {
+        guard let frame = image.cgImage else {
+            // No bitmap behind it (rare): go through its bytes, which are sized the same way.
+            if let data = image.jpegData(compressionQuality: 1) { saveImage(data, kind: .photo) } else { notice = "Couldn't save that picture." }
+            return
+        }
+        let orientation = CGImagePropertyOrientation(image.imageOrientation).rawValue
         Task {
-            let bytes = await Task.detached(priority: .userInitiated) { () -> Data? in
-                guard let frame = image.cgImage else { return image.jpegData(compressionQuality: ImageEncoder.photoQuality) }
-                return ImageEncoder.photo(from: frame, orientation: CGImagePropertyOrientation(image.imageOrientation).rawValue)
-            }.value
-            guard let bytes else {
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: frame, orientation: orientation) }).value else {
                 notice = "Couldn't save that picture."
                 return
             }
@@ -335,23 +349,43 @@ final class AppModel {
     func importShared() {
         guard let inbox = SharedInbox.url,
               let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey]) else { return }
-        for file in files {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            do {
-                if file.pathExtension == "txt" {
-                    try store.addNote(String(decoding: data, as: UTF8.self), at: date)
-                } else {
-                    let type = ImageBytes.contentType(data)
-                    // A PNG from the share sheet is almost always a screenshot.
-                    try store.addImage(data, contentType: type, kind: type == "image/png" ? .screenshot : .photo, at: date)
+        guard !files.isEmpty, !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            for file in files {
+                let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+                // Read, and for a picture sized, off the main thread.
+                let shared = await Task.detached(priority: .userInitiated) { () -> Shared? in
+                    guard let data = try? Data(contentsOf: file) else { return nil }
+                    if file.pathExtension == "txt" { return .note(String(decoding: data, as: UTF8.self)) }
+                    // A PNG from the share sheet is almost always a screenshot, kept as it is.
+                    if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
+                    // Anything else is a picture, sized and made a JPEG like one from the camera.
+                    return ImageEncoder.photo(from: data).map { .image($0, .photo) } ?? .unreadable
+                }.value
+                do {
+                    switch shared {
+                    case .note(let text): try store.addNote(text, at: date)
+                    case .image(let data, let kind): try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind, at: date)
+                    // Not a picture and never will be: nothing to keep.
+                    case .unreadable: break
+                    // Couldn't be read just now: left in the inbox for the next launch.
+                    case nil: continue
+                    }
+                    try FileManager.default.removeItem(at: file)
+                } catch {
+                    // Left in the inbox for the next launch.
                 }
-                try FileManager.default.removeItem(at: file)
-            } catch {
-                // Left in the inbox for the next launch.
             }
+            sync()
         }
-        sync()
+    }
+
+    private enum Shared: Sendable {
+        case note(String)
+        case image(Data, OutboxItem.Kind)
+        case unreadable
     }
 
     // MARK: Sync
@@ -567,23 +601,6 @@ private final class BackgroundTask {
         guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
-    }
-}
-
-private extension CGImagePropertyOrientation {
-    /// UIKit and EXIF number the eight orientations differently.
-    init(_ orientation: UIImage.Orientation) {
-        switch orientation {
-        case .up: self = .up
-        case .upMirrored: self = .upMirrored
-        case .down: self = .down
-        case .downMirrored: self = .downMirrored
-        case .left: self = .left
-        case .leftMirrored: self = .leftMirrored
-        case .right: self = .right
-        case .rightMirrored: self = .rightMirrored
-        @unknown default: self = .up
-        }
     }
 }
 

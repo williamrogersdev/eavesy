@@ -53,9 +53,12 @@ final class StorageTests: XCTestCase {
         context.setFillColor(CGColor(red: 0.9, green: 0.6, blue: 0.1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let out = NSMutableData()
-        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil))
+        // Not every machine can write every format (HEIC needs an encoder).
+        guard let destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else {
+            throw XCTSkip("this machine can't write \(type.identifier)")
+        }
         CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
-        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        guard CGImageDestinationFinalize(destination) else { throw XCTSkip("this machine can't write \(type.identifier)") }
         return out as Data
     }
 
@@ -80,13 +83,30 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(ImageEncoder.photo(from: original), original)
     }
 
-    func testAHEICPictureBecomesAJPEGAndIsNeverMadeBigger() throws {
+    func testASmallHEICPictureBecomesAJPEGOfTheSameSize() throws {
         let original = try image(800, 600, as: .heic)
         let kept = try XCTUnwrap(ImageEncoder.photo(from: original))
         let result = try size(kept)
         XCTAssertEqual(result.type, .jpeg)
         XCTAssertEqual(result.width, 800)
         XCTAssertEqual(result.height, 600)
+    }
+
+    func testABigHEICPictureBecomesASmallerJPEG() throws {
+        let original = try image(4_000, 3_000, as: .heic)
+        let result = try size(try XCTUnwrap(ImageEncoder.photo(from: original)))
+        XCTAssertEqual(result.type, .jpeg)
+        XCTAssertEqual(result.width, 3_072)
+    }
+
+    func testLoadingDoesNotBringBackAnItemRemovedMeanwhile() throws {
+        // What `load` guards against: a folder read, then removed before the merge.
+        let first = try OutboxStore(root: root)
+        let note = try first.addNote("gone")
+        let lazy = try OutboxStore(root: root, loadNow: false)
+        try FileManager.default.removeItem(at: lazy.folder(for: note.id))
+        lazy.load()
+        XCTAssertNil(lazy.item(note.id))
     }
 
     func testAPNGIsKeptAsItIs() throws {

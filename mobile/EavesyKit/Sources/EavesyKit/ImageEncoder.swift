@@ -21,15 +21,7 @@ public enum ImageEncoder {
         let isJPEG = type.conforms(to: .jpeg)
         guard isJPEG || type.conforms(to: .heic) || type.conforms(to: .heif) else { return data }
         if isJPEG, let longest = longestEdge(source), longest <= maxPixel { return data }
-        // Reads only as many pixels as the smaller picture needs, turned upright.
-        // The position the picture was taken at is not carried over.
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(maxPixel, longestEdge(source) ?? maxPixel),
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return jpeg(image, quality: quality)
+        return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
     }
 
     /// A frame straight from the camera. `orientation` is the EXIF value (1...8).
@@ -40,13 +32,18 @@ public enum ImageEncoder {
     /// A small JPEG for a list row, from a file on this phone.
     public static func thumbnail(of file: URL, maxPixel: Int = 640, quality: Double = 0.7) -> Data? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
+    }
+
+    /// Reads only as many pixels as the smaller picture needs, turned upright
+    /// and never made larger. The position a picture was taken at is not carried over.
+    private static func downsized(_ source: CGImageSource, maxPixel: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: min(maxPixel, longestEdge(source) ?? maxPixel),
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return jpeg(image, quality: quality)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     private static func longestEdge(_ source: CGImageSource) -> Int? {

@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -44,5 +45,22 @@ enum ImageBytes {
         if head.count == 12, head[4...7].elementsEqual([0x66, 0x74, 0x79, 0x70]) { return "image/heic" }
         if head.count == 12, head[8...11].elementsEqual([0x57, 0x45, 0x42, 0x50]) { return "image/webp" }
         return "image/jpeg"
+    }
+}
+
+extension CGImagePropertyOrientation {
+    /// UIKit and EXIF number the eight orientations differently.
+    init(_ orientation: UIImage.Orientation) {
+        switch orientation {
+        case .up: self = .up
+        case .upMirrored: self = .upMirrored
+        case .down: self = .down
+        case .downMirrored: self = .downMirrored
+        case .left: self = .left
+        case .leftMirrored: self = .leftMirrored
+        case .right: self = .right
+        case .rightMirrored: self = .rightMirrored
+        @unknown default: self = .up
+        }
     }
 }
