@@ -449,6 +449,13 @@
       "when": 1796441915595,
       "tag": "0063_multi_provider_ai",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1796508190520,
+      "tag": "0064_mobile_thumbs",
+      "breakpoints": true
     }
   ]
 }

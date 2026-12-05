@@ -6,7 +6,7 @@ import { getDb } from '@/db/client';
 import { clampLimit } from '@/lib/http/clamp-limit';
 import { embeddings, meetings, dictations, summaries, transcriptSegments, userNotes } from '@/db/schema';
 import { guardUserQuota } from '@/server/rate-limit';
-import { resolveActor } from '@/server/auth';
+import { resolveIngestActor } from '@/server/device-auth';
 import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
 import { embedTexts } from '@/lib/ai/embed';
 import { escapeLike, tokenizeQuery } from '@/server/assistant-library';
@@ -31,7 +31,7 @@ export const Route = createFileRoute('/api/search')({
       GET: async ({ request }) => {
         let actor;
         try {
-          actor = await resolveActor();
+          actor = await resolveIngestActor(request);
         } catch {
           return Response.json({ error: 'unauthenticated' }, { status: 401 });
         }
