@@ -73,6 +73,10 @@ final class AppModel {
     private let cacheURL: URL
 
     private(set) var items: [OutboxItem] = []
+    /// What was kept on this phone has been read from disk. Until then the
+    /// list is not empty, only not yet known.
+    private(set) var loaded = false
+    private var boot: Task<Void, Never>?
     private(set) var remoteSessions: [RemoteSession] = []
     private(set) var remoteCaptures: [RemoteCapture] = []
     private(set) var signedIn = false
@@ -86,6 +90,7 @@ final class AppModel {
     private var revokeFailures = 0
     private var revokeRetryAt = Date.distantPast
     private var startingRecording = false
+    private var importing = false
     private(set) var recordingSince: Date?
     private(set) var level = 0.0
     var isRecording: Bool { recorder != nil }
@@ -104,7 +109,8 @@ final class AppModel {
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // The outbox is this phone's copy of what it captured; never start without it.
-        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true))
+        // Its files are read after the first screen is up: see `boot`.
+        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true), loadNow: false)
         cacheURL = support.appendingPathComponent("library.json")
         base = Self.apiBase()
 
@@ -126,8 +132,6 @@ final class AppModel {
         self.api = api
         engine = SyncEngine(store: store, api: api)
         signedIn = box.value != nil
-        items = store.items
-        loadCache()
 
         store.observe { [weak self] in
             Task { @MainActor in self?.items = self?.store.items ?? [] }
@@ -135,12 +139,35 @@ final class AppModel {
         path.pathUpdateHandler = { [weak self] update in
             guard update.status == .satisfied else { return }
             Task { @MainActor in
+                // Not before the outbox has been read: there would be nothing to send.
+                await self?.boot?.value
                 self?.revokePending()
                 self?.sync()
             }
         }
         path.start(queue: .global(qos: .utility))
         QuickActions.shared.attach { [weak self] in self?.run($0) }
+
+        // The first screen is drawn with nothing loaded. Reading the outbox and
+        // the cached list happens off the main thread, and the list fills in.
+        let wasSignedIn = signedIn
+        boot = Task { [weak self, store, cacheURL] in
+            let cache = await Task.detached(priority: .userInitiated) { () -> Cache? in
+                store.load()
+                guard wasSignedIn, let data = try? Data(contentsOf: cacheURL) else { return nil }
+                return try? JSONDecoder().decode(Cache.self, from: data)
+            }.value
+            guard let self else { return }
+            self.items = store.items
+            // Signed out since: the cached list belongs to no one now.
+            if let cache, self.signedIn, self.remoteSessions.isEmpty, self.remoteCaptures.isEmpty {
+                self.remoteSessions = cache.sessions
+                self.remoteCaptures = cache.captures
+                if self.account == nil { self.account = cache.account }
+            }
+            self.loaded = true
+            Launch.libraryReady()
+        }
     }
 
     /// eavesy.com, or the server a debug build was pointed at (`-apiBase http://localhost:4173`).
@@ -183,17 +210,10 @@ final class AppModel {
         }
     }
 
-    private struct Cache: Codable {
+    private struct Cache: Codable, Sendable {
         var sessions: [RemoteSession]
         var captures: [RemoteCapture]
         var account: Account?
-    }
-
-    private func loadCache() {
-        guard signedIn, let data = try? Data(contentsOf: cacheURL), let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
-        remoteSessions = cache.sessions
-        remoteCaptures = cache.captures
-        account = cache.account
     }
 
     private func saveCache() {
@@ -265,8 +285,40 @@ final class AppModel {
         keep { try store.addNote(trimmed) }
     }
 
+    /// Keeps image bytes as picked. A picture is first sized for the account
+    /// (`ImageEncoder`); a screenshot is kept exactly as it is.
+    /// The sizing takes a moment off the main thread, so the outbox write
+    /// follows the tap by a few tens of milliseconds rather than blocking it.
     func saveImage(_ data: Data, kind: OutboxItem.Kind) {
-        keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+        guard kind == .photo else {
+            keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+            return
+        }
+        Task {
+            // Never the bytes as they came: an unconverted HEIC is a picture most browsers can't show.
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: data) }).value else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: ImageBytes.contentType(bytes), kind: .photo) }
+        }
+    }
+
+    /// Keeps a frame from the camera.
+    func savePhoto(_ image: UIImage) {
+        guard let frame = image.cgImage else {
+            // No bitmap behind it (rare): go through its bytes, which are sized the same way.
+            if let data = image.jpegData(compressionQuality: 1) { saveImage(data, kind: .photo) } else { notice = "Couldn't save that picture." }
+            return
+        }
+        let orientation = CGImagePropertyOrientation(image.imageOrientation).rawValue
+        Task {
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: frame, orientation: orientation) }).value else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: "image/jpeg", kind: .photo) }
+        }
     }
 
     func discard(_ item: OutboxItem) {
@@ -285,7 +337,7 @@ final class AppModel {
 
     private func keep(_ save: () throws -> OutboxItem) {
         do {
-            _ = try save()
+            _ = try Launch.signposter.withIntervalSignpost("save capture") { try save() }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             sync()
         } catch {
@@ -297,23 +349,46 @@ final class AppModel {
     func importShared() {
         guard let inbox = SharedInbox.url,
               let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey]) else { return }
-        for file in files {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            do {
-                if file.pathExtension == "txt" {
-                    try store.addNote(String(decoding: data, as: UTF8.self), at: date)
-                } else {
-                    let type = ImageBytes.contentType(data)
-                    // A PNG from the share sheet is almost always a screenshot.
-                    try store.addImage(data, contentType: type, kind: type == "image/png" ? .screenshot : .photo, at: date)
+        guard !files.isEmpty, !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            for file in files {
+                let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+                // Read, and for a picture sized, off the main thread.
+                let shared = await Task.detached(priority: .userInitiated) { () -> Shared? in
+                    guard let data = try? Data(contentsOf: file) else { return nil }
+                    if file.pathExtension == "txt" { return .note(String(decoding: data, as: UTF8.self)) }
+                    // A PNG from the share sheet is almost always a screenshot, kept as it is.
+                    if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
+                    guard ImageEncoder.isImage(data) else { return .unreadable }
+                    // Any other picture goes through the encoder: a GIF or WebP stays as it is,
+                    // the rest is sized and made a JPEG. One that couldn't be made this time
+                    // (nil) stays in the inbox.
+                    return ImageEncoder.photo(from: data).map { .image($0, .photo) }
+                }.value
+                do {
+                    switch shared {
+                    case .note(let text): try store.addNote(text, at: date)
+                    case .image(let data, let kind): try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind, at: date)
+                    // Not a picture and never will be: nothing to keep.
+                    case .unreadable: break
+                    // Couldn't be read or sized just now: left in the inbox for the next launch.
+                    case nil: continue
+                    }
+                    try FileManager.default.removeItem(at: file)
+                } catch {
+                    // Left in the inbox for the next launch.
                 }
-                try FileManager.default.removeItem(at: file)
-            } catch {
-                // Left in the inbox for the next launch.
             }
+            sync()
         }
-        sync()
+    }
+
+    private enum Shared: Sendable {
+        case note(String)
+        case image(Data, OutboxItem.Kind)
+        case unreadable
     }
 
     // MARK: Sync
@@ -351,11 +426,15 @@ final class AppModel {
     }
 
     func becameActive() {
-        revokePending()
-        importShared()
-        sync()
-        Task { await refresh() }
-        listenLive()
+        Task {
+            // Not before the outbox has been read: there would be nothing to send.
+            await boot?.value
+            revokePending()
+            importShared()
+            sync()
+            listenLive()
+            await refresh()
+        }
     }
 
     /// Hears at once when another device saves something, and refreshes.

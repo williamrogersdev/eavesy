@@ -172,7 +172,7 @@ file on disk, which is what background sessions need.
 
 | Kind | Today | Proposed |
 |---|---|---|
-| Picture | JPEG 0.85, camera size | HEIC, long edge at most 3,072 px. About 1 MB. The server already accepts `image/heic`. |
+| Picture | JPEG 0.85, camera size | JPEG 0.8, long edge at most 3,072 px. About 1 MB. Not HEIC: nothing on the server converts it, and only Safari can show it. A HEIC picked from Photos is converted too. |
 | Screenshot | Whatever was shared | Kept as PNG, untouched. Text has to stay sharp. |
 | Voice | AAC 64 kbps, 48 kHz mono | AAC 32 kbps, 24 kHz mono. Half the bytes; Whisper resamples to 16 kHz anyway. Check transcript quality on a few real recordings before switching. |
 | Note | Markdown file | Unchanged. |

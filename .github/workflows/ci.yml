@@ -209,6 +209,14 @@ jobs:
           xcodebuild -project mobile/Eavesy.xcodeproj -scheme Eavesy \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build
+      # The download-size budget is in docs/plans/mobile.md. A zip of the
+      # release app is close to what the App Store sends to a phone.
+      - name: Report app size
+        run: |
+          xcodebuild -project mobile/Eavesy.xcodeproj -scheme Eavesy -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/mobile-size" \
+            CODE_SIGNING_ALLOWED=NO build
+          mobile/scripts/app-size.sh "$RUNNER_TEMP/mobile-size/Build/Products/Release-iphoneos/Eavesy.app" | tee -a "$GITHUB_STEP_SUMMARY"
 
   desktop-windows:
     name: Desktop (Windows build check)

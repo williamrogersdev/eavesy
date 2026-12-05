@@ -21,7 +21,10 @@ struct LibraryList: View {
         let shown = looks.filter { _, look in
             (filter == nil || look.kind == filter) && (query.isEmpty || look.matches(query))
         }
-        if all.isEmpty {
+        if !model.loaded && all.isEmpty {
+            // Not read from disk yet: say nothing rather than "it's quiet in here".
+            Color.clear.frame(height: 1)
+        } else if all.isEmpty {
             VStack(spacing: 14) {
                 Mascot(size: 72)
                 SpeechBubble(text: "It's quiet in here. Tap Record and talk, or jot something down.")
