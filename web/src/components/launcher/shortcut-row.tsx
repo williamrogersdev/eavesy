@@ -260,21 +260,21 @@ export function ShortcutRow({
     }
   }, [action, reload, recheckFn, changed, fail]);
 
-  /** Saves `accelerator` (when given) and turns off the macOS shortcut that has the same keys. */
-  const takeFromMacos = useCallback(async (accelerator?: string) => {
+  /** Turns off the macOS shortcut on `accelerator`, then saves it as this action's. */
+  const takeFromMacos = useCallback(async (accelerator: string) => {
     setBusy(true);
     try {
-      if (accelerator !== undefined) await setHotkey(action, accelerator);
-      await releaseSystemShortcut(action);
+      await releaseSystemShortcut(action, accelerator);
       setNotice(null);
       await reload();
       changed();
     } catch (error) {
-      fail(error, accelerator ?? '');
+      setNotice({ kind: 'error', text: errMsg(error, 'Couldn’t turn off the macOS shortcut.') });
+      await reload();
     } finally {
       setBusy(false);
     }
-  }, [action, reload, changed, fail]);
+  }, [action, reload, changed]);
 
   const propose = useCallback(async (accelerator: string) => {
     setNotice(null);
@@ -400,11 +400,9 @@ export function ShortcutRow({
                 <button
                   type="button"
                   className="ev-kb-conflict-badge"
-                  title={savedConflict.kind === 'system'
-                    ? `${keysText(value)} is also ${shortConflictLabel(savedConflict)}. Click to turn that off in macOS so Eavesy gets it.`
-                    : `${keysText(value)} conflicts with ${shortConflictLabel(savedConflict)}. Click to pick other keys.`}
+                  title={`${keysText(value)} is also ${shortConflictLabel(savedConflict)}. Click to choose what to do.`}
                   disabled={busy}
-                  onClick={savedConflict.kind === 'system' ? () => { void takeFromMacos(); } : record}
+                  onClick={() => setNotice({ kind: 'conflict', accelerator: value, conflict: savedConflict })}
                 >
                   <AlertTriangle size={11} strokeWidth={2.2} aria-hidden />
                   <span>{shortConflictLabel(savedConflict)}</span>
@@ -501,8 +499,11 @@ export function ShortcutRow({
                 <Button variant="quiet" size="sm" onClick={() => { void openKeyboardSettings().catch(() => {}); }}>Keyboard Settings</Button>
               </>
             ) : (
-              <Button variant="primary" size="sm" loading={busy} onClick={() => { void commit(notice.accelerator); }}>Use anyway</Button>
+              <Button variant="primary" size="sm" loading={busy} onClick={() => { void commit(notice.accelerator); }}>{notice.accelerator === value ? 'Keep it' : 'Use anyway'}</Button>
             )}
+            {notice.accelerator === value ? (
+              <Button variant="quiet" size="sm" disabled={busy} onClick={record}>Change keys</Button>
+            ) : null}
             <Button variant="quiet" size="sm" disabled={busy} onClick={() => setNotice(null)}>Cancel</Button>
           </span>
         </div>

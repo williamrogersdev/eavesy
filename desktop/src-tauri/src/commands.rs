@@ -1068,18 +1068,21 @@ pub fn check_all_hotkeys(app: AppHandle) -> crate::shortcut_conflicts::SavedConf
     crate::shortcut_conflicts::check_saved(&hotkeys::Bindings::of(&settings))
 }
 
-/// Turns off the macOS shortcut on `action`'s keys (like Spotlight's ⌘Space)
-/// and registers `action` again, so Eavesy gets them. Returns what macOS
-/// called the shortcut it turned off.
+/// Turns off the macOS shortcut on `accelerator` (like Spotlight's ⌘Space),
+/// then gives `action` those keys, so Eavesy gets them. `accelerator`
+/// defaults to `action`'s saved shortcut. Returns what macOS called the
+/// shortcut it turned off; fails when Eavesy then can't take the keys, so the
+/// UI never reports success with neither shortcut working.
 #[tauri::command(async)]
-pub fn release_system_shortcut(app: AppHandle, action: String) -> Result<String, String> {
+pub fn release_system_shortcut(app: AppHandle, action: String, accelerator: Option<String>) -> Result<String, String> {
     let action = Action::parse(&action).map_err(|_| format!("Unknown shortcut '{action}'."))?;
-    let accelerator = hotkeys::Bindings::of(&settings::load(&app)).get(action).to_string();
+    let accelerator = accelerator.unwrap_or_else(|| hotkeys::Bindings::of(&settings::load(&app)).get(action).to_string());
+    // Checked first, so macOS's shortcut is never turned off for keys Eavesy can't use.
+    hotkeys::plan(&hotkeys::Bindings::of(&settings::load(&app)), action, &accelerator, false).map_err(|error| error.describe(action, &accelerator))?;
     let name = crate::shortcut_conflicts::release_system(&accelerator)?;
-    if let Err(error) = hotkeys::set_hotkey(&app, action, &accelerator, false) {
-        crate::telemetry::capture("hotkeys.release_system", &format!("{accelerator}: {error:?}"));
-    }
+    let saved = hotkeys::set_hotkey(&app, action, &accelerator, false);
     hotkeys_changed(&app);
+    saved.map_err(|error| format!("macOS's {name} shortcut is off, but {}", error.describe(action, &accelerator)))?;
     Ok(name)
 }
 
