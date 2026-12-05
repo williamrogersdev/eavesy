@@ -8,12 +8,16 @@ budget_kb=$((10 * 1024))
 
 [ -d "$app" ] || { echo "no app at $app" >&2; exit 1; }
 
-zip="$(mktemp -d)/Eavesy.zip"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+zip="$tmp/Eavesy.zip"
 (cd "$(dirname "$app")" && zip -qry "$zip" "$(basename "$app")")
 
 on_disk_kb=$(du -sk "$app" | cut -f1)
 zipped_kb=$(( ($(stat -f%z "$zip") + 1023) / 1024 ))
-binary_kb=$(( ($(stat -f%z "$app/Eavesy") + 1023) / 1024 ))
+# The executable's name comes from the app, so a rename doesn't break the report.
+binary="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist" 2>/dev/null || true)"
+if [ -f "$binary" ]; then binary_kb=$(( ($(stat -f%z "$binary") + 1023) / 1024 )); else binary_kb="unknown"; fi
 
 echo "### Eavesy for iPhone: app size"
 echo
