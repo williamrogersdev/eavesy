@@ -44,7 +44,7 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
   `?thumb=1`. Thumbnails and fetched originals are kept in Caches
   (`MediaCache`), originals up to 500 MB.
-- **Ask Eavesy** (`AskView`). The sparkle beside search, or a question typed
+- **Ask Eavesy** (`AskView`). The Ask button in the title bar, or a question typed
   into search. The conversation goes to `POST /api/assistant/turn` with
   `features: ["phone"]`; the server searches the account's library itself and
   returns the answer. From a recording's page the question goes to
@@ -80,7 +80,9 @@ Against a local server (`EAVESY_LOCAL_TEST=1 bun run dev -- --port 4173` in
 mode has no Clerk for the in-app browser to sign in with, so pair with curl
 (`/api/devices/pair/start`, approve with the `eavesy_local_test=1` cookie,
 `/api/devices/pair/status`) and pass the token as `-deviceToken <token>`.
-Both arguments are read by debug builds only.
+Both arguments are read by debug builds only. Build without
+`CODE_SIGNING_ALLOWED=NO` for this: an unsigned build can't write to the
+Keychain, so the token wouldn't be kept.
 
 ## Not built yet
 

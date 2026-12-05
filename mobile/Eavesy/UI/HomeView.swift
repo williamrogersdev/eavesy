@@ -131,6 +131,19 @@ private struct TitleBar: View {
                     .foregroundStyle(Ev.ink3)
                     .accessibilityLabel("\(model.waitingToSync) waiting to sync")
             }
+            // Always within reach, with nothing kept yet too.
+            Button { model.asking = .everything() } label: {
+                Label("Ask", systemImage: "sparkles")
+                    .font(Ev.ui)
+                    .foregroundStyle(Ev.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(Ev.well, in: Capsule())
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ask Eavesy")
             Button { showingSettings = true } label: {
                 Group {
                     if let initial = model.account?.name?.first ?? model.account?.email?.first {
@@ -153,7 +166,6 @@ private struct TitleBar: View {
 
 /// Narrows the list: a pill per kind, and search, which is an icon until used.
 private struct ListBar: View {
-    @Environment(AppModel.self) private var model
     @Binding var filter: EvKind?
     @Binding var query: String
     @Binding var searching: Bool
@@ -203,17 +215,6 @@ private struct ListBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search")
-                Button {
-                    model.asking = .everything()
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Ev.ink2)
-                        .frame(width: 44, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ask Eavesy")
             }
         }
         .animation(.easeOut(duration: 0.16), value: searching)
