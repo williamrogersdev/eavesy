@@ -1235,9 +1235,9 @@ export async function onFnChord(cb: (accelerator: string) => void): Promise<Unli
  * saved keys), like Spotlight's ⌘Space, then gives `action` those keys.
  * Resolves to the macOS shortcut's name; rejects with a sentence to show.
  */
-export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<string | null> {
+export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<{ name: string; appliedNow: boolean } | null> {
   if (!isDesktop()) return null;
-  return invoke<string>('release_system_shortcut', { action, accelerator });
+  return invoke<{ name: string; appliedNow: boolean }>('release_system_shortcut', { action, accelerator });
 }
 
 export async function openKeyboardSettings(inputMonitoring = false): Promise<void> {
