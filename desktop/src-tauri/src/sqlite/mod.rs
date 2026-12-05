@@ -7,6 +7,7 @@ mod recovery;
 mod schema;
 mod segments;
 mod sessions;
+mod spotlight;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub use recovery::*;
 pub use schema::UNAUTHORIZED_MARKER;
 pub use segments::*;
 pub use sessions::*;
+pub use spotlight::*;
 
 use tauri::{AppHandle, Runtime};
 

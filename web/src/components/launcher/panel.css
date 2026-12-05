@@ -736,6 +736,124 @@
 .ev-shortcut-steps li[data-done] .ev-set-label { color: var(--ev-ink-2); }
 .ev-shortcut-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 10px 12px; font: 400 12px/16px var(--ev-font-text); }
 
+/* ---------- compact keybinding table (Raycast / game-style Shortcuts UI) ---------- */
+.ev-kb-panel { display: flex; flex-direction: column; gap: 14px; }
+.ev-kb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ev-kb-search {
+  display: flex; flex: 1; align-items: center; gap: 7px; height: 32px; padding: 0 10px;
+  border-radius: 8px; border: 1px solid var(--ev-line); background: var(--ev-paper);
+  color: var(--ev-ink-2); transition: border-color var(--ev-d-state) ease, box-shadow var(--ev-d-state) ease;
+}
+.ev-kb-search:focus-within { border-color: var(--ev-coat); box-shadow: 0 0 0 2px var(--ev-coat-soft); color: var(--ev-ink); }
+.ev-kb-search input {
+  width: 100%; min-width: 0; border: none; background: transparent; outline: none;
+  color: var(--ev-ink); font: 400 12.5px/16px var(--ev-font-text);
+}
+.ev-kb-search input::placeholder { color: var(--ev-ink-2); opacity: 0.8; }
+.ev-kb-search input::-webkit-search-cancel-button { display: none; }
+.ev-kb-search-clear {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
+  color: var(--ev-ink-2); background: transparent;
+}
+.ev-kb-search-clear:hover { background: var(--ev-hover); color: var(--ev-ink); }
+.ev-kb-reset-confirm { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--ev-font-text); color: var(--ev-ink-2); }
+.ev-kb-empty { padding: 28px 16px; text-align: center; color: var(--ev-ink-2); font: 400 13px/18px var(--ev-font-text); }
+
+.ev-kb-group {
+  overflow: hidden; border-radius: 10px; border: 1px solid var(--ev-line);
+  background: var(--ev-paper);
+}
+.ev-kb-group-head {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 28px; padding: 0 12px;
+  border-bottom: 1px solid var(--ev-line);
+  background: color-mix(in srgb, var(--ev-ink) 3%, transparent);
+  color: var(--ev-ink-2); font: 600 11px/14px var(--ev-font-text);
+  letter-spacing: 0.02em; text-transform: uppercase;
+}
+.ev-kb-table { display: flex; flex-direction: column; }
+.ev-kb-row { transition: background var(--ev-d-state) ease; }
+.ev-kb-row + .ev-kb-row { border-top: 1px solid color-mix(in srgb, var(--ev-line) 70%, transparent); }
+.ev-kb-row:hover { background: color-mix(in srgb, var(--ev-ink) 2.5%, transparent); }
+.ev-kb-row[data-recording] { background: color-mix(in srgb, var(--ev-coat) 7%, transparent); }
+
+.ev-kb-main {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 40px; padding: 5px 12px;
+}
+.ev-kb-name-col { display: flex; min-width: 0; flex: 1; align-items: center; gap: 9px; }
+.ev-kb-icon {
+  display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px;
+  border-radius: 6px; background: color-mix(in srgb, var(--ev-ink) 5.5%, transparent);
+  color: var(--ev-ink-2);
+}
+.ev-kb-row:hover .ev-kb-icon, .ev-kb-row[data-recording] .ev-kb-icon { color: var(--ev-ink); }
+.ev-kb-title-line { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.ev-kb-label {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ev-ink); font: 500 13px/18px var(--ev-font-text);
+}
+.ev-kb-conflict-badge {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  background: var(--ev-warn-soft); color: var(--ev-warn-ink);
+  font: 500 11px/14px var(--ev-font-text);
+  transition: filter var(--ev-d-state) ease;
+}
+.ev-kb-conflict-badge:hover { filter: brightness(0.95); }
+
+.ev-kb-right { display: flex; flex: none; align-items: center; gap: 6px; }
+.ev-kb-tools {
+  display: inline-flex; align-items: center; gap: 2px;
+  opacity: 0; transition: opacity 120ms ease;
+}
+.ev-kb-row:hover .ev-kb-tools,
+.ev-kb-row:focus-within .ev-kb-tools { opacity: 1; }
+
+.ev-kb-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 94px; height: 28px; padding: 0 9px; border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ev-line) 120%, transparent);
+  background: color-mix(in srgb, var(--ev-ink) 3.5%, transparent);
+  color: var(--ev-ink); font: 500 12px/16px var(--ev-font-text);
+  transition: background var(--ev-d-state) ease, border-color var(--ev-d-state) ease, box-shadow var(--ev-d-state) ease;
+}
+.ev-kb-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ev-ink) 7%, transparent);
+  border-color: color-mix(in srgb, var(--ev-ink) 18%, transparent);
+}
+.ev-kb-pill:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+.ev-kb-pill:disabled { cursor: default; opacity: 0.55; }
+.ev-kb-pill[data-empty] {
+  border-style: dashed; background: transparent; color: var(--ev-ink-2);
+}
+.ev-kb-pill[data-empty]:hover:not(:disabled) {
+  border-style: solid; color: var(--ev-ink);
+  background: color-mix(in srgb, var(--ev-ink) 5%, transparent);
+}
+.ev-kb-pill[data-recording] {
+  border-color: var(--ev-coat); background: var(--ev-coat-soft);
+  box-shadow: 0 0 0 2px var(--ev-coat-soft);
+}
+.ev-kb-add { font: 500 11.5px/14px var(--ev-font-text); color: inherit; }
+.ev-kb-recording-text { font: 500 11.5px/14px var(--ev-font-text); color: var(--ev-coat); }
+
+.ev-kb-inline-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 12px 8px 45px;
+  color: var(--ev-ink-2); font: 400 12px/16px var(--ev-font-text);
+}
+.ev-kb-inline-bar[data-tone='warn'] {
+  background: color-mix(in srgb, var(--ev-warn-soft) 65%, transparent);
+  color: var(--ev-ink);
+}
+.ev-kb-inline-bar[data-tone='error'] {
+  background: color-mix(in srgb, var(--ev-warn-soft) 75%, transparent);
+  color: var(--ev-warn-ink); font-weight: 500;
+}
+.ev-kb-inline-actions { display: inline-flex; align-items: center; gap: 6px; }
+.ev-kb-row .ev-shortcut-card { margin: 0 12px 10px 45px; }
+
 @media (prefers-reduced-motion: reduce) {
   .ev-grow { animation: ev-fade 120ms linear; }
   .ev-steps i { transition: none; }

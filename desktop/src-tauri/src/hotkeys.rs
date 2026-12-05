@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::panel;
-use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
+use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
 
 pub const EVENT_LAUNCHER_OPENED: &str = "launcher:opened";
 /// Emitted when the screen-context shortcut captures the focused window.
@@ -24,6 +24,8 @@ pub const FN: &str = "Fn";
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Toggle,
+    /// Instant Spotlight search (apps, files, calculator, captures).
+    Spotlight,
     Dictation,
     /// Talk to Eavesy: records like dictation, and the words go to Eavesy.
     Assistant,
@@ -46,11 +48,12 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 11] = [Action::Toggle, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext];
+    pub const ALL: [Action; 12] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext];
 
     pub fn parse(s: &str) -> Result<Self, HotkeyError> {
         match s {
             "toggle" => Ok(Action::Toggle),
+            "spotlight" => Ok(Action::Spotlight),
             "dictation" => Ok(Action::Dictation),
             "assistant" => Ok(Action::Assistant),
             "screen" => Ok(Action::Screen),
@@ -69,6 +72,7 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Toggle => "Open Eavesy",
+            Action::Spotlight => "Spotlight search",
             Action::Dictation => "Talk",
             Action::Assistant => "Talk to Eavesy",
             Action::Screen => "Record screen",
@@ -86,6 +90,7 @@ impl Action {
     pub fn key(self) -> &'static str {
         match self {
             Action::Toggle => "toggle",
+            Action::Spotlight => "spotlight",
             Action::Dictation => "dictation",
             Action::Assistant => "assistant",
             Action::Screen => "screen",
@@ -101,7 +106,7 @@ impl Action {
 
     /// Pressed, not held: fn belongs to talking, so these never take it.
     fn press_only(self) -> bool {
-        matches!(self, Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext)
+        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext)
     }
 
     /// What Settings says when one of those is given fn.
@@ -112,6 +117,7 @@ impl Action {
     pub fn default_accelerator(self) -> &'static str {
         match self {
             Action::Toggle => DEFAULT_TOGGLE_HOTKEY,
+            Action::Spotlight => DEFAULT_SPOTLIGHT_HOTKEY,
             Action::Dictation => DEFAULT_DICTATION_HOTKEY,
             Action::Assistant => DEFAULT_ASSISTANT_HOTKEY,
             Action::Screen => DEFAULT_SCREEN_HOTKEY,
@@ -131,6 +137,7 @@ impl Action {
 #[serde(rename_all = "snake_case")]
 pub enum TakenBy {
     Toggle,
+    Spotlight,
     Dictation,
     Assistant,
     Screen,
@@ -149,6 +156,7 @@ impl From<Action> for TakenBy {
     fn from(action: Action) -> Self {
         match action {
             Action::Toggle => TakenBy::Toggle,
+            Action::Spotlight => TakenBy::Spotlight,
             Action::Dictation => TakenBy::Dictation,
             Action::Assistant => TakenBy::Assistant,
             Action::Screen => TakenBy::Screen,
@@ -168,6 +176,7 @@ impl TakenBy {
     fn action(self) -> Option<Action> {
         match self {
             TakenBy::Toggle => Some(Action::Toggle),
+            TakenBy::Spotlight => Some(Action::Spotlight),
             TakenBy::Dictation => Some(Action::Dictation),
             TakenBy::Assistant => Some(Action::Assistant),
             TakenBy::Screen => Some(Action::Screen),
@@ -347,6 +356,7 @@ fn same_keys(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Bindings {
     pub toggle: String,
+    pub spotlight: String,
     pub dictation: String,
     pub assistant: String,
     pub screen: String,
@@ -363,6 +373,7 @@ impl Bindings {
     pub fn defaults() -> Self {
         Bindings {
             toggle: DEFAULT_TOGGLE_HOTKEY.into(),
+            spotlight: DEFAULT_SPOTLIGHT_HOTKEY.into(),
             dictation: DEFAULT_DICTATION_HOTKEY.into(),
             assistant: DEFAULT_ASSISTANT_HOTKEY.into(),
             screen: DEFAULT_SCREEN_HOTKEY.into(),
@@ -379,6 +390,7 @@ impl Bindings {
     pub fn of(settings: &Settings) -> Self {
         Bindings {
             toggle: settings.toggle_hotkey.clone(),
+            spotlight: settings.spotlight_hotkey.clone(),
             dictation: settings.dictation_hotkey.clone(),
             assistant: settings.assistant_hotkey.clone(),
             screen: settings.screen_hotkey.clone(),
@@ -395,6 +407,7 @@ impl Bindings {
     pub fn get(&self, action: Action) -> &str {
         match action {
             Action::Toggle => &self.toggle,
+            Action::Spotlight => &self.spotlight,
             Action::Dictation => &self.dictation,
             Action::Assistant => &self.assistant,
             Action::Screen => &self.screen,
@@ -411,6 +424,7 @@ impl Bindings {
     fn set(&mut self, action: Action, accelerator: String) {
         match action {
             Action::Toggle => self.toggle = accelerator,
+            Action::Spotlight => self.spotlight = accelerator,
             Action::Dictation => self.dictation = accelerator,
             Action::Assistant => self.assistant = accelerator,
             Action::Screen => self.screen = accelerator,
@@ -506,6 +520,9 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
     let registered = match action {
         Action::Toggle => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed { toggle_launcher(app); }
+        }),
+        Action::Spotlight => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed { crate::spotlight::toggle(app); }
         }),
         Action::Dictation => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| match event.state {
             ShortcutState::Pressed => crate::dictate::key_down(app),
@@ -719,6 +736,7 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
     // setting saved elsewhere since `settings` was read is kept.
     let saved = settings::update(app, |config| {
         config.toggle_hotkey = next.toggle.clone();
+        config.spotlight_hotkey = next.spotlight.clone();
         config.dictation_hotkey = next.dictation.clone();
         config.assistant_hotkey = next.assistant.clone();
         config.screen_hotkey = next.screen.clone();

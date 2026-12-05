@@ -1007,6 +1007,7 @@ export async function cancelCapture(sessionId: string): Promise<void> {
 
 export interface Settings {
   toggle_hotkey: string;
+  spotlight_hotkey?: string;
   dictation_hotkey: string;
   assistant_hotkey: string;
   /** Missing from Mac apps older than the Record screen shortcut. */
@@ -1020,6 +1021,7 @@ export interface Settings {
   overview_hotkey?: string;
   screen_context_hotkey?: string;
   device_id: string;
+  local_mcp_token?: string;
   setup_completed: boolean;
   recordings_root?: string | null;
   launcher_position?: LauncherPosition;
@@ -1147,7 +1149,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context';
+export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1190,7 +1192,7 @@ export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, Ho
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C' };
+  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }
@@ -1487,4 +1489,155 @@ export async function onScreenContextCaptured(cb: (draft: ScreenContextDraft) =>
   return t.event.listen<ScreenContextDraft>('launcher:screen-context', (event) => {
     if (event.payload) cb(event.payload);
   });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Spotlight Search & Local AI Agent MCP                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface MacApp {
+  id: string;
+  name: string;
+  path: string;
+  bundleId: string | null;
+  category: string | null;
+  iconPath: string | null;
+  isRunning: boolean;
+  isActive: boolean;
+  pid: number | null;
+  lastUsedMs: number | null;
+  useCount: number;
+  launchCount: number;
+  frecency: number;
+  isFavorite: boolean;
+  favoriteOrder: number | null;
+  queryAffinities: Record<string, number>;
+  smartScore: number;
+}
+
+export interface FileResult {
+  id: string;
+  name: string;
+  path: string;
+  parentDisplay: string;
+  isDir: boolean;
+  extension: string | null;
+  sizeBytes: number | null;
+  modifiedMs: number | null;
+  kindLabel: string;
+}
+
+export interface SpotlightUsageRow {
+  itemKey: string;
+  itemKind: string;
+  launchCount: number;
+  lastUsedAt: number;
+  frecency: number;
+  queryAffinities: Record<string, number>;
+}
+
+export interface SpotlightSnapshot {
+  apps: MacApp[];
+  usage: Record<string, SpotlightUsageRow>;
+  favorites: string[];
+  refreshedAtMs: number;
+}
+
+export interface LocalMcpInfo {
+  running: boolean;
+  address: string;
+  url: string;
+  token: string;
+}
+
+export function fileIconUrl(iconPath: string | null | undefined): string | null {
+  if (!iconPath) return null;
+  const t = tauri();
+  if (t?.core?.convertFileSrc) return t.core.convertFileSrc(iconPath);
+  return null;
+}
+
+export async function getSpotlightSnapshot(): Promise<SpotlightSnapshot | null> {
+  if (!isDesktop()) return null;
+  return invoke<SpotlightSnapshot>('spotlight_snapshot');
+}
+
+export async function refreshSpotlightApps(): Promise<SpotlightSnapshot | null> {
+  if (!isDesktop()) return null;
+  return invoke<SpotlightSnapshot>('spotlight_refresh_apps');
+}
+
+export async function searchSpotlightFiles(query: string, limit = 14): Promise<FileResult[]> {
+  if (!isDesktop()) return [];
+  return invoke<FileResult[]>('spotlight_search_files', { query, limit });
+}
+
+export async function openSpotlightApp(path: string, query?: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_open_app', { path, query: query ?? null });
+}
+
+export async function quitSpotlightApp(opts: { bundleId?: string | null; pid?: number | null; force?: boolean }): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_quit_app', {
+    bundleId: opts.bundleId ?? null,
+    pid: opts.pid ?? null,
+    force: opts.force ?? false,
+  });
+}
+
+export async function openSpotlightFile(path: string, opts?: { reveal?: boolean; query?: string }): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_open_file', {
+    path,
+    reveal: opts?.reveal ?? false,
+    query: opts?.query ?? null,
+  });
+}
+
+export async function openSpotlightUrl(url: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_open_url', { url });
+}
+
+export async function runSystemAction(actionId: string, query?: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_run_system_action', { actionId, query: query ?? null });
+}
+
+export async function toggleSpotlightFavorite(itemKey: string, itemKind: string): Promise<boolean> {
+  if (!isDesktop()) return false;
+  return invoke<boolean>('spotlight_toggle_favorite', { itemKey, itemKind });
+}
+
+export async function recordSpotlightUsage(itemKey: string, itemKind: string, query?: string): Promise<SpotlightUsageRow | null> {
+  if (!isDesktop()) return null;
+  return invoke<SpotlightUsageRow>('spotlight_record_usage', { itemKey, itemKind, query: query ?? null });
+}
+
+export async function hideSpotlight(): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_hide');
+}
+
+export async function showSpotlight(): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_show');
+}
+
+export async function onSpotlightOpened(cb: () => void): Promise<UnlistenFn> {
+  const t = tauri();
+  if (!t) return () => {};
+  return t.event.listen<unknown>('spotlight:opened', () => cb());
+}
+
+export async function onSpotlightAppsUpdated(cb: () => void): Promise<UnlistenFn> {
+  const t = tauri();
+  if (!t) return () => {};
+  return t.event.listen<unknown>('spotlight:apps-updated', () => cb());
+}
+
+export async function getLocalMcpInfo(): Promise<LocalMcpInfo | null> {
+  if (!isDesktop()) return null;
+  return invoke<LocalMcpInfo>('get_local_mcp_info').catch(() => null);
 }

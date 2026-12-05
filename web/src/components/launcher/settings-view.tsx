@@ -5,7 +5,7 @@ import './preferences.css';
 import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Cable, Check, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, Card, IconButton, Mascot, Row, Segmented, Select, StatusDisc, Switch } from '@/components/launcher/ui';
-import { RestoreDefaultShortcuts, ShortcutRow, talkHint, useShortcuts } from '@/components/launcher/shortcut-row';
+import { ShortcutsPanel, useShortcuts } from '@/components/launcher/shortcut-row';
 import { isGranted, PermissionChecklist, permissionSpecs } from '@/components/launcher/permission-checklist';
 import {
   chooseRecordingsFolder,
@@ -30,12 +30,14 @@ import {
   checkPermissions,
   checkForUpdates,
   getAppInfo,
+  getLocalMcpInfo,
   getScreenshotFolder,
   installUpdate,
   setAutoImportScreenshots,
   setClipboardHistory,
   clearClipboardHistory,
   type AccountInfo,
+  type LocalMcpInfo,
   type SettingsSection,
   type HudPreviewLines,
   type HudTint,
@@ -726,6 +728,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         </div>
 
         <div id="settings-connections" hidden={section !== 'connections'}>
+          {isDesktop() ? <LocalMcpCard active={section === 'connections'} /> : null}
           {account ? <AiProvidersCard account={accountPrefs} /> : signInFirst('connect OpenAI, Gemini, Anthropic, or OpenRouter API keys')}
           <ConnectionsSettings signedIn={!!account} active={section === 'connections'} />
         </div>
@@ -805,21 +808,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         )}
 
         <div id="settings-shortcuts" hidden={section !== 'shortcuts'}>
-        <Card title="Shortcuts">
-          <ShortcutRow shortcuts={shortcuts} action="dictation" hint={`${talkHint(shortcuts.bindings?.dictation ?? '')} Types into the app you’re in.`} />
-          <ShortcutRow shortcuts={shortcuts} action="assistant" hint="Hold and ask Eavesy something, or tap to start and stop. Nothing is typed into your app: it answers on the pill and out loud; esc stops it talking." />
-          <ShortcutRow shortcuts={shortcuts} action="screen" hint="Start a screen recording with your microphone. Press it again to stop." />
-          <ShortcutRow shortcuts={shortcuts} action="screen_context" hint="Capture your focused app, browser URL, selection, visible UI text, and a window screenshot as agent context." />
-          <ShortcutRow shortcuts={shortcuts} action="clipboard" hint="Open what you copied. Press return to paste it where you were." />
-          <ShortcutRow shortcuts={shortcuts} action="screenshots" hint="Open your screenshots. Press return to paste one where you were." />
-          <ShortcutRow shortcuts={shortcuts} action="note" hint="Jump straight into the bar’s quick-note field. Type or paste and press return to save." />
-          <ShortcutRow shortcuts={shortcuts} action="overview" hint="Open the sessions and activity overview drawer for running Claude Code, Codex, ChatGPT, and dev ports." />
-          <ShortcutRow shortcuts={shortcuts} action="fill" hint="Paste your saved email, name, address or other details into the form field you’re in. Set them up as snippets in Dictionary." />
-          <ShortcutRow shortcuts={shortcuts} action="control" hint="Hide the pill while it records, for when you share your screen, and bring it back. The recording carries on." />
-          <ShortcutRow shortcuts={shortcuts} action="toggle" hint="Show or hide this panel." />
-          {shortcuts.bindings ? <RestoreDefaultShortcuts shortcuts={shortcuts} /> : null}
-        </Card>
-
+          <ShortcutsPanel shortcuts={shortcuts} />
         </div>
         {isDesktop() && (
         <div id="settings-pill" hidden={section !== 'pill'}>
@@ -1038,5 +1027,56 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         </div>
       </div>
     </div>
+  );
+}
+
+
+function LocalMcpCard({ active }: { active: boolean }) {
+  const [info, setInfo] = useState<LocalMcpInfo | null>(null);
+  const [copied, setCopied] = useState<'url' | 'json' | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    void getLocalMcpInfo().then((next) => {
+      if (live) setInfo(next);
+    });
+    return () => { live = false; };
+  }, [active]);
+
+  const copy = (kind: 'url' | 'json') => {
+    if (!info) return;
+    const text = kind === 'url'
+      ? info.url
+      : JSON.stringify({
+          mcpServers: {
+            'eavesy-local': {
+              url: info.url,
+            },
+          },
+        }, null, 2);
+    void copyText(text).then(() => {
+      setCopied(kind);
+      window.setTimeout(() => setCopied((cur) => (cur === kind ? null : cur)), 1600);
+    }).catch(() => {});
+  };
+
+  return (
+    <Section title="Local Spotlight MCP (AI Agents)">
+      <Row
+        label={info?.running ? `Running on ${info.address}` : 'Starting local MCP server…'}
+        hint="Lets AI agents search apps, files, and Eavesy captures/uploads or launch apps on this Mac."
+      >
+        <div className="flex items-center gap-2">
+          <StatusDisc status={info?.running ? 'granted' : 'pending'} />
+          <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
+            {copied === 'url' ? 'Copied URL' : 'Copy URL'}
+          </Button>
+          <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
+            {copied === 'json' ? 'Copied JSON' : 'Copy MCP JSON'}
+          </Button>
+        </div>
+      </Row>
+    </Section>
   );
 }

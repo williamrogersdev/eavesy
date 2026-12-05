@@ -82,6 +82,7 @@ pub fn lookup(accelerator: &str, common: bool) -> Option<Conflict> {
 pub fn check_saved(current: &Bindings) -> SavedConflicts {
     SavedConflicts {
         toggle: lookup(current.get(Action::Toggle), false),
+        spotlight: lookup(current.get(Action::Spotlight), false),
         dictation: lookup(current.get(Action::Dictation), false),
         assistant: lookup(current.get(Action::Assistant), false),
         screen: lookup(current.get(Action::Screen), false),
@@ -97,6 +98,7 @@ pub fn check_saved(current: &Bindings) -> SavedConflicts {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SavedConflicts {
     pub toggle: Option<Conflict>,
+    pub spotlight: Option<Conflict>,
     pub dictation: Option<Conflict>,
     pub assistant: Option<Conflict>,
     pub screen: Option<Conflict>,
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn startup_says_once_which_saved_shortcut_another_app_uses() {
-        let now = Bindings { toggle: "Cmd+Shift+Space".into(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new() };
+        let now = Bindings { toggle: "Cmd+Shift+Space".into(), spotlight: String::new(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new() };
         let raycast = |accelerator: &str| (accelerator == "Alt+Space").then(|| "Raycast".to_string());
         let mut noted = Vec::new();
         let first = new_app_conflicts(&now, &mut noted, raycast);

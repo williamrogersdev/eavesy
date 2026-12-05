@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_TOGGLE_HOTKEY: &str = "Cmd+Shift+Space";
+/// Raycast/Spotlight replacement: instant app, file & capture search.
+pub const DEFAULT_SPOTLIGHT_HOTKEY: &str = "Cmd+Space";
 pub const DEFAULT_DICTATION_HOTKEY: &str = "Cmd+Shift+D";
 /// Talk to Eavesy. Not ⌥Space, which Raycast, ChatGPT and Alfred all default
 /// to; not ⌃Space or ⌃⌥Space, which macOS uses to switch input sources (and
@@ -82,6 +84,8 @@ pub struct PanelSize {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub toggle_hotkey: String,
+    #[serde(default = "default_spotlight_hotkey")]
+    pub spotlight_hotkey: String,
     pub dictation_hotkey: String,
     #[serde(default = "default_assistant_hotkey")]
     pub assistant_hotkey: String,
@@ -103,6 +107,8 @@ pub struct Settings {
     pub screen_context_hotkey: String,
     #[serde(default = "new_device_id")]
     pub device_id: String,
+    #[serde(default = "new_local_mcp_token")]
+    pub local_mcp_token: String,
     #[serde(default)]
     pub setup_completed: bool,
     #[serde(default)]
@@ -339,6 +345,10 @@ impl Settings {
     }
 }
 
+fn default_spotlight_hotkey() -> String {
+    DEFAULT_SPOTLIGHT_HOTKEY.to_string()
+}
+
 fn default_assistant_hotkey() -> String {
     DEFAULT_ASSISTANT_HOTKEY.to_string()
 }
@@ -379,10 +389,15 @@ fn new_device_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+fn new_local_mcp_token() -> String {
+    format!("emcp_{}", uuid::Uuid::new_v4().simple())
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             toggle_hotkey: DEFAULT_TOGGLE_HOTKEY.to_string(),
+            spotlight_hotkey: DEFAULT_SPOTLIGHT_HOTKEY.to_string(),
             dictation_hotkey: DEFAULT_DICTATION_HOTKEY.to_string(),
             assistant_hotkey: DEFAULT_ASSISTANT_HOTKEY.to_string(),
             screen_hotkey: DEFAULT_SCREEN_HOTKEY.to_string(),
@@ -394,6 +409,7 @@ impl Default for Settings {
             overview_hotkey: DEFAULT_OVERVIEW_HOTKEY.to_string(),
             screen_context_hotkey: DEFAULT_SCREEN_CONTEXT_HOTKEY.to_string(),
             device_id: new_device_id(),
+            local_mcp_token: new_local_mcp_token(),
             setup_completed: false,
             recordings_root: None,
             launcher_position: LauncherPosition::default(),

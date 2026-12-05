@@ -1,0 +1,62 @@
+import { describe, expect, test } from 'bun:test';
+import { evaluateCalculation } from './calculator';
+import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from './fuzzy';
+
+describe('evaluateCalculation', () => {
+  test('evaluates arithmetic, operator precedence, and parentheses', () => {
+    expect(evaluateCalculation('24 * 17')?.value).toBe(408);
+    expect(evaluateCalculation('(1500 / 12) + 45')?.value).toBe(170);
+    expect(evaluateCalculation('2^10')?.value).toBe(1024);
+    expect(evaluateCalculation('1,500 * 2')?.value).toBe(3000);
+    expect(evaluateCalculation('sqrt(144) + 8')?.value).toBe(20);
+  });
+
+  test('supports natural percentage expressions', () => {
+    expect(evaluateCalculation('15% of 240')?.value).toBe(36);
+    expect(evaluateCalculation('200 + 15%')?.value).toBeCloseTo(230, 6);
+    expect(evaluateCalculation('200 - 25%')?.value).toBeCloseTo(150, 6);
+  });
+
+  test('ignores plain words, bare numbers, and division by zero', () => {
+    expect(evaluateCalculation('Slack')).toBeNull();
+    expect(evaluateCalculation('2026')).toBeNull();
+    expect(evaluateCalculation('1password')).toBeNull();
+    expect(evaluateCalculation('10 / 0')).toBeNull();
+  });
+});
+
+describe('fuzzyMatch & ranking helpers', () => {
+  test('ranks exact > prefix > acronym > word boundary > subsequence', () => {
+    const exact = fuzzyMatch('slack', 'Slack');
+    const prefix = fuzzyMatch('sl', 'Slack');
+    const acronym = fuzzyMatch('gc', 'Google Chrome');
+    const word = fuzzyMatch('chrome', 'Google Chrome');
+    const subseq = fuzzyMatch('slk', 'Slack');
+
+    expect(exact).not.toBeNull();
+    expect(prefix).not.toBeNull();
+    expect(acronym).not.toBeNull();
+    expect(word).not.toBeNull();
+    expect(subseq).not.toBeNull();
+
+    expect(exact!.score).toBeGreaterThan(prefix!.score);
+    expect(acronym!.indices).toEqual([0, 7]);
+    expect(word!.indices).toEqual([7, 8, 9, 10, 11, 12]);
+    expect(subseq!.indices).toEqual([0, 1, 4]);
+    expect(fuzzyMatch('zzz', 'Slack')).toBeNull();
+  });
+
+  test('boosts learned query affinities for exact and prefix queries', () => {
+    const affinities = { s: 2, sl: 3 };
+    expect(queryAffinityBonus('s', affinities)).toBeGreaterThan(400);
+    expect(queryAffinityBonus('sl', affinities)).toBe(600);
+    expect(queryAffinityBonus('x', affinities)).toBe(0);
+  });
+
+  test('detects quick navigable URLs while ignoring plain search terms', () => {
+    expect(parseQuickUrl('github.com/eavesy')).toBe('https://github.com/eavesy');
+    expect(parseQuickUrl('https://eavesy.com')).toBe('https://eavesy.com');
+    expect(parseQuickUrl('meeting notes')).toBeNull();
+    expect(parseQuickUrl('slack')).toBeNull();
+  });
+});

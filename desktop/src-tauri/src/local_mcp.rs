@@ -1,0 +1,618 @@
+//! Local loopback MCP server (`127.0.0.1:7842`) for AI agents.
+//!
+//! Exposes Eavesy's Spotlight search engine, installed app discovery/launch,
+//! macOS file search (`mdfind`), and local Eavesy captures/transcripts/uploads
+//! over Streamable HTTP MCP (JSON-RPC 2.0) so an AI agent (Eavesy AI agent,
+//! Claude Desktop, Cursor, Antigravity, etc.) can search the user's computer,
+//! locate files or uploaded captures, and open apps directly.
+//!
+//! Security boundary:
+//!   - Listens strictly on `127.0.0.1:7842` (loopback only).
+//!   - Requires a per-machine bearer token (via `Authorization: Bearer <token>`
+//!     or URL path `/<token>`, matching `mcp.eavesy.com`).
+//!   - Rejects requests carrying a browser `Origin` header (prevents DNS
+//!     rebinding / CSRF from web pages).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::AppHandle;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::{settings, spotlight, store};
+
+pub const LOCAL_MCP_ADDR: &str = "127.0.0.1:7842";
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+const MCP_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpInfo {
+    pub running: bool,
+    pub address: String,
+    pub url: String,
+    pub token: String,
+}
+
+#[tauri::command]
+pub fn get_local_mcp_info(app: AppHandle) -> LocalMcpInfo {
+    let token = settings::load(&app).local_mcp_token;
+    LocalMcpInfo {
+        running: RUNNING.load(Ordering::SeqCst),
+        address: LOCAL_MCP_ADDR.to_string(),
+        url: format!("http://{LOCAL_MCP_ADDR}/{token}"),
+        token,
+    }
+}
+
+/// Start the loopback MCP server on a background Tokio task.
+pub fn spawn(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let listener = match TcpListener::bind(LOCAL_MCP_ADDR).await {
+            Ok(l) => l,
+            Err(error) => {
+                eprintln!("local MCP server could not bind {LOCAL_MCP_ADDR}: {error}");
+                return;
+            }
+        };
+        RUNNING.store(true, Ordering::SeqCst);
+        loop {
+            match listener.accept().await {
+                Ok((stream, _peer)) => {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = handle_connection(handle, stream).await;
+                    });
+                }
+                Err(error) => {
+                    eprintln!("local MCP accept error: {error}");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        }
+    });
+}
+
+#[derive(Debug)]
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+
+    let header_end = loop {
+        let n = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|e| format!("read error: {e}"))?;
+        if n == 0 {
+            return Err("connection closed".to_string());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        if buf.len() > 64 * 1024 {
+            return Err("headers too large".to_string());
+        }
+    };
+
+    let head = std::str::from_utf8(&buf[..header_end])
+        .map_err(|_| "invalid utf-8 headers".to_string())?;
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().ok_or("missing request line")?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().ok_or("missing method")?.to_string();
+    let raw_target = parts.next().ok_or("missing path")?;
+    let path = raw_target
+        .split('?')
+        .next()
+        .unwrap_or(raw_target)
+        .to_string();
+
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    let content_length: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if content_length > MAX_REQUEST_BYTES {
+        return Err("body too large".to_string());
+    }
+
+    let body_start = header_end + 4;
+    while buf.len() < body_start + content_length {
+        let n = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|e| format!("read body error: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > body_start + MAX_REQUEST_BYTES {
+            return Err("body exceeded limit".to_string());
+        }
+    }
+
+    let end = (body_start + content_length).min(buf.len());
+    Ok(HttpRequest {
+        method,
+        path,
+        headers,
+        body: buf[body_start..end].to_vec(),
+    })
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(header.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    if !body.is_empty() {
+        stream.write_all(body).await.map_err(|e| e.to_string())?;
+    }
+    let _ = stream.flush().await;
+    Ok(())
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn check_auth(req: &HttpRequest, expected_token: &str) -> bool {
+    if let Some(auth) = req.headers.get("authorization") {
+        if let Some(bearer) = auth
+            .strip_prefix("Bearer ")
+            .or_else(|| auth.strip_prefix("bearer "))
+        {
+            if ct_eq(bearer.trim(), expected_token) {
+                return true;
+            }
+        }
+    }
+    let trimmed = req.path.trim_matches('/');
+    if let Some(first_seg) = trimmed.split('/').next() {
+        if !first_seg.is_empty() && ct_eq(first_seg, expected_token) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn handle_connection(app: AppHandle, mut stream: TcpStream) -> Result<(), String> {
+    let req = match tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        read_http_request(&mut stream),
+    )
+    .await
+    {
+        Ok(Ok(r)) => r,
+        _ => {
+            return write_http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                "application/json",
+                b"{\"error\":\"bad request\"}",
+            )
+            .await;
+        }
+    };
+
+    // Reject browser cross-origin / DNS-rebinding calls.
+    if req.headers.contains_key("origin") {
+        return write_http_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            "application/json",
+            b"{\"error\":\"origin not allowed\"}",
+        )
+        .await;
+    }
+
+    if req.method == "GET" && (req.path == "/" || req.path == "/health") {
+        return write_http_response(
+            &mut stream,
+            200,
+            "OK",
+            "application/json",
+            b"{\"name\":\"eavesy-local\",\"status\":\"ok\"}",
+        )
+        .await;
+    }
+
+    let expected_token = settings::load(&app).local_mcp_token;
+    if !check_auth(&req, &expected_token) {
+        return write_http_response(
+            &mut stream,
+            401,
+            "Unauthorized",
+            "application/json",
+            b"{\"error\":\"invalid token\"}",
+        )
+        .await;
+    }
+
+    if req.method == "GET" {
+        let info = serde_json::to_vec(&json!({
+            "name": "eavesy-local",
+            "version": env!("CARGO_PKG_VERSION"),
+            "tools": tool_defs(),
+        }))
+        .unwrap_or_default();
+        return write_http_response(&mut stream, 200, "OK", "application/json", &info).await;
+    }
+
+    if req.method != "POST" {
+        return write_http_response(
+            &mut stream,
+            405,
+            "Method Not Allowed",
+            "application/json",
+            b"{\"error\":\"method not allowed\"}",
+        )
+        .await;
+    }
+
+    let payload: Value = match serde_json::from_slice(&req.body) {
+        Ok(v) => v,
+        Err(_) => {
+            return write_http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                "application/json",
+                b"{\"error\":\"invalid json\"}",
+            )
+            .await;
+        }
+    };
+
+    let method = payload.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let id = payload.get("id").cloned().unwrap_or(Value::Null);
+
+    if method == "notifications/initialized" {
+        return write_http_response(&mut stream, 202, "Accepted", "application/json", b"").await;
+    }
+
+    let response_json = match method {
+        "initialize" => {
+            let requested = payload
+                .pointer("/params/protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or(MCP_VERSIONS[0]);
+            let protocol_version = if MCP_VERSIONS.contains(&requested) {
+                requested
+            } else {
+                MCP_VERSIONS[0]
+            };
+            json_rpc_ok(
+                id,
+                json!({
+                    "protocolVersion": protocol_version,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": {
+                        "name": "eavesy-local",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "instructions": "Search installed Mac apps, local files via Spotlight, and Eavesy captures/transcripts/uploads, or launch apps and reveal files on the user's Mac."
+                }),
+            )
+        }
+        "ping" => json_rpc_ok(id, json!({})),
+        "tools/list" => json_rpc_ok(id, json!({ "tools": tool_defs() })),
+        "tools/call" => {
+            let name = payload
+                .pointer("/params/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let args = payload
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match call_tool(&app, name, &args).await {
+                Ok(result) => {
+                    let pretty = serde_json::to_string_pretty(&result).unwrap_or_default();
+                    json_rpc_ok(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": pretty }],
+                            "structuredContent": result,
+                        }),
+                    )
+                }
+                Err(error) => json_rpc_err(id, -32000, &error),
+            }
+        }
+        other => json_rpc_err(id, -32601, &format!("method not supported: {other}")),
+    };
+
+    let bytes = serde_json::to_vec(&response_json).unwrap_or_default();
+    write_http_response(&mut stream, 200, "OK", "application/json", &bytes).await
+}
+
+fn json_rpc_ok(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn json_rpc_err(id: Value, code: i32, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+pub fn tool_defs() -> Value {
+    json!([
+        {
+            "name": "search_everything",
+            "description": "Unified Spotlight search across installed Mac apps, local files/folders, and Eavesy captures/recordings/transcripts/uploads, ranked with Eavesy's smart frecency & popularity scoring.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search query (app name, filename, transcript keywords, or path like ~/Downloads)." },
+                    "limit": { "type": "number", "default": 10 }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "search_apps",
+            "description": "Search installed macOS applications or list the user's most recent/popular apps when query is empty.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "default": "" },
+                    "limit": { "type": "number", "default": 15 }
+                }
+            }
+        },
+        {
+            "name": "open_app",
+            "description": "Launch or focus an installed macOS application by name, bundle ID, or full .app path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "app": { "type": "string", "description": "App name (e.g. 'Slack', 'Google Chrome'), bundle ID, or .app path." }
+                },
+                "required": ["app"]
+            }
+        },
+        {
+            "name": "search_files",
+            "description": "Search files and folders on this Mac using Spotlight (mdfind) or browse a directory path starting with ~/ or /.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "directory": { "type": "string", "description": "Optional directory path to scope the search." },
+                    "limit": { "type": "number", "default": 15 }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "open_file",
+            "description": "Open a local file or folder with its default app, or reveal it in Finder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "reveal": { "type": "boolean", "default": false, "description": "If true, reveal in Finder instead of opening." }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "search_captures",
+            "description": "Search local Eavesy recordings, meetings, dictations, screenshots, pasted notes, and uploads by title, summary, or transcript.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "default": "" },
+                    "limit": { "type": "number", "default": 15 }
+                }
+            }
+        },
+        {
+            "name": "get_capture",
+            "description": "Get full transcript, summary, notes, and local file/folder paths for a specific Eavesy capture ID.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "list_favorites_and_suggestions",
+            "description": "List the user's pinned Favorite apps and top smart Suggestions (most recent and popular apps on this Mac).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    ])
+}
+
+async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
+    let limit = args
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .unwrap_or(15)
+        .clamp(1, 50);
+
+    match name {
+        "search_everything" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let res = spotlight::search_everything(app, query, limit).await?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "search_apps" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let snapshot = spotlight::build_snapshot(app, false).await?;
+            let ranked = spotlight::rank_apps(&snapshot.apps, query, limit);
+            serde_json::to_value(ranked).map_err(|e| e.to_string())
+        }
+        "open_app" => {
+            let target = args
+                .get("app")
+                .and_then(|v| v.as_str())
+                .ok_or("missing required argument 'app'")?;
+            let launched = spotlight::open_app_by_query(app, target).await?;
+            Ok(json!({
+                "opened": true,
+                "name": launched.name,
+                "path": launched.path,
+                "bundleId": launched.bundle_id,
+            }))
+        }
+        "search_files" => {
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .ok_or("missing required argument 'query'")?;
+            let directory = args.get("directory").and_then(|v| v.as_str());
+            let files = spotlight::search_files(query, limit, directory).await;
+            serde_json::to_value(files).map_err(|e| e.to_string())
+        }
+        "open_file" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or("missing required argument 'path'")?;
+            let reveal = args.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
+            spotlight::open_file_path(app, path, reveal, None, false)?;
+            Ok(json!({ "opened": true, "path": path, "revealed": reveal }))
+        }
+        "search_captures" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let captures = spotlight::search_captures(app, query, limit);
+            serde_json::to_value(captures).map_err(|e| e.to_string())
+        }
+        "get_capture" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or("missing required argument 'id'")?;
+            let rec = store::get(app, id)?
+                .ok_or_else(|| format!("Capture '{id}' not found."))?;
+            serde_json::to_value(rec).map_err(|e| e.to_string())
+        }
+        "list_favorites_and_suggestions" => {
+            let snapshot = spotlight::build_snapshot(app, false).await?;
+            let mut favorites: Vec<_> = snapshot
+                .apps
+                .iter()
+                .filter(|a| a.is_favorite)
+                .cloned()
+                .collect();
+            favorites.sort_by_key(|a| a.favorite_order.unwrap_or(i64::MAX));
+            let suggestions: Vec<_> = snapshot
+                .apps
+                .iter()
+                .filter(|a| !a.is_favorite)
+                .take(10)
+                .cloned()
+                .collect();
+            Ok(json!({
+                "favorites": favorites,
+                "suggestions": suggestions,
+            }))
+        }
+        other => Err(format!("unknown tool: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_auth_accepts_bearer_or_path_and_rejects_mismatch() {
+        let token = "secret-token-123";
+        let bearer_req = HttpRequest {
+            method: "POST".into(),
+            path: "/mcp".into(),
+            headers: HashMap::from([("authorization".into(), format!("Bearer {token}"))]),
+            body: Vec::new(),
+        };
+        assert!(check_auth(&bearer_req, token));
+
+        let path_req = HttpRequest {
+            method: "POST".into(),
+            path: format!("/{token}"),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        };
+        assert!(check_auth(&path_req, token));
+
+        let bad_req = HttpRequest {
+            method: "POST".into(),
+            path: "/wrong-token".into(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        };
+        assert!(!check_auth(&bad_req, token));
+    }
+
+    #[test]
+    fn tool_definitions_expose_search_and_app_tools() {
+        let defs = tool_defs();
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+            .collect();
+        assert!(names.contains(&"search_everything"));
+        assert!(names.contains(&"search_apps"));
+        assert!(names.contains(&"open_app"));
+        assert!(names.contains(&"search_files"));
+        assert!(names.contains(&"search_captures"));
+        assert!(names.contains(&"list_favorites_and_suggestions"));
+    }
+}

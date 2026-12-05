@@ -39,6 +39,7 @@ export default defineConfig({
         meeting: path.resolve(dir, 'meeting.html'),
         clipboard: path.resolve(dir, 'clipboard.html'),
         overview: path.resolve(dir, 'overview.html'),
+        spotlight: path.resolve(dir, 'spotlight.html'),
       },
     },
   },
