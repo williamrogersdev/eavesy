@@ -158,9 +158,6 @@ fn system_match(mods: Modifiers, key: Code) -> Option<String> {
     Some(system_name(&id).into())
 }
 
-/// Turns off the macOS keyboard shortcut on `accelerator` (like Spotlight's
-/// ⌘Space), the same as unticking it in System Settings → Keyboard
-/// Shortcuts, so an Eavesy shortcut gets the keys. Returns its name.
 /// A macOS shortcut Eavesy turned off: what macOS calls it, whether the
 /// change applies now (else at the next login), and how to turn it back on.
 #[derive(Debug)]
@@ -170,6 +167,9 @@ pub struct Released {
     release: Release,
 }
 
+/// Turns off the macOS keyboard shortcut on `accelerator` (like Spotlight's
+/// ⌘Space), the same as unticking it in System Settings → Keyboard
+/// Shortcuts, so an Eavesy shortcut gets the keys.
 #[cfg(target_os = "macos")]
 pub fn release_system(accelerator: &str) -> Result<Released, String> {
     let Ok(Some(Keys::Plain { mods, key })) = keys(accelerator) else { return Err("Only a shortcut with ⌘, ⌃ or ⌥ can be one of macOS's.".into()) };
@@ -177,21 +177,40 @@ pub fn release_system(accelerator: &str) -> Result<Released, String> {
     let value = symbolic_hotkeys().ok_or("Couldn't read macOS's keyboard shortcuts.")?;
     let release = plan_release(&value, code, flags(mods))?;
     write_symbolic(&release.id, &release.entry).map_err(|()| "Couldn't change macOS's keyboard shortcuts.".to_string())?;
-    Ok(Released { name: system_name(&release.id).into(), applied_now: activate_settings(), release })
+    Ok(Released { name: system_name(&release.id).into(), applied_now: activate_settings("hotkeys.release_system"), release })
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn release_system(_: &str) -> Result<Released, String> { Err("Only macOS has these shortcuts.".into()) }
 
-/// Turns a released macOS shortcut back on, as it was. Returns whether it worked.
+/// How turning a released macOS shortcut back on went.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Restored {
+    Now,
+    /// Written back on, but macOS picks it up at the next login.
+    AtLogin,
+    Failed,
+}
+
+/// Turns a released macOS shortcut back on, as it was.
 #[cfg(target_os = "macos")]
-pub fn restore_system(released: &Released) -> bool {
-    let restored = write_symbolic(&released.release.id, &released.release.restore).is_ok();
-    restored && activate_settings()
+pub fn restore_system(released: &Released) -> Restored {
+    if write_symbolic(&released.release.id, &released.release.restore).is_err() { return Restored::Failed; }
+    if activate_settings("hotkeys.restore_system") { Restored::Now } else { Restored::AtLogin }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn restore_system(_: &Released) -> bool { false }
+pub fn restore_system(_: &Released) -> Restored { Restored::Failed }
+
+/// What to say when Eavesy couldn't take the keys after turning off macOS's
+/// `name` shortcut: `why`, then how putting macOS's shortcut back went.
+pub fn rollback_message(why: &str, name: &str, restored: Restored) -> String {
+    match restored {
+        Restored::Now => format!("{why} macOS's {name} shortcut is back on."),
+        Restored::AtLogin => format!("{why} macOS's {name} shortcut is back on after you next log in."),
+        Restored::Failed => format!("{why} macOS's {name} shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts."),
+    }
+}
 
 #[cfg(target_os = "macos")]
 fn write_symbolic(id: &str, entry: &str) -> Result<(), ()> {
@@ -202,12 +221,12 @@ fn write_symbolic(id: &str, entry: &str) -> Result<(), ()> {
 }
 
 /// Applies a change to macOS's shortcuts now instead of at the next login.
-/// Returns whether it could.
+/// Returns whether it could; `event` names the change for telemetry.
 #[cfg(target_os = "macos")]
-fn activate_settings() -> bool {
+fn activate_settings(event: &'static str) -> bool {
     let activate = std::path::Path::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings");
     let applied = activate.exists() && std::process::Command::new(activate).arg("-u").status().is_ok_and(|status| status.success());
-    if !applied { crate::telemetry::capture("hotkeys.release_system", "activateSettings unavailable; applies at next login"); }
+    if !applied { crate::telemetry::capture(event, "activateSettings unavailable; applies at next login"); }
     applied
 }
 
@@ -412,6 +431,14 @@ mod tests {
     use crate::settings::DEFAULT_ASSISTANT_HOTKEY;
 
     #[test]
+    fn a_failed_take_says_where_macos_shortcut_stands() {
+        let why = "⌥⇧4 is taken.";
+        assert_eq!(rollback_message(why, "Spotlight", Restored::Now), "⌥⇧4 is taken. macOS's Spotlight shortcut is back on.");
+        assert!(rollback_message(why, "Spotlight", Restored::AtLogin).ends_with("back on after you next log in."));
+        assert!(rollback_message(why, "Spotlight", Restored::Failed).contains("still off: turn it back on in System Settings"));
+    }
+
+    #[test]
     fn a_released_system_shortcut_is_written_off_with_its_keys_kept() {
         let prefs = serde_json::json!({"AppleSymbolicHotKeys":{
             "60":{"enabled":true,"value":{"parameters":[32,49,262144],"type":"standard"}},
@@ -425,7 +452,9 @@ mod tests {
         }));
         // Its type is kept; one that can't be written back as it was is refused.
         let with_type = |kind: &str| serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"parameters":[32,49,1048576],"type":kind}}}});
-        assert!(plan_release(&with_type("special"), 49, 1 << 20).unwrap().entry.contains("<string>special</string>"));
+        let special = plan_release(&with_type("special"), 49, 1 << 20).unwrap();
+        assert!(special.entry.contains("<false/>") && special.entry.contains("<string>special</string>"));
+        assert!(special.restore.contains("<true/>") && special.restore.contains("<string>special</string>"), "the way back keeps it too");
         for bad in ["", "a<b", "x\"y"] {
             assert!(plan_release(&with_type(bad), 49, 1 << 20).is_err(), "type {bad:?}");
         }

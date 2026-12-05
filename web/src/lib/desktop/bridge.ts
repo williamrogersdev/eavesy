@@ -1233,7 +1233,10 @@ export async function onFnChord(cb: (accelerator: string) => void): Promise<Unli
 /**
  * Turns off the macOS keyboard shortcut on `accelerator` (default: `action`'s
  * saved keys), like Spotlight's ⌘Space, then gives `action` those keys.
- * Resolves to the macOS shortcut's name; rejects with a sentence to show.
+ * Resolves to what macOS calls that shortcut (`name`) and whether the change
+ * applies now (`appliedNow`; false means after the next login), or null off
+ * the Mac. Rejects with a sentence to show, which says whether macOS's
+ * shortcut was put back.
  */
 export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<{ name: string; appliedNow: boolean } | null> {
   if (!isDesktop()) return null;

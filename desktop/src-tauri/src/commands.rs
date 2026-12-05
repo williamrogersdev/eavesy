@@ -1093,12 +1093,8 @@ pub fn release_system_shortcut(app: AppHandle, action: String, accelerator: Opti
     let saved = hotkeys::set_hotkey(&app, action, &accelerator, false);
     hotkeys_changed(&app);
     if let Err(error) = saved {
-        let why = error.describe(action, &accelerator);
-        return Err(if crate::shortcut_conflicts::restore_system(&released) {
-            format!("{why} macOS's {} shortcut is back on.", released.name)
-        } else {
-            format!("{why} macOS's {} shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts.", released.name)
-        });
+        let restored = crate::shortcut_conflicts::restore_system(&released);
+        return Err(crate::shortcut_conflicts::rollback_message(&error.describe(action, &accelerator), &released.name, restored));
     }
     Ok(ReleasedShortcut { name: released.name, applied_now: released.applied_now })
 }
