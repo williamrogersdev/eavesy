@@ -1231,12 +1231,13 @@ export async function onFnChord(cb: (accelerator: string) => void): Promise<Unli
 }
 
 /**
- * Turns off the macOS keyboard shortcut on `action`'s saved keys (like
- * Spotlight's ⌘Space) so Eavesy gets them. Resolves to the macOS shortcut's name.
+ * Turns off the macOS keyboard shortcut on `accelerator` (default: `action`'s
+ * saved keys), like Spotlight's ⌘Space, then gives `action` those keys.
+ * Resolves to the macOS shortcut's name; rejects with a sentence to show.
  */
-export async function releaseSystemShortcut(action: HotkeyAction): Promise<string | null> {
+export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<string | null> {
   if (!isDesktop()) return null;
-  return invoke<string>('release_system_shortcut', { action });
+  return invoke<string>('release_system_shortcut', { action, accelerator });
 }
 
 export async function openKeyboardSettings(inputMonitoring = false): Promise<void> {
