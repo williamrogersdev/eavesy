@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  SETTLE_MS,
   START_CURSOR,
   clipPreview,
   decodeCursor,
@@ -92,6 +93,35 @@ describe('cursor', () => {
 });
 
 describe('merging the two tables', () => {
+  test('a position stops short of rows changed in the last moments, which are served again', () => {
+    const now = 1_000_000;
+    const first = mergeChanges({
+      sessions: [item('session', 's1', now - SETTLE_MS - 1), item('session', 's2', now - 10)],
+      captures: [item('capture', 'c1', now - 20)],
+      cursor: START_CURSOR,
+      limit: 10,
+      now,
+    });
+    expect(first.items.map((i) => i.id)).toEqual(['s1', 'c1', 's2']);
+    expect(first.cursor).toEqual({ session: { updatedAt: now - SETTLE_MS - 1, id: 's1' }, capture: null });
+    expect(first.more).toBe(false);
+  });
+
+  test('a full page of rows too new to move past is not followed by more', () => {
+    const now = 1_000_000;
+    const cursor: FeedCursor = { session: null, capture: { updatedAt: 5, id: 'c0' } };
+    const page = mergeChanges({
+      sessions: [],
+      captures: [item('capture', 'c1', now - 3), item('capture', 'c2', now - 2)],
+      cursor,
+      limit: 2,
+      now,
+    });
+    expect(page.items).toHaveLength(2);
+    expect(page.cursor).toEqual(cursor);
+    expect(page.more).toBe(false);
+  });
+
   test('nothing at all is an empty page that is not followed by more', () => {
     const page = mergeChanges({ sessions: [], captures: [], cursor: START_CURSOR, limit: 10 });
     expect(page).toEqual({ items: [], cursor: START_CURSOR, more: false });

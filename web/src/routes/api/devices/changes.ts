@@ -25,7 +25,7 @@ export const Route = createFileRoute('/api/devices/changes')({
           changesRepo.listRecordingChanges(db, { userId: actor.userId, deviceId: actor.deviceId, after: cursor.session, limit }),
           changesRepo.listCaptureChanges(db, { userId: actor.userId, deviceId: actor.deviceId, after: cursor.capture, limit }),
         ]);
-        const page = mergeChanges({ sessions, captures, cursor, limit });
+        const page = mergeChanges({ sessions, captures, cursor, limit, now: Date.now() });
         return Response.json({ items: page.items, cursor: encodeCursor(page.cursor), more: page.more });
       },
     },

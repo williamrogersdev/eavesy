@@ -27,6 +27,13 @@ export const START_CURSOR: FeedCursor = { session: null, capture: null };
 export const DEFAULT_LIMIT = 100;
 export const MAX_LIMIT = 200;
 export const PREVIEW_MAX_CHARS = 300;
+/**
+ * A write stamps its row before it commits, so a row can turn up just behind
+ * one a client was already given. A position therefore never moves closer to
+ * now than this: rows newer than it are served, and served again on the next
+ * read. Clients replace what they hold by id, so a repeat costs nothing.
+ */
+export const SETTLE_MS = 5_000;
 
 export interface FeedItem {
   type: ChangeType;
@@ -99,23 +106,30 @@ function compare(a: FeedItem, b: FeedItem): number {
  * cursor's position for that table, already in `(updatedAt, id)` order.
  */
 export function mergeChanges(
-  args: { sessions: FeedItem[]; captures: FeedItem[]; cursor: FeedCursor; limit: number },
+  args: { sessions: FeedItem[]; captures: FeedItem[]; cursor: FeedCursor; limit: number; now?: number },
 ): { items: FeedItem[]; cursor: FeedCursor; more: boolean } {
   const { sessions, captures, limit } = args;
   const merged = [...sessions, ...captures].sort(compare);
   const items = merged.slice(0, limit);
+  const settled = args.now === undefined ? Infinity : args.now - SETTLE_MS;
   const last = (type: ChangeType): TablePosition | null => {
     for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].type === type) return { updatedAt: items[i].updatedAt, id: items[i].id };
+      if (items[i].type === type && items[i].updatedAt <= settled) return { updatedAt: items[i].updatedAt, id: items[i].id };
     }
     return null;
   };
+  const session = last('session');
+  const capture = last('capture');
   const cursor: FeedCursor = {
-    session: last('session') ?? args.cursor.session,
-    capture: last('capture') ?? args.cursor.capture,
+    session: session ?? args.cursor.session,
+    capture: capture ?? args.cursor.capture,
   };
   // A query that came back full may have more behind it, even when all of it was kept.
-  const more = merged.length > limit || sessions.length >= limit || captures.length >= limit;
+  // When no position moved, asking again would only return this page: the rest is
+  // read once these rows have settled.
+  const more =
+    (session !== null || capture !== null) &&
+    (merged.length > limit || sessions.length >= limit || captures.length >= limit);
   return { items, cursor, more };
 }
 
