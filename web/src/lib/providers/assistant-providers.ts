@@ -255,7 +255,21 @@ export function createOpenAiCompatAssistantClient(opts: {
         });
 
         if (!res.ok) {
-          throw new Error(`${opts.provider} chat failed (${res.status})`);
+          const rawErr = (await res.text().catch(() => '')).slice(0, 400);
+          let detail = rawErr.trim();
+          try {
+            const parsedErr: unknown = JSON.parse(rawErr);
+            if (isRecord(parsedErr) && isRecord(parsedErr.error) && typeof parsedErr.error.message === 'string') {
+              detail = parsedErr.error.message.trim();
+            }
+          } catch {
+            // Fall back to trimmed raw text when error body is not JSON.
+          }
+          if (opts.apiKey) {
+            detail = detail.split(opts.apiKey).join('[redacted]');
+          }
+          detail = detail.replace(/\s+/g, ' ').slice(0, 200);
+          throw new Error(`${opts.provider} chat failed (${res.status})${detail ? `: ${detail}` : ''}`);
         }
 
         const json: unknown = await res.json();

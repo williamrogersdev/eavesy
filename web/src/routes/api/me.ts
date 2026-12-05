@@ -68,7 +68,7 @@ function isCleanApiKey(value: string): boolean {
   return true;
 }
 
-const optionalApiKey = z.string().max(250).refine(isCleanApiKey, 'invalid key').nullable().optional();
+const optionalApiKey = z.string().trim().min(1).max(250).refine(isCleanApiKey, 'invalid key').nullable().optional();
 
 const updateSchema = z.object({
   displayName: z.string().max(100).optional(),
