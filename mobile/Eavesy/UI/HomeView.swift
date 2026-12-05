@@ -47,6 +47,7 @@ struct HomeView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Detail.self) { DetailView(detail: $0) }
         }
+        .onAppear { Launch.firstScreen() }
         .sheet(isPresented: $showingSettings) { SettingsView() }
         .sheet(isPresented: $model.composingNote) { NoteComposer() }
         .sheet(isPresented: Binding(get: { model.signIn != .idle }, set: { if !$0 { model.cancelSignIn() } })) {
@@ -55,7 +56,7 @@ struct HomeView: View {
         .fullScreenCover(isPresented: Binding(get: { model.takingPhoto && CameraPicker.available }, set: { model.takingPhoto = $0 })) {
             CameraPicker { image in
                 model.takingPhoto = false
-                if let data = image?.jpegData(compressionQuality: 0.85) { model.saveImage(data, kind: .photo) }
+                if let image { model.savePhoto(image) }
             }
             .ignoresSafeArea()
         }

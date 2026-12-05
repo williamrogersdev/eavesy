@@ -1,4 +1,5 @@
 import EavesyKit
+import ImageIO
 import Network
 import Observation
 import SwiftUI
@@ -73,6 +74,10 @@ final class AppModel {
     private let cacheURL: URL
 
     private(set) var items: [OutboxItem] = []
+    /// What was kept on this phone has been read from disk. Until then the
+    /// list is not empty, only not yet known.
+    private(set) var loaded = false
+    private var boot: Task<Void, Never>?
     private(set) var remoteSessions: [RemoteSession] = []
     private(set) var remoteCaptures: [RemoteCapture] = []
     private(set) var signedIn = false
@@ -104,7 +109,8 @@ final class AppModel {
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // The outbox is this phone's copy of what it captured; never start without it.
-        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true))
+        // Its files are read after the first screen is up: see `boot`.
+        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true), loadNow: false)
         cacheURL = support.appendingPathComponent("library.json")
         base = Self.apiBase()
 
@@ -126,8 +132,6 @@ final class AppModel {
         self.api = api
         engine = SyncEngine(store: store, api: api)
         signedIn = box.value != nil
-        items = store.items
-        loadCache()
 
         store.observe { [weak self] in
             Task { @MainActor in self?.items = self?.store.items ?? [] }
@@ -141,6 +145,27 @@ final class AppModel {
         }
         path.start(queue: .global(qos: .utility))
         QuickActions.shared.attach { [weak self] in self?.run($0) }
+
+        // The first screen is drawn with nothing loaded. Reading the outbox and
+        // the cached list happens off the main thread, and the list fills in.
+        let wasSignedIn = signedIn
+        boot = Task { [weak self, store, cacheURL] in
+            let cache = await Task.detached(priority: .userInitiated) { () -> Cache? in
+                store.load()
+                guard wasSignedIn, let data = try? Data(contentsOf: cacheURL) else { return nil }
+                return try? JSONDecoder().decode(Cache.self, from: data)
+            }.value
+            guard let self else { return }
+            self.items = store.items
+            // Signed out since: the cached list belongs to no one now.
+            if let cache, self.signedIn, self.remoteSessions.isEmpty, self.remoteCaptures.isEmpty {
+                self.remoteSessions = cache.sessions
+                self.remoteCaptures = cache.captures
+                if self.account == nil { self.account = cache.account }
+            }
+            self.loaded = true
+            Launch.libraryReady()
+        }
     }
 
     /// eavesy.com, or the server a debug build was pointed at (`-apiBase http://localhost:4173`).
@@ -183,17 +208,10 @@ final class AppModel {
         }
     }
 
-    private struct Cache: Codable {
+    private struct Cache: Codable, Sendable {
         var sessions: [RemoteSession]
         var captures: [RemoteCapture]
         var account: Account?
-    }
-
-    private func loadCache() {
-        guard signedIn, let data = try? Data(contentsOf: cacheURL), let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
-        remoteSessions = cache.sessions
-        remoteCaptures = cache.captures
-        account = cache.account
     }
 
     private func saveCache() {
@@ -265,8 +283,28 @@ final class AppModel {
         keep { try store.addNote(trimmed) }
     }
 
+    /// Keeps image bytes as picked. A picture is first sized for the account
+    /// (`ImageEncoder`); a screenshot is kept exactly as it is.
     func saveImage(_ data: Data, kind: OutboxItem.Kind) {
-        keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+        Task {
+            let bytes = kind == .photo ? await Task.detached(priority: .userInitiated) { ImageEncoder.photo(from: data) ?? data }.value : data
+            keep { try store.addImage(bytes, contentType: ImageBytes.contentType(bytes), kind: kind) }
+        }
+    }
+
+    /// Keeps a frame from the camera.
+    func savePhoto(_ image: UIImage) {
+        Task {
+            let bytes = await Task.detached(priority: .userInitiated) { () -> Data? in
+                guard let frame = image.cgImage else { return image.jpegData(compressionQuality: ImageEncoder.photoQuality) }
+                return ImageEncoder.photo(from: frame, orientation: CGImagePropertyOrientation(image.imageOrientation).rawValue)
+            }.value
+            guard let bytes else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: "image/jpeg", kind: .photo) }
+        }
     }
 
     func discard(_ item: OutboxItem) {
@@ -285,7 +323,7 @@ final class AppModel {
 
     private func keep(_ save: () throws -> OutboxItem) {
         do {
-            _ = try save()
+            _ = try Launch.signposter.withIntervalSignpost("save capture") { try save() }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             sync()
         } catch {
@@ -351,11 +389,15 @@ final class AppModel {
     }
 
     func becameActive() {
-        revokePending()
-        importShared()
-        sync()
-        Task { await refresh() }
-        listenLive()
+        Task {
+            // Not before the outbox has been read: there would be nothing to send.
+            await boot?.value
+            revokePending()
+            importShared()
+            sync()
+            listenLive()
+            await refresh()
+        }
     }
 
     /// Hears at once when another device saves something, and refreshes.
@@ -525,6 +567,23 @@ private final class BackgroundTask {
         guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
+    }
+}
+
+private extension CGImagePropertyOrientation {
+    /// UIKit and EXIF number the eight orientations differently.
+    init(_ orientation: UIImage.Orientation) {
+        switch orientation {
+        case .up: self = .up
+        case .upMirrored: self = .upMirrored
+        case .down: self = .down
+        case .downMirrored: self = .downMirrored
+        case .left: self = .left
+        case .leftMirrored: self = .leftMirrored
+        case .right: self = .right
+        case .rightMirrored: self = .rightMirrored
+        @unknown default: self = .up
+        }
     }
 }
 

@@ -1,0 +1,119 @@
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import XCTest
+@testable import EavesyKit
+
+final class StorageTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("eavesy-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    // MARK: Outbox loading
+
+    func testAStoreOpenedWithoutLoadingReadsTheDiskWhenAsked() throws {
+        let first = try OutboxStore(root: root)
+        let note = try first.addNote("kept")
+
+        let lazy = try OutboxStore(root: root, loadNow: false)
+        XCTAssertTrue(lazy.items.isEmpty)
+        lazy.load()
+        XCTAssertEqual(lazy.item(note.id)?.text, "kept")
+    }
+
+    func testLoadingLeavesARecordingThatHasJustStartedAlone() throws {
+        let lazy = try OutboxStore(root: root, loadNow: false)
+        let live = OutboxItem(kind: .recording, title: "Voice note", state: .recording)
+        try lazy.save(live)
+
+        // The file on disk says "recording", as an interrupted one would. This one is live.
+        lazy.load()
+        XCTAssertEqual(lazy.item(live.id)?.state, .recording)
+    }
+
+    func testLoadingTellsObservers() throws {
+        _ = try OutboxStore(root: root).addNote("kept")
+        let lazy = try OutboxStore(root: root, loadNow: false)
+        let told = expectation(description: "observer")
+        lazy.observe { told.fulfill() }
+        lazy.load()
+        wait(for: [told], timeout: 1)
+    }
+
+    // MARK: Pictures
+
+    private func image(_ width: Int, _ height: Int, as type: UTType) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.9, green: 0.6, blue: 0.1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let out = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return out as Data
+    }
+
+    private func size(_ data: Data) throws -> (type: UTType, width: Int, height: Int) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let type = try XCTUnwrap(CGImageSourceGetType(source).flatMap { UTType($0 as String) })
+        return (type, try XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Int), try XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Int))
+    }
+
+    func testABigCameraPictureIsMadeSmaller() throws {
+        let original = try image(4_000, 3_000, as: .jpeg)
+        let kept = try XCTUnwrap(ImageEncoder.photo(from: original))
+        let result = try size(kept)
+        XCTAssertEqual(result.type, .jpeg)
+        XCTAssertEqual(result.width, 3_072)
+        XCTAssertEqual(result.height, 2_304)
+    }
+
+    func testASmallJPEGIsKeptAsItIs() throws {
+        let original = try image(800, 600, as: .jpeg)
+        XCTAssertEqual(ImageEncoder.photo(from: original), original)
+    }
+
+    func testAHEICPictureBecomesAJPEGAndIsNeverMadeBigger() throws {
+        let original = try image(800, 600, as: .heic)
+        let kept = try XCTUnwrap(ImageEncoder.photo(from: original))
+        let result = try size(kept)
+        XCTAssertEqual(result.type, .jpeg)
+        XCTAssertEqual(result.width, 800)
+        XCTAssertEqual(result.height, 600)
+    }
+
+    func testAPNGIsKeptAsItIs() throws {
+        let original = try image(4_000, 3_000, as: .png)
+        XCTAssertEqual(ImageEncoder.photo(from: original), original)
+    }
+
+    func testBytesThatAreNotAPictureAreRefused() {
+        XCTAssertNil(ImageEncoder.photo(from: Data("not a picture".utf8)))
+    }
+
+    func testACameraFrameIsResizedAndKeepsItsOrientation() throws {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(try image(4_000, 3_000, as: .png) as CFData, nil))
+        let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let kept = try XCTUnwrap(ImageEncoder.photo(from: frame, orientation: 6))
+        let result = try size(kept)
+        XCTAssertEqual(max(result.width, result.height), 3_072)
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(try XCTUnwrap(CGImageSourceCreateWithData(kept as CFData, nil)), 0, nil) as? [CFString: Any])
+        XCTAssertEqual(properties[kCGImagePropertyOrientation] as? UInt32, 6)
+    }
+
+    func testAThumbnailIsSmall() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("image.jpg")
+        try image(3_000, 2_000, as: .jpeg).write(to: file)
+        let thumb = try XCTUnwrap(ImageEncoder.thumbnail(of: file))
+        XCTAssertEqual(try size(thumb).width, 640)
+        XCTAssertLessThan(thumb.count, 100_000)
+    }
+}

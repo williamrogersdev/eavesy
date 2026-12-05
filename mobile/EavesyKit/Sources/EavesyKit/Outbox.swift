@@ -73,17 +73,31 @@ public final class OutboxStore: @unchecked Sendable {
     private var cache: [UUID: OutboxItem] = [:]
     private var observers: [@Sendable () -> Void] = []
 
-    public init(root: URL) throws {
+    /// `loadNow: false` leaves reading what is already on disk to `load()`, so
+    /// an app can draw its first screen before touching the outbox.
+    public init(root: URL, loadNow: Bool = true) throws {
         self.root = root
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if loadNow { load() }
+    }
+
+    /// Reads the items on disk that this store doesn't hold yet. Safe to call
+    /// off the main thread and more than once: anything saved since the store
+    /// was made (a recording that has just started, say) is left as it is.
+    public func load() {
         let decoder = JSONDecoder()
+        var found: [OutboxItem] = []
         for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("item.json")),
                   var item = try? decoder.decode(OutboxItem.self, from: data) else { continue }
             // The app died while recording: what reached disk is the recording.
             if item.state == .recording { item.state = .pending }
-            cache[item.id] = item
+            found.append(item)
         }
+        lock.withLock {
+            for item in found where cache[item.id] == nil { cache[item.id] = item }
+        }
+        notify()
     }
 
     public func folder(for id: UUID) -> URL {
