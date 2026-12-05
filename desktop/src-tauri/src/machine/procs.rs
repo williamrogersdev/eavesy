@@ -197,6 +197,10 @@ struct Known {
 /// How long a read environment is trusted. `exec` keeps the pid and start
 /// time, and may keep the name and even the path, so a process that runs the
 /// same binary again with a new environment is caught within this long.
+/// Accepted on purpose: the sessions badge can show such a process under its
+/// old session for up to this long. Nothing that acts on a process uses the
+/// cache: stopping leftovers reads every environment fresh
+/// ([`fresh_snapshot`]).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const KNOWN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
