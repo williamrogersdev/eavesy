@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { MessageCircleQuestion, Paperclip, Plus, StickyNote, X } from 'lucide-react';
+import { ArrowUp, MessageCircleQuestion, Paperclip, Plus, StickyNote, X } from 'lucide-react';
 import { Button } from './button';
 import { IconButton } from './icon-button';
 import { Mascot } from './mascot';
@@ -51,6 +51,8 @@ export type ComposerProps = {
   top?: ReactNode;
   /** Extra controls at the end while the field is empty (the mic); typed words get the send buttons instead. */
   tools?: ReactNode;
+  /** Rich bottom toolbar row shown under the input (e.g. model and thinking selectors). */
+  footer?: ReactNode;
 };
 
 /** Where Return sends what's in the ask bar. Pasted text saves (it may be anything on your clipboard); typed text asks. */
@@ -103,6 +105,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     askBlocked,
     top,
     tools,
+    footer,
   },
   ref,
 ) {
@@ -244,92 +247,144 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const lineCount = pasted ? pasted.split('\n').length : 0;
 
+  const addButton = saved ? (
+    <span className="ev-ib" aria-hidden><Mascot state="happy" size={20} /></span>
+  ) : (
+    <IconButton
+      className="ev-composer-add"
+      label="Add a file"
+      icon={hoverAdd ? Paperclip : Plus}
+      onMouseEnter={() => setHoverAdd(true)}
+      onMouseLeave={() => setHoverAdd(false)}
+      onClick={() => (onPick ? onPick() : fileRef.current?.click())}
+    />
+  );
+
+  const fileInput = (
+    <input
+      ref={fileRef}
+      type="file"
+      multiple
+      hidden
+      tabIndex={-1}
+      onChange={(e) => {
+        const files = Array.from(e.target.files ?? []);
+        e.target.value = '';
+        if (files.length) onFiles(files);
+      }}
+    />
+  );
+
+  const fieldArea = (
+    <div className="ev-composer-main">
+      {pasted && (
+        <div className="ev-composer-pasted">
+          <button
+            type="button"
+            className="ev-composer-pasted-open"
+            title="Edit the pasted text"
+            onClick={() => {
+              setDraft((d) => noteText(d, pasted));
+              setPasted(null);
+              requestAnimationFrame(() => fieldRef.current?.focus());
+            }}
+          >
+            Pasted text · {lineCount} {lineCount === 1 ? 'line' : 'lines'} · {pasted.length.toLocaleString()} characters
+          </button>
+          <IconButton size={24} label="Remove pasted text" icon={X} onClick={() => setPasted(null)} />
+        </div>
+      )}
+      <textarea
+        ref={fieldRef}
+        rows={1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+        placeholder={saved ? 'Saved' : pasted ? (onAsk ? 'Add a line, or ask about it' : 'Add a line, or press ⌘↩ to save') : placeholder}
+        aria-label={onAsk ? 'Ask Eavesy or write a note; paste or drop a file to save it' : 'New note, or paste or drop a file'}
+        aria-multiline="true"
+        className="ev-composer-field"
+        spellCheck
+      />
+    </div>
+  );
+
+  const endControls = (
+    <div className="ev-composer-end">
+      {(!text || !!footer) && tools}
+      {text && onAsk ? (
+        <>
+          <Button
+            size="sm"
+            variant="quiet"
+            className="ev-composer-alt"
+            icon={goes === 'ask' ? StickyNote : MessageCircleQuestion}
+            aria-label={goes === 'ask' ? 'Save note' : 'Ask'}
+            disabled={goes === 'save' && !!askBlocked}
+            title={goes === 'ask' ? 'Save as a note (⌘↩)' : askBlocked ?? 'Ask Eavesy about it (⌘↩)'}
+            onClick={onOther}
+          >
+            <span className="ev-composer-alt-label">{goes === 'ask' ? 'Save note' : 'Ask'}</span>
+          </Button>
+          {footer && goes === 'ask' ? (
+            <button
+              type="button"
+              className="ev-send-btn"
+              disabled={!!askBlocked}
+              aria-label="Send to Eavesy"
+              title={askBlocked ?? 'Ask Eavesy (↩)'}
+              onClick={onEnter}
+            >
+              <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
+            </button>
+          ) : (
+            <Button size="sm" variant="primary" disabled={goes === 'ask' && !!askBlocked} title={goes === 'ask' ? askBlocked ?? 'Ask Eavesy (↩)' : 'Save as a note (↩)'} onClick={onEnter}>
+              {goes === 'ask' ? 'Ask' : 'Save note'}
+            </Button>
+          )}
+        </>
+      ) : text ? (
+        <Button size="sm" variant="quiet" onClick={() => void save()} title={multiline ? 'Save (⌘↩)' : 'Save (↩)'}>
+          Save
+        </Button>
+      ) : footer && onAsk ? (
+        <button
+          type="button"
+          className="ev-send-btn"
+          disabled
+          aria-label="Send to Eavesy"
+          title={askBlocked ?? 'Type a message to ask Eavesy'}
+        >
+          <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="ev-composer-dock" data-drag={dragActive || undefined}>
-      <div className="ev-composer" data-drag={dragActive} data-multiline={multiline}>
+      <div className="ev-composer" data-drag={dragActive} data-multiline={multiline} data-rich={footer ? 'true' : undefined}>
         {top && <div className="ev-composer-top">{top}</div>}
-        {saved ? (
-          <span className="ev-ib" aria-hidden><Mascot state="happy" size={20} /></span>
-        ) : (
-          <IconButton
-            className="ev-composer-add"
-            label="Add a file"
-            icon={hoverAdd ? Paperclip : Plus}
-            onMouseEnter={() => setHoverAdd(true)}
-            onMouseLeave={() => setHoverAdd(false)}
-            onClick={() => (onPick ? onPick() : fileRef.current?.click())}
-          />
-        )}
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          hidden
-          tabIndex={-1}
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = '';
-            if (files.length) onFiles(files);
-          }}
-        />
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {pasted && (
-            <div className="ev-composer-pasted">
-              <button
-                type="button"
-                className="ev-composer-pasted-open"
-                title="Edit the pasted text"
-                onClick={() => {
-                  setDraft((d) => noteText(d, pasted));
-                  setPasted(null);
-                  requestAnimationFrame(() => fieldRef.current?.focus());
-                }}
-              >
-                Pasted text · {lineCount} {lineCount === 1 ? 'line' : 'lines'} · {pasted.length.toLocaleString()} characters
-              </button>
-              <IconButton size={24} label="Remove pasted text" icon={X} onClick={() => setPasted(null)} />
+        {fileInput}
+        {footer ? (
+          <>
+            {fieldArea}
+            <div className="ev-composer-bar">
+              <div className="ev-composer-bar-left">
+                {addButton}
+                {footer}
+              </div>
+              {endControls}
             </div>
-          )}
-          <textarea
-            ref={fieldRef}
-            rows={1}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            placeholder={saved ? 'Saved' : pasted ? (onAsk ? 'Add a line, or ask about it' : 'Add a line, or press ⌘↩ to save') : placeholder}
-            aria-label={onAsk ? 'Ask Eavesy or write a note; paste or drop a file to save it' : 'New note, or paste or drop a file'}
-            aria-multiline="true"
-            className="ev-composer-field"
-            spellCheck
-          />
-        </div>
-        <div className="ev-composer-end">
-          {!text && tools}
-          {text && onAsk ? (
-            <>
-              <Button
-                size="sm"
-                variant="quiet"
-                className="ev-composer-alt"
-                icon={goes === 'ask' ? StickyNote : MessageCircleQuestion}
-                aria-label={goes === 'ask' ? 'Save note' : 'Ask'}
-                disabled={goes === 'save' && !!askBlocked}
-                title={goes === 'ask' ? 'Save as a note (⌘↩)' : askBlocked ?? 'Ask Eavesy about it (⌘↩)'}
-                onClick={onOther}
-              >
-                <span className="ev-composer-alt-label">{goes === 'ask' ? 'Save note' : 'Ask'}</span>
-              </Button>
-              <Button size="sm" variant="primary" disabled={goes === 'ask' && !!askBlocked} title={goes === 'ask' ? askBlocked ?? 'Ask Eavesy (↩)' : 'Save as a note (↩)'} onClick={onEnter}>
-                {goes === 'ask' ? 'Ask' : 'Save note'}
-              </Button>
-            </>
-          ) : text ? (
-            <Button size="sm" variant="quiet" onClick={() => void save()} title={multiline ? 'Save (⌘↩)' : 'Save (↩)'}>
-              Save
-            </Button>
-          ) : null}
-        </div>
+          </>
+        ) : (
+          <>
+            {addButton}
+            {fieldArea}
+            {endControls}
+          </>
+        )}
         <div className="ev-composer-drop" aria-hidden={!dragActive}>
           <Mascot state="listening" size={28} />
           Drop images or files to save

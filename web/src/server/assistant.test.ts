@@ -51,11 +51,31 @@ describe('runTurn', () => {
     ], 'tool_use');
     const reply = await runTurn(client, { messages: [{ role: 'user', content: [{ type: 'text', text: 'anything left over?' }] }] });
     expect(calls[0].tools).toBe(ASSISTANT_TOOLS);
+    expect(calls[0].thinking).toEqual({ type: 'adaptive' });
+    expect(calls[0].output_config).toEqual({ effort: 'medium' });
     expect(reply.stopReason).toBe('tool_use');
     expect(reply.content).toEqual([
       { type: 'text', text: 'Two dev servers outlived their sessions.' },
       { type: 'tool_use', id: 't1', name: 'machine_overview', input: {} },
     ]);
+
+    const { client: haikuClient, calls: haikuCalls } = fakeClient([text('Quick answer')]);
+    await runTurn(
+      haikuClient,
+      { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] },
+      'claude-haiku-5-5',
+      { effort: 'high' },
+    );
+    expect(haikuCalls[0].thinking).toBeUndefined();
+    expect(haikuCalls[0].output_config).toBeUndefined();
+
+    expect(
+      turnInput.safeParse({
+        model: 'openai:gpt-5.4',
+        effort: 'high',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      }).success,
+    ).toBe(true);
   });
 
   test('drops a tool call from a reply cut off by max_tokens', async () => {

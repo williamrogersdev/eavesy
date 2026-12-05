@@ -33,6 +33,23 @@ test('openUserKeys decrypts every BYO field', async () => {
       byoOpenRouterKey: 'legacy-or',
     });
     expect(user).toEqual({ id: 'u1', byoAnthropicKey: 'a-key', byoDeepgramKey: null, byoOpenRouterKey: 'legacy-or' });
+
+    const multi = await openUserKeys({
+      id: 'u2',
+      byoAnthropicKey: null,
+      byoOpenAiKey: await sealSecret('oai-key'),
+      byoGeminiKey: await sealSecret('gem-key'),
+      byoDeepgramKey: null,
+      byoOpenRouterKey: await sealSecret('or-key'),
+    });
+    expect(multi).toEqual({
+      id: 'u2',
+      byoAnthropicKey: null,
+      byoOpenAiKey: 'oai-key',
+      byoGeminiKey: 'gem-key',
+      byoDeepgramKey: null,
+      byoOpenRouterKey: 'or-key',
+    });
   } finally {
     delete process.env.BYO_KEY_SECRET;
   }

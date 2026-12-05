@@ -16,7 +16,17 @@ import {
 import { dictationStyle, isDictationStyle } from '@/lib/transcription/dictation-style';
 import { MAX_TERM_LENGTH, MAX_VOCABULARY_TERMS, normalizeVocabulary, parseVocabulary } from '@/lib/transcription/vocabulary';
 import { openUserKeys } from '@/server/secret-box';
-import { DEFAULT_ASSISTANT_MODEL, DEFAULT_NOTES_MODEL, isModelChoice, MODEL_CHOICES } from '@/lib/ai/model-choice';
+import {
+  ASSISTANT_EFFORTS,
+  ASSISTANT_MODEL_CATALOG,
+  DEFAULT_ASSISTANT_EFFORT,
+  DEFAULT_ASSISTANT_MODEL,
+  DEFAULT_NOTES_MODEL,
+  isAssistantEffort,
+  isAssistantModelId,
+  isModelChoice,
+  MODEL_CHOICES,
+} from '@/lib/ai/model-choice';
 import { resolveIngestActor } from '@/server/device-auth';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import { type EmailEnv, emailConfigured } from '@/server/email/resend';
@@ -28,7 +38,22 @@ import type { MeetingBotsEnv } from '@/server/meeting-bots/control';
 import { botsAvailable } from '@/server/meeting-bots/service';
 
 /** What the Mac app may change with its device token; the rest needs a web sign-in. */
-const MAC_WRITABLE = new Set(['notesModel', 'assistantModel', 'spokenLanguages', 'customVocabulary', 'dictationStyle', 'dictationForAgents', 'dictationAttachTranscript', 'meetingCaptureDefault', 'notetakerName']);
+const MAC_WRITABLE = new Set([
+  'notesModel',
+  'assistantModel',
+  'assistantEffort',
+  'byoAnthropicKey',
+  'byoOpenAiKey',
+  'byoGeminiKey',
+  'byoOpenRouterKey',
+  'spokenLanguages',
+  'customVocabulary',
+  'dictationStyle',
+  'dictationForAgents',
+  'dictationAttachTranscript',
+  'meetingCaptureDefault',
+  'notetakerName',
+]);
 
 const updateSchema = z.object({
   displayName: z.string().max(100).optional(),
@@ -40,9 +65,13 @@ const updateSchema = z.object({
   notesLanguage: z.string().refine(isNotesLanguage, 'unsupported language').nullable().optional(),
   /** A model from `MODEL_CHOICES`; null goes back to Eavesy's default. */
   notesModel: z.string().refine(isModelChoice, 'unsupported model').nullable().optional(),
-  assistantModel: z.string().refine(isModelChoice, 'unsupported model').nullable().optional(),
+  assistantModel: z.string().refine(isAssistantModelId, 'unsupported model').nullable().optional(),
+  assistantEffort: z.enum(ASSISTANT_EFFORTS).nullable().optional(),
   spokenLanguages: z.array(z.string().max(12)).max(MAX_SPOKEN_LANGUAGES * 2).optional(),
-  byoAnthropicKey: z.string().max(200).nullable().optional(),
+  byoAnthropicKey: z.string().max(250).nullable().optional(),
+  byoOpenAiKey: z.string().max(250).nullable().optional(),
+  byoGeminiKey: z.string().max(250).nullable().optional(),
+  byoOpenRouterKey: z.string().max(250).nullable().optional(),
   dictationStyle: z.string().refine(isDictationStyle, 'unsupported style').optional(),
   dictationForAgents: z.boolean().optional(),
   dictationAttachTranscript: z.boolean().optional(),
@@ -93,10 +122,13 @@ export const Route = createFileRoute('/api/me')({
           notesLanguage: u.notesLanguage ?? null,
           // The choice (null: the default), what the default is, and what can be chosen.
           notesModel: isModelChoice(u.notesModel) ? u.notesModel : null,
-          assistantModel: isModelChoice(u.assistantModel) ? u.assistantModel : null,
+          assistantModel: isAssistantModelId(u.assistantModel) ? u.assistantModel : null,
+          assistantEffort: isAssistantEffort(u.assistantEffort) ? u.assistantEffort : null,
           defaultNotesModel: DEFAULT_NOTES_MODEL,
           defaultAssistantModel: DEFAULT_ASSISTANT_MODEL,
+          defaultAssistantEffort: DEFAULT_ASSISTANT_EFFORT,
           modelChoices: MODEL_CHOICES,
+          assistantModelCatalog: ASSISTANT_MODEL_CATALOG,
           spokenLanguages: spokenLanguages(u),
           customVocabulary: parseVocabulary(u.customVocabularyJson),
           dictationStyle: dictationStyle(u.dictationStyle),
@@ -116,7 +148,12 @@ export const Route = createFileRoute('/api/me')({
           notetakerAvailable: botsAvailable(getCloudflareContext<MeetingBotsEnv>().env),
           hasAnthropicKey: !!u.byoAnthropicKey,
           anthropicKeyHint: maskedHint(u.byoAnthropicKey),
+          hasOpenAiKey: !!u.byoOpenAiKey,
+          openAiKeyHint: maskedHint(u.byoOpenAiKey),
+          hasGeminiKey: !!u.byoGeminiKey,
+          geminiKeyHint: maskedHint(u.byoGeminiKey),
           hasOpenRouterKey: !!u.byoOpenRouterKey,
+          openRouterKeyHint: maskedHint(u.byoOpenRouterKey),
           openRouterConnectedAt: u.byoOpenRouterConnectedAt ?? null,
           hasMac: macDevice.length > 0,
         });
@@ -137,9 +174,12 @@ export const Route = createFileRoute('/api/me')({
         if (fromMac && Object.keys(body).some((key) => !MAC_WRITABLE.has(key))) {
           return Response.json({ error: 'sign_in_on_web' }, { status: 403 });
         }
-        if ('byoAnthropicKey' in body) {
+        if ('byoAnthropicKey' in body || 'byoOpenAiKey' in body || 'byoGeminiKey' in body || 'byoOpenRouterKey' in body) {
           await usersRepo.updateByoKeys(db, actor.userId, {
-            anthropicKey: body.byoAnthropicKey,
+            ...(body.byoAnthropicKey !== undefined ? { anthropicKey: body.byoAnthropicKey } : {}),
+            ...(body.byoOpenAiKey !== undefined ? { openaiKey: body.byoOpenAiKey } : {}),
+            ...(body.byoGeminiKey !== undefined ? { geminiKey: body.byoGeminiKey } : {}),
+            ...(body.byoOpenRouterKey !== undefined ? { openRouterKey: body.byoOpenRouterKey } : {}),
           });
         }
         const patch: Partial<typeof users.$inferInsert> = { updatedAt: Date.now() };
@@ -152,6 +192,7 @@ export const Route = createFileRoute('/api/me')({
         if (body.notesLanguage !== undefined) patch.notesLanguage = body.notesLanguage;
         if (body.notesModel !== undefined) patch.notesModel = body.notesModel;
         if (body.assistantModel !== undefined) patch.assistantModel = body.assistantModel;
+        if (body.assistantEffort !== undefined) patch.assistantEffort = body.assistantEffort;
         if (body.spokenLanguages) {
           const spoken = normalizeSpokenLanguages(body.spokenLanguages);
           patch.spokenLanguagesJson = spoken.length > 0 ? JSON.stringify(spoken) : null;

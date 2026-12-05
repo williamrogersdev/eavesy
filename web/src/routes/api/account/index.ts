@@ -70,6 +70,8 @@ export const Route = createFileRoute('/api/account/')({
               role: null,
               phoneNumber: null,
               byoAnthropicKey: null,
+              byoOpenAiKey: null,
+              byoGeminiKey: null,
               byoDeepgramKey: null,
               byoOpenRouterKey: null,
               openRouterPkceVerifier: null,

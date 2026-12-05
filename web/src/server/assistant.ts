@@ -1,6 +1,12 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { MODELS } from '@/lib/ai/client';
+import {
+  ASSISTANT_EFFORTS,
+  DEFAULT_ASSISTANT_EFFORT,
+  isAssistantModelId,
+  type AssistantEffort,
+} from '@/lib/ai/model-choice';
 import { TOO_LARGE, keepStart, readCapped } from '@/server/agent-reply';
 
 /**
@@ -20,8 +26,9 @@ const MAX_MESSAGES = 60;
 const TEXT_CHARS = 8_000;
 const RESULT_CHARS = 12_000;
 const REPLY_TOKENS = 4_000;
-const MAX_SERVER_LIBRARY_STEPS = 3;
-const SERVER_LIBRARY_DEADLINE_MS = 35_000;
+const SMART_REPLY_TOKENS = 8_000;
+const MAX_SERVER_LIBRARY_STEPS = 4;
+const SERVER_LIBRARY_DEADLINE_MS = 45_000;
 
 /**
  * The tools Eavesy offers. Names and inputs only; each tool's tier lives in
@@ -208,14 +215,13 @@ export const LIBRARY_TOOLS: Anthropic.Tool[] = [
 export const BRIEF_TOOLS: Anthropic.Tool[] = [
   {
     name: 'search_briefs',
-    description: 'Searches briefs of past conversations you had with Eavesy on this Mac. Reads only; unavailable when memory is off or off the record.',
+    description: 'Searches briefs of past chat conversations you had with Eavesy itself on this Mac (optional query; omit or leave empty for the newest briefs). Not for meeting recordings — use list_recordings or search_recordings for meetings and transcripts. Unavailable when memory is off or off the record.',
     input_schema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Keywords or topic to look up in past Eavesy conversation briefs.' },
+        query: { type: 'string', description: 'Optional keywords or topic to filter past Eavesy chat briefs (omit to list recent ones).' },
         limit: { type: 'integer', minimum: 1, maximum: 15, description: 'Max briefs to return (default 5).' },
       },
-      required: ['query'],
       additionalProperties: false,
     },
   },
@@ -416,8 +422,8 @@ const CHARACTER: Record<AssistantStyle['preset'], string> = {
 
 const LENGTH: Record<AssistantStyle['chattiness'], string> = {
   less: 'Keep replies as short as they can be: one sentence when that answers it, then any list, paths or detail on separate lines.',
-  default: 'Keep replies short: one or two sentences first, since that part may be spoken aloud, then any list, paths or detail on separate lines.',
-  more: 'Answer in one or two sentences first, since that part may be spoken aloud, then add a line of context or a suggestion when it helps, then any list, paths or detail on separate lines.',
+  default: 'Lead with a direct, substantive one-to-two-sentence takeaway (that part may be spoken aloud), then organize key findings, decisions, action items, or steps cleanly with "- " bullets on separate lines whenever summarizing meetings or multi-item results.',
+  more: 'Answer in one or two clear sentences first (that part may be spoken aloud), then give a thorough, well-structured breakdown of specifics, decisions, action items, or next steps with "- " bullets on separate lines.',
 };
 
 const WARMTH: Record<AssistantStyle['warmth'], string> = {
@@ -457,9 +463,9 @@ const SECURITY = `\n\nYou can also check this Mac's own security settings (secur
 
 function libraryPromptSection(includeBriefs: boolean): string {
   const briefsNote = includeBriefs
-    ? ' You can also search briefs of earlier Eavesy conversations on this Mac with search_briefs.'
+    ? ' Use search_briefs only when the user specifically asks about an earlier Eavesy chat thread on this Mac — never as a substitute for meeting or recording lookups.'
     : ' Call recording tools on their own before calling any Mac tools like machine_overview or agent_sessions.';
-  return `\n\nYou can look up the user's recorded meetings, transcripts, summaries, notes, dictations, captures, teammates' shared recordings, action items and projects using list_recordings, search_recordings, get_recording, list_action_items and list_projects.${briefsNote} When the user asks about past conversations, meetings, or captures (such as yesterday's meetings or a topic), look them up with list_recordings and/or search_recordings first, then call get_recording on the relevant items to read their summaries, decisions, action items and transcript excerpts before answering. Ground every detail strictly in what those tools returned, naming the recording titles and times (and who recorded it when it came from a teammate). Never guess or invent meeting contents; if nothing matches, say so plainly.`;
+  return `\n\nConversations, meetings, and recordings: Whenever the user asks about conversations, "convos", calls, meetings, transcripts, notes, dictations, action items, projects, or what happened on a day (e.g. "tell me about my convos", "yesterday", "what did we decide"), ALWAYS call list_recordings and/or search_recordings first, then call get_recording on the relevant items to read their full AI summaries, decisions, action items, and transcript excerpts before answering.${briefsNote} Give a genuinely helpful, specific answer grounded in what those tools returned — synthesize themes, name titles/times (and who recorded teammate meetings), list concrete decisions and action items, and never guess or invent details.`;
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
@@ -488,7 +494,7 @@ function clockSection(clock?: AssistantClock): string {
   return `\n\nCurrent local time on this Mac: ${day}, ${yyyy}-${mm}-${dd} ${hh}:${min}${zone}. Use this to resolve relative dates like "today", "yesterday", or "this week" when calling recording tools (compute ISO date/time ranges in the user's local offset).`;
 }
 
-const AWARENESS = `\n\nAwareness: You are hyper-aware of what you can do, what you have done, and what is happening on this Mac right now. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked what you have done, what cards are waiting, or recent conversations; search_captures and read_capture to recall voice notes, meetings, screenshots, and notes; and workspace_context to see the frontmost window, open apps, active agent sessions (waiting/working/done), dev ports, and clipboard.`;
+const AWARENESS = `\n\nAwareness: You know what you can do, what tools ran, and what is active on this Mac. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked about tool actions you took on this Mac or confirmation cards; search_captures and read_capture for local-only screenshots/videos when needed; and workspace_context to inspect the frontmost window, open apps, active agent sessions, dev ports, and clipboard. For any question about past conversations or meetings, use list_recordings, search_recordings, and get_recording first.`;
 
 const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
 
@@ -544,6 +550,10 @@ export const turnInput = z.object({
   features: z.array(z.string().max(32)).max(10).default([]),
   /** Local wall clock on the Mac, so relative date queries resolve accurately. */
   clock: assistantClock.optional(),
+  /** Optional per-request model override (validated against enabled providers server-side). */
+  model: z.string().max(120).refine(isAssistantModelId, 'unsupported model').optional(),
+  /** Optional reasoning effort override for this turn. */
+  effort: z.enum(ASSISTANT_EFFORTS).optional(),
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(20) })).min(1).max(MAX_MESSAGES),
 });
 
@@ -553,6 +563,7 @@ export interface TurnReply {
   /** Text and tool calls, in the model's order. */
   content: ({ type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown })[];
   stopReason: string | null;
+  model?: string;
 }
 
 export const checkInput = z.object({
@@ -606,7 +617,7 @@ export function memoryBlock(notes: readonly string[], about: readonly string[] =
 
 export async function runTurn(
   client: AssistantClient,
-  input: Omit<TurnInput, 'style' | 'instructions' | 'memory' | 'about' | 'features' | 'clock'> & {
+  input: Omit<TurnInput, 'style' | 'instructions' | 'memory' | 'about' | 'features' | 'clock' | 'model' | 'effort'> & {
     style?: AssistantStyle;
     instructions?: string[];
     memory?: string[];
@@ -614,15 +625,24 @@ export async function runTurn(
     features?: string[];
     clock?: AssistantClock;
   },
-  /** The account's choice of model (`chosenModel`); absent is the default. */
+  /** The account's choice of model (`chosenAssistantModel`); absent is the default. */
   model?: string,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; effort?: AssistantEffort },
 ): Promise<TurnReply> {
+  const effectiveModel = model ?? MODELS.assistant;
+  const isFastHaiku = effectiveModel.startsWith('claude-haiku');
+  const effectiveEffort = options?.effort ?? DEFAULT_ASSISTANT_EFFORT;
   const notes = memoryBlock(input.memory ?? [], input.about ?? []);
   const prompt = systemPrompt(input.style, input.instructions, input.features, input.clock);
   const message = await client.messages.create({
-    model: model ?? MODELS.assistant,
-    max_tokens: REPLY_TOKENS,
+    model: effectiveModel,
+    max_tokens: isFastHaiku ? REPLY_TOKENS : SMART_REPLY_TOKENS,
+    ...(isFastHaiku
+      ? {}
+      : {
+          thinking: { type: 'adaptive' },
+          output_config: { effort: effectiveEffort },
+        }),
     system: notes ? [{ type: 'text', text: prompt }, { type: 'text', text: notes }] : prompt,
     tools: toolsFor(input.features),
     messages: input.messages,
@@ -637,7 +657,7 @@ export async function runTurn(
     if (part.type === 'tool_use' && !cut) content.push({ type: 'tool_use', id: part.id, name: part.name, input: part.input });
   }
   if (cut && !content.length) content.push({ type: 'text', text: 'I ran out of room before I could finish that. Try asking for less at once.' });
-  return { content, stopReason: message.stop_reason };
+  return { content, stopReason: message.stop_reason, model: effectiveModel };
 }
 
 /**
@@ -650,6 +670,7 @@ export async function runTurnWithLibrary(
   input: TurnInput,
   opts: {
     model?: string;
+    effort?: AssistantEffort;
     /** Executes one cloud library tool call; passed an AbortSignal that aborts if the turn deadline expires. */
     executeLibraryTool: (name: string, toolInput: unknown, options?: { signal?: AbortSignal }) => Promise<{ content: string; isError?: boolean }>;
     /** Called before each extra server-side model step (`step > 0`); returning `false` stops the loop cleanly. */
@@ -659,7 +680,7 @@ export async function runTurnWithLibrary(
   },
 ): Promise<TurnReply> {
   if (input.features.includes('library')) {
-    return runTurn(client, input, opts.model);
+    return runTurn(client, input, opts.model, { effort: opts.effort });
   }
   const deadlineMs = opts.deadlineMs ?? SERVER_LIBRARY_DEADLINE_MS;
   const startedAt = Date.now();
@@ -718,7 +739,7 @@ export async function runTurnWithLibrary(
         client,
         { ...input, features: serverFeatures, clock, messages: turnMessages },
         opts.model,
-        { signal },
+        { signal, effort: opts.effort },
       );
     } catch (error) {
       if (signal.aborted) {

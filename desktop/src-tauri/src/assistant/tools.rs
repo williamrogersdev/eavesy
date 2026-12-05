@@ -425,18 +425,18 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
         "search_briefs" => {
             #[derive(Deserialize)]
             struct Input {
+                #[serde(default)]
                 query: String,
                 #[serde(default = "default_brief_limit")]
                 limit: usize,
             }
-            let parsed: Input = serde_json::from_value(input.clone()).map_err(|_| "search_briefs needs a query.".to_string())?;
+            let parsed: Input = serde_json::from_value(input.clone()).map_err(|_| "search_briefs needs a valid input.".to_string())?;
             if !crate::settings::load(app).assistant_memory() {
                 return Err("Memory is off in Settings → Assistant, so past conversation briefs aren't kept.".into());
             }
             if super::thread::off_record(app) {
                 return Err("This conversation is off the record, so I'm not reading past conversation memory.".into());
             }
-            validate_non_empty(&parsed.query, "search_briefs needs a non-empty query.")?;
             Ok(Box::new(SearchBriefs {
                 app: app.clone(),
                 query: parsed.query,
@@ -1773,7 +1773,13 @@ struct SearchBriefs {
 impl Action for SearchBriefs {
     fn tool(&self) -> &'static str { "assistant.briefs" }
     fn facts(&self) -> Facts { facts(Tier::Look, 0) }
-    fn title(&self) -> String { format!("Search past conversations for \"{}\"", self.query) }
+    fn title(&self) -> String {
+        if self.query.trim().is_empty() {
+            "Check past conversations".into()
+        } else {
+            format!("Search past conversations for \"{}\"", self.query)
+        }
+    }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
         library_result(super::library::search_briefs(&self.app, &self.query, self.limit))

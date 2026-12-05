@@ -69,15 +69,20 @@ export async function openSecret(
 
 type KeyFields = {
   byoAnthropicKey?: string | null;
+  byoOpenAiKey?: string | null;
+  byoGeminiKey?: string | null;
   byoDeepgramKey?: string | null;
   byoOpenRouterKey?: string | null;
 };
 
 export async function openUserKeys<T extends KeyFields>(user: T): Promise<T> {
-  return {
+  const opened: T = {
     ...user,
     byoAnthropicKey: await openSecret(user.byoAnthropicKey),
     byoDeepgramKey: await openSecret(user.byoDeepgramKey),
     byoOpenRouterKey: await openSecret(user.byoOpenRouterKey),
   };
+  if ('byoOpenAiKey' in user) opened.byoOpenAiKey = await openSecret(user.byoOpenAiKey);
+  if ('byoGeminiKey' in user) opened.byoGeminiKey = await openSecret(user.byoGeminiKey);
+  return opened;
 }

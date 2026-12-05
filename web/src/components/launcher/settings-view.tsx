@@ -52,6 +52,7 @@ import type { SetupPermissionKind } from './use-setup-permissions';
 import { DictionarySettings } from '@/components/dictionary/dictionary-settings';
 import { SnippetsSettings } from '@/components/snippets/snippets-settings';
 import { DictationCard, LanguagesCard, ModelsCard, ProjectsSettings, useAccountPrefs, useProjects, WordsCard } from './account-settings';
+import { AiProvidersCard } from './ai-providers-settings';
 import { AssistantSettings } from './assistant-settings';
 import { settingsMatch } from './settings-search';
 import { ConnectionsSettings } from './connections-settings';
@@ -393,7 +394,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     { id: 'dictionary', group: 'words' as const, label: 'Dictionary', icon: BookOpen, hint: 'Words to spell your way, words to swap for others, and snippets you can say.' },
     { id: 'prompts', group: 'words' as const, label: 'Prompts', icon: MessageSquareText, hint: 'Text you send often, ready to paste or to run as a slash command.' },
     { id: 'projects', group: 'words' as const, label: 'Projects', icon: FolderOpen, hint: 'Group recordings, words and dictation style by codebase, client or topic.' },
-    { id: 'connections', group: 'connected' as const, label: 'Connections', icon: Cable, hint: 'Your Google Calendar, and the AI apps that use Eavesy.' },
+    { id: 'connections', group: 'connected' as const, label: 'Connections', icon: Cable, hint: 'AI model API keys, Google Calendar, and the AI apps that use Eavesy.' },
     ...(isDesktop() ? [{ id: 'agents' as const, group: 'connected' as const, label: 'Agent notifications', icon: BellRing, hint: 'What your Claude Code sessions and other agents tell you: on a card at the top right, and out loud when they need you.' }] : []),
     ...(isDesktop() ? [{ id: 'assistant' as const, group: 'connected' as const, label: 'Assistant', icon: MessageCircle, hint: 'How Eavesy talks, its voice, how much it does without asking, and what it did.' }] : []),
     ...(isDesktop() ? [{ id: 'machine' as const, group: 'connected' as const, label: 'This Mac', icon: Laptop, hint: 'Worktrees and processes your agent sessions left behind, and cleaning them up.' }] : []),
@@ -725,6 +726,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         </div>
 
         <div id="settings-connections" hidden={section !== 'connections'}>
+          {account ? <AiProvidersCard account={accountPrefs} /> : signInFirst('connect OpenAI, Gemini, Anthropic, or OpenRouter API keys')}
           <ConnectionsSettings signedIn={!!account} active={section === 'connections'} />
         </div>
 
@@ -793,6 +795,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         {isDesktop() && (
           <>
           <div id="settings-assistant" hidden={section !== 'assistant'}>
+            {account ? <ModelsCard account={accountPrefs} /> : null}
             <AssistantSettings active={section === 'assistant'} settings={settings} onSettings={(change) => setSettings((current) => current ? { ...current, ...change(current) } : current)} />
           </div>
           <div id="settings-machine" hidden={section !== 'machine'}>

@@ -1,9 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { getDb } from '@/db/client';
-import { anthropic } from '@/lib/ai/client';
 import { MAX_TURN_BYTES, readJson, respond, runTurnWithLibrary, turnInput } from '@/server/assistant';
 import { executeLibraryToolCall } from '@/server/assistant-library';
-import { assistantModelFor } from '@/server/assistant-model';
+import { assistantRuntimeFor } from '@/server/assistant-model';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import { resolveIngestActor } from '@/server/device-auth';
 import { guardSpend, guardUserQuota, refundSpend, refundUserQuota } from '@/server/rate-limit';
@@ -24,9 +23,14 @@ export const Route = createFileRoute('/api/assistant/turn')({ server: { handlers
     const { env } = getCloudflareContext();
     const extraCharges: number[] = [];
     return respond(async () => {
-      const model = await assistantModelFor(actor.userId);
-      return runTurnWithLibrary(anthropic(), input, {
-        model,
+      const runtime = await assistantRuntimeFor(
+        actor.userId,
+        { model: input.model, effort: input.effort },
+        env,
+      );
+      return runTurnWithLibrary(runtime.client, input, {
+        model: runtime.model,
+        effort: runtime.effort,
         nowMs: chargedAt,
         admitExtraStep: async () => {
           const stepAt = Date.now();
