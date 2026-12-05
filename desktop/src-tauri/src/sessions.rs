@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -468,8 +468,20 @@ fn fit_on_main(app: &AppHandle, height: f64) {
     }
 }
 
+/// An open asked for before the drawer existed: shown when its page is ready.
+static WAITING: AtomicBool = AtomicBool::new(false);
+
 fn show_on_main(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(LABEL) else { return };
+    let Some(window) = app.get_webview_window(LABEL) else {
+        // Built on first use: a hidden drawer's web view is its own process,
+        // tens of MB, kept for a drawer most sessions never open.
+        WAITING.store(true, Ordering::SeqCst);
+        if let Err(error) = install(app) {
+            WAITING.store(false, Ordering::SeqCst);
+            crate::telemetry::capture("sessions.install", &error);
+        }
+        return;
+    };
     let height = window
         .scale_factor()
         .ok()
@@ -500,7 +512,18 @@ pub fn is_visible(app: &AppHandle) -> bool {
 }
 
 /// Pre-builds the overview drawer hidden, so clicking Sessions opens instantly.
-pub fn install(app: &AppHandle) -> Result<(), String> {
+/// The drawer's page is listening: an open that built it can show it now,
+/// with nothing blank on screen and no `overview:opened` lost.
+#[tauri::command]
+pub fn overview_ready(app: AppHandle) {
+    if WAITING.swap(false, Ordering::SeqCst) {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || show_on_main(&handle));
+    }
+}
+
+/// Builds the drawer, hidden. Done on first use, not at launch.
+fn install(app: &AppHandle) -> Result<(), String> {
     let window = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("overview.html".into()))
         .title("Eavesy Sessions")
         .inner_size(WIDTH, DEFAULT_HEIGHT)

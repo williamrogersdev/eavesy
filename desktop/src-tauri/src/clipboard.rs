@@ -569,8 +569,20 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = window.set_position(tauri::LogicalPosition::new(x, y));
 }
 
+/// An open asked for before the panel existed: shown when its page is ready.
+static WAITING: Mutex<Option<View>> = Mutex::new(None);
+
 fn show_on_main(app: &AppHandle, view: View) {
-    let Some(window) = app.get_webview_window(LABEL) else { return };
+    let Some(window) = app.get_webview_window(LABEL) else {
+        // Built on first use: a hidden panel's web view is its own process,
+        // tens of MB, kept for a panel most sessions never open.
+        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(view);
+        if let Err(error) = install(app) {
+            WAITING.lock().unwrap_or_else(|e| e.into_inner()).take();
+            crate::telemetry::capture("clipboard.install", &error);
+        }
+        return;
+    };
     let was_visible = is_visible(app);
     // The app the paste will go to: the one in front now, never Eavesy.
     let target = crate::app_menu::frontmost().and_then(|(_, name)| name);
@@ -594,9 +606,17 @@ pub fn is_visible(app: &AppHandle) -> bool {
     imp::is_visible(app)
 }
 
-/// Builds the panel, hidden, so the first press of the shortcut opens it at
-/// once instead of waiting for a web view to start.
-pub fn install(app: &AppHandle) -> Result<(), String> {
+/// The panel's page is listening: an open that built it can show it now,
+/// with nothing blank on screen and no `clipboard:opened` lost.
+#[tauri::command]
+pub fn clipboard_ready(app: AppHandle) {
+    if let Some(view) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        open(&app, view);
+    }
+}
+
+/// Builds the panel, hidden. Done on first use, not at launch.
+fn install(app: &AppHandle) -> Result<(), String> {
     let window = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("clipboard.html".into()))
         .title("Eavesy Clipboard")
         .inner_size(SIZE.0, SIZE.1)

@@ -280,7 +280,8 @@ function Overview() {
     refresh();
     loadSettings();
     window.requestAnimationFrame(() => searchRef.current?.focus());
-  });
+  }, () => void invoke('overview_ready').catch(() => {}));
+  // ↑ The drawer is built on first use and shown once this listener is in.
   useEvent('overview:refresh', refresh);
   useEvent('hotkeys:changed', loadSettings);
 
