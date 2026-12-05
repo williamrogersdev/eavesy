@@ -116,6 +116,25 @@ final class StorageTests: XCTestCase {
 
     func testBytesThatAreNotAPictureAreRefused() {
         XCTAssertNil(ImageEncoder.photo(from: Data("not a picture".utf8)))
+        XCTAssertFalse(ImageEncoder.isImage(Data("not a picture".utf8)))
+    }
+
+    func testAFormatBrowsersDoNotShowBecomesAJPEG() throws {
+        let original = try image(800, 600, as: .tiff)
+        XCTAssertTrue(ImageEncoder.isImage(original))
+        let made = try size(try XCTUnwrap(ImageEncoder.photo(from: original)))
+        XCTAssertTrue(made.type.conforms(to: .jpeg))
+        XCTAssertEqual(made.width, 800)
+        XCTAssertEqual(made.height, 600)
+    }
+
+    func testAnItemRemovedIsGoneFromDiskBeforeItIsGoneFromTheList() throws {
+        let store = try OutboxStore(root: root)
+        let note = try store.addNote("x")
+        store.remove(note.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(for: note.id).path))
+        store.load()
+        XCTAssertNil(store.item(note.id))
     }
 
     func testACameraFrameIsResizedAndKeepsItsOrientation() throws {
