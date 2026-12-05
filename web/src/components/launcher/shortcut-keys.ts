@@ -4,7 +4,7 @@ import type { HotkeyAction, HotkeyConflict, HotkeyError } from '@/lib/desktop/br
 export const FN = 'Fn';
 
 /** What people call each action (DESIGN.md §5 Settings). */
-export const SHORTCUT_LABELS: Record<HotkeyAction, string> = { toggle: 'Open Eavesy', spotlight: 'Spotlight search', dictation: 'Talk', assistant: 'Talk to Eavesy', screen: 'Record screen', control: 'Show or hide Eavesy', clipboard: 'Clipboard history', screenshots: 'Screenshot history', fill: 'Fill field', note: 'Quick note', overview: 'Sessions overview', screen_context: 'Capture screen context' };
+export const SHORTCUT_LABELS: Record<HotkeyAction, string> = { toggle: 'Open Eavesy', spotlight: 'Search', dictation: 'Talk', assistant: 'Talk to Eavesy', screen: 'Record screen', control: 'Show or hide Eavesy', clipboard: 'Clipboard history', screenshots: 'Screenshot history', fill: 'Fill field', note: 'Quick note', overview: 'Sessions overview', screen_context: 'Capture screen context', screenshot: 'Take screenshot', meeting: 'Record meeting', voice_note: 'Record voice note' };
 
 /** How the Talk shortcut behaves: fn is a tap (fn_key.rs); other keys, fn chords included, tap or hold (dictate.rs). */
 export function talkHint(accelerator: string): string {
@@ -122,7 +122,7 @@ export function conflictText(conflict: HotkeyConflict, accelerator: string): str
   const keys = keysText(accelerator);
   switch (conflict.kind) {
     case 'system':
-      return `${keys} is used by ${conflict.name}. Turn it off in Keyboard Shortcuts, or Eavesy and macOS will both react.`;
+      return `${keys} is used by ${conflict.name}. Turn it off in macOS, or Eavesy and macOS will both react.`;
     case 'app':
       return `${keys} is also ${conflict.name}’s shortcut. Only one of them will get it.`;
     case 'globe':
@@ -132,7 +132,7 @@ export function conflictText(conflict: HotkeyConflict, accelerator: string): str
   }
 }
 
-/** Compact conflict label for the keybind table pill (e.g. "Raycast", "macOS Spotlight"). */
+/** Compact conflict label for the keybind table pill (e.g. "Alfred", "macOS Spotlight"). */
 export function shortConflictLabel(conflict: HotkeyConflict): string {
   switch (conflict.kind) {
     case 'system':
