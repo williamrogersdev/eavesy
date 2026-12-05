@@ -134,7 +134,8 @@ function ClipboardPanel() {
     }
     input.current?.focus();
     input.current?.select();
-  });
+  }, () => void invoke('clipboard_ready').catch(() => {}));
+  // ↑ The panel is built on first use and shown once this listener is in.
   // The shortcut again: its own view closes the panel, the other one switches to it.
   useEvent('clipboard:shortcut', (payload) => {
     if (payload === view) void invoke('hide_clipboard'); else if (payload === 'clipboard' || payload === 'screenshots') setView(payload);
