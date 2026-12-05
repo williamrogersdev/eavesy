@@ -4,6 +4,7 @@ import * as capturesRepo from '@/db/repo/captures';
 import { readCappedBody } from '@/lib/http/cap-body';
 import { resolveIngestActor } from '@/server/device-auth';
 import { publishSync } from '@/server/drops-hub';
+import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
 
 const MAX_TEXT_BYTES = 64 * 1024;
 
@@ -41,8 +42,15 @@ export const Route = createFileRoute('/api/devices/captures/$id/text')({
         // A retry whose reply was lost: nothing to store or announce.
         if (capture.transcript === text) return Response.json({ id: capture.id, updatedAt: capture.updatedAt, unchanged: true });
 
+        // Counted like the upload it belongs to; a repeat of the same text above costs nothing.
+        const chargedAt = Date.now();
+        const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
+        if (overQuota) return overQuota;
         const updatedAt = await capturesRepo.setImageText(db, { captureId: capture.id, userId: actor.userId, text });
-        if (updatedAt === null) return Response.json({ error: 'not found' }, { status: 404 });
+        if (updatedAt === null) {
+          await refundUserQuota(actor.userId, 'capture-sync', chargedAt);
+          return Response.json({ error: 'not found' }, { status: 404 });
+        }
         await publishSync(actor.userId, actor.deviceId);
         return Response.json({ id: capture.id, updatedAt });
       },

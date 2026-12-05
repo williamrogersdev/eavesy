@@ -23,12 +23,18 @@ export const Route = createFileRoute('/api/devices/captures/$id')({
         if (new URL(request.url).searchParams.get('thumb') === '1') {
           const thumb = capture.thumbR2Key ? await getObject(capture.thumbR2Key) : null;
           if (!thumb) return Response.json({ error: 'no thumbnail' }, { status: 404 });
+          // The same key is written again when a device sends its thumbnail
+          // twice, so a kept copy is checked each time and sent again only when it changed.
+          const cache = { etag: thumb.httpEtag, 'cache-control': 'private, no-cache' };
+          if (request.headers.get('if-none-match') === thumb.httpEtag) {
+            await thumb.body.cancel();
+            return new Response(null, { status: 304, headers: cache });
+          }
           return new Response(thumb.body as unknown as ReadableStream, {
             headers: {
               'content-type': 'image/jpeg',
               'content-length': String(thumb.size),
-              // The same key is written again when a device sends its thumbnail twice.
-              'cache-control': 'private, max-age=86400',
+              ...cache,
               'x-content-type-options': 'nosniff',
             },
           });
