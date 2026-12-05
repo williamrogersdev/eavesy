@@ -490,10 +490,10 @@ function instructionsSection(instructions: readonly string[]): string {
 
 const SECURITY = `\n\nYou can also check this Mac's own security settings (security_status) and fix them when the user asks (security_fix). Use only check ids exactly as security_status returned them. Explain a suggest or info check before offering to change it.`;
 
-function libraryPromptSection(includeBriefs: boolean, phone = false): string {
-  const briefsNote = phone
+function libraryPromptSection(reader: 'phone' | 'mac' | 'mac-with-briefs'): string {
+  const briefsNote = reader === 'phone'
     ? ''
-    : includeBriefs
+    : reader === 'mac-with-briefs'
     ? ' Use search_briefs only when the user specifically asks about an earlier Eavesy chat thread on this Mac — never as a substitute for meeting or recording lookups.'
     : ' Call recording tools on their own before calling any Mac tools like machine_overview or agent_sessions.';
   return `\n\nConversations, meetings, and recordings: Whenever the user asks about conversations, "convos", calls, meetings, transcripts, notes, dictations, action items, projects, or what happened on a day (e.g. "tell me about my convos", "yesterday", "what did we decide"), ALWAYS call list_recordings and/or search_recordings first, then call get_recording on the relevant items to read their full AI summaries, decisions, action items, and transcript excerpts before answering.${briefsNote} Give a genuinely helpful, specific answer grounded in what those tools returned — synthesize themes, name titles/times (and who recorded teammate meetings), list concrete decisions and action items, and never guess or invent details.`;
@@ -538,7 +538,7 @@ export function systemPrompt(
   if (features.includes('phone')) {
     return `You are Eavesy, the assistant in the user's Eavesy app on their iPhone. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
-${LENGTH[style.chattiness]} ${PHONE_RULES}${libraryPromptSection(false, true)}${clockSection(clock, 'iPhone')}${instructionsSection(instructions)}
+${LENGTH[style.chattiness]} ${PHONE_RULES}${libraryPromptSection('phone')}${clockSection(clock, 'iPhone')}${instructionsSection(instructions)}
 
 ${LIMITS}`;
   }
@@ -546,7 +546,7 @@ ${LIMITS}`;
   const awareness = features.includes('awareness') ? AWARENESS : '';
   const computer = features.includes('computer') ? COMPUTER : '';
   const hasLibrary = features.includes('library') || features.includes('cloud_library');
-  const library = hasLibrary ? libraryPromptSection(features.includes('library')) : '';
+  const library = hasLibrary ? libraryPromptSection(features.includes('library') ? 'mac-with-briefs' : 'mac') : '';
   const nowLine = clockSection(clock);
   return `You are Eavesy, a voice and text assistant that lives on the user's Mac. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
@@ -706,6 +706,23 @@ export async function runTurn(
 export async function runTurnWithLibrary(
   client: AssistantClient,
   input: TurnInput,
+  opts: Parameters<typeof runLibraryTurn>[2],
+): Promise<TurnReply> {
+  if (!input.features.includes('phone')) return runLibraryTurn(client, input, opts);
+  // A phone runs no tools of its own, whatever else it says it can do: the
+  // library is read here, and anything but words is left out of what goes back.
+  const reply = await runLibraryTurn(client, { ...input, features: ['phone'] }, opts);
+  const words = reply.content.filter((part) => part.type === 'text' && part.text.trim());
+  return {
+    ...reply,
+    content: words.length ? words : [{ type: 'text', text: 'I couldn’t find an answer to that. Try asking another way.' }],
+    stopReason: 'end_turn',
+  };
+}
+
+async function runLibraryTurn(
+  client: AssistantClient,
+  input: TurnInput,
   opts: {
     model?: string;
     effort?: AssistantEffort;
@@ -727,7 +744,10 @@ export async function runTurnWithLibrary(
   const messages = [...input.messages];
   const pendingLocalTools = new Map<string, number>();
 
+  const onPhone = input.features.includes('phone');
   const formatSkippedLocalTools = (skipped: Map<string, number>): string => {
+    // A phone has no such actions to skip, so there is nothing to tell its user.
+    if (onPhone) return '';
     let total = 0;
     const parts: string[] = [];
     for (const [name, count] of skipped) {
@@ -862,7 +882,9 @@ export async function runTurnWithLibrary(
           type: 'tool_result',
           tool_use_id: call.id,
           is_error: true,
-          content: `Mac tool "${call.name}" was NOT executed yet because the server ran recording lookups first. Do not assume it happened; re-issue "${call.name}" on your next step if you still need it.`,
+          content: onPhone
+            ? `"${call.name}" is not available here and was not run. Answer from the recording tools only.`
+            : `Mac tool "${call.name}" was NOT executed yet because the server ran recording lookups first. Do not assume it happened; re-issue "${call.name}" on your next step if you still need it.`,
         });
       }
     }

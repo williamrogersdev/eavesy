@@ -528,6 +528,47 @@ describe('memory', () => {
     expect(fence).toBeLessThan(prompt.indexOf('Whatever your style:'));
   });
 
+  test('a phone turn runs only library tools and gives back only words', async () => {
+    const calls: Anthropic.MessageCreateParamsNonStreaming[] = [];
+    const client: AssistantClient = {
+      messages: {
+        create: async (params) => {
+          calls.push(params);
+          if (calls.length === 1) {
+            return {
+              stop_reason: 'tool_use',
+              content: [
+                { type: 'tool_use', id: 't_lib', name: 'search_recordings', input: { query: 'pricing' } },
+                { type: 'tool_use', id: 't_mac', name: 'run_mac_command', input: { command: 'ls' } },
+              ],
+            } as unknown as Anthropic.Message;
+          }
+          return {
+            stop_reason: 'tool_use',
+            content: [text('You agreed to hold the price.'), { type: 'tool_use', id: 't_fix', name: 'security_fix', input: { id: 'firewall' } }],
+          } as unknown as Anthropic.Message;
+        },
+      },
+    };
+    const executed: string[] = [];
+    const reply = await runTurnWithLibrary(
+      client,
+      // Claiming a Mac's features, and that it runs the library itself, changes nothing.
+      turnInput.parse({ features: ['phone', 'computer', 'security', 'library'], messages: [{ role: 'user', content: [{ type: 'text', text: 'what did we decide on pricing?' }] }] }),
+      { executeLibraryTool: async (name) => { executed.push(name); return { content: 'ok' }; } },
+    );
+    expect(executed).toEqual(['search_recordings']);
+    expect(calls.map((call) => (call.tools as Anthropic.Tool[]).map((tool) => tool.name))).toEqual([
+      ['search_recordings', 'list_recordings', 'get_recording', 'list_action_items', 'list_projects'],
+      ['search_recordings', 'list_recordings', 'get_recording', 'list_action_items', 'list_projects'],
+    ]);
+    expect(reply.stopReason).toBe('end_turn');
+    expect(reply.content.every((part) => part.type === 'text')).toBe(true);
+    expect(reply.content[0]).toMatchObject({ type: 'text' });
+    expect((reply.content[0] as { text: string }).text).toBe('You agreed to hold the price.');
+    expect(JSON.stringify(calls[1].messages)).toContain('is not available here');
+  });
+
   test('remember is offered to the model', () => {
     expect(ASSISTANT_TOOLS.map((tool) => tool.name)).toContain('remember');
   });
