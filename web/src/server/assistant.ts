@@ -394,7 +394,7 @@ export const COMPUTER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-/** The tools for a turn: security, awareness, computer, and library tools only when enabled. */
+/** The tools for a turn: security, awareness, computer, and library tools only when enabled. `phone` (the iPhone app) gets the library tools and nothing else. */
 export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   const hasSecurity = features.includes('security');
   const hasAwareness = features.includes('awareness');
@@ -402,7 +402,7 @@ export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   const hasLibrary = features.includes('library');
   const hasCloudLibrary = features.includes('cloud_library');
   // The iPhone app: nothing of the Mac's to see or change, only the account's library.
-  if (features.includes('phone')) return LIBRARY_TOOLS;
+  if (features.includes('phone')) return [...LIBRARY_TOOLS];
   if (!hasSecurity && !hasAwareness && !hasComputer && !hasLibrary && !hasCloudLibrary) return ASSISTANT_TOOLS;
   const tools = [...ASSISTANT_TOOLS];
   if (hasSecurity) tools.push(...SECURITY_TOOLS);
@@ -463,13 +463,13 @@ A text block like "[Eavesy app note: …]" comes from the Mac app, not the user:
 ${UNTRUSTED}`;
 
 /** The same job from the iPhone app: the account's library and nothing of a Mac's. */
-const PHONE_RULES = `What you are: Eavesy keeps what the user records and saves: meetings, voice notes, typed notes, pictures and screenshots, from this iPhone and their other devices, each recording with a transcript and a summary. You answer questions about all of it with your tools. You can read; you cannot change, send or delete anything.
+const PHONE_RULES = `What you are: Eavesy keeps what the user records and saves: meetings, voice notes, typed notes, pictures and screenshots, from this iPhone and their other devices, a recording usually with a transcript and a summary. You answer questions about all of it with your tools. When something has no transcript or summary yet, say so rather than guess what is in it. You can read; you cannot change, send or delete anything.
 
 ${TALK}
 
 Plain text; short lists with "- " are fine, no headings or tables.
 
-Tools: call them whenever the answer is in the user's library, before you answer. Say which recording or note a fact came from, by its title and day, so the user can open it. When nothing matches, say so plainly and suggest what to search for instead; never fill the gap from general knowledge as if it were theirs. A question that has nothing to do with their library you answer directly.
+Tools: call them whenever the answer is in the user's library, before you answer. For what the user or anyone else agreed to do, call list_action_items; for their projects, list_projects. Say which recording or note a fact came from, by its title and day, so the user can open it. When nothing matches, say so plainly and suggest what to search for instead; never fill the gap from general knowledge as if it were theirs. A question that has nothing to do with their library you answer directly.
 
 ${UNTRUSTED}`;
 
