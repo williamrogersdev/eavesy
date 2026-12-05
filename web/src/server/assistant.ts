@@ -314,6 +314,18 @@ export const COMPUTER_TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'spotlight_search',
+    description: 'Unified Spotlight search across installed Mac apps (ranked by recency, popularity, and favorites), local files/folders, and Eavesy captures/uploads. Pass an empty query to list the user\'s favorite and most-used apps. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'App name, filename, capture/upload keywords, or empty for favorites & suggestions.' },
+        limit: { type: 'integer', minimum: 1, maximum: 25, description: 'Max items per category (default 10).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'find_files',
     description: 'Finds local files on this Mac using Spotlight (mdfind) by filename or phrase. Reads only.',
     input_schema: {
@@ -496,7 +508,7 @@ function clockSection(clock?: AssistantClock): string {
 
 const AWARENESS = `\n\nAwareness: You know what you can do, what tools ran, and what is active on this Mac. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked about tool actions you took on this Mac or confirmation cards; search_captures and read_capture for local-only screenshots/videos when needed; and workspace_context to inspect the frontmost window, open apps, active agent sessions, dev ports, and clipboard. For any question about past conversations or meetings, use list_recordings, search_recordings, and get_recording first.`;
 
-const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
+const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: search across installed apps, local files, and Eavesy captures/uploads in one step (spotlight_search), open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
 
 export function systemPrompt(
   style: AssistantStyle = DEFAULT_STYLE,

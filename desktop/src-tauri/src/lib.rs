@@ -15,6 +15,7 @@ mod live;
 mod live_transcript;
 mod live_edit;
 mod live_typing;
+mod local_mcp;
 mod visual;
 mod commands;
 mod diagnostics;
@@ -58,6 +59,7 @@ mod settings_window;
 mod security;
 mod sidecar_trust;
 mod sounds;
+mod spotlight;
 mod history;
 mod store;
 mod sync;
@@ -246,6 +248,19 @@ pub fn run() {
             clipboard::show_clipboard,
             clipboard::hide_clipboard,
             clipboard::set_clipboard_history,
+            spotlight::spotlight_snapshot,
+            spotlight::spotlight_refresh_apps,
+            spotlight::spotlight_search_files,
+            spotlight::spotlight_open_app,
+            spotlight::spotlight_quit_app,
+            spotlight::spotlight_open_file,
+            spotlight::spotlight_open_url,
+            spotlight::spotlight_run_system_action,
+            spotlight::spotlight_toggle_favorite,
+            spotlight::spotlight_record_usage,
+            spotlight::spotlight_hide,
+            spotlight::spotlight_show,
+            local_mcp::get_local_mcp_info,
             screenshot_watcher::get_screenshot_folder,
             screenshot_watcher::set_auto_import_screenshots,
             fs_writer::write_meeting_folder,
@@ -432,6 +447,11 @@ pub fn run() {
                 telemetry::capture("clipboard.install", &e);
             }
             clipboard::start(&handle);
+            if let Err(e) = spotlight::install(&handle) {
+                telemetry::capture("spotlight.install", &e);
+            }
+            spotlight::warm_cache(handle.clone());
+            local_mcp::spawn(handle.clone());
             if let Err(e) = sessions::install(&handle) {
                 telemetry::capture("sessions.install", &e);
             }

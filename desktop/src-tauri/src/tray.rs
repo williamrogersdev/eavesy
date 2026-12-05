@@ -68,6 +68,7 @@ fn tooltip(settings: &crate::settings::Settings) -> String {
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let settings = crate::settings::load(app);
+    let spotlight_item = MenuItem::with_id(app, "spotlight", "Spotlight Search", true, None::<&str>)?;
     let record_item = MenuItem::with_id(app, "record", "Start or Stop Recording", true, menu_accel(&settings.dictation_hotkey))?;
     let meeting_item = MenuItem::with_id(app, "record_meeting", "Record a Meeting", true, None::<&str>)?;
     let open_item = MenuItem::with_id(app, "open", "Open Eavesy", true, menu_accel(&settings.toggle_hotkey))?;
@@ -88,6 +89,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(
         app,
         &[
+            &spotlight_item,
+            &separator()?,
             &record_item,
             &meeting_item,
             &open_item,
@@ -166,6 +169,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .menu(&build_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            "spotlight" => crate::spotlight::open(app),
             "record" => hotkeys::trigger_dictation(app),
             "record_meeting" => crate::meeting_watch::record_now(app),
             "open" => hotkeys::show_launcher(app),

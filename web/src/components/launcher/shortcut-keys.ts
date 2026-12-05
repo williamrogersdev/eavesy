@@ -4,7 +4,7 @@ import type { HotkeyAction, HotkeyConflict, HotkeyError } from '@/lib/desktop/br
 export const FN = 'Fn';
 
 /** What people call each action (DESIGN.md §5 Settings). */
-export const SHORTCUT_LABELS: Record<HotkeyAction, string> = { toggle: 'Open Eavesy', dictation: 'Talk', assistant: 'Talk to Eavesy', screen: 'Record screen', control: 'Show or hide Eavesy', clipboard: 'Clipboard history', screenshots: 'Screenshot history', fill: 'Fill field', note: 'Quick note', overview: 'Sessions overview', screen_context: 'Capture screen context' };
+export const SHORTCUT_LABELS: Record<HotkeyAction, string> = { toggle: 'Open Eavesy', spotlight: 'Spotlight search', dictation: 'Talk', assistant: 'Talk to Eavesy', screen: 'Record screen', control: 'Show or hide Eavesy', clipboard: 'Clipboard history', screenshots: 'Screenshot history', fill: 'Fill field', note: 'Quick note', overview: 'Sessions overview', screen_context: 'Capture screen context' };
 
 /** How the Talk shortcut behaves: fn is a tap (fn_key.rs); other keys, fn chords included, tap or hold (dictate.rs). */
 export function talkHint(accelerator: string): string {
@@ -129,6 +129,20 @@ export function conflictText(conflict: HotkeyConflict, accelerator: string): str
       return `${keys} is also ${conflict.name} in macOS. Only one of them will get it.`;
     case 'common':
       return `${keys} is ${conflict.name} in most apps. Eavesy would take it over everywhere.`;
+  }
+}
+
+/** Compact conflict label for the keybind table pill (e.g. "Raycast", "macOS Spotlight"). */
+export function shortConflictLabel(conflict: HotkeyConflict): string {
+  switch (conflict.kind) {
+    case 'system':
+      return `macOS ${conflict.name}`;
+    case 'app':
+      return conflict.name;
+    case 'globe':
+      return `macOS ${conflict.name}`;
+    case 'common':
+      return conflict.name;
   }
 }
 

@@ -82,6 +82,8 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), String> {
     add_column_if_missing(conn, "pending_operations", "abandoned", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute_batch(crate::live_transcript::SCHEMA)
         .map_err(|e| format!("initialize live transcript: {e}"))?;
+    conn.execute_batch(super::spotlight::DDL)
+        .map_err(|e| format!("initialize spotlight tables: {e}"))?;
     migrate_segments(conn)
 }
 

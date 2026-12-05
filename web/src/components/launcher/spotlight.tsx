@@ -1,0 +1,1943 @@
+'use client';
+
+import {
+  AppWindow,
+  Calculator,
+  Camera,
+  ClipboardPaste,
+  Command as CommandIcon,
+  Copy,
+  CornerDownLeft,
+  ExternalLink,
+  File,
+  FileAudio,
+  FileCode2,
+  FileImage,
+  FileText,
+  FileVideo,
+  Folder,
+  FolderOpen,
+  Globe,
+  History,
+  Lock,
+  Mic,
+  Moon,
+  Pin,
+  PinOff,
+  Power,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  captureScreenshot,
+  copyText,
+  errMsg,
+  fileIconUrl,
+  getSpotlightSnapshot,
+  hideSpotlight,
+  isDesktop,
+  onRecordingsUpdated,
+  onSpotlightAppsUpdated,
+  onSpotlightOpened,
+  openSpotlightApp,
+  openSpotlightFile,
+  openSpotlightUrl,
+  openWebApp,
+  pasteClip,
+  pasteToFrontmost,
+  quitSpotlightApp,
+  recordSpotlightUsage,
+  refreshSpotlightApps,
+  revealInFinder,
+  runSystemAction,
+  searchSpotlightFiles,
+  showClipboard,
+  showLauncher,
+  openSettingsWindow,
+  startAudioCapture,
+  startScreenCapture,
+  toggleSpotlightFavorite,
+  type FileResult,
+  type MacApp,
+  type SpotlightSnapshot,
+  type SpotlightUsageRow,
+} from '@/lib/desktop/bridge';
+import { plainTranscript } from '@/components/launcher/history-model';
+import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
+import { loadRecordings } from '@/lib/launcher/data';
+import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
+import type { Recording } from '@/lib/launcher/types';
+import { cn, formatDuration } from '@/lib/utils';
+
+/* -------------------------------------------------------------------------- */
+/*  Spotlight Row & Action Models                                              */
+/* -------------------------------------------------------------------------- */
+
+type SectionKey =
+  | 'calculator'
+  | 'favorites'
+  | 'suggestions'
+  | 'top'
+  | 'applications'
+  | 'files'
+  | 'captures'
+  | 'commands'
+  | 'web';
+
+const SECTION_TITLES: Record<SectionKey, string> = {
+  calculator: 'Calculator',
+  favorites: 'Favorites',
+  suggestions: 'Suggestions',
+  top: 'Top Hit',
+  applications: 'Applications',
+  files: 'Files & Folders',
+  captures: 'Eavesy Captures',
+  commands: 'Commands',
+  web: 'Web',
+};
+
+interface BuiltinCommand {
+  id: string;
+  title: string;
+  subtitle: string;
+  kindLabel: 'Command' | 'System';
+  keywords: string;
+  icon: ReactNode;
+  run: (query: string) => void | Promise<void>;
+}
+
+type SpotlightRow =
+  | {
+      kind: 'calc';
+      id: string;
+      section: SectionKey;
+      calc: CalcResult;
+      score: number;
+    }
+  | {
+      kind: 'app';
+      id: string;
+      section: SectionKey;
+      app: MacApp;
+      indices: number[];
+      score: number;
+    }
+  | {
+      kind: 'file';
+      id: string;
+      section: SectionKey;
+      file: FileResult;
+      indices: number[];
+      score: number;
+    }
+  | {
+      kind: 'capture';
+      id: string;
+      section: SectionKey;
+      rec: Recording;
+      indices: number[];
+      score: number;
+    }
+  | {
+      kind: 'command';
+      id: string;
+      section: SectionKey;
+      cmd: BuiltinCommand;
+      isFavorite: boolean;
+      indices: number[];
+      score: number;
+    }
+  | {
+      kind: 'web';
+      id: string;
+      section: SectionKey;
+      title: string;
+      subtitle: string;
+      url: string;
+      isDirectUrl: boolean;
+      score: number;
+    };
+
+interface SpotlightAction {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  shortcut?: string;
+  destructive?: boolean;
+  run: () => void | Promise<void>;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Browser Preview Fallback Data                                              */
+/* -------------------------------------------------------------------------- */
+
+function browserDemoSnapshot(): SpotlightSnapshot {
+  const now = Date.now();
+  const demo = (
+    name: string,
+    opts: { running?: boolean; fav?: boolean; favOrder?: number; useCount: number; minsAgo: number },
+  ): MacApp => ({
+    id: `app:/Applications/${name}.app`,
+    name,
+    path: `/Applications/${name}.app`,
+    bundleId: `com.example.${name.toLowerCase().replace(/\s+/g, '')}`,
+    category: null,
+    iconPath: null,
+    isRunning: !!opts.running,
+    isActive: false,
+    pid: opts.running ? 1000 : null,
+    lastUsedMs: now - opts.minsAgo * 60_000,
+    useCount: opts.useCount,
+    launchCount: Math.min(20, opts.useCount),
+    frecency: opts.useCount / 10,
+    isFavorite: !!opts.fav,
+    favoriteOrder: opts.favOrder ?? null,
+    queryAffinities: {},
+    smartScore: 100 + opts.useCount / 50 - opts.minsAgo * 0.1,
+  });
+
+  const apps = [
+    demo('Brave Browser', { fav: true, favOrder: 0, running: true, useCount: 1800, minsAgo: 4 }),
+    demo('Google Chrome', { fav: true, favOrder: 1, running: true, useCount: 4200, minsAgo: 2 }),
+    demo('ChatGPT', { running: true, useCount: 310, minsAgo: 5 }),
+    demo('Slack', { running: true, useCount: 240, minsAgo: 7 }),
+    demo('Eavesy', { running: true, useCount: 190, minsAgo: 1 }),
+    demo('Claude', { running: true, useCount: 280, minsAgo: 3 }),
+    demo('Gemini', { running: false, useCount: 110, minsAgo: 40 }),
+    demo('Terminal', { running: false, useCount: 95, minsAgo: 90 }),
+    demo('System Settings', { running: false, useCount: 42, minsAgo: 200 }),
+    demo('Finder', { running: true, useCount: 520, minsAgo: 12 }),
+  ];
+
+  return {
+    apps,
+    usage: {},
+    favorites: apps.filter((a) => a.isFavorite).map((a) => a.id),
+    refreshedAtMs: now,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Helpers                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function HighlightedText({ text, indices }: { text: string; indices: number[] }) {
+  if (!indices.length) return <>{text}</>;
+  const set = new Set(indices);
+  const parts: ReactNode[] = [];
+  let start = 0;
+  let inMatch = set.has(0);
+
+  for (let i = 1; i <= text.length; i++) {
+    const matched = i < text.length ? set.has(i) : !inMatch;
+    if (matched !== inMatch) {
+      const slice = text.slice(start, i);
+      parts.push(
+        inMatch ? (
+          <mark
+            key={start}
+            className="rounded-[2px] bg-[var(--lr-brand-soft)] px-[0.5px] font-semibold text-foreground"
+          >
+            {slice}
+          </mark>
+        ) : (
+          <span key={start}>{slice}</span>
+        ),
+      );
+      start = i;
+      inMatch = matched;
+    }
+  }
+  return <>{parts}</>;
+}
+
+function fileIcon(file: FileResult): ReactNode {
+  if (file.isDir) return <Folder className="h-4 w-4 text-sky-400" />;
+  const ext = file.extension?.toLowerCase();
+  if (!ext) return <File className="h-4 w-4 text-muted-foreground" />;
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'avif'].includes(ext)) {
+    return <FileImage className="h-4 w-4 text-emerald-400" />;
+  }
+  if (['mp4', 'mov', 'mkv', 'webm'].includes(ext)) {
+    return <FileVideo className="h-4 w-4 text-violet-400" />;
+  }
+  if (['m4a', 'mp3', 'wav', 'aac', 'flac'].includes(ext)) {
+    return <FileAudio className="h-4 w-4 text-amber-400" />;
+  }
+  if (
+    ['ts', 'tsx', 'js', 'jsx', 'rs', 'swift', 'py', 'go', 'json', 'toml', 'yaml', 'yml', 'sql', 'html', 'css'].includes(
+      ext,
+    )
+  ) {
+    return <FileCode2 className="h-4 w-4 text-cyan-400" />;
+  }
+  return <FileText className="h-4 w-4 text-muted-foreground" />;
+}
+
+function captureIcon(rec: Recording): ReactNode {
+  if (rec.hasVideo || rec.source === 'screen') return <Video className="h-4 w-4 text-violet-400" />;
+  if (rec.source === 'screenshot' || rec.source === 'image') return <Camera className="h-4 w-4 text-emerald-400" />;
+  if (rec.source === 'both' || rec.source === 'system') return <Radio className="h-4 w-4 text-[var(--lr-brand)]" />;
+  if (rec.source === 'note') return <FileText className="h-4 w-4 text-amber-400" />;
+  return <Mic className="h-4 w-4 text-[var(--lr-brand)]" />;
+}
+
+function formatRelative(ms: number): string {
+  const diff = Math.max(0, Date.now() - ms);
+  const min = Math.round(diff / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.round(hr / 24);
+  if (day < 7) return `${day}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatBytes(bytes: number | null): string {
+  if (bytes === null || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function primaryActionLabel(row: SpotlightRow | undefined): string {
+  if (!row) return 'Open';
+  switch (row.kind) {
+    case 'calc':
+      return 'Copy Answer';
+    case 'app':
+      return 'Open Application';
+    case 'file':
+      return row.file.isDir ? 'Open Folder' : 'Open File';
+    case 'capture':
+      return row.rec.transcript ? 'Copy Transcript' : 'Open Capture';
+    case 'command':
+      return 'Run Command';
+    case 'web':
+      return row.isDirectUrl ? 'Open URL' : 'Search Google';
+  }
+}
+
+function commandSmartScore(usage: SpotlightUsageRow | undefined): number {
+  if (!usage) return 0;
+  const ageMin = Math.max(0, (Date.now() - usage.lastUsedAt) / 60_000);
+  const recency = ageMin < 30 ? 40 : ageMin < 1440 ? 20 : 6;
+  return Math.min(160, usage.frecency * 28) + recency;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Spotlight Component                                                        */
+/* -------------------------------------------------------------------------- */
+
+export function Spotlight() {
+  const desktop = isDesktop();
+  const inputId = useId();
+  const listboxId = useId();
+
+  const [snapshot, setSnapshot] = useState<SpotlightSnapshot>(() =>
+    desktop ? { apps: [], usage: {}, favorites: [], refreshedAtMs: 0 } : browserDemoSnapshot(),
+  );
+  const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [files, setFiles] = useState<FileResult[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionsQuery, setActionsQuery] = useState('');
+  const [actionsSel, setActionsSel] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const actionsInputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const fileSearchSeq = useRef(0);
+  const toastTimer = useRef<number | null>(null);
+
+  const flash = useCallback((msg: string, ms = 1800) => {
+    setToast(msg);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, ms);
+  }, []);
+
+  const runTask = useCallback(
+    (task: () => void | Promise<void>, fallback = 'Could not complete action') => {
+      void Promise.resolve()
+        .then(task)
+        .catch((error: unknown) => flash(errMsg(error, fallback), 4500));
+    },
+    [flash],
+  );
+
+  const focusSearch = useCallback(() => {
+    requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+      inputRef.current?.select();
+    });
+  }, []);
+
+  const loadAllData = useCallback(async () => {
+    const [snap, recs] = await Promise.all([
+      desktop ? getSpotlightSnapshot() : Promise.resolve(browserDemoSnapshot()),
+      loadRecordings(Date.now()),
+    ]);
+    if (snap) setSnapshot(snap);
+    setRecordings(recs);
+  }, [desktop]);
+
+  // Initial load + background update subscriptions
+  useEffect(() => {
+    runTask(loadAllData, 'Could not load apps');
+    focusSearch();
+    let disposed = false;
+    const unlisteners: (() => void)[] = [];
+
+    runTask(async () => {
+      const offs = await Promise.all([
+        onSpotlightOpened(() => {
+          setQuery('');
+          setFiles([]);
+          setSelected(0);
+          setActionsOpen(false);
+          setActionsQuery('');
+          focusSearch();
+          runTask(loadAllData);
+        }),
+        onSpotlightAppsUpdated(() => {
+          runTask(async () => {
+            const snap = await getSpotlightSnapshot();
+            if (!disposed && snap) setSnapshot(snap);
+          });
+        }),
+        onRecordingsUpdated(() => {
+          runTask(async () => {
+            const recs = await loadRecordings(Date.now());
+            if (!disposed) setRecordings(recs);
+          });
+        }),
+      ]);
+      if (disposed) offs.forEach((off) => off());
+      else unlisteners.push(...offs);
+    });
+
+    return () => {
+      disposed = true;
+      unlisteners.forEach((off) => off());
+    };
+  }, [focusSearch, loadAllData, runTask]);
+
+  // Debounced live Spotlight file search (`mdfind` / `~/...` browsing)
+  useEffect(() => {
+    const trimmed = query.trim();
+    const isPath = trimmed.startsWith('/') || trimmed.startsWith('~');
+    if (!desktop || (!isPath && trimmed.length < 2)) {
+      setFiles([]);
+      setFilesLoading(false);
+      return;
+    }
+
+    const seq = ++fileSearchSeq.current;
+    setFilesLoading(true);
+    const timer = window.setTimeout(() => {
+      void searchSpotlightFiles(trimmed, isPath ? 18 : 10)
+        .then((hits) => {
+          if (fileSearchSeq.current === seq) {
+            setFiles(hits);
+            setFilesLoading(false);
+          }
+        })
+        .catch(() => {
+          if (fileSearchSeq.current === seq) {
+            setFiles([]);
+            setFilesLoading(false);
+          }
+        });
+    }, isPath ? 35 : 105);
+
+    return () => window.clearTimeout(timer);
+  }, [desktop, query]);
+
+  /* ---- Built-in Eavesy & macOS System Commands --------------------------- */
+  const commands = useMemo<BuiltinCommand[]>(() => {
+    const runEavesy = (id: string, fn: () => void | Promise<void>) => async (q: string) => {
+      await recordSpotlightUsage(id, 'command', q || undefined).catch(() => {});
+      await hideSpotlight();
+      await fn();
+    };
+    const runSys = (actionId: string) => async (q: string) => {
+      await runSystemAction(actionId, q || undefined);
+    };
+
+    return [
+      {
+        id: 'cmd:capture-history',
+        title: 'Capture History',
+        subtitle: 'Open Eavesy recordings, screenshots & clips',
+        kindLabel: 'Command',
+        keywords: 'eavesy history captures recordings clips notes',
+        icon: <History className="h-4 w-4 text-[var(--lr-brand)]" />,
+        run: runEavesy('cmd:capture-history', () => showLauncher()),
+      },
+      {
+        id: 'cmd:clipboard-history',
+        title: 'Clipboard History',
+        subtitle: 'Browse and paste recently copied items',
+        kindLabel: 'Command',
+        keywords: 'clipboard history copy paste snippets recent',
+        icon: <ClipboardPaste className="h-4 w-4 text-sky-400" />,
+        run: runEavesy('cmd:clipboard-history', () => showClipboard('clipboard')),
+      },
+      {
+        id: 'cmd:screenshot-history',
+        title: 'Screenshot History',
+        subtitle: 'Browse and paste recent screenshots',
+        kindLabel: 'Command',
+        keywords: 'screenshots history images snaps visual',
+        icon: <Camera className="h-4 w-4 text-emerald-400" />,
+        run: runEavesy('cmd:screenshot-history', () => showClipboard('screenshots')),
+      },
+      {
+        id: 'cmd:record-meeting',
+        title: 'Record Meeting Audio',
+        subtitle: 'Capture microphone + computer audio',
+        kindLabel: 'Command',
+        keywords: 'record meeting call audio system mic eavesy',
+        icon: <Radio className="h-4 w-4 text-[var(--lr-brand)]" />,
+        run: runEavesy('cmd:record-meeting', async () => {
+          await startAudioCapture('mixed');
+        }),
+      },
+      {
+        id: 'cmd:dictate',
+        title: 'Start Voice Dictation',
+        subtitle: 'Record microphone voice note and transcribe',
+        kindLabel: 'Command',
+        keywords: 'dictate voice note mic speak transcribe',
+        icon: <Mic className="h-4 w-4 text-[var(--lr-brand)]" />,
+        run: runEavesy('cmd:dictate', async () => {
+          await startAudioCapture('mic');
+        }),
+      },
+      {
+        id: 'cmd:screenshot',
+        title: 'Take Screenshot',
+        subtitle: 'Capture screen image into Eavesy history',
+        kindLabel: 'Command',
+        keywords: 'screenshot capture screen image snap',
+        icon: <Camera className="h-4 w-4 text-emerald-400" />,
+        run: runEavesy('cmd:screenshot', async () => {
+          await captureScreenshot();
+        }),
+      },
+      {
+        id: 'cmd:record-screen',
+        title: 'Record Screen Video',
+        subtitle: 'Record screen video + audio with transcript',
+        kindLabel: 'Command',
+        keywords: 'screen video loom record demo capture',
+        icon: <Video className="h-4 w-4 text-violet-400" />,
+        run: runEavesy('cmd:record-screen', async () => {
+          await startScreenCapture(true);
+        }),
+      },
+      {
+        id: 'cmd:paste-clip',
+        title: 'Save Clipboard to Eavesy',
+        subtitle: 'Store copied text or image in capture history',
+        kindLabel: 'Command',
+        keywords: 'clipboard paste save clip snippet',
+        icon: <ClipboardPaste className="h-4 w-4 text-sky-400" />,
+        run: async (q) => {
+          await recordSpotlightUsage('cmd:paste-clip', 'command', q || undefined).catch(() => {});
+          await pasteClip();
+          flash('Saved clipboard to Eavesy');
+        },
+      },
+      {
+        id: 'cmd:settings',
+        title: 'Eavesy Settings & Shortcuts',
+        subtitle: 'Configure ⌘Space hotkey, AI MCP endpoint & account',
+        kindLabel: 'Command',
+        keywords: 'settings preferences hotkeys shortcut mcp ai agent raycast',
+        icon: <Settings className="h-4 w-4 text-muted-foreground" />,
+        run: runEavesy('cmd:settings', () => openSettingsWindow('shortcuts')),
+      },
+      {
+        id: 'cmd:web-dashboard',
+        title: 'Open Eavesy Web Dashboard',
+        subtitle: 'Browse all meetings and summaries on eavesy.com',
+        kindLabel: 'Command',
+        keywords: 'dashboard web eavesy cloud meetings browser',
+        icon: <Globe className="h-4 w-4 text-muted-foreground" />,
+        run: runEavesy('cmd:web-dashboard', () => openWebApp()),
+      },
+      {
+        id: 'cmd:refresh-apps',
+        title: 'Refresh Installed Applications',
+        subtitle: 'Rescan Mac apps, icons, and Spotlight metadata',
+        kindLabel: 'Command',
+        keywords: 'refresh reload rescan apps index icons',
+        icon: <RefreshCw className="h-4 w-4 text-muted-foreground" />,
+        run: async () => {
+          const fresh = await refreshSpotlightApps();
+          if (fresh) setSnapshot(fresh);
+          flash('Refreshed applications');
+        },
+      },
+      {
+        id: 'sys:toggle_dark_mode',
+        title: 'Toggle Appearance (Dark / Light Mode)',
+        subtitle: 'Switch macOS appearance immediately',
+        kindLabel: 'System',
+        keywords: 'dark mode light theme appearance system',
+        icon: <Moon className="h-4 w-4 text-amber-300" />,
+        run: runSys('toggle_dark_mode'),
+      },
+      {
+        id: 'sys:system_settings',
+        title: 'System Settings',
+        subtitle: 'Open macOS System Settings',
+        kindLabel: 'System',
+        keywords: 'system preferences macos settings control panel',
+        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('system_settings'),
+      },
+      {
+        id: 'sys:settings_keyboard',
+        title: 'Keyboard Shortcuts Settings',
+        subtitle: 'Open macOS Keyboard settings (manage Spotlight ⌘Space)',
+        kindLabel: 'System',
+        keywords: 'keyboard shortcuts spotlight hotkey macos settings',
+        icon: <CommandIcon className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('settings_keyboard'),
+      },
+      {
+        id: 'sys:settings_wifi',
+        title: 'Wi-Fi Settings',
+        subtitle: 'Open macOS Wi-Fi preferences',
+        kindLabel: 'System',
+        keywords: 'wifi network internet wireless settings',
+        icon: <SlidersHorizontal className="h-4 w-4 text-sky-400" />,
+        run: runSys('settings_wifi'),
+      },
+      {
+        id: 'sys:settings_bluetooth',
+        title: 'Bluetooth Settings',
+        subtitle: 'Open macOS Bluetooth preferences',
+        kindLabel: 'System',
+        keywords: 'bluetooth headphones airpods devices settings',
+        icon: <SlidersHorizontal className="h-4 w-4 text-sky-400" />,
+        run: runSys('settings_bluetooth'),
+      },
+      {
+        id: 'sys:settings_sound',
+        title: 'Sound Settings',
+        subtitle: 'Open macOS Sound input & output preferences',
+        kindLabel: 'System',
+        keywords: 'sound audio volume mic speakers output input settings',
+        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('settings_sound'),
+      },
+      {
+        id: 'sys:settings_displays',
+        title: 'Display Settings',
+        subtitle: 'Open macOS Displays preferences',
+        kindLabel: 'System',
+        keywords: 'display monitor screen resolution brightness settings',
+        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('settings_displays'),
+      },
+      {
+        id: 'sys:settings_privacy',
+        title: 'Privacy & Security Settings',
+        subtitle: 'Open macOS Privacy & Security preferences',
+        kindLabel: 'System',
+        keywords: 'privacy security permissions microphone screen accessibility',
+        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('settings_privacy'),
+      },
+      {
+        id: 'sys:hide_other_apps',
+        title: 'Hide Other Applications',
+        subtitle: 'Minimize visual clutter across open windows',
+        kindLabel: 'System',
+        keywords: 'hide apps windows focus clean desktop',
+        icon: <AppWindow className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('hide_other_apps'),
+      },
+      {
+        id: 'sys:lock_screen',
+        title: 'Lock Screen',
+        subtitle: 'Lock this Mac immediately',
+        kindLabel: 'System',
+        keywords: 'lock screen security sleep away',
+        icon: <Lock className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('lock_screen'),
+      },
+      {
+        id: 'sys:sleep',
+        title: 'Sleep Mac',
+        subtitle: 'Put your Mac to sleep',
+        kindLabel: 'System',
+        keywords: 'sleep power suspend mac',
+        icon: <Power className="h-4 w-4 text-muted-foreground" />,
+        run: runSys('sleep'),
+      },
+      {
+        id: 'sys:empty_trash',
+        title: 'Empty Trash',
+        subtitle: 'Permanently delete items in Trash',
+        kindLabel: 'System',
+        keywords: 'empty trash bin delete clean',
+        icon: <Trash2 className="h-4 w-4 text-red-400" />,
+        run: runSys('empty_trash'),
+      },
+    ];
+  }, [flash]);
+
+  /* ---- Smart Ranked Rows ------------------------------------------------- */
+  const favoriteSet = useMemo(() => new Set(snapshot.favorites), [snapshot.favorites]);
+
+  const rows = useMemo<SpotlightRow[]>(() => {
+    const q = query.trim();
+    const out: SpotlightRow[] = [];
+
+    // 1. Empty query: Raycast-style Favorites -> Smart Suggestions -> Commands -> Recent Captures
+    if (!q) {
+      const favApps = snapshot.apps
+        .filter((a) => favoriteSet.has(a.id))
+        .sort((a, b) => (a.favoriteOrder ?? 999) - (b.favoriteOrder ?? 999));
+
+      for (const app of favApps) {
+        out.push({
+          kind: 'app',
+          id: app.id,
+          section: 'favorites',
+          app,
+          indices: [],
+          score: app.smartScore + 1000,
+        });
+      }
+
+      const favCmds = commands.filter((c) => favoriteSet.has(c.id));
+      for (const cmd of favCmds) {
+        out.push({
+          kind: 'command',
+          id: cmd.id,
+          section: 'favorites',
+          cmd,
+          isFavorite: true,
+          indices: [],
+          score: 900,
+        });
+      }
+
+      // Smart Suggestions: top recent & popular apps (already sorted by smartScore in Rust!)
+      const suggestions = snapshot.apps
+        .filter((a) => !favoriteSet.has(a.id))
+        .slice(0, 7);
+      for (const app of suggestions) {
+        out.push({
+          kind: 'app',
+          id: app.id,
+          section: 'suggestions',
+          app,
+          indices: [],
+          score: app.smartScore,
+        });
+      }
+
+      // Key Eavesy & System commands sorted by learned usage then default order
+      const featuredCmds = commands
+        .filter((c) => !favoriteSet.has(c.id))
+        .map((cmd, idx) => ({
+          cmd,
+          idx,
+          s: commandSmartScore(snapshot.usage[cmd.id]),
+        }))
+        .sort((a, b) => b.s - a.s || a.idx - b.idx)
+        .slice(0, 8);
+      for (const { cmd, s } of featuredCmds) {
+        out.push({
+          kind: 'command',
+          id: cmd.id,
+          section: 'commands',
+          cmd,
+          isFavorite: false,
+          indices: [],
+          score: s,
+        });
+      }
+
+      // Recent Eavesy captures
+      const recentRecs = [...recordings]
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .slice(0, 5);
+      for (const rec of recentRecs) {
+        out.push({
+          kind: 'capture',
+          id: `rec:${rec.id}`,
+          section: 'captures',
+          rec,
+          indices: [],
+          score: rec.startedAt,
+        });
+      }
+
+      return out;
+    }
+
+    // 2. Active query: Calculator + Smart Unified Ranking!
+    const calc = evaluateCalculation(q);
+    if (calc) {
+      out.push({
+        kind: 'calc',
+        id: 'calc:inline',
+        section: 'calculator',
+        calc,
+        score: 10_000,
+      });
+    }
+
+    const isPathQuery = q.startsWith('/') || q.startsWith('~');
+
+    // Score apps
+    const matchedApps: SpotlightRow[] = isPathQuery
+      ? []
+      : snapshot.apps
+          .map((app) => {
+            const hit = fuzzyMatch(q, app.name, app.bundleId ?? '');
+            if (!hit) return null;
+            const affinity = queryAffinityBonus(q, app.queryAffinities);
+            const favBoost = favoriteSet.has(app.id) ? 45 : 0;
+            const runningBoost = app.isRunning ? 15 : 0;
+            const popularity = Math.min(app.smartScore, 220) * 0.9;
+            return {
+              kind: 'app' as const,
+              id: app.id,
+              section: 'applications' as SectionKey,
+              app,
+              indices: hit.indices,
+              score: hit.score + affinity + favBoost + runningBoost + popularity,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .sort((a, b) => b.score - a.score || a.app.name.localeCompare(b.app.name))
+          .slice(0, 10);
+
+    // Score commands
+    const matchedCmds: SpotlightRow[] = isPathQuery
+      ? []
+      : commands
+          .map((cmd) => {
+            const hit = fuzzyMatch(q, cmd.title, `${cmd.subtitle} ${cmd.keywords}`);
+            if (!hit) return null;
+            const usage = snapshot.usage[cmd.id];
+            const affinity = queryAffinityBonus(q, usage?.queryAffinities);
+            const favBoost = favoriteSet.has(cmd.id) ? 45 : 0;
+            const pop = commandSmartScore(usage) * 0.8;
+            return {
+              kind: 'command' as const,
+              id: cmd.id,
+              section: 'commands' as SectionKey,
+              cmd,
+              isFavorite: favoriteSet.has(cmd.id),
+              indices: hit.indices,
+              score: hit.score + affinity + favBoost + pop - 25,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 8);
+
+    // Score Eavesy captures/transcripts
+    const matchedCaptures: SpotlightRow[] = isPathQuery
+      ? []
+      : recordings
+          .map((rec) => {
+            const body = `${rec.summary ?? ''} ${rec.transcript ?? ''}`;
+            const hit = fuzzyMatch(q, rec.title, body);
+            if (!hit) return null;
+            return {
+              kind: 'capture' as const,
+              id: `rec:${rec.id}`,
+              section: 'captures' as SectionKey,
+              rec,
+              indices: hit.indices,
+              score: hit.score - 40,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .sort((a, b) => b.score - a.score || b.rec.startedAt - a.rec.startedAt)
+          .slice(0, 6);
+
+    // Score Spotlight files
+    const matchedFiles: SpotlightRow[] = files.map((file, idx) => {
+      const hit = fuzzyMatch(q, file.name, file.parentDisplay);
+      return {
+        kind: 'file',
+        id: file.id,
+        section: 'files',
+        file,
+        indices: hit?.indices ?? [],
+        score: (hit?.score ?? 200) - idx * 5,
+      };
+    });
+
+    // If path browsing, put files first; otherwise promote single clear Top Hit if strong
+    if (isPathQuery) {
+      out.push(...matchedFiles);
+    } else {
+      const topCandidates = [matchedApps[0], matchedCmds[0], matchedCaptures[0]].filter(
+        (x): x is SpotlightRow => Boolean(x),
+      );
+      topCandidates.sort((a, b) => b.score - a.score);
+      const topHit = topCandidates[0];
+      const topId = !calc && topHit && topHit.score >= 520 ? topHit.id : null;
+
+      if (topId && topHit) {
+        out.push({ ...topHit, section: 'top' });
+      }
+      out.push(...matchedApps.filter((r) => r.id !== topId));
+      out.push(...matchedFiles.filter((r) => r.id !== topId));
+      out.push(...matchedCaptures.filter((r) => r.id !== topId));
+      out.push(...matchedCmds.filter((r) => r.id !== topId));
+    }
+
+    // Direct URL or Google search fallback
+    const directUrl = parseQuickUrl(q);
+    if (directUrl) {
+      out.push({
+        kind: 'web',
+        id: `web:url:${directUrl}`,
+        section: 'web',
+        title: `Open ${directUrl}`,
+        subtitle: 'Open in default browser',
+        url: directUrl,
+        isDirectUrl: true,
+        score: 90,
+      });
+    } else if (!isPathQuery && !calc) {
+      out.push({
+        kind: 'web',
+        id: 'web:google',
+        section: 'web',
+        title: `Search Google for “${q}”`,
+        subtitle: 'Open web search in browser',
+        url: `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+        isDirectUrl: false,
+        score: 10,
+      });
+    }
+
+    return out;
+  }, [commands, favoriteSet, files, query, recordings, snapshot.apps, snapshot.usage]);
+
+  // Keep selected index clamped when results change
+  useEffect(() => {
+    setSelected((prev) => Math.min(prev, Math.max(0, rows.length - 1)));
+  }, [rows.length]);
+
+  const currentRow = rows[selected];
+
+  // Ensure highlighted row stays scrolled into view
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-row-idx="${selected}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
+
+  /* ---- Favorite Toggle Helper -------------------------------------------- */
+  const handleToggleFavorite = useCallback(
+    async (itemKey: string, itemKind: string, label: string) => {
+      const pinned = await toggleSpotlightFavorite(itemKey, itemKind);
+      const snap = await getSpotlightSnapshot();
+      if (snap) setSnapshot(snap);
+      flash(pinned ? `Pinned ${label} to Favorites` : `Unpinned ${label}`);
+    },
+    [flash],
+  );
+
+  /* ---- Primary Execution for Any Row ------------------------------------- */
+  const executeRow = useCallback(
+    async (row: SpotlightRow, opts?: { paste?: boolean }) => {
+      const q = query.trim() || undefined;
+      switch (row.kind) {
+        case 'calc': {
+          const text = String(row.calc.formatted);
+          if (opts?.paste) {
+            await hideSpotlight();
+            await pasteToFrontmost(text);
+          } else {
+            await copyText(text);
+            flash(`Copied ${text}`);
+            await hideSpotlight();
+          }
+          return;
+        }
+        case 'app': {
+          await openSpotlightApp(row.app.path, q);
+          return;
+        }
+        case 'file': {
+          await openSpotlightFile(row.file.path, { reveal: false, query: q });
+          return;
+        }
+        case 'capture': {
+          const text = plainTranscript(row.rec.transcript ?? row.rec.summary ?? '');
+          await recordSpotlightUsage(row.id, 'recording', q).catch(() => {});
+          if (opts?.paste && text) {
+            await hideSpotlight();
+            await pasteToFrontmost(text);
+            return;
+          }
+          if (text) {
+            await copyText(text);
+            flash('Transcript copied');
+            await hideSpotlight();
+          } else {
+            await hideSpotlight();
+            await showLauncher();
+          }
+          return;
+        }
+        case 'command': {
+          await row.cmd.run(q ?? '');
+          return;
+        }
+        case 'web': {
+          await openSpotlightUrl(row.url);
+          return;
+        }
+      }
+    },
+    [flash, query],
+  );
+
+  /* ---- Contextual Actions Menu (⌘K) -------------------------------------- */
+  const actions = useMemo<SpotlightAction[]>(() => {
+    if (!currentRow) return [];
+    const close = () => {
+      setActionsOpen(false);
+      focusSearch();
+    };
+    const q = query.trim() || undefined;
+
+    switch (currentRow.kind) {
+      case 'calc':
+        return [
+          {
+            id: 'copy-answer',
+            label: `Copy Answer (${currentRow.calc.formatted})`,
+            icon: <Copy className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              await copyText(currentRow.calc.formatted);
+              flash(`Copied ${currentRow.calc.formatted}`);
+              close();
+              await hideSpotlight();
+            },
+          },
+          {
+            id: 'paste-answer',
+            label: 'Paste Answer into Active App',
+            icon: <ClipboardPaste className="h-4 w-4" />,
+            shortcut: '⌘↵',
+            run: async () => {
+              close();
+              await hideSpotlight();
+              await pasteToFrontmost(currentRow.calc.formatted);
+            },
+          },
+        ];
+
+      case 'app': {
+        const app = currentRow.app;
+        const isFav = favoriteSet.has(app.id);
+        const list: SpotlightAction[] = [
+          {
+            id: 'open-app',
+            label: 'Open Application',
+            icon: <CornerDownLeft className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              close();
+              await openSpotlightApp(app.path, q);
+            },
+          },
+          {
+            id: 'pin-app',
+            label: isFav ? 'Unpin from Favorites' : 'Pin to Favorites',
+            icon: isFav ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />,
+            shortcut: '⌘P',
+            run: async () => {
+              await handleToggleFavorite(app.id, 'app', app.name);
+              close();
+            },
+          },
+          {
+            id: 'reveal-app',
+            label: 'Reveal in Finder',
+            icon: <FolderOpen className="h-4 w-4" />,
+            shortcut: '⌘⇧F',
+            run: async () => {
+              close();
+              await openSpotlightFile(app.path, { reveal: true, query: q });
+            },
+          },
+          {
+            id: 'copy-app-path',
+            label: 'Copy Path',
+            icon: <Copy className="h-4 w-4" />,
+            shortcut: '⌘⇧C',
+            run: async () => {
+              await copyText(app.path);
+              flash('Path copied');
+              close();
+            },
+          },
+        ];
+        if (app.isRunning) {
+          list.push(
+            {
+              id: 'quit-app',
+              label: `Quit ${app.name}`,
+              icon: <Power className="h-4 w-4" />,
+              shortcut: '⌘Q',
+              destructive: true,
+              run: async () => {
+                await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: false });
+                flash(`Sent quit to ${app.name}`);
+                close();
+                window.setTimeout(() => runTask(loadAllData), 450);
+              },
+            },
+            {
+              id: 'force-quit-app',
+              label: `Force Quit ${app.name}`,
+              icon: <X className="h-4 w-4" />,
+              shortcut: '⌘⌥Q',
+              destructive: true,
+              run: async () => {
+                await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: true });
+                flash(`Force quit ${app.name}`);
+                close();
+                window.setTimeout(() => runTask(loadAllData), 350);
+              },
+            },
+          );
+        }
+        return list;
+      }
+
+      case 'file': {
+        const file = currentRow.file;
+        return [
+          {
+            id: 'open-file',
+            label: file.isDir ? 'Open Folder' : 'Open File',
+            icon: <CornerDownLeft className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              close();
+              await openSpotlightFile(file.path, { reveal: false, query: q });
+            },
+          },
+          {
+            id: 'reveal-file',
+            label: 'Reveal in Finder',
+            icon: <FolderOpen className="h-4 w-4" />,
+            shortcut: '⌘⇧F',
+            run: async () => {
+              close();
+              await openSpotlightFile(file.path, { reveal: true, query: q });
+            },
+          },
+          {
+            id: 'copy-file-path',
+            label: 'Copy Full Path',
+            icon: <Copy className="h-4 w-4" />,
+            shortcut: '⌘⇧C',
+            run: async () => {
+              await copyText(file.path);
+              flash('Path copied');
+              close();
+            },
+          },
+        ];
+      }
+
+      case 'capture': {
+        const rec = currentRow.rec;
+        const transcript = plainTranscript(rec.transcript ?? '');
+        const summary = rec.summary ?? '';
+        return [
+          {
+            id: 'copy-transcript',
+            label: 'Copy Transcript',
+            icon: <Copy className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              await copyText(transcript || summary || rec.title);
+              flash('Copied to clipboard');
+              close();
+              await hideSpotlight();
+            },
+          },
+          {
+            id: 'paste-transcript',
+            label: 'Paste into Active App',
+            icon: <ClipboardPaste className="h-4 w-4" />,
+            shortcut: '⌘↵',
+            run: async () => {
+              close();
+              await hideSpotlight();
+              await pasteToFrontmost(transcript || summary || rec.title);
+            },
+          },
+          ...(summary
+            ? [
+                {
+                  id: 'copy-summary',
+                  label: 'Copy Summary',
+                  icon: <Sparkles className="h-4 w-4" />,
+                  shortcut: '⌘⇧C',
+                  run: async () => {
+                    await copyText(summary);
+                    flash('Summary copied');
+                    close();
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'reveal-capture',
+            label: 'Reveal Capture Folder in Finder',
+            icon: <FolderOpen className="h-4 w-4" />,
+            shortcut: '⌘⇧F',
+            run: async () => {
+              close();
+              await hideSpotlight();
+              await revealInFinder(rec.id);
+            },
+          },
+          {
+            id: 'open-history',
+            label: 'Open in Eavesy Capture History',
+            icon: <History className="h-4 w-4" />,
+            run: async () => {
+              close();
+              await hideSpotlight();
+              await showLauncher();
+            },
+          },
+        ];
+      }
+
+      case 'command': {
+        const cmd = currentRow.cmd;
+        const isFav = favoriteSet.has(cmd.id);
+        return [
+          {
+            id: 'run-cmd',
+            label: `Run “${cmd.title}”`,
+            icon: <CornerDownLeft className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              close();
+              await cmd.run(q ?? '');
+            },
+          },
+          {
+            id: 'pin-cmd',
+            label: isFav ? 'Unpin from Favorites' : 'Pin to Favorites',
+            icon: isFav ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />,
+            shortcut: '⌘P',
+            run: async () => {
+              await handleToggleFavorite(cmd.id, 'command', cmd.title);
+              close();
+            },
+          },
+        ];
+      }
+
+      case 'web':
+        return [
+          {
+            id: 'open-web',
+            label: currentRow.isDirectUrl ? 'Open in Browser' : 'Search Google',
+            icon: <ExternalLink className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              close();
+              await openSpotlightUrl(currentRow.url);
+            },
+          },
+          {
+            id: 'copy-url',
+            label: 'Copy URL',
+            icon: <Copy className="h-4 w-4" />,
+            shortcut: '⌘⇧C',
+            run: async () => {
+              await copyText(currentRow.url);
+              flash('URL copied');
+              close();
+            },
+          },
+        ];
+    }
+  }, [currentRow, favoriteSet, flash, focusSearch, handleToggleFavorite, loadAllData, query, runTask]);
+
+  const filteredActions = useMemo(() => {
+    const q = actionsQuery.trim().toLowerCase();
+    if (!q) return actions;
+    return actions.filter((a) => a.label.toLowerCase().includes(q));
+  }, [actions, actionsQuery]);
+
+  useEffect(() => {
+    setActionsSel((prev) => Math.min(prev, Math.max(0, filteredActions.length - 1)));
+  }, [filteredActions.length]);
+
+  const toggleActions = useCallback(() => {
+    if (!currentRow) return;
+    setActionsOpen((wasOpen) => {
+      const next = !wasOpen;
+      if (next) {
+        setActionsQuery('');
+        setActionsSel(0);
+        requestAnimationFrame(() => actionsInputRef.current?.focus());
+      } else {
+        focusSearch();
+      }
+      return next;
+    });
+  }, [currentRow, focusSearch]);
+
+  /* ---- Keyboard Navigation ----------------------------------------------- */
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      // IME-safe Enter guard (supports Safari WebKit keyCode 229 fallback)
+      const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+
+      if (meta && e.key === ',') {
+        e.preventDefault();
+        runTask(async () => {
+          await hideSpotlight();
+          await openSettingsWindow('shortcuts');
+        });
+        return;
+      }
+
+      if (meta && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        toggleActions();
+        return;
+      }
+
+      // Actions menu owns navigation while open
+      if (actionsOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setActionsOpen(false);
+          focusSearch();
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setActionsSel((s) => (filteredActions.length ? (s + 1) % filteredActions.length : 0));
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setActionsSel((s) =>
+            filteredActions.length ? (s - 1 + filteredActions.length) % filteredActions.length : 0,
+          );
+        } else if (e.key === 'Enter' && !composing) {
+          e.preventDefault();
+          const act = filteredActions[actionsSel];
+          if (act) runTask(act.run);
+        }
+        return;
+      }
+
+      // ⌘1 – ⌘9 quick-launch top 9 visible items (Raycast parity!)
+      if (meta && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const target = rows[idx];
+        if (target) {
+          e.preventDefault();
+          runTask(() => executeRow(target));
+        }
+        return;
+      }
+
+      // ⌘P pin/unpin favorite
+      if (meta && !e.shiftKey && e.key.toLowerCase() === 'p' && currentRow) {
+        if (currentRow.kind === 'app') {
+          e.preventDefault();
+          runTask(() => handleToggleFavorite(currentRow.app.id, 'app', currentRow.app.name));
+          return;
+        }
+        if (currentRow.kind === 'command') {
+          e.preventDefault();
+          runTask(() => handleToggleFavorite(currentRow.cmd.id, 'command', currentRow.cmd.title));
+          return;
+        }
+      }
+
+      // ⌘⇧F reveal in Finder
+      if (meta && e.shiftKey && e.key.toLowerCase() === 'f' && currentRow) {
+        if (currentRow.kind === 'app') {
+          e.preventDefault();
+          runTask(() => openSpotlightFile(currentRow.app.path, { reveal: true }));
+          return;
+        }
+        if (currentRow.kind === 'file') {
+          e.preventDefault();
+          runTask(() => openSpotlightFile(currentRow.file.path, { reveal: true }));
+          return;
+        }
+        if (currentRow.kind === 'capture') {
+          e.preventDefault();
+          runTask(async () => {
+            await hideSpotlight();
+            await revealInFinder(currentRow.rec.id);
+          });
+          return;
+        }
+      }
+
+      // ⌘Q quit running app
+      if (meta && e.key.toLowerCase() === 'q' && currentRow?.kind === 'app' && currentRow.app.isRunning) {
+        e.preventDefault();
+        const app = currentRow.app;
+        runTask(async () => {
+          await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: e.altKey });
+          flash(e.altKey ? `Force quit ${app.name}` : `Sent quit to ${app.name}`);
+          window.setTimeout(() => runTask(loadAllData), 400);
+        });
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
+        e.preventDefault();
+        setSelected((s) => (rows.length ? (s + 1) % rows.length : 0));
+        return;
+      }
+      if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) {
+        e.preventDefault();
+        setSelected((s) => (rows.length ? (s - 1 + rows.length) % rows.length : 0));
+        return;
+      }
+      if (e.key === 'Enter' && !composing) {
+        e.preventDefault();
+        if (currentRow) {
+          runTask(() => executeRow(currentRow, { paste: meta }));
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (query) {
+          setQuery('');
+          setSelected(0);
+        } else {
+          runTask(hideSpotlight);
+        }
+      }
+    },
+    [
+      actionsOpen,
+      actionsSel,
+      currentRow,
+      executeRow,
+      filteredActions,
+      flash,
+      focusSearch,
+      handleToggleFavorite,
+      loadAllData,
+      query,
+      rows,
+      runTask,
+      toggleActions,
+    ],
+  );
+
+  /* ---- Render ------------------------------------------------------------ */
+  return (
+    <div
+      className={cn(
+        'launcher-scope fixed inset-0 flex',
+        desktop ? 'items-stretch justify-stretch' : 'items-center justify-center',
+      )}
+      data-desktop={desktop ? 'true' : 'false'}
+    >
+      {!desktop && <div className="launcher-scrim absolute inset-0" />}
+      <div
+        className={cn(
+          'spotlight-panel relative z-10 flex flex-col overflow-hidden border border-[var(--sp-border)] outline-none',
+          desktop
+            ? 'h-full w-full rounded-[16px]'
+            : 'h-[min(480px,90vh)] w-[min(92vw,750px)] rounded-[16px] shadow-2xl',
+        )}
+        onKeyDown={onKeyDown}
+      >
+        {/* Top Search Bar */}
+        <header
+          data-tauri-drag-region
+          className="flex h-[54px] shrink-0 items-center gap-3 border-b border-[var(--sp-border-subtle)] px-4"
+        >
+          <span
+            data-tauri-drag-region
+            className="grid h-6 w-6 shrink-0 place-items-center text-muted-foreground"
+            aria-hidden="true"
+          >
+            <Search className="h-[18px] w-[18px]" strokeWidth={2.2} />
+          </span>
+          <label htmlFor={inputId} className="sr-only">
+            Search applications, files, captures, or commands
+          </label>
+          <input
+            id={inputId}
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-activedescendant={currentRow ? `sp-opt-${selected}` : undefined}
+            aria-autocomplete="list"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
+            placeholder="Search for apps, files, captures, or commands…"
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="off"
+            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--lr-brand)] outline-none placeholder:text-muted-foreground/75"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setSelected(0);
+                focusSearch();
+              }}
+              aria-label="Clear search"
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-[var(--sp-row-hover)] hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </header>
+
+        {/* Scrollable Results List */}
+        <main
+          ref={listRef}
+          id={listboxId}
+          role="listbox"
+          aria-label="Search results"
+          className="launcher-list min-h-0 flex-1 overflow-y-auto px-2 pb-14 pt-1.5"
+        >
+          {rows.length === 0 && (
+            <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
+              <Search className="h-6 w-6 opacity-40" />
+              <p>{filesLoading ? 'Searching…' : `No matches for “${query}”`}</p>
+            </div>
+          )}
+
+          {rows.map((row, idx) => {
+            const prevSection = idx > 0 ? rows[idx - 1].section : null;
+            const showHeader = row.section !== prevSection;
+            const isSelected = idx === selected;
+            const quickNum = idx < 9 ? idx + 1 : null;
+
+            return (
+              <div key={`${row.section}:${row.id}`}>
+                {showHeader && (
+                  <div className="flex items-center justify-between px-2.5 pb-1 pt-2.5 first:pt-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground/85">
+                      {SECTION_TITLES[row.section]}
+                    </span>
+                    {row.section === 'files' && filesLoading && (
+                      <span className="text-[10px] text-muted-foreground/70">Searching…</span>
+                    )}
+                  </div>
+                )}
+
+                {row.kind === 'calc' ? (
+                  <button
+                    id={`sp-opt-${idx}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    type="button"
+                    data-row-idx={idx}
+                    onMouseEnter={() => setSelected(idx)}
+                    onClick={() => runTask(() => executeRow(row))}
+                    className={cn(
+                      'mb-1 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-4 rounded-xl border px-4 py-3.5 text-left transition-colors',
+                      isSelected
+                        ? 'border-[var(--sp-chip-border)] bg-[var(--sp-row-active)]'
+                        : 'border-[var(--sp-border-subtle)] bg-[var(--sp-chip-bg)] hover:bg-[var(--sp-row-hover)]',
+                    )}
+                  >
+                    <div className="flex min-w-0 flex-col items-center justify-center text-center">
+                      <span className="max-w-full truncate font-mono text-[15px] text-muted-foreground">
+                        {row.calc.expression}
+                      </span>
+                      <span className="mt-1 rounded bg-[var(--sp-chip-bg)] px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        Expression
+                      </span>
+                    </div>
+                    <Calculator className="h-4 w-4 text-muted-foreground/60" aria-hidden="true" />
+                    <div className="flex min-w-0 flex-col items-center justify-center text-center">
+                      <span className="max-w-full truncate font-mono text-[24px] font-semibold tabular-nums text-foreground">
+                        {row.calc.formatted}
+                      </span>
+                      <span className="mt-1 rounded bg-[var(--lr-brand-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--lr-brand)]">
+                        Answer · ↵ Copy
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <SpotlightItemRow
+                    id={`sp-opt-${idx}`}
+                    idx={idx}
+                    row={row}
+                    active={isSelected}
+                    quickNum={quickNum}
+                    isFavorite={
+                      row.kind === 'app'
+                        ? favoriteSet.has(row.app.id)
+                        : row.kind === 'command'
+                          ? favoriteSet.has(row.cmd.id)
+                          : false
+                    }
+                    onHover={() => setSelected(idx)}
+                    onSelect={() => runTask(() => executeRow(row))}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </main>
+
+        {/* Bottom Floating Footer Bar (matching Raycast screenshot) */}
+        <footer
+          style={{ background: 'var(--sp-footer-fade)' }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between px-3 pb-2.5 pt-4"
+        >
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                runTask(async () => {
+                  await hideSpotlight();
+                  await openSettingsWindow('shortcuts');
+                })
+              }
+              title="Eavesy Settings (⌘,)"
+              aria-label="Open Eavesy Settings"
+              className="grid h-8 w-8 place-items-center rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] text-muted-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-[var(--sp-row-active)] hover:text-foreground"
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+            {toast && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] px-3 py-1 text-[12px] font-medium text-foreground shadow-lg backdrop-blur-md"
+              >
+                {toast}
+              </span>
+            )}
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] p-1 pl-3 text-[12px] shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              disabled={!currentRow}
+              onClick={() => currentRow && runTask(() => executeRow(currentRow))}
+              className="flex items-center gap-2 rounded-full py-0.5 pr-2 font-medium text-foreground transition-opacity hover:opacity-85 disabled:opacity-40"
+            >
+              <span>{primaryActionLabel(currentRow)}</span>
+              <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px] text-muted-foreground">
+                ↵
+              </kbd>
+            </button>
+            <span className="h-3.5 w-px bg-[var(--sp-border)]" aria-hidden="true" />
+            <button
+              type="button"
+              disabled={!currentRow}
+              onClick={toggleActions}
+              aria-expanded={actionsOpen}
+              className={cn(
+                'flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-muted-foreground transition-colors hover:bg-[var(--sp-row-hover)] hover:text-foreground disabled:opacity-40',
+                actionsOpen && 'bg-[var(--sp-row-active)] text-foreground',
+              )}
+            >
+              <span>Actions</span>
+              <span className="flex items-center gap-0.5">
+                <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px]">
+                  ⌘
+                </kbd>
+                <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px]">
+                  K
+                </kbd>
+              </span>
+            </button>
+          </div>
+        </footer>
+
+        {/* ⌘K Actions Popover Menu */}
+        {actionsOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-30"
+              onClick={() => {
+                setActionsOpen(false);
+                focusSearch();
+              }}
+            />
+            <div
+              role="dialog"
+              aria-label="Item actions"
+              className="spotlight-actions-menu absolute bottom-12 right-3 z-40 w-72 overflow-hidden rounded-xl border border-[var(--sp-chip-border)] bg-[var(--sp-popover-bg)] shadow-2xl backdrop-blur-xl"
+            >
+              <div className="launcher-actions max-h-64 overflow-y-auto p-1.5">
+                {filteredActions.length === 0 ? (
+                  <p className="px-2.5 py-3 text-xs text-muted-foreground">No matching actions</p>
+                ) : (
+                  filteredActions.map((act, i) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      onMouseEnter={() => setActionsSel(i)}
+                      onClick={() => runTask(act.run)}
+                      className={cn(
+                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors',
+                        i === actionsSel ? 'bg-[var(--sp-row-active)]' : '',
+                        act.destructive ? 'text-red-400' : 'text-foreground',
+                      )}
+                    >
+                      <span className={act.destructive ? 'text-red-400' : 'text-muted-foreground'}>
+                        {act.icon}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{act.label}</span>
+                      {act.shortcut && (
+                        <kbd className="font-mono text-[11px] text-muted-foreground">
+                          {act.shortcut}
+                        </kbd>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="border-t border-[var(--sp-border-subtle)] px-2.5 py-1.5">
+                <input
+                  ref={actionsInputRef}
+                  type="text"
+                  value={actionsQuery}
+                  onChange={(e) => {
+                    setActionsQuery(e.target.value);
+                    setActionsSel(0);
+                  }}
+                  placeholder="Search for actions…"
+                  aria-label="Filter actions"
+                  spellCheck={false}
+                  className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/75"
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Individual Result Row                                                      */
+/* -------------------------------------------------------------------------- */
+
+function SpotlightItemRow({
+  id,
+  idx,
+  row,
+  active,
+  quickNum,
+  isFavorite,
+  onHover,
+  onSelect,
+}: {
+  id: string;
+  idx: number;
+  row: Exclude<SpotlightRow, { kind: 'calc' }>;
+  active: boolean;
+  quickNum: number | null;
+  isFavorite: boolean;
+  onHover: () => void;
+  onSelect: () => void;
+}) {
+  let icon: ReactNode;
+  let title: string;
+  let subtitle: string | null = null;
+  let kindLabel: string;
+  let indices: number[] = [];
+  let showRunningDot = false;
+
+  switch (row.kind) {
+    case 'app': {
+      const iconSrc = fileIconUrl(row.app.iconPath);
+      icon = iconSrc ? (
+        <img
+          src={iconSrc}
+          alt=""
+          width={24}
+          height={24}
+          draggable={false}
+          className="h-6 w-6 rounded-[6px] object-contain"
+        />
+      ) : (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)] text-muted-foreground">
+          <AppWindow className="h-4 w-4" />
+        </span>
+      );
+      title = row.app.name;
+      kindLabel = 'Application';
+      indices = row.indices;
+      showRunningDot = row.app.isRunning;
+      break;
+    }
+    case 'file': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)]">
+          {fileIcon(row.file)}
+        </span>
+      );
+      title = row.file.name;
+      subtitle = [row.file.parentDisplay, formatBytes(row.file.sizeBytes)]
+        .filter(Boolean)
+        .join(' · ');
+      kindLabel = row.file.kindLabel;
+      indices = row.indices;
+      break;
+    }
+    case 'capture': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)]">
+          {captureIcon(row.rec)}
+        </span>
+      );
+      title = row.rec.title;
+      const excerpt = plainTranscript(row.rec.summary ?? row.rec.transcript ?? '').slice(0, 80);
+      subtitle = excerpt || `${formatDuration(row.rec.durationSec * 1000)} · ${formatRelative(row.rec.startedAt)}`;
+      kindLabel = 'Capture';
+      indices = row.indices;
+      break;
+    }
+    case 'command': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)]">
+          {row.cmd.icon}
+        </span>
+      );
+      title = row.cmd.title;
+      subtitle = row.cmd.subtitle;
+      kindLabel = row.cmd.kindLabel;
+      indices = row.indices;
+      break;
+    }
+    case 'web': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)] text-sky-400">
+          <Globe className="h-4 w-4" />
+        </span>
+      );
+      title = row.title;
+      subtitle = row.subtitle;
+      kindLabel = 'Web';
+      break;
+    }
+  }
+
+  return (
+    <button
+      id={id}
+      role="option"
+      aria-selected={active}
+      type="button"
+      data-row-idx={idx}
+      onMouseMove={onHover}
+      onClick={onSelect}
+      className={cn(
+        'group flex h-[42px] w-full items-center gap-3 rounded-[9px] px-2.5 text-left transition-colors',
+        active
+          ? 'bg-[var(--sp-row-active)] text-foreground'
+          : 'text-foreground/90 hover:bg-[var(--sp-row-hover)]',
+      )}
+    >
+      {/* Icon + subtle Raycast-style running dot underneath */}
+      <span className="relative flex h-7 w-7 shrink-0 items-center justify-center">
+        {icon}
+        {showRunningDot && (
+          <span
+            aria-label="Running"
+            className="absolute -bottom-[2px] left-1/2 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[var(--sp-dot)]"
+          />
+        )}
+      </span>
+
+      {/* Title + optional quiet subtitle */}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="truncate text-[14px] font-medium leading-tight">
+          <HighlightedText text={title} indices={indices} />
+        </span>
+        {subtitle && (
+          <span className="min-w-0 truncate text-[12px] text-muted-foreground/75">
+            {subtitle}
+          </span>
+        )}
+      </span>
+
+      {/* Right-hand kind label + optional Favorite pin + 1..9 quick-launch keycap */}
+      <span className="flex shrink-0 items-center gap-2">
+        {isFavorite && row.section !== 'favorites' && (
+          <Pin className="h-3 w-3 text-muted-foreground/60" aria-label="Pinned favorite" />
+        )}
+        <span className="text-[12px] text-muted-foreground/75">{kindLabel}</span>
+        {quickNum !== null && (
+          <kbd
+            title={`⌘${quickNum}`}
+            className={cn(
+              'grid h-[20px] min-w-[20px] place-items-center rounded-[5px] border font-mono text-[11px] font-medium tabular-nums',
+              active
+                ? 'border-[var(--sp-chip-border)] bg-[var(--sp-chip-active-bg)] text-foreground'
+                : 'border-[var(--sp-border-subtle)] bg-[var(--sp-chip-bg)] text-muted-foreground/80',
+            )}
+          >
+            {quickNum}
+          </kbd>
+        )}
+      </span>
+    </button>
+  );
+}

@@ -11,6 +11,20 @@ if let index = CommandLine.arguments.firstIndex(of: "--screenshot"), index + 1 <
     Screenshot.run(outPath: CommandLine.arguments[index + 1])
 }
 
+if CommandLine.arguments.contains("--apps") {
+    let iconDir: String?
+    if let idx = CommandLine.arguments.firstIndex(of: "--icon-dir"), idx + 1 < CommandLine.arguments.count {
+        iconDir = CommandLine.arguments[idx + 1]
+    } else {
+        iconDir = nil
+    }
+    Apps.runListApps(iconDir: iconDir)
+}
+
+if CommandLine.arguments.contains("--running-apps") {
+    Apps.runRunningApps()
+}
+
 if CommandLine.arguments.contains("--snapshot") {
     var outPath: String?
     if let index = CommandLine.arguments.firstIndex(of: "--out"), index + 1 < CommandLine.arguments.count {
