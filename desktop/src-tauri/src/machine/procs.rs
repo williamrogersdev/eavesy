@@ -180,26 +180,46 @@ pub fn parse_procargs(buf: &[u8]) -> Option<AgentTag> {
     tagged.then_some(tag)
 }
 
+/// What the sessions poll last read from a process's environment, so the
+/// badge, which reads every process every few seconds, reads each one's
+/// environment (`KERN_PROCARGS2`, often tens of KB) once a minute rather than
+/// every time. That read was most of the poll's work.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct Known {
+    started_us: u64,
+    name: String,
+    exe: String,
+    tag: Option<AgentTag>,
+    read_at: std::time::Instant,
+}
+
+/// How long a read environment is trusted. `exec` keeps the pid and start
+/// time, and may keep the name and even the path, so a process that runs the
+/// same binary again with a new environment is caught within this long.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const KNOWN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Too young to cache: a child is often read between its fork and its exec,
+/// while it still has its parent's environment.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SETTLED_US: u64 = 1_000_000;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Known {
+    /// Whether this read still describes the process seen now.
+    fn still(&self, started_us: u64, name: &str, exe: &str) -> bool {
+        !exe.is_empty() && self.started_us == started_us && self.name == name && self.exe == exe && self.read_at.elapsed() < KNOWN_FOR
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
-    use super::{parse_procargs, AgentTag, Proc};
+    use super::{parse_procargs, AgentTag, Known, Proc, SETTLED_US};
     use std::collections::{HashMap, HashSet};
     use std::ffi::CStr;
     use std::mem::{size_of, zeroed};
     use std::sync::Mutex;
-
-    /// What `read` learned about a process that can't change while it runs:
-    /// its executable and the environment it was started with. The sessions
-    /// badge reads every process every few seconds, and reading the
-    /// environment (`KERN_PROCARGS2`, often tens of KB) was most of that work.
-    /// Keyed by pid, and only reused for the same start time and name, since
-    /// `exec` keeps the pid and start time but changes the name.
-    struct Known {
-        started_us: u64,
-        name: String,
-        exe: String,
-        tag: Option<AgentTag>,
-    }
 
     static KNOWN: Mutex<Option<HashMap<u32, Known>>> = Mutex::new(None);
 
@@ -244,27 +264,9 @@ mod sys {
         let zombie = info.pbi_status == libc::SZOMB;
         let started_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
         let wants_tag = own && !zombie;
-        let cached = {
-            let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-            known
-                .as_ref()
-                .and_then(|known| known.get(&pid))
-                .filter(|k| k.started_us == started_us && k.name == name)
-                .map(|k| (k.exe.clone(), k.tag.clone()))
-        };
-        let (exe, tag) = match cached {
-            Some(found) => found,
-            None => {
-                let exe = exe(pid).unwrap_or_default();
-                let tag = if wants_tag { tag(pid) } else { None };
-                KNOWN
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_or_insert_with(HashMap::new)
-                    .insert(pid, Known { started_us, name: name.clone(), exe: exe.clone(), tag: tag.clone() });
-                (exe, tag)
-            }
-        };
+        // The path is cheap and read every time; the environment is not.
+        let exe = exe(pid).unwrap_or_default();
+        let tag = if wants_tag { known_tag(pid, started_us, &name, &exe) } else { None };
         Some(Proc {
             pid,
             ppid: info.pbi_ppid,
@@ -274,8 +276,40 @@ mod sys {
             name,
             exe,
             cwd: if wants_tag { cwd(pid) } else { None },
-            tag: if wants_tag { tag } else { None },
+            tag,
         })
+    }
+
+    /// The process's session tag: the one read before while it still holds
+    /// (`Known::still`), or read now. Only a read that worked, of a process
+    /// past its exec, is kept; a failed one is tried again next poll.
+    fn known_tag(pid: u32, started_us: u64, name: &str, exe: &str) -> Option<AgentTag> {
+        let hit = KNOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|known| known.get(&pid))
+            .filter(|known| known.still(started_us, name, exe))
+            .map(|known| known.tag.clone());
+        if let Some(tag) = hit {
+            return tag;
+        }
+        let tag = tag(pid).ok()?;
+        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
+        if !exe.is_empty() && now_us.saturating_sub(started_us) >= SETTLED_US {
+            // The poll runs on one thread; two readers would only both read.
+            KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(
+                pid,
+                Known { started_us, name: name.to_string(), exe: exe.to_string(), tag: tag.clone(), read_at: std::time::Instant::now() },
+            );
+        }
+        tag
+    }
+
+    /// Whether a fresh read of `pid` is in the cache, and its tag.
+    #[cfg(test)]
+    pub fn cached_tag(pid: u32) -> Option<Option<AgentTag>> {
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&pid).map(|known| known.tag.clone())
     }
 
     fn exe(pid: u32) -> Option<String> {
@@ -295,18 +329,20 @@ mod sys {
         (!path.is_empty()).then_some(path)
     }
 
-    fn tag(pid: u32) -> Option<AgentTag> {
+    /// The session tag in `pid`'s environment: `Ok(None)` if it has none,
+    /// `Err` if the environment couldn't be read.
+    fn tag(pid: u32) -> Result<Option<AgentTag>, ()> {
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
         let mut size: libc::size_t = 0;
         if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 || size == 0 {
-            return None;
+            return Err(());
         }
         let mut buf = vec![0u8; size];
         if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
-            return None;
+            return Err(());
         }
         buf.truncate(size);
-        parse_procargs(&buf)
+        Ok(parse_procargs(&buf))
     }
 }
 
@@ -525,6 +561,33 @@ mod tests {
         assert!(terminate(pid, me.started_us + 1).is_err(), "a different start time is a different process");
         terminate(pid, me.started_us).unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn a_read_environment_holds_only_for_the_same_image_and_a_minute() {
+        let known = Known { started_us: 10, name: "node".into(), exe: "/usr/local/bin/node".into(), tag: None, read_at: std::time::Instant::now() };
+        assert!(known.still(10, "node", "/usr/local/bin/node"));
+        assert!(!known.still(11, "node", "/usr/local/bin/node"), "a reused pid is another process");
+        assert!(!known.still(10, "sh", "/usr/local/bin/node"), "exec changed the name");
+        assert!(!known.still(10, "node", "/opt/homebrew/bin/node"), "exec'd the same name from elsewhere");
+        assert!(!known.still(10, "node", ""), "an unreadable path is never trusted");
+        let Some(old) = std::time::Instant::now().checked_sub(KNOWN_FOR) else { return };
+        assert!(!Known { read_at: old, ..known }.still(10, "node", "/usr/local/bin/node"), "a minute on, it is read again");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_settled_process_is_read_once_then_reused() {
+        let me = std::process::id();
+        // This test process is past its exec by the time tests run.
+        let first = read_one(me).expect("this process is listed");
+        match sys::cached_tag(me) {
+            Some(tag) => assert_eq!(tag, first.tag),
+            // A sandbox hides even our own environment: nothing to keep.
+            None if std::env::var_os("CI").is_none() => return,
+            None => panic!("a settled process's environment is kept"),
+        }
+        assert_eq!(read_one(me).expect("still listed").tag, first.tag);
     }
 
     /// What the sessions poll costs on this machine's process table: the first
