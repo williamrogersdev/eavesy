@@ -119,6 +119,33 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(ImageEncoder.isImage(Data("not a picture".utf8)))
     }
 
+    func testASmallJPEGLosesWhereItWasTakenAndKeepsItsPixels() throws {
+        let plain = try image(800, 600, as: .jpeg)
+        // No place in it: not a byte changes.
+        XCTAssertEqual(ImageEncoder.photo(from: plain), plain)
+
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(plain as CFData, nil))
+        let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let located = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(located, UTType.jpeg.identifier as CFString, 1, nil))
+        let gps: [CFString: Any] = [kCGImagePropertyGPSLatitude: 51.5, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 0.12, kCGImagePropertyGPSLongitudeRef: "W"]
+        CGImageDestinationAddImage(destination, frame, [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        XCTAssertNotNil(try properties(located as Data)[kCGImagePropertyGPSDictionary], "the test picture should carry a place")
+
+        let kept = try XCTUnwrap(ImageEncoder.photo(from: located as Data))
+        XCTAssertNil(try properties(kept)[kCGImagePropertyGPSDictionary])
+        let made = try size(kept)
+        XCTAssertTrue(made.type.conforms(to: .jpeg))
+        XCTAssertEqual(made.width, 800)
+        XCTAssertEqual(made.height, 600)
+    }
+
+    private func properties(_ data: Data) throws -> [CFString: Any] {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        return try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    }
+
     func testAFormatBrowsersDoNotShowBecomesAJPEG() throws {
         let original = try image(800, 600, as: .tiff)
         XCTAssertTrue(ImageEncoder.isImage(original))

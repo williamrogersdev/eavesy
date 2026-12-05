@@ -362,8 +362,9 @@ final class AppModel {
                     // A PNG from the share sheet is almost always a screenshot, kept as it is.
                     if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
                     guard ImageEncoder.isImage(data) else { return .unreadable }
-                    // Any other picture is sized like one from the camera. One that couldn't be
-                    // made this time (nil) stays in the inbox.
+                    // Any other picture goes through the encoder: a GIF or WebP stays as it is,
+                    // the rest is sized and made a JPEG. One that couldn't be made this time
+                    // (nil) stays in the inbox.
                     return ImageEncoder.photo(from: data).map { .image($0, .photo) }
                 }.value
                 do {
