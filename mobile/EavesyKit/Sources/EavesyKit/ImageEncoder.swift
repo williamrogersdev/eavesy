@@ -16,17 +16,23 @@ public enum ImageEncoder {
     }
 
     /// Image bytes as picked or shared, made ready to keep as a picture.
-    /// What every browser shows and the account takes is kept as it is: a
-    /// JPEG no longer than `maxPixel` on its long edge, a PNG (sharp text), a
-    /// GIF (its frames) and a WebP. Everything else (a larger JPEG, HEIC,
-    /// TIFF, a raw frame) comes back as a JPEG of at most that size.
+    /// What every browser shows and the account takes keeps its pixels: a
+    /// JPEG no longer than `maxPixel` on its long edge (copied without the
+    /// place it was taken), a PNG (sharp text), a GIF (its frames) and a WebP.
+    /// Everything else (a larger JPEG, HEIC, TIFF, a raw frame) comes back as
+    /// a JPEG of at most that size, which carries no place either.
     /// Nil when the bytes aren't an image or it couldn't be made (`isImage`
     /// tells the two apart).
     public static func photo(from data: Data, maxPixel: Int = photoMaxPixel, quality: Double = photoQuality) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
         if type.conforms(to: .png) || type.conforms(to: .gif) || type.conforms(to: .webP) { return data }
-        if type.conforms(to: .jpeg), let longest = longestEdge(source), longest <= maxPixel { return data }
+        if type.conforms(to: .jpeg), let longest = longestEdge(source), longest <= maxPixel {
+            // Small enough already: the same pixels, without where it was taken.
+            // If that copy can't be made, it is drawn again below, which drops it too.
+            guard hasPlace(source) else { return data }
+            if let copy = withoutPlace(source) { return copy }
+        }
         return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
     }
 
@@ -41,8 +47,20 @@ public enum ImageEncoder {
         return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
     }
 
+    private static func hasPlace(_ source: CGImageSource) -> Bool {
+        (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyGPSDictionary] != nil
+    }
+
+    /// The same JPEG, its pixels untouched, with the GPS part of its metadata left out.
+    private static func withoutPlace(_ source: CGImageSource) -> Data? {
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageMetadataShouldExcludeGPS: true]
+        return CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil) ? out as Data : nil
+    }
+
     /// Reads only as many pixels as the smaller picture needs, turned upright
-    /// and never made larger. The position a picture was taken at is not carried over.
+    /// and never made larger. Drawn again, so none of the original's metadata comes with it.
     private static func downsized(_ source: CGImageSource, maxPixel: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
