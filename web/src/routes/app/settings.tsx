@@ -9,7 +9,23 @@ import { AccountData } from '@/components/settings/account-data';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { refreshMe } from '@/lib/api/use-me';
 import { NOTES_LANGUAGES } from '@/lib/transcription/language';
-import { DEFAULT_ASSISTANT_MODEL, DEFAULT_NOTES_MODEL, isModelChoice, modelNote, modelOptions } from '@/lib/ai/model-choice';
+import {
+  ASSISTANT_EFFORTS,
+  ASSISTANT_MODEL_CATALOG,
+  assistantModelInfo,
+  chosenAssistantModel,
+  chosenEffort,
+  DEFAULT_ASSISTANT_MODEL,
+  DEFAULT_NOTES_MODEL,
+  hasProviderKeyForModel,
+  isAssistantEffort,
+  isAssistantModelId,
+  isModelChoice,
+  modelNote,
+  modelOptions,
+  rawProviderModel,
+  type AssistantEffort,
+} from '@/lib/ai/model-choice';
 import { ATTACH_TRANSCRIPT_HINT, dictationStyle, isWritingChoice, WRITING_CHOICES, writingChoice, writingFor, type DictationStyle } from '@/lib/transcription/dictation-style';
 import { SpokenLanguages } from '@/components/settings/spoken-languages';
 import { MAX_TERM_LENGTH, MAX_VOCABULARY_TERMS } from '@/lib/transcription/vocabulary';
@@ -30,8 +46,10 @@ interface Me {
   notesLanguage: string | null;
   /** The Claude model for meeting notes and questions; null is Eavesy's default. */
   notesModel: string | null;
-  /** The Claude model Eavesy's assistant runs on; null is Eavesy's default. */
+  /** The model Eavesy's assistant runs on; null is Eavesy's default. */
   assistantModel: string | null;
+  /** Thinking depth for reasoning-capable assistant models; null uses Balanced. */
+  assistantEffort: AssistantEffort | null;
   spokenLanguages: string[];
   customVocabulary: string[];
   dictationStyle: DictationStyle;
@@ -47,6 +65,8 @@ interface Me {
   companyDomain: string | null;
   hasAnthropicKey: boolean;
   anthropicKeyHint?: string | null;
+  hasOpenAiKey: boolean;
+  hasGeminiKey: boolean;
   hasOpenRouterKey: boolean;
   openRouterConnectedAt?: number | null;
 }
@@ -143,7 +163,7 @@ function SettingsPage() {
     }
   };
 
-  const saveLanguage = async (change: Partial<Pick<Me, 'defaultLanguage' | 'notesLanguage' | 'notesModel' | 'assistantModel' | 'spokenLanguages' | 'dictationStyle' | 'dictationForAgents' | 'dictationAttachTranscript'>>) => {
+  const saveLanguage = async (change: Partial<Pick<Me, 'defaultLanguage' | 'notesLanguage' | 'notesModel' | 'assistantModel' | 'assistantEffort' | 'spokenLanguages' | 'dictationStyle' | 'dictationForAgents' | 'dictationAttachTranscript'>>) => {
     const previous = me;
     setError(null);
     if (previous) setMe({ ...previous, ...change });
@@ -383,22 +403,97 @@ function SettingsPage() {
                   ))}
                 </select>
               </Row>
-              <Row
-                label="Eavesy assistant"
-                hint={`What you talk to on the Mac. ${modelNote(me.assistantModel, DEFAULT_ASSISTANT_MODEL)}`}
-                htmlFor="settings-assistant-model"
-              >
-                <select
-                  id="settings-assistant-model"
-                  value={me.assistantModel ?? ''}
-                  onChange={(e) => void saveLanguage({ assistantModel: e.target.value || null })}
-                  className={`${input} sm:w-56`}
-                >
-                  {modelOptions(DEFAULT_ASSISTANT_MODEL).map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </Row>
+              {(() => {
+                const connected = {
+                  anthropic: true,
+                  openai: me.hasOpenAiKey,
+                  gemini: me.hasGeminiKey,
+                  openrouter: me.hasOpenRouterKey,
+                };
+                const effectiveModel = chosenAssistantModel(me.assistantModel, connected);
+                const activeInfo = assistantModelInfo(effectiveModel);
+                const customSelected = Boolean(me.assistantModel && !ASSISTANT_MODEL_CATALOG.some((m) => m.id === me.assistantModel));
+                return (
+                  <>
+                    <Row
+                      label="Eavesy assistant"
+                      hint={
+                        <>
+                          {activeInfo.note}{' '}
+                          <Link href="/app/integrations" className="underline underline-offset-2">
+                            Manage API keys
+                          </Link>
+                        </>
+                      }
+                      htmlFor="settings-assistant-model"
+                    >
+                      <select
+                        id="settings-assistant-model"
+                        value={me.assistantModel ?? ''}
+                        onChange={(e) => void saveLanguage({ assistantModel: e.target.value || null })}
+                        className={`${input} sm:w-56`}
+                      >
+                        <option value="">Default ({assistantModelInfo(DEFAULT_ASSISTANT_MODEL).name})</option>
+                        {customSelected && me.assistantModel ? (
+                          <option value={me.assistantModel}>
+                            {rawProviderModel(me.assistantModel)} (Custom OpenRouter{me.hasOpenRouterKey ? '' : ' — connect OpenRouter'})
+                          </option>
+                        ) : null}
+                        <optgroup label="Built-in · Anthropic">
+                          {ASSISTANT_MODEL_CATALOG.filter((m) => m.provider === 'anthropic').map((m) => (
+                            <option key={m.id} value={m.id}>{m.name} · {m.badge}</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="OpenAI (BYO key)">
+                          {ASSISTANT_MODEL_CATALOG.filter((m) => m.provider === 'openai').map((m) => (
+                            <option key={m.id} value={m.id} disabled={!hasProviderKeyForModel(m.id, connected)}>
+                              {m.name}{hasProviderKeyForModel(m.id, connected) ? '' : ' — add OpenAI key'}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Google Gemini (BYO key)">
+                          {ASSISTANT_MODEL_CATALOG.filter((m) => m.provider === 'gemini').map((m) => (
+                            <option key={m.id} value={m.id} disabled={!hasProviderKeyForModel(m.id, connected)}>
+                              {m.name}{hasProviderKeyForModel(m.id, connected) ? '' : ' — add Gemini key'}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="OpenRouter (BYO key)">
+                          {ASSISTANT_MODEL_CATALOG.filter((m) => m.provider === 'openrouter').map((m) => (
+                            <option key={m.id} value={m.id} disabled={!hasProviderKeyForModel(m.id, connected)}>
+                              {m.name}{hasProviderKeyForModel(m.id, connected) ? '' : ' — connect OpenRouter'}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                    </Row>
+                    {activeInfo.supportsThinking ? (
+                      <Row
+                        label="Thinking depth"
+                        hint="How deeply Eavesy reasons across transcripts before answering."
+                        htmlFor="settings-assistant-effort"
+                      >
+                        <select
+                          id="settings-assistant-effort"
+                          value={chosenEffort(me.assistantEffort)}
+                          onChange={(e) => {
+                            if (isAssistantEffort(e.target.value)) {
+                              void saveLanguage({ assistantEffort: e.target.value });
+                            }
+                          }}
+                          className={`${input} sm:w-56`}
+                        >
+                          {ASSISTANT_EFFORTS.map((level) => (
+                            <option key={level} value={level}>
+                              {level === 'low' ? 'Fast' : level === 'medium' ? 'Balanced' : 'Deep'}
+                            </option>
+                          ))}
+                        </select>
+                      </Row>
+                    ) : null}
+                  </>
+                );
+              })()}
             </AppSection>
             <TemplateManager />
             <AppSection
@@ -500,7 +595,8 @@ function parseMe(value: unknown): Me | null {
     defaultLanguage: value.defaultLanguage,
     notesLanguage: typeof value.notesLanguage === 'string' ? value.notesLanguage : null,
     notesModel: isModelChoice(value.notesModel) ? value.notesModel : null,
-    assistantModel: isModelChoice(value.assistantModel) ? value.assistantModel : null,
+    assistantModel: isAssistantModelId(value.assistantModel) ? value.assistantModel : null,
+    assistantEffort: isAssistantEffort(value.assistantEffort) ? value.assistantEffort : null,
     spokenLanguages: Array.isArray(value.spokenLanguages)
       ? value.spokenLanguages.filter((code): code is string => typeof code === 'string')
       : [],
@@ -519,6 +615,8 @@ function parseMe(value: unknown): Me | null {
     companyDomain: typeof value.companyDomain === 'string' ? value.companyDomain : null,
     hasAnthropicKey: value.hasAnthropicKey,
     anthropicKeyHint: nullableString(value.anthropicKeyHint),
+    hasOpenAiKey: value.hasOpenAiKey === true,
+    hasGeminiKey: value.hasGeminiKey === true,
     hasOpenRouterKey: value.hasOpenRouterKey,
     openRouterConnectedAt: nullableNumber(value.openRouterConnectedAt),
   };

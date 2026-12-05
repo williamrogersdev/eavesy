@@ -32,11 +32,14 @@ import {
   type PrivacyPane,
   type ScreenContextDraft,
 } from '@/lib/desktop/bridge';
+import { assistantModelInfo, chosenAssistantModel } from '@/lib/ai/model-choice';
 import { learnedLabel } from '@/lib/desktop/learning';
 import { prettyAccel } from '@/lib/launcher/accel';
+import { connectedProvidersOf, useAccountPrefs } from './account-settings';
 import { CaptureHistory, focusSearch, focusSearchQuietly, type AskAbout } from './capture-history';
 import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
+import { EffortPicker, ModelPicker } from './model-picker';
 import { ScreenContextView } from './screen-context-view';
 import { ASK_CAPTURES, askMessage, peekLine, waitingLabel, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
@@ -215,6 +218,41 @@ export function DesktopPanel() {
     runTask,
     afterSignIn: () => refreshSetup(true),
   });
+  const accountKey = account ? (account.email ?? account.name ?? 'signed-in') : null;
+  const { prefs, update: updatePrefs, retry: refreshPrefs } = useAccountPrefs(accountKey);
+  const refreshPrefsRef = useRef(refreshPrefs);
+  refreshPrefsRef.current = refreshPrefs;
+  useEffect(() => {
+    if (opened > 0 && accountKey !== null) refreshPrefsRef.current();
+  }, [opened, accountKey]);
+
+  const connectedProviders = useMemo(() => connectedProvidersOf(prefs), [prefs]);
+  const activeAssistantModelId = chosenAssistantModel(prefs?.assistantModel, connectedProviders);
+  const activeAssistantModelInfo = assistantModelInfo(activeAssistantModelId);
+  const composerFooter = account ? (
+    <>
+      <ModelPicker
+        model={prefs?.assistantModel ?? null}
+        connected={connectedProviders}
+        disabled={eavesy.thread.busy}
+        onSelect={(nextModel) => {
+          updatePrefs({ assistantModel: nextModel }, { assistantModel: nextModel });
+        }}
+        onManageKeys={() => {
+          void openSettingsWindow('connections');
+        }}
+      />
+      {activeAssistantModelInfo.supportsThinking ? (
+        <EffortPicker
+          effort={prefs?.assistantEffort ?? null}
+          disabled={eavesy.thread.busy}
+          onSelect={(nextEffort) => {
+            updatePrefs({ assistantEffort: nextEffort }, { assistantEffort: nextEffort });
+          }}
+        />
+      ) : null}
+    </>
+  ) : undefined;
   useEffect(() => {
     if (account !== undefined) setSetupPaired(account !== null);
   }, [account]);
@@ -656,6 +694,7 @@ export function DesktopPanel() {
               askAlways={conversation}
               askBlocked={eavesy.thread.busy ? 'Eavesy is still answering' : eavesy.holding ? 'Finish clearing the conversation first' : undefined}
               top={askBarTop}
+              footer={composerFooter}
               tools={(
                 <IconButton
                   className="ev-composer-mic"

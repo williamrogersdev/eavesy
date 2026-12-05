@@ -16,17 +16,65 @@ export const Route = createFileRoute('/app/integrations')({ component: Integrati
 interface Providers {
   hasMac: boolean;
   hasOpenRouterKey: boolean;
+  openRouterKeyHint: string | null;
   hasAnthropicKey: boolean;
   anthropicKeyHint: string | null;
+  hasOpenAiKey: boolean;
+  openAiKeyHint: string | null;
+  hasGeminiKey: boolean;
+  geminiKeyHint: string | null;
 }
+
+type ProviderKeyField = 'byoAnthropicKey' | 'byoOpenAiKey' | 'byoGeminiKey' | 'byoOpenRouterKey';
+
+interface ByoKeySpec {
+  id: 'openai' | 'gemini' | 'anthropic';
+  field: ProviderKeyField;
+  name: string;
+  placeholder: string;
+  hasKey: (me: Providers | null) => boolean;
+  hint: (me: Providers | null) => string | null;
+}
+
+const BYO_KEY_SPECS: readonly ByoKeySpec[] = [
+  {
+    id: 'openai',
+    field: 'byoOpenAiKey',
+    name: 'OpenAI',
+    placeholder: 'sk-…',
+    hasKey: (me) => me?.hasOpenAiKey === true,
+    hint: (me) => me?.openAiKeyHint ?? null,
+  },
+  {
+    id: 'gemini',
+    field: 'byoGeminiKey',
+    name: 'Google Gemini',
+    placeholder: 'AIza…',
+    hasKey: (me) => me?.hasGeminiKey === true,
+    hint: (me) => me?.geminiKeyHint ?? null,
+  },
+  {
+    id: 'anthropic',
+    field: 'byoAnthropicKey',
+    name: 'Anthropic',
+    placeholder: 'sk-ant-…',
+    hasKey: (me) => me?.hasAnthropicKey === true,
+    hint: (me) => me?.anthropicKeyHint ?? null,
+  },
+];
 
 function parseProviders(value: unknown): Providers | null {
   if (!isRecord(value)) return null;
   return {
     hasMac: value.hasMac === true,
     hasOpenRouterKey: value.hasOpenRouterKey === true,
+    openRouterKeyHint: typeof value.openRouterKeyHint === 'string' ? value.openRouterKeyHint : null,
     hasAnthropicKey: value.hasAnthropicKey === true,
     anthropicKeyHint: typeof value.anthropicKeyHint === 'string' ? value.anthropicKeyHint : null,
+    hasOpenAiKey: value.hasOpenAiKey === true,
+    openAiKeyHint: typeof value.openAiKeyHint === 'string' ? value.openAiKeyHint : null,
+    hasGeminiKey: value.hasGeminiKey === true,
+    geminiKeyHint: typeof value.geminiKeyHint === 'string' ? value.geminiKeyHint : null,
   };
 }
 
@@ -35,9 +83,9 @@ function IntegrationsPage() {
   const [error, setError] = useState<string | null>(null);
   // Read from the URL after hydration, so the server and first client render agree.
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [anthropic, setAnthropic] = useState('');
-  const [addingKey, setAddingKey] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<ByoKeySpec['id'] | null>(null);
+  const [draftKey, setDraftKey] = useState('');
+  const [savingField, setSavingField] = useState<ProviderKeyField | null>(null);
   const [webhooksOpen, setWebhooksOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
@@ -68,23 +116,23 @@ function IntegrationsPage() {
   const refreshAfterChange = () =>
     loadMe().catch(() => setError('Saved, but this page could not refresh. Reload to see it.'));
 
-  const saveAnthropic = async (value: string | null = anthropic) => {
-    setSaving(true);
+  const saveByoKey = async (field: ProviderKeyField, value: string | null) => {
+    setSavingField(field);
     setError(null);
     try {
       const response = await fetch('/api/me', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ byoAnthropicKey: value }),
+        body: JSON.stringify({ [field]: value }),
       });
       if (!response.ok) throw new Error(`Server returned ${response.status}`);
-      setAnthropic('');
-      setAddingKey(false);
+      setDraftKey('');
+      setEditingId(null);
       await refreshAfterChange();
     } catch (cause) {
       setError(cause instanceof Error ? `Could not save the key: ${cause.message}` : 'Could not save the key.');
     } finally {
-      setSaving(false);
+      setSavingField(null);
     }
   };
 
@@ -142,7 +190,7 @@ function IntegrationsPage() {
         <IntegrationCard
           icon={<Sparkles />}
           name="OpenRouter"
-          blurb="Bill chat, translation and screenshot descriptions to your credits"
+          blurb={me?.openRouterKeyHint ? `Chat and custom models bill to the key ending ${me.openRouterKeyHint}` : 'Bill chat, translation, custom models and screenshot descriptions to your credits'}
           status={me?.hasOpenRouterKey ? { text: 'Connected', tone: 'on' } : undefined}
           action={me?.hasOpenRouterKey ? (
             <button type="button" disabled={disconnecting} onClick={() => void disconnectOpenRouter()} className={appButton('ghost', 'sm')}>
@@ -152,45 +200,58 @@ function IntegrationsPage() {
             <a href="/api/connections/openrouter" className={appButton('secondary', 'sm')}>Connect</a>
           )}
         />
-        <IntegrationCard
-          icon={<Sparkles />}
-          name="Anthropic"
-          blurb={me?.anthropicKeyHint ? `Summaries and chat bill to the key ending ${me.anthropicKeyHint}` : 'Bill summaries and chat to your own API key'}
-          status={me?.hasAnthropicKey ? { text: 'Connected', tone: 'on' } : undefined}
-          action={addingKey ? null : (
-            <>
-              {me?.hasAnthropicKey ? (
-                <button type="button" disabled={saving} onClick={() => void saveAnthropic(null)} className={appButton('ghost', 'sm')}>Remove</button>
-              ) : null}
-              <button type="button" onClick={() => setAddingKey(true)} className={appButton('secondary', 'sm')}>
-                {me?.hasAnthropicKey ? 'Replace key' : 'Add key'}
-              </button>
-            </>
-          )}
-        >
-          {addingKey ? (
-            <form
-              className="flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (anthropic && !saving) void saveAnthropic();
-              }}
+        {BYO_KEY_SPECS.map((spec) => {
+          const connected = spec.hasKey(me);
+          const hint = spec.hint(me);
+          const editing = editingId === spec.id;
+          const busy = savingField === spec.field;
+          return (
+            <IntegrationCard
+              key={spec.id}
+              icon={<Sparkles />}
+              name={spec.name}
+              blurb={hint ? `Assistant chat bills to the key ending ${hint}` : `Use ${spec.name} models in Eavesy chat with your own API key`}
+              status={connected ? { text: 'Connected', tone: 'on' } : undefined}
+              action={editing ? null : (
+                <>
+                  {connected ? (
+                    <button type="button" disabled={busy} onClick={() => void saveByoKey(spec.field, null)} className={appButton('ghost', 'sm')}>Remove</button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => { setEditingId(spec.id); setDraftKey(''); }}
+                    className={appButton('secondary', 'sm')}
+                  >
+                    {connected ? 'Replace key' : 'Add key'}
+                  </button>
+                </>
+              )}
             >
-              <input
-                type="password"
-                aria-label="Anthropic API key"
-                placeholder="sk-ant-…"
-                value={anthropic}
-                onChange={(event) => setAnthropic(event.target.value)}
-                autoComplete="off"
-                autoFocus
-                className={appInput}
-              />
-              <button type="submit" disabled={!anthropic || saving} className={appButton('primary')}>{saving ? 'Saving…' : 'Save'}</button>
-              <button type="button" onClick={() => { setAddingKey(false); setAnthropic(''); }} className={appButton('ghost')}>Cancel</button>
-            </form>
-          ) : null}
-        </IntegrationCard>
+              {editing ? (
+                <form
+                  className="flex gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (draftKey.trim() && !busy) void saveByoKey(spec.field, draftKey.trim());
+                  }}
+                >
+                  <input
+                    type="password"
+                    aria-label={`${spec.name} API key`}
+                    placeholder={spec.placeholder}
+                    value={draftKey}
+                    onChange={(event) => setDraftKey(event.target.value)}
+                    autoComplete="off"
+                    autoFocus
+                    className={appInput}
+                  />
+                  <button type="submit" disabled={!draftKey.trim() || busy} className={appButton('primary')}>{busy ? 'Saving…' : 'Save'}</button>
+                  <button type="button" onClick={() => { setEditingId(null); setDraftKey(''); }} className={appButton('ghost')}>Cancel</button>
+                </form>
+              ) : null}
+            </IntegrationCard>
+          );
+        })}
       </IntegrationGroup>
 
       <IntegrationGroup title="Developers">

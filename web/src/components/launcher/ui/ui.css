@@ -351,6 +351,162 @@
 /* The `top` row (attached captures, the conversation peek) spans the bar above the field. */
 .ev-composer:has(> .ev-composer-top) { flex-wrap: wrap; row-gap: 4px; }
 .ev-composer-top { flex: 0 0 100%; min-width: 0; }
+.ev-composer-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ev-composer[data-rich='true'] {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 8px 10px 7px;
+  border-radius: 14px;
+}
+.ev-composer[data-rich='true'] .ev-composer-field { padding: 2px 4px 4px; }
+.ev-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding-top: 2px;
+}
+.ev-composer-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.ev-send-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ev-brand);
+  color: var(--ev-on-brand);
+  transition:
+    background var(--ev-d-state) var(--ev-ease-out),
+    color var(--ev-d-state) var(--ev-ease-out),
+    transform var(--ev-d-press),
+    opacity var(--ev-d-state) var(--ev-ease-out);
+}
+.ev-send-btn:hover:not(:disabled) { background: var(--ev-brand-hover); }
+.ev-send-btn:active:not(:disabled) { transform: scale(0.94); }
+.ev-send-btn:disabled {
+  background: color-mix(in srgb, var(--ev-ink) 8%, transparent);
+  color: var(--ev-ink-3);
+  cursor: default;
+}
+.ev-send-btn:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+
+/* Model & thinking pickers inside the composer bar */
+.ev-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 156px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ev-r-pill);
+  background: color-mix(in srgb, var(--ev-ink) 5%, transparent);
+  color: var(--ev-ink-2);
+  font: 550 11.5px/1 var(--ev-font-round);
+  white-space: nowrap;
+  transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out);
+}
+.ev-model-pill:hover:not(:disabled) { background: color-mix(in srgb, var(--ev-ink) 9%, transparent); color: var(--ev-ink); }
+.ev-model-pill:disabled { opacity: 0.45; cursor: default; }
+.ev-model-pill:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+.ev-model-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-effort-pill { max-width: 100px; }
+@container (max-width: 340px) {
+  .ev-effort-pill span { display: none; }
+}
+.ev-provider-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ev-ink-3);
+}
+.ev-provider-dot[data-provider='anthropic'] { background: #d97757; }
+.ev-provider-dot[data-provider='openai'] { background: #10a37f; }
+.ev-provider-dot[data-provider='gemini'] { background: #4285f4; }
+.ev-provider-dot[data-provider='openrouter'] { background: #8b5cf6; }
+
+.ev-model-menu { min-width: 248px; max-height: 330px; overflow-y: auto; }
+.ev-effort-menu { min-width: 236px; }
+.ev-model-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 3px;
+  color: var(--ev-ink-3);
+  font: 650 10.5px/1 var(--ev-font-round);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.ev-model-group-note {
+  font: 550 10px/1 var(--ev-font-round);
+  text-transform: none;
+  color: var(--ev-coat);
+}
+.ev-model-item { gap: 7px; padding: 6px 10px; }
+.ev-model-item.is-locked { opacity: 0.72; }
+.ev-model-check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--ev-coat);
+}
+.ev-model-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ev-model-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.ev-model-item-hint {
+  color: var(--ev-ink-3);
+  font: 400 11px/14px var(--ev-font-text);
+  white-space: normal;
+}
+.ev-model-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: var(--ev-r-pill);
+  background: color-mix(in srgb, var(--ev-ink) 6%, transparent);
+  color: var(--ev-ink-2);
+  font: 550 10px/1.2 var(--ev-font-round);
+}
+.ev-model-badge.is-key {
+  background: var(--ev-coat-soft);
+  color: var(--ev-coat);
+}
+.ev-model-manage {
+  gap: 7px;
+  padding: 6px 10px;
+  color: var(--ev-coat);
+  font-weight: 600;
+}
 /* In a narrow panel the second send button keeps its icon and gives its words to the field. */
 .ev-composer { container-type: inline-size; }
 @container (max-width: 340px) {

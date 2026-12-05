@@ -8,6 +8,8 @@ const serverEnvSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().optional(),
   R2_BUCKET: z.string().optional(),
   R2_PUBLIC_URL_BASE: z.string().optional(),
+  CF_AI_GATEWAY_BASE_URL: z.string().optional(),
+  CF_AIG_TOKEN: z.string().optional(),
 });
 
 type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -20,7 +22,15 @@ export const serverEnv: ServerEnv = serverEnvSchema.parse({
   R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
   R2_BUCKET: process.env.R2_BUCKET,
   R2_PUBLIC_URL_BASE: process.env.R2_PUBLIC_URL_BASE,
+  CF_AI_GATEWAY_BASE_URL: process.env.CF_AI_GATEWAY_BASE_URL,
+  CF_AIG_TOKEN: process.env.CF_AIG_TOKEN,
 });
+
+export function readServerEnv(key: string): string | undefined {
+  const fromSchema = (serverEnv as Record<string, string | undefined>)[key];
+  if (fromSchema) return fromSchema;
+  return typeof process !== 'undefined' ? process.env[key] : undefined;
+}
 
 export function requireServerEnv<K extends keyof ServerEnv>(key: K): NonNullable<ServerEnv[K]> {
   const value = serverEnv[key];

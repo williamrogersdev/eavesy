@@ -437,6 +437,15 @@ function mockAccount(noProjects: boolean, manyWords: boolean, noPrompts = false,
     dictationAttachTranscript: false,
     notesModel: null,
     assistantModel: 'claude-opus-5-5',
+    assistantEffort: 'medium',
+    hasAnthropicKey: false,
+    anthropicKeyHint: null,
+    hasOpenAiKey: false,
+    openAiKeyHint: null,
+    hasGeminiKey: false,
+    geminiKeyHint: null,
+    hasOpenRouterKey: false,
+    openRouterKeyHint: null,
     customVocabulary: manyWords
       ? Array.from({ length: 140 }, (_, i) => (i < many.length ? many[i] : `${many[i % many.length]} ${Math.floor(i / many.length) + 1}`))
       : ['Eavesy', 'Priya Raman', 'Kubernetes'],
@@ -501,6 +510,20 @@ function mockAccount(noProjects: boolean, manyWords: boolean, noPrompts = false,
     }
     if (path === '/api/me') {
       if (method === 'GET') return me;
+      const keyFields: [string, string, string][] = [
+        ['byoAnthropicKey', 'hasAnthropicKey', 'anthropicKeyHint'],
+        ['byoOpenAiKey', 'hasOpenAiKey', 'openAiKeyHint'],
+        ['byoGeminiKey', 'hasGeminiKey', 'geminiKeyHint'],
+        ['byoOpenRouterKey', 'hasOpenRouterKey', 'openRouterKeyHint'],
+      ];
+      for (const [inputKey, hasKey, hintKey] of keyFields) {
+        if (inputKey in fields) {
+          const val = fields[inputKey];
+          const text = typeof val === 'string' ? val.trim() : '';
+          me[hasKey] = Boolean(text);
+          me[hintKey] = text ? `…${text.slice(-4)}` : null;
+        }
+      }
       Object.assign(me, fields);
       me.notetakerJoinsAs = typeof me.notetakerName === 'string' && me.notetakerName ? me.notetakerName : "Robin Avery's Notetaker";
       return { ok: true };

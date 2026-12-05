@@ -4,13 +4,28 @@ import { ArrowLeft, ChevronRight, FolderOpen, Plus, Trash2, X } from 'lucide-rea
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseProject, type ProjectFields, type ProjectSummary } from '@/lib/api/projects';
 import { accountCall, errMsg } from '@/lib/desktop/bridge';
-import { DEFAULT_ASSISTANT_MODEL, DEFAULT_NOTES_MODEL, isModelChoice, modelNote, modelOptions } from '@/lib/ai/model-choice';
+import {
+  ASSISTANT_EFFORTS,
+  ASSISTANT_MODEL_CATALOG,
+  assistantModelInfo,
+  chosenEffort,
+  DEFAULT_ASSISTANT_EFFORT,
+  DEFAULT_ASSISTANT_MODEL,
+  DEFAULT_NOTES_MODEL,
+  hasProviderKeyForModel,
+  isAssistantEffort,
+  isAssistantModelId,
+  isModelChoice,
+  modelNote,
+  modelOptions,
+  type AssistantEffort,
+} from '@/lib/ai/model-choice';
 import { isRecord } from '@/lib/json';
 import { PROJECT_LIMITS } from '@/lib/projects';
 import { ATTACH_TRANSCRIPT_HINT, DICTATION_EXAMPLE, DICTATION_STYLES, dictationStyle, effectiveDictation, isDictationStyle, WRITING_CHOICES, writingChoice, writingFor, type DictationStyle } from '@/lib/transcription/dictation-style';
 import { languageName, NOTES_LANGUAGES } from '@/lib/transcription/language';
 import { MAX_VOCABULARY_TERMS } from '@/lib/transcription/vocabulary';
-import { Button, Card, IconButton, Row, Select, Switch, TagInput } from './ui';
+import { Button, Card, IconButton, Row, Segmented, Select, Switch, TagInput } from './ui';
 
 const SAVE_DELAY_MS = 500;
 
@@ -50,6 +65,8 @@ function styleLabel(style: DictationStyle): string {
 const TONE_OPTIONS = DICTATION_STYLES.map((s) => ({ value: s.id, label: s.label }));
 const WRITING_OPTIONS = WRITING_CHOICES.map((c) => ({ value: c.id, label: c.label }));
 
+export type ProviderKeyField = 'byoAnthropicKey' | 'byoOpenAiKey' | 'byoGeminiKey' | 'byoOpenRouterKey';
+
 /** The account settings shared with eavesy.com: languages, custom words and how dictations are written. */
 export interface AccountPrefs {
   languages: string[];
@@ -60,8 +77,31 @@ export interface AccountPrefs {
   attachTranscript: boolean;
   /** The Claude model for meeting notes and questions; null is Eavesy's default. */
   notesModel: string | null;
-  /** The Claude model Eavesy's assistant runs on; null is Eavesy's default. */
+  /** The model Eavesy's assistant runs on (`MODEL_CHOICES` or provider-prefixed BYOK id); null is Eavesy's default. */
   assistantModel: string | null;
+  /** Reasoning depth for thinking-capable assistant models; null uses default. */
+  assistantEffort: AssistantEffort | null;
+  hasAnthropicKey: boolean;
+  anthropicKeyHint: string | null;
+  hasOpenAiKey: boolean;
+  openAiKeyHint: string | null;
+  hasGeminiKey: boolean;
+  geminiKeyHint: string | null;
+  hasOpenRouterKey: boolean;
+  openRouterKeyHint: string | null;
+}
+
+function nullableString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+export function connectedProvidersOf(prefs: AccountPrefs | null | undefined) {
+  return {
+    anthropic: true,
+    openai: prefs?.hasOpenAiKey === true,
+    gemini: prefs?.hasGeminiKey === true,
+    openrouter: prefs?.hasOpenRouterKey === true,
+  };
 }
 
 /**
@@ -73,10 +113,15 @@ export function useAccountPrefs(accountKey: string | null) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [prefs, setPrefs] = useState<AccountPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const prevAccountKeyRef = useRef<string | null>(accountKey);
 
   useEffect(() => {
-    // Signed out: nothing to show, and nothing from the last account.
-    setPrefs(null);
+    const switchedAccount = prevAccountKeyRef.current !== accountKey;
+    prevAccountKeyRef.current = accountKey;
+    if (accountKey === null || switchedAccount) {
+      // Signed out or switched account: clear stale state while loading the new one.
+      setPrefs(null);
+    }
     setError(null);
     if (accountKey === null) return;
     let live = true;
@@ -90,7 +135,16 @@ export function useAccountPrefs(accountKey: string | null) {
           forAgents: me.dictationForAgents === true,
           attachTranscript: me.dictationAttachTranscript === true,
           notesModel: isModelChoice(me.notesModel) ? me.notesModel : null,
-          assistantModel: isModelChoice(me.assistantModel) ? me.assistantModel : null,
+          assistantModel: isAssistantModelId(me.assistantModel) ? me.assistantModel : null,
+          assistantEffort: isAssistantEffort(me.assistantEffort) ? me.assistantEffort : null,
+          hasAnthropicKey: me.hasAnthropicKey === true,
+          anthropicKeyHint: nullableString(me.anthropicKeyHint),
+          hasOpenAiKey: me.hasOpenAiKey === true,
+          openAiKeyHint: nullableString(me.openAiKeyHint),
+          hasGeminiKey: me.hasGeminiKey === true,
+          geminiKeyHint: nullableString(me.geminiKeyHint),
+          hasOpenRouterKey: me.hasOpenRouterKey === true,
+          openRouterKeyHint: nullableString(me.openRouterKeyHint),
         });
       })
       .catch((e: unknown) => { if (live) setError(errMsg(e, 'Couldn’t load your settings.')); });
@@ -130,10 +184,16 @@ export function useAccountPrefs(accountKey: string | null) {
     saveWords(words);
   }, [saveWords]);
 
-  return { prefs, error, update, setWords, retry: () => { setError(null); setLoadAttempt(value => value + 1); } };
+  const saveProviderKey = useCallback(async (field: ProviderKeyField, value: string | null) => {
+    const ok = await patch({ [field]: value });
+    if (ok && mounted.current) setLoadAttempt((value2) => value2 + 1);
+    return ok;
+  }, [patch]);
+
+  return { prefs, error, update, setWords, saveProviderKey, retry: () => { setError(null); setLoadAttempt(value => value + 1); } };
 }
 
-type AccountPrefsState = ReturnType<typeof useAccountPrefs>;
+export type AccountPrefsState = ReturnType<typeof useAccountPrefs>;
 
 /** One spoken sentence and what the chosen style types for it. */
 export function StyleExample({ style, forAgents }: { style: DictationStyle; forAgents: boolean }) {
@@ -315,9 +375,29 @@ export function LanguagesCard({ account }: { account: AccountPrefsState }) {
   );
 }
 
-/** Which Claude model writes meeting notes and answers questions, and which one the assistant runs on. */
+const EFFORT_SEGMENTS: { value: AssistantEffort; label: string }[] = [
+  { value: 'low', label: 'Fast' },
+  { value: 'medium', label: 'Balanced' },
+  { value: 'high', label: 'Deep' },
+];
+
+const PROVIDER_GROUPS: { id: 'anthropic' | 'openai' | 'gemini' | 'openrouter'; label: string }[] = [
+  { id: 'anthropic', label: 'Built-in (Claude)' },
+  { id: 'openai', label: 'OpenAI (your key)' },
+  { id: 'gemini', label: 'Google Gemini (your key)' },
+  { id: 'openrouter', label: 'OpenRouter (your key)' },
+];
+
+/** Which model writes meeting notes and answers questions, and which provider/model the assistant runs on. */
 export function ModelsCard({ account }: { account: AccountPrefsState }) {
   const { prefs, update, error, retry } = account;
+  const connected = connectedProvidersOf(prefs);
+  const currentAssistantId = prefs?.assistantModel ?? '';
+  const activeSpec = assistantModelInfo(prefs?.assistantModel);
+  const isCustomOpenRouter = currentAssistantId.startsWith('openrouter:')
+    && !ASSISTANT_MODEL_CATALOG.some((entry) => entry.id === currentAssistantId);
+  const [customOpenRouter, setCustomOpenRouter] = useState('');
+
   return (
     <Card title="AI models">
       <Row label="Meeting notes and questions" hint={`Writes the notes after a meeting and answers what you ask during it. ${modelNote(prefs?.notesModel, DEFAULT_NOTES_MODEL)}`}>
@@ -329,15 +409,84 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
           onChange={(next) => update({ notesModel: next || null }, { notesModel: next || null })}
         />
       </Row>
-      <Row label="Eavesy assistant" hint={`What you talk to with the Talk key. ${modelNote(prefs?.assistantModel, DEFAULT_ASSISTANT_MODEL)}`}>
-        <Select
-          label="The model for Eavesy’s assistant"
-          value={prefs?.assistantModel ?? ''}
-          options={modelOptions(DEFAULT_ASSISTANT_MODEL)}
-          disabled={!prefs}
-          onChange={(next) => update({ assistantModel: next || null }, { assistantModel: next || null })}
-        />
+      <Row label="Eavesy assistant" hint={`What answers in Ask Eavesy and with Talk. ${activeSpec.note}`}>
+        <span className="ev-select">
+          <select
+            aria-label="The model for Eavesy’s assistant"
+            value={isCustomOpenRouter ? '__custom_or__' : currentAssistantId}
+            disabled={!prefs}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next === '__custom_or__') return;
+              update({ assistantModel: next || null }, { assistantModel: next || null });
+            }}
+          >
+            <option value="">Default ({assistantModelInfo(DEFAULT_ASSISTANT_MODEL).name.replace(/^Claude\s+/, '')})</option>
+            {PROVIDER_GROUPS.map((group) => (
+              <optgroup key={group.id} label={group.label}>
+                {ASSISTANT_MODEL_CATALOG.filter((item) => item.provider === group.id).map((item) => {
+                  const unlocked = hasProviderKeyForModel(item.id, connected);
+                  return (
+                    <option key={item.id} value={item.id} disabled={!unlocked}>
+                      {item.name}{unlocked ? '' : ' (add key in Connections)'}
+                    </option>
+                  );
+                })}
+                {isCustomOpenRouter && group.id === 'openrouter' && (
+                  <option value="__custom_or__">{activeSpec.model} (custom)</option>
+                )}
+              </optgroup>
+            ))}
+          </select>
+        </span>
       </Row>
+      {activeSpec.supportsThinking && (
+        <Row label="Thinking depth" hint="Higher depth thinks longer on complex multi-meeting synthesis.">
+          <Segmented
+            label="Thinking depth"
+            size="sm"
+            value={chosenEffort(prefs?.assistantEffort, DEFAULT_ASSISTANT_EFFORT)}
+            options={EFFORT_SEGMENTS}
+            onChange={(next) => {
+              if (!ASSISTANT_EFFORTS.includes(next)) return;
+              update({ assistantEffort: next }, { assistantEffort: next });
+            }}
+          />
+        </Row>
+      )}
+      {prefs?.hasOpenRouterKey && (
+        <div className="ev-set-body">
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const raw = customOpenRouter.trim().replace(/^openrouter:/i, '').toLowerCase();
+              if (!raw) return;
+              const id = `openrouter:${raw}`;
+              if (!isAssistantModelId(id)) return;
+              update({ assistantModel: id }, { assistantModel: id });
+              setCustomOpenRouter('');
+            }}
+          >
+            <input
+              type="text"
+              aria-label="Custom OpenRouter model ID"
+              placeholder="Custom OpenRouter model (e.g. anthropic/claude-opus-4.6)"
+              value={customOpenRouter}
+              onChange={(e) => setCustomOpenRouter(e.target.value)}
+              className="ev-field-input flex-1"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              type="submit"
+              disabled={!isAssistantModelId(`openrouter:${customOpenRouter.trim().replace(/^openrouter:/, '')}`)}
+            >
+              Use model
+            </Button>
+          </form>
+        </div>
+      )}
       {error && (
         <div className="ev-set-body">
           {!prefs ? <div role="alert" className="ev-settings-feedback"><p>{error}</p><Button variant="outline" size="sm" onClick={retry}>Retry</Button></div> : <Status error={error} />}

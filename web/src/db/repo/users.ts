@@ -65,11 +65,27 @@ export async function getByClerkId(db: AppDb, clerkUserId: string) {
 export async function updateByoKeys(
   db: AppDb,
   userId: string,
-  args: { anthropicKey?: string | null; deepgramKey?: string | null },
+  args: {
+    anthropicKey?: string | null;
+    openaiKey?: string | null;
+    geminiKey?: string | null;
+    deepgramKey?: string | null;
+    openRouterKey?: string | null;
+  },
 ) {
-  const patch: Partial<typeof users.$inferInsert> = { updatedAt: Date.now() };
-  if (args.anthropicKey !== undefined) patch.byoAnthropicKey = await sealSecret(args.anthropicKey);
-  if (args.deepgramKey !== undefined) patch.byoDeepgramKey = await sealSecret(args.deepgramKey);
+  const now = Date.now();
+  const clean = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
+  const patch: Partial<typeof users.$inferInsert> = { updatedAt: now };
+  if (args.anthropicKey !== undefined) patch.byoAnthropicKey = await sealSecret(clean(args.anthropicKey));
+  if (args.openaiKey !== undefined) patch.byoOpenAiKey = await sealSecret(clean(args.openaiKey));
+  if (args.geminiKey !== undefined) patch.byoGeminiKey = await sealSecret(clean(args.geminiKey));
+  if (args.deepgramKey !== undefined) patch.byoDeepgramKey = await sealSecret(clean(args.deepgramKey));
+  if (args.openRouterKey !== undefined) {
+    const key = clean(args.openRouterKey);
+    patch.byoOpenRouterKey = await sealSecret(key);
+    patch.byoOpenRouterConnectedAt = key ? now : null;
+    patch.openRouterPkceVerifier = null;
+  }
   await db.update(users).set(patch).where(eq(users.id, userId));
 }
 

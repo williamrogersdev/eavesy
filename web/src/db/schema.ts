@@ -17,6 +17,8 @@ export const users = sqliteTable(
     email: text('email'),
     displayName: text('display_name'),
     byoAnthropicKey: text('byo_anthropic_key'),
+    byoOpenAiKey: text('byo_openai_key'),
+    byoGeminiKey: text('byo_gemini_key'),
     byoDeepgramKey: text('byo_deepgram_key'),
     byoOpenRouterKey: text('byo_openrouter_key'),
     byoOpenRouterConnectedAt: integer('byo_openrouter_connected_at'),
@@ -37,8 +39,10 @@ export const users = sqliteTable(
     notesLanguage: text('notes_language'),
     /** The model that writes meeting notes and answers questions about a meeting (`MODEL_CHOICES`); null is Eavesy's default. */
     notesModel: text('notes_model'),
-    /** The model Eavesy's assistant runs on (`MODEL_CHOICES`); null is Eavesy's default. */
+    /** The model Eavesy's assistant runs on (`MODEL_CHOICES` or provider-prefixed BYOK model); null is Eavesy's default. */
     assistantModel: text('assistant_model'),
+    /** Reasoning effort for Eavesy's assistant (`low`, `medium`, `high`); null uses default. */
+    assistantEffort: text('assistant_effort'),
     /** How dictations are rewritten before they are typed (see `DICTATION_STYLES`); null keeps the speaker's own words. */
     dictationStyle: text('dictation_style'),
     /** Whether dictations are structured as a prompt for an AI agent, in addition to their tone. */
@@ -96,7 +100,7 @@ export const users = sqliteTable(
     index('users_byo_keys_idx')
       .on(t.id)
       .where(
-        sql`byo_anthropic_key IS NOT NULL OR byo_deepgram_key IS NOT NULL OR byo_openrouter_key IS NOT NULL`,
+        sql`byo_anthropic_key IS NOT NULL OR byo_openai_key IS NOT NULL OR byo_gemini_key IS NOT NULL OR byo_deepgram_key IS NOT NULL OR byo_openrouter_key IS NOT NULL`,
       ),
   ],
 );

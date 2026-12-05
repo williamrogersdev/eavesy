@@ -1,18 +1,44 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { requireServerEnv } from '@/lib/env';
+import { readServerEnv, requireServerEnv } from '@/lib/env';
 import { DEFAULT_ASSISTANT_MODEL, DEFAULT_NOTES_MODEL } from './model-choice';
 
 let client: Anthropic | null = null;
+let clientGatewayKey = '';
+
+function gatewayConfig(gatewayEnv?: { CF_AI_GATEWAY_BASE_URL?: string; CF_AIG_TOKEN?: string }): {
+  baseURL?: string;
+  defaultHeaders?: Record<string, string>;
+} {
+  const base = (gatewayEnv?.CF_AI_GATEWAY_BASE_URL ?? readServerEnv('CF_AI_GATEWAY_BASE_URL') ?? '').replace(/\/+$/, '');
+  if (!base) return {};
+  const token = (gatewayEnv?.CF_AIG_TOKEN ?? readServerEnv('CF_AIG_TOKEN') ?? '').trim();
+  return {
+    baseURL: `${base}/anthropic`,
+    ...(token ? { defaultHeaders: { 'cf-aig-authorization': `Bearer ${token}` } } : {}),
+  };
+}
 
 export function anthropic(): Anthropic {
-  if (!client) {
-    client = new Anthropic({ apiKey: requireServerEnv('ANTHROPIC_API_KEY') });
+  const gw = gatewayConfig();
+  const cacheKey = `${gw.baseURL ?? ''}|${gw.defaultHeaders?.['cf-aig-authorization'] ?? ''}`;
+  if (!client || clientGatewayKey !== cacheKey) {
+    client = new Anthropic({
+      apiKey: requireServerEnv('ANTHROPIC_API_KEY'),
+      ...gw,
+    });
+    clientGatewayKey = cacheKey;
   }
   return client;
 }
 
-export function anthropicForUser(userKey: string): Anthropic {
-  return new Anthropic({ apiKey: userKey });
+export function anthropicForUser(
+  userKey: string,
+  gatewayEnv?: { CF_AI_GATEWAY_BASE_URL?: string; CF_AIG_TOKEN?: string },
+): Anthropic {
+  return new Anthropic({
+    apiKey: userKey,
+    ...gatewayConfig(gatewayEnv),
+  });
 }
 
 /**

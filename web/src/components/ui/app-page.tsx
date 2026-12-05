@@ -147,7 +147,7 @@ export function AppRow({
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   htmlFor?: string;
   children: ReactNode;
 }) {

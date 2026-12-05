@@ -118,11 +118,11 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
             </div>
             <div className="ev-eavesy-starters" role="group" aria-label="Suggested prompts">
               {[
+                'Summarize my convos from yesterday',
                 'What can you do on my Mac?',
                 'What have you done today?',
                 'What’s on my screen & clipboard?',
                 'Summarize my latest captures',
-                'Check leftover processes',
               ].map((starter) => (
                 <button
                   key={starter}

@@ -104,6 +104,8 @@ export async function sealLegacyKeys(env: ProcessingEnv) {
     .select({
       id: users.id,
       byoAnthropicKey: users.byoAnthropicKey,
+      byoOpenAiKey: users.byoOpenAiKey,
+      byoGeminiKey: users.byoGeminiKey,
       byoDeepgramKey: users.byoDeepgramKey,
       byoOpenRouterKey: users.byoOpenRouterKey,
     })
@@ -111,8 +113,10 @@ export async function sealLegacyKeys(env: ProcessingEnv) {
     .where(
       // The first term matches users_byo_keys_idx exactly, so only users who
       // ever saved a key are read.
-      sql`(byo_anthropic_key IS NOT NULL OR byo_deepgram_key IS NOT NULL OR byo_openrouter_key IS NOT NULL)
+      sql`(byo_anthropic_key IS NOT NULL OR byo_openai_key IS NOT NULL OR byo_gemini_key IS NOT NULL OR byo_deepgram_key IS NOT NULL OR byo_openrouter_key IS NOT NULL)
         AND ((${users.byoAnthropicKey} IS NOT NULL AND ${users.byoAnthropicKey} NOT LIKE 'enc:%')
+        OR (${users.byoOpenAiKey} IS NOT NULL AND ${users.byoOpenAiKey} NOT LIKE 'enc:%')
+        OR (${users.byoGeminiKey} IS NOT NULL AND ${users.byoGeminiKey} NOT LIKE 'enc:%')
         OR (${users.byoDeepgramKey} IS NOT NULL AND ${users.byoDeepgramKey} NOT LIKE 'enc:%')
         OR (${users.byoOpenRouterKey} IS NOT NULL AND ${users.byoOpenRouterKey} NOT LIKE 'enc:%'))`,
     )
@@ -121,10 +125,12 @@ export async function sealLegacyKeys(env: ProcessingEnv) {
   for (const row of rows) {
     const patch = {
       byoAnthropicKey: await sealSecret(row.byoAnthropicKey),
+      byoOpenAiKey: await sealSecret(row.byoOpenAiKey),
+      byoGeminiKey: await sealSecret(row.byoGeminiKey),
       byoDeepgramKey: await sealSecret(row.byoDeepgramKey),
       byoOpenRouterKey: await sealSecret(row.byoOpenRouterKey),
     };
-    if (![patch.byoAnthropicKey, patch.byoDeepgramKey, patch.byoOpenRouterKey].some(isSealed)) continue;
+    if (![patch.byoAnthropicKey, patch.byoOpenAiKey, patch.byoGeminiKey, patch.byoDeepgramKey, patch.byoOpenRouterKey].some(isSealed)) continue;
     await db.update(users).set(patch).where(eq(users.id, row.id));
     sealed += 1;
   }
