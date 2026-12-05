@@ -72,6 +72,11 @@ export function captureKey(opts: { userId: string; captureId: string; ext: strin
   return `users/${opts.userId}/captures/${opts.captureId}.${opts.ext}`;
 }
 
+/** The thumbnail of a capture, beside its original: `<id>.png` gets `<id>.thumb.jpg`. */
+export function captureThumbKey(captureR2Key: string): string {
+  return `${captureR2Key.replace(/\.[^./]+$/, '')}.thumb.jpg`;
+}
+
 export async function putAudio(
   key: string,
   body: R2PutValue,

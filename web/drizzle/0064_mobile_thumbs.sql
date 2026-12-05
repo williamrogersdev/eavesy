@@ -1,0 +1,1 @@
+ALTER TABLE `captures` ADD `thumb_r2_key` text;

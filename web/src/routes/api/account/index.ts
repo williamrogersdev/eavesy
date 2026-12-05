@@ -50,11 +50,11 @@ export const Route = createFileRoute('/api/account/')({
             .where(and(eq(mcpTokens.userId, actor.userId), isNull(mcpTokens.revokedAt))),
           db
             .update(meetings)
-            .set({ deletedAt: now })
+            .set({ deletedAt: now, updatedAt: now })
             .where(and(eq(meetings.userId, actor.userId), isNull(meetings.deletedAt))),
           db
             .update(captures)
-            .set({ deletedAt: now })
+            .set({ deletedAt: now, updatedAt: now })
             .where(and(eq(captures.userId, actor.userId), isNull(captures.deletedAt))),
           db
             .update(dictations)
