@@ -53,6 +53,7 @@ mod projects;
 mod recovery;
 mod screen_context;
 mod screenshot_watcher;
+mod lazy_panel;
 mod sessions;
 mod settings;
 mod settings_window;
