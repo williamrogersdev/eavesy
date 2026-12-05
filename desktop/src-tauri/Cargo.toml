@@ -10,7 +10,10 @@ edition = "2021"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "debuginfo"
+# Symbols too, not just debug info: the symbol table was 47 MB of the 113 MB
+# app, and nothing reads it at run time (telemetry sends messages, not
+# backtraces). A panic still reports its message.
+strip = "symbols"
 
 [lib]
 name = "eavesy_lib"
