@@ -519,7 +519,8 @@ fn safe_to_remove_now(home: &Path, procs: &[Proc], worktree: &str) -> bool {
 }
 
 fn clean(worktree_paths: Vec<String>, processes: Vec<ProcessRef>) -> Vec<Outcome> {
-    let procs = procs::snapshot();
+    // Fresh, not the poll's cache: what is a leftover decides what is stopped.
+    let procs = procs::fresh_snapshot();
     // Only the worktrees asked for are looked at, so a few don't wait on a scan of them all.
     let asked: HashSet<String> = worktree_paths.iter().cloned().collect();
     let scans = if asked.is_empty() { Vec::new() } else { dirs::home_dir().map(|home| worktree_rows(&home, &procs, Mode::Deep, Some(&asked))).unwrap_or_default() };
