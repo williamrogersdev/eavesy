@@ -24,6 +24,6 @@ test('the draft is asked not to reason; the audit model is not sent that switch'
   const inputs: Record<string, unknown>[] = [];
   const ai = { run: async (_model: string, input: unknown) => { inputs.push(input as Record<string, unknown>); return { response: reply }; } };
   await answerLibrary(ai, 'When is launch?', [source]);
-  expect(inputs[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
+  expect(inputs[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, max_tokens: 8192 });
   expect(inputs[1]).not.toHaveProperty('chat_template_kwargs');
 });

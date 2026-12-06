@@ -327,6 +327,10 @@ or feature switch: a purpose is limited only by the quotas in
 | Translation | `@cf/qwen/qwen3.8-27b`, thinking off | `AI` binding | `translate` quota; per-IP and server-wide `translation` budget |
 | Assistant chat, briefs, dictation polish, reply and prompt suggestions, screenshots | Claude, or the provider the user picked | Anthropic / the user's provider | `chat`, `regenerate` and the spend budgets |
 
+The text model's reasoning is switched off for both answer drafts and translation. Measured on
+the production account on 2026-12-06: a twelve-excerpt draft took over 55 s with it on and 17 s
+with it off; a translation about 1 s with it off.
+
 An upload at `/app/import` is processed like any other recording: the browser
 cuts it into four-minute mono WAV segments, each is transcribed by the same
 queue job as a recorded segment, and the same summary, embedding and
