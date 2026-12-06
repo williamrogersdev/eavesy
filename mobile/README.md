@@ -61,7 +61,9 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   (`LibraryStore`), kept current by one change feed,
   `GET /api/devices/changes`, which returns what changed since a cursor,
   deletions included (`LibrarySync`). The list reads a page of 50 at a time
-  and search runs on the phone (FTS5). The feed is read on launch, on pull,
+  and search runs on the phone (FTS5). A time or a kind typed into it is a
+  filter, not words (`SearchQuery`): "meetings last week", "screenshots
+  yesterday", "pricing this week". The feed is read on launch, on pull,
   after an upload, and when the live socket (`/api/devices/live`) says another
   device saved something. Once the feed returns something this phone
   captured, its outbox folder goes: the outbox only holds unfinished work.

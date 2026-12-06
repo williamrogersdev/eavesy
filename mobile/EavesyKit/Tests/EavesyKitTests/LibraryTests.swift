@@ -107,6 +107,50 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(library.search("pricing-page").map(\.remoteId), ["b"])
     }
 
+    func testSearchReadsATimeAndAKindOutOfWhatWasTyped() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        // A Saturday. The week began on Monday 30 November.
+        let now = ISO8601DateFormatter().date(from: "2026-12-05T20:00:00Z")!
+        func at(_ iso: String) -> Double { ISO8601DateFormatter().date(from: iso)!.timeIntervalSince1970 * 1_000 }
+        try library.apply([
+            change("session", "met", kind: "recording", title: "Roadmap", at: at("2026-11-24T10:00:00Z"), preview: "We set the pricing tiers", meeting: true),
+            change("session", "memo", kind: "recording", title: "Voice note", at: at("2026-11-25T09:00:00Z"), preview: "Water the plants"),
+            change("session", "old", kind: "recording", title: "Pricing workshop", at: at("2026-10-02T10:00:00Z"), meeting: true),
+            change("session", "now", kind: "recording", title: "Catch-up", at: at("2026-12-04T15:00:00Z"), preview: "pricing again", meeting: true),
+            change("capture", "shot", kind: "screenshot", title: "Screenshot", at: at("2026-12-04T16:00:00Z")),
+            change("capture", "note", title: "Notes on may flowers", at: at("2026-12-01T16:00:00Z")),
+        ], cursor: "c")
+        func found(_ text: String, _ filter: LibraryFilter = .all) -> [String] {
+            library.search(text, filter: filter, now: now, calendar: utc).map(\.remoteId)
+        }
+
+        XCTAssertEqual(found("meetings last week"), ["met"])
+        XCTAssertEqual(found("look at the meetings I had last week"), ["met"])
+        XCTAssertEqual(found("voice recordings last week"), ["memo"])
+        XCTAssertEqual(found("last week"), ["memo", "met"])
+        XCTAssertEqual(found("screenshots yesterday"), ["shot"])
+        XCTAssertEqual(found("yesterday"), ["shot", "now"])
+        XCTAssertEqual(found("pricing this week"), ["now"])
+        XCTAssertEqual(Set(found("pricing")), ["old", "met", "now"])
+        XCTAssertEqual(found("meetings in october"), ["old"])
+        XCTAssertEqual(found("on tuesday"), ["note"])
+        XCTAssertEqual(found("last 3 days"), ["shot", "now"])
+        // A kind the user picked wins over one they typed.
+        XCTAssertEqual(found("meetings last week", .voice), ["memo"])
+        // Words that are also a month or a kind in the singular stay words.
+        XCTAssertEqual(found("may flowers"), ["note"])
+        XCTAssertEqual(found("voice note"), ["memo"])
+        // Still typing: nothing is understood yet, so it is a word like any other.
+        XCTAssertEqual(found("yesterda"), [])
+
+        XCTAssertEqual(SearchQuery("the who", now: now, calendar: utc).words, ["the", "who"])
+        let asked = SearchQuery("What did I talk about a couple of weeks ago?", now: now, calendar: utc)
+        XCTAssertEqual(asked.words, ["talk"])
+        XCTAssertEqual(asked.since, at("2026-11-18T00:00:00Z"))
+        XCTAssertEqual(asked.until, at("2026-11-25T00:00:00Z") - 1)
+    }
+
     func testANotesTextIsKeptUntilTheNoteChanges() throws {
         try library.apply([change("capture", "a", at: 1_000)], cursor: "c1")
         library.setBody("the text", for: "capture:a")
