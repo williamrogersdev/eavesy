@@ -736,7 +736,7 @@
 .ev-shortcut-steps li[data-done] .ev-set-label { color: var(--ev-ink-2); }
 .ev-shortcut-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 10px 12px; font: 400 12px/16px var(--ev-font-text); }
 
-/* ---------- compact keybinding table (Raycast / game-style Shortcuts UI) ---------- */
+/* ---------- compact keybinding table (Shortcuts settings) ---------- */
 .ev-kb-panel { display: flex; flex-direction: column; gap: 14px; }
 .ev-kb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ev-kb-search {

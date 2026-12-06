@@ -1,4 +1,4 @@
-//! Raycast-grade Spotlight search, smart frecency ranking, app launcher,
+//! The search window: ranking by how often and how recently things are used, app launcher,
 //! file finder, and native floating panel shared between the Eavesy Spotlight UI,
 //! Eavesy's built-in AI assistant, and the local loopback MCP server
 //! (`127.0.0.1:7842`).
@@ -165,14 +165,46 @@ pub fn toggle(app: &AppHandle) {
         if is_visible(&handle) {
             hide_on_main(&handle, true);
         } else {
-            show_on_main(&handle);
+            show_on_main(&handle, Opened::default());
         }
     });
 }
 
 pub fn open(app: &AppHandle) {
+    open_with(app, Opened::default());
+}
+
+/// What the search box opens with: text already typed (from the floating
+/// bar) and a mode. `was_visible` is set when it was already open, so the
+/// box keeps what's typed unless it was given new text or a mode.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub query: Option<String>,
+    pub mode: Option<OpenMode>,
+    pub was_visible: bool,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenMode {
+    /// The Quick note shortcut: "Save as note" comes first.
+    Note,
+}
+
+impl OpenMode {
+    /// Only known modes; anything else opens the plain search box.
+    pub fn parse(mode: Option<&str>) -> Option<Self> {
+        match mode {
+            Some("note") => Some(Self::Note),
+            _ => None,
+        }
+    }
+}
+
+pub fn open_with(app: &AppHandle, opened: Opened) {
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || show_on_main(&handle));
+    let _ = app.run_on_main_thread(move || show_on_main(&handle, opened));
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {
@@ -204,7 +236,7 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = window.set_position(tauri::LogicalPosition::new(x, y));
 }
 
-fn show_on_main(app: &AppHandle) {
+fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
@@ -214,7 +246,8 @@ fn show_on_main(app: &AppHandle) {
     }
     imp::show(app, &window);
     crate::app_menu::activate();
-    let _ = app.emit_to(LABEL, "spotlight:opened", ());
+    opened.was_visible = was_visible;
+    let _ = app.emit_to(LABEL, "spotlight:opened", opened);
 }
 
 fn hide_on_main(app: &AppHandle, restore_focus: bool) {
@@ -721,7 +754,7 @@ pub fn compute_smart_suggestion_score(
     eavesy_freq_pts + recency_pts + macos_pop_pts + running_pts + cold_start_prior(name)
 }
 
-/// Raycast-style fuzzy match score against a title (and optional extra text).
+/// Fuzzy match score against a title (and optional extra text).
 pub fn fuzzy_match_score(query: &str, title: &str, extra: &str) -> Option<f64> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -752,7 +785,9 @@ pub fn fuzzy_match_score(query: &str, title: &str, extra: &str) -> Option<f64> {
     }
 
     if let Some(pos) = words.iter().position(|w| w.starts_with(&q)) {
-        return Some(730.0 - (pos as f64 * 12.0).min(60.0));
+        // A whole word ("screenshot" in "Take screenshot") beats the start of one ("screenshots").
+        let whole = if words[pos] == q { 10.0 } else { 0.0 };
+        return Some(730.0 - (pos as f64 * 12.0).min(60.0) + whole);
     }
 
     if let Some(idx) = t.find(&q) {
@@ -1659,8 +1694,8 @@ pub fn spotlight_hide(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn spotlight_show(app: AppHandle) {
-    open(&app);
+pub fn spotlight_show(app: AppHandle, query: Option<String>, mode: Option<String>) {
+    open_with(&app, Opened { query, mode: OpenMode::parse(mode.as_deref()), was_visible: false });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1752,6 +1787,8 @@ mod tests {
         assert!(vsc >= 760.0);
         assert!(subseq > 130.0);
         assert!(fuzzy_match_score("zzz", "Slack", "").is_none());
+        // A whole word beats the start of a longer one.
+        assert!(fuzzy_match_score("screenshot", "Take screenshot", "").unwrap() > fuzzy_match_score("screenshot", "Your screenshots", "").unwrap());
     }
 
     #[test]
