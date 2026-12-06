@@ -69,7 +69,8 @@ export function creditsActive(env: CreditEnv, now = Date.now()): boolean {
 
 /**
  * The purposes the credit pilot pays for (docs/pilots/workers-ai-credit-pilot.md):
- * imports, transcript-backed library answers and the MCP library tools.
+ * imports, and answers written from transcripts in the app and over MCP. Finding the
+ * passages for an answer is search, and runs on the binding.
  */
 export const CREDIT_PURPOSES = ['import-transcription', 'import-summary', 'library-answer', 'mcp-library'] as const;
 /**
@@ -96,8 +97,7 @@ export function createAiRunner(env: CreditEnv, purpose: AiPurpose, transport: ty
   }
   return {
     async run(model, input) {
-      const stop = Date.parse(env.AI_CREDITS_STOP_AT ?? '');
-      if (env.AI_CREDITS_PAUSED === 'true' || !Number.isFinite(stop) || Date.now() >= stop) {
+      if (!creditsActive(env)) {
         throw new Error('AI credit processing is paused or expired');
       }
       const totalLimit = limit(env.AI_CREDITS_BUDGET_USD);

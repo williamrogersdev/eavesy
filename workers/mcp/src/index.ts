@@ -1455,8 +1455,9 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       // works whether or not paid answers are on. Only writing an answer spends credits.
       const embedAi = createAiRunner(env, 'mcp-search');
       if (name === 'ask_library') {
-        return withQuota<unknown>(env, userId, 'chat', () =>
-          askLibrary(db, userId, question, { ai: createAiRunner(env, 'mcp-library'), embedAi, vectorize: env.VECTORIZE }));
+        // Built before the quota is taken, so a misconfigured credit account costs the user nothing.
+        const ai = createAiRunner(env, 'mcp-library');
+        return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, { ai, embedAi, vectorize: env.VECTORIZE }));
       }
       const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, { embedAi, vectorize: env.VECTORIZE }));
       if (name === 'search_library') return sources;
