@@ -28,6 +28,9 @@ struct HomeView: View {
                             }
                         }
                     }
+                    if !searching, filter == nil, !model.todo.isEmpty {
+                        TodoRow(count: model.todo.reduce(0) { $0 + $1.items.count }).padding(.top, 10)
+                    }
                     if searching, model.signedIn, asked.count > 2 { AskRow(question: asked).padding(.top, 6) }
                     LibraryList()
                 }
@@ -54,6 +57,7 @@ struct HomeView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Detail.self) { DetailView(detail: $0) }
+            .navigationDestination(for: TodoRoute.self) { _ in TodoView() }
         }
         .onAppear { Launch.firstScreen() }
         .onChange(of: filter) { narrow() }

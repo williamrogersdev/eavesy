@@ -12,12 +12,19 @@ public actor SyncEngine {
     private let store: OutboxStore
     private let api: EavesyAPI
     private let now: @Sendable () -> Date
+    private let readText: @Sendable (URL) -> String?
     private var running = false
     private var again = false
 
-    public init(store: OutboxStore, api: EavesyAPI, now: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        store: OutboxStore,
+        api: EavesyAPI,
+        readText: @escaping @Sendable (URL) -> String? = { TextReader.read($0) },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.store = store
         self.api = api
+        self.readText = readText
         self.now = now
     }
 
@@ -86,12 +93,36 @@ public actor SyncEngine {
                 // A server without thumbnails, or one that won't take this one: lists fall back to the image.
             }
         }
+        if item.kind != .note {
+            try store.update(item.id) { $0.thumbUploaded = true }
+            try await syncWords(item, file: file, id: id)
+        }
         try store.update(item.id) {
-            $0.thumbUploaded = true
             $0.state = .synced
             $0.lastError = nil
             $0.nextAttemptAt = nil
         }
+    }
+
+    /// Reads the words in a picture once, keeps them with it, and gives them to
+    /// the account. A picture with no words is done as soon as it has been read.
+    private func syncWords(_ item: OutboxItem, file: URL, id: String) async throws {
+        guard item.textUploaded != true else { return }
+        let words: String
+        if let read = item.text {
+            words = read
+        } else {
+            words = readText(file) ?? ""
+            try store.update(item.id) { $0.text = words }
+        }
+        if !words.isEmpty {
+            do {
+                try await api.uploadText(id: id, text: words)
+            } catch APIError.http(let status, _) where [404, 405, 413, 415].contains(status) {
+                // A server that doesn't take them yet: they still search on this phone.
+            }
+        }
+        try store.update(item.id) { $0.textUploaded = true }
     }
 
     /// A list-row picture under the server's size limit.

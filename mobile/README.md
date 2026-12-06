@@ -44,11 +44,20 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
   `?thumb=1`. Thumbnails and fetched originals are kept in Caches
   (`MediaCache`), originals up to 500 MB.
+- **Words in pictures.** `TextReader` reads the text in each photo and
+  screenshot on the phone (Vision, nothing downloaded). The words are kept
+  with the picture, so it searches here whether or not the phone is signed in,
+  and `SyncEngine` sends them once to `PUT /api/devices/captures/{id}/text` so
+  the Mac, the site and Ask Eavesy can use them too.
 - **Ask Eavesy** (`AskView`). The Ask button in the title bar, or a question typed
   into search. The conversation goes to `POST /api/assistant/turn` with
   `features: ["phone"]`; the server searches the account's library itself and
   returns the answer. From a recording's page the question goes to
   `/api/meetings/{id}/chat` and is answered from that recording alone.
+- **To do** (`TodoView`). What the user's meetings left open, a group per
+  meeting, read with `POST /api/assistant/library` (`action_items`, open) on
+  each refresh. A row on the first page says how many; a meeting's name opens
+  its page. Read-only for now.
 - **Meetings.** `GET /api/calendar-events` gives the meeting under way or
   starting within 30 minutes; the library shows it with a Record button. That
   recording is sent with `kind: "meeting"` and the event's title, so the

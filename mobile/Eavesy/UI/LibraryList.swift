@@ -182,9 +182,11 @@ struct EntryLook {
             case .photo:
                 (kind, kindLabel, symbol) = (.screen, "Picture", "camera")
                 image = store.fileURL(item).map(ImageSource.file)
+                preview = item.text.flatMap(Self.oneLine)
             case .screenshot:
                 (kind, kindLabel, symbol) = (.screen, "Screenshot", "camera.viewfinder")
                 image = store.fileURL(item).map(ImageSource.file)
+                preview = item.text.flatMap(Self.oneLine)
             }
             switch item.state {
             case .recording:

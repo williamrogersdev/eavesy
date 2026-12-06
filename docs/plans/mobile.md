@@ -355,9 +355,11 @@ Each step is its own PR and leaves the app shippable.
 5. **Edit, delete, play.** Note editing with the conflict rule, deleting
    (a finished recording needs a device-token delete on the server), audio
    playback in the detail view.
-6. **Deeper understanding.** On-device text recognition for pictures, server
+6. **Deeper understanding.** On-device text recognition for pictures (built:
+   `TextReader`, sent with `PUT /api/devices/captures/{id}/text`), server
    semantic search merged into local search, answers that link to the items
-   they cite, action items across meetings as their own view, asking by voice.
+   they cite, action items across meetings as their own view (built: `TodoView`,
+   read-only), asking by voice.
 7. **Push and presence.** APNs spike, then registration, silent sync pushes,
    the "ready" notification, background refresh, the recording Live Activity
    and widgets.
