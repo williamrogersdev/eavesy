@@ -1,0 +1,16 @@
+Maya: Okay, let's start the weekly product sync for Harbor Bikes. Three things today: the online booking launch, the spring service pricing, and the supplier delay.
+Tom: On booking, the repair booking page is working on the staging site. Customers can pick a drop-off slot and a service type. What is missing is the confirmation email.
+Maya: When can the confirmation email be ready?
+Tom: I can finish the confirmation email by Thursday. After that I need one day of testing.
+Priya: Then we should launch online booking on Monday the fourteenth, not this Friday. I do not want to launch before a weekend.
+Maya: Agreed. Decision: online booking launches on Monday the fourteenth.
+Priya: On pricing. I looked at the three shops nearby. Our basic tune-up is sixty five dollars and theirs are between seventy five and ninety. I propose raising the basic tune-up to seventy nine dollars and keeping the full overhaul at one hundred and eighty.
+Arjun: From the workshop side, seventy nine is fair. A tune-up takes us about fifty minutes now, because the new bikes have hydraulic brakes.
+Maya: Fine. We raise the basic tune-up to seventy nine dollars from the first of next month. Priya, please update the price list and the website.
+Priya: I will update the price list and the website by next Wednesday.
+Arjun: The supplier delay. Coastline Components told me the brake pads and the chains are two weeks late. We have enough chains, but brake pads run out in about eight days.
+Maya: Can we order brake pads somewhere else?
+Arjun: Yes, Ridgeway Supply has them, at about twelve percent more. I will place a small order with Ridgeway Supply today to cover the gap.
+Maya: Do it. And Tom, please add a note on the booking page that brake jobs may take one extra day this month.
+Tom: Will do, I will add the notice with the confirmation email work.
+Maya: Last thing. I will call Coastline Components tomorrow and ask for a firm delivery date. Thanks everyone.
