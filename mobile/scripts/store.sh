@@ -72,8 +72,9 @@ fi
 
 cd "$root"
 if ! FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1 fastlane deliver "${args[@]}" 2>&1 | tee "$work/deliver.log"; then
-  # A build Apple is still processing isn't listed yet, or can't be chosen.
-  if grep -qiE "Build number: .* does not exist|still processing|not finished processing|PROCESSING" "$work/deliver.log"; then
+  # A build Apple is still processing isn't listed yet. This is the one
+  # message deliver gives for that; every other failure is final.
+  if grep -qE "Build number: .* does not exist" "$work/deliver.log"; then
     echo "Apple has not finished processing build $build yet." >&2
     exit 75
   fi

@@ -166,7 +166,10 @@ jobs:
       # Last, so a run that failed above leaves the version free to try again.
       # If the upload went through but the submission did not, run again with
       # the same version: Apple takes a second build of it.
+      # Only a release sent for review takes the version: one that only went to
+      # TestFlight can be run again under the same version to submit it.
       - name: Tag the release
+        if: inputs.submit
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |

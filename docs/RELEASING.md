@@ -201,7 +201,8 @@ fails. The tests run in a job of their own that holds no secrets:
    releases it to the App Store when the review passes. `-f submit=false`
    stops after TestFlight.
 4. **Tags it** `mobile-vX.Y.Z`, last, so a run that failed leaves the version
-   free to run again. The tag is the record of the release: `bump` counts
+   free to run again. A run with `submit=false` isn't tagged either: run it
+   again with the same `version` to send that version for review. The tag is the record of the release: `bump` counts
    from the newest one, and `version` sets an exact one. The first release is
    0.1.0, the `MARKETING_VERSION` in the project, unless `version` says
    otherwise; the App Store shows that number.
