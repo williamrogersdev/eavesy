@@ -47,8 +47,11 @@ export function fuzzyMatch(query: string, title: string, extra = ''): FuzzyHit |
   for (let w = 0; w < wordStarts.length; w++) {
     const start = wordStarts[w];
     if (t.slice(start).startsWith(q)) {
+      // A whole word ("screenshot" in "Take screenshot") beats the start of one ("screenshots").
+      const end = start + q.length;
+      const whole = end >= t.length || !/[a-z0-9]/.test(t[end]) ? 10 : 0;
       return {
-        score: 730 - Math.min(60, w * 12),
+        score: 730 - Math.min(60, w * 12) + whole,
         indices: Array.from({ length: q.length }, (_, i) => start + i),
       };
     }

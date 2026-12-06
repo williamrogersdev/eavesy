@@ -90,6 +90,7 @@ import {
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
+import { EAVESY_ACTIONS } from '@/lib/launcher/eavesy-actions';
 import { fuzzyMatch, looksLikeQuestion, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
 import type { Recording } from '@/lib/launcher/types';
 import { cn, formatDuration } from '@/lib/utils';
@@ -467,10 +468,14 @@ export function Spotlight() {
     runTask(async () => {
       const offs = await Promise.all([
         onSpotlightOpened((opened) => {
-          setQuery(opened.query ?? '');
-          setOpenMode(opened.mode ?? null);
-          setFiles([]);
-          setSelected(0);
+          // Already open with nothing new to show: keep what's typed.
+          const keep = opened.wasVisible && !opened.query && !opened.mode;
+          if (!keep) {
+            setQuery(opened.query ?? '');
+            setOpenMode(opened.mode ?? null);
+            setFiles([]);
+            setSelected(0);
+          }
           setActionsOpen(false);
           setActionsQuery('');
           focusSearch();
@@ -570,10 +575,8 @@ export function Spotlight() {
     return [
       {
         id: 'cmd:capture-history',
-        title: 'Capture history',
-        subtitle: 'Everything you’ve recorded, written and captured',
+        ...EAVESY_ACTIONS['cmd:capture-history'],
         kindLabel: 'Command',
-        keywords: 'eavesy history captures recordings clips notes voice meetings screenshots',
         icon: <History className="h-4 w-4 text-[var(--lr-brand)]" />,
         run: runEavesy('cmd:capture-history', () => showLauncher()),
       },
@@ -588,19 +591,15 @@ export function Spotlight() {
       },
       {
         id: 'cmd:screenshot-history',
-        title: 'Your screenshots',
-        subtitle: 'Browse, copy and paste recent screenshots',
+        ...EAVESY_ACTIONS['cmd:screenshot-history'],
         kindLabel: 'Command',
-        keywords: 'screenshots screenshot history images snaps pictures',
         icon: <Camera className="h-4 w-4 text-emerald-400" />,
         run: runEavesy('cmd:screenshot-history', () => showClipboard('screenshots')),
       },
       {
         id: 'cmd:record-meeting',
-        title: 'Record meeting',
-        subtitle: 'Both sides of a call: your mic and your Mac’s audio',
+        ...EAVESY_ACTIONS['cmd:record-meeting'],
         kindLabel: 'Command',
-        keywords: 'record meeting call audio system mic eavesy',
         icon: <Radio className="h-4 w-4 text-[var(--lr-brand)]" />,
         run: runEavesy('cmd:record-meeting', async () => {
           await startAudioCapture('mixed');
@@ -608,10 +607,8 @@ export function Spotlight() {
       },
       {
         id: 'cmd:dictate',
-        title: 'Record voice note',
-        subtitle: 'Talk, and Eavesy writes it down',
+        ...EAVESY_ACTIONS['cmd:dictate'],
         kindLabel: 'Command',
-        keywords: 'voice note dictate mic speak transcribe record audio',
         icon: <Mic className="h-4 w-4 text-[var(--lr-brand)]" />,
         run: runEavesy('cmd:dictate', async () => {
           await startAudioCapture('mic');
@@ -619,10 +616,8 @@ export function Spotlight() {
       },
       {
         id: 'cmd:screenshot',
-        title: 'Take screenshot',
-        subtitle: 'Pick an area to save',
+        ...EAVESY_ACTIONS['cmd:screenshot'],
         kindLabel: 'Command',
-        keywords: 'screenshot screenshots capture screen image snap grab',
         icon: <Camera className="h-4 w-4 text-emerald-400" />,
         run: runEavesy('cmd:screenshot', async () => {
           await captureScreenshot();
@@ -630,10 +625,8 @@ export function Spotlight() {
       },
       {
         id: 'cmd:record-screen',
-        title: 'Record screen',
-        subtitle: 'Video of your screen, with sound and a transcript',
+        ...EAVESY_ACTIONS['cmd:record-screen'],
         kindLabel: 'Command',
-        keywords: 'record screen video recording demo capture',
         icon: <Video className="h-4 w-4 text-violet-400" />,
         run: runEavesy('cmd:record-screen', async () => {
           await startScreenCapture(true);

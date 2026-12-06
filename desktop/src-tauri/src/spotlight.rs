@@ -175,12 +175,31 @@ pub fn open(app: &AppHandle) {
 }
 
 /// What the search box opens with: text already typed (from the floating
-/// bar) and a mode (`note` puts "Save as note" first, for the Quick note
-/// shortcut).
+/// bar) and a mode. `was_visible` is set when it was already open, so the
+/// box keeps what's typed unless it was given new text or a mode.
 #[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Opened {
     pub query: Option<String>,
-    pub mode: Option<String>,
+    pub mode: Option<OpenMode>,
+    pub was_visible: bool,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenMode {
+    /// The Quick note shortcut: "Save as note" comes first.
+    Note,
+}
+
+impl OpenMode {
+    /// Only known modes; anything else opens the plain search box.
+    pub fn parse(mode: Option<&str>) -> Option<Self> {
+        match mode {
+            Some("note") => Some(Self::Note),
+            _ => None,
+        }
+    }
 }
 
 pub fn open_with(app: &AppHandle, opened: Opened) {
@@ -217,7 +236,7 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = window.set_position(tauri::LogicalPosition::new(x, y));
 }
 
-fn show_on_main(app: &AppHandle, opened: Opened) {
+fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
@@ -227,6 +246,7 @@ fn show_on_main(app: &AppHandle, opened: Opened) {
     }
     imp::show(app, &window);
     crate::app_menu::activate();
+    opened.was_visible = was_visible;
     let _ = app.emit_to(LABEL, "spotlight:opened", opened);
 }
 
@@ -765,7 +785,9 @@ pub fn fuzzy_match_score(query: &str, title: &str, extra: &str) -> Option<f64> {
     }
 
     if let Some(pos) = words.iter().position(|w| w.starts_with(&q)) {
-        return Some(730.0 - (pos as f64 * 12.0).min(60.0));
+        // A whole word ("screenshot" in "Take screenshot") beats the start of one ("screenshots").
+        let whole = if words[pos] == q { 10.0 } else { 0.0 };
+        return Some(730.0 - (pos as f64 * 12.0).min(60.0) + whole);
     }
 
     if let Some(idx) = t.find(&q) {
@@ -1673,7 +1695,7 @@ pub fn spotlight_hide(app: AppHandle) {
 
 #[tauri::command]
 pub fn spotlight_show(app: AppHandle, query: Option<String>, mode: Option<String>) {
-    open_with(&app, Opened { query, mode });
+    open_with(&app, Opened { query, mode: OpenMode::parse(mode.as_deref()), was_visible: false });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1765,6 +1787,8 @@ mod tests {
         assert!(vsc >= 760.0);
         assert!(subseq > 130.0);
         assert!(fuzzy_match_score("zzz", "Slack", "").is_none());
+        // A whole word beats the start of a longer one.
+        assert!(fuzzy_match_score("screenshot", "Take screenshot", "").unwrap() > fuzzy_match_score("screenshot", "Your screenshots", "").unwrap());
     }
 
     #[test]

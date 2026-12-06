@@ -502,17 +502,13 @@ pub async fn hud_capture_menu(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_capture_menu(&app, open)).await.unwrap_or(false)
 }
 
-/// Opens or closes the unified Omni-Drawer on the command bar; returns once the
-/// window has been resized.
-#[tauri::command]
-pub async fn hud_omni_drawer(app: AppHandle, open: bool) -> bool {
-    tauri::async_runtime::spawn_blocking(move || crate::hud::set_omni_drawer(&app, open)).await.unwrap_or(false)
-}
-
 /// Asks Eavesy from an Eavesy window: validates and claims the turn atomically,
 /// closes HUD drawers, opens the main panel into the conversation, and runs it.
 #[tauri::command]
 pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    // Only Eavesy's own windows. The search window is one: it shows capture
+    // titles, transcripts and file names as plain text (React-escaped, never
+    // HTML), and asks only with what the person typed in its box.
     if !matches!(window.label(), "hud" | "overview" | "main" | "settings" | "spotlight") {
         return Err("This only works from Eavesy's own windows.".into());
     }
@@ -528,16 +524,6 @@ pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: 
         crate::assistant::thread::run_claimed(&send_app, trimmed, false, guard);
     });
     Ok(())
-}
-
-/// Gives keyboard focus to the floating bar's inline Quick Note input.
-#[tauri::command]
-pub fn focus_hud_input(app: AppHandle) -> Result<(), String> {
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        crate::hud::focus_editor_on_main(&handle);
-    })
-    .map_err(|error| format!("Could not focus the bar: {error}"))
 }
 
 /// Hands keyboard focus back from the floating bar's inline Quick Note input.
