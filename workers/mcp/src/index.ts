@@ -57,6 +57,7 @@ import {
 } from '../../../web/src/server/mcp-oauth';
 import { UserFacingError } from './errors';
 import { apiError, apiJson, CORS_HEADERS as API_CORS_HEADERS, routeApi } from './rest';
+import { ACTION_ITEMS_DEFAULT, ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
 import { openApiDocument } from './openapi';
 import type { QueueMessage } from '../../../web/src/server/queue';
 import { emitWebhookEvent, webhookItem } from '../../../web/src/server/webhooks';
@@ -480,7 +481,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** A list tool's `limit`: a whole number from 1 to `max`, else the default. */
-function clampLimit(value: unknown, fallback = 10, max = 50): number {
+function clampLimit(value: unknown, fallback = 10, max = ITEMS_LIMIT_MAX): number {
   return Math.max(1, Math.min(Math.trunc(Number(value)) || fallback, max));
 }
 
@@ -590,8 +591,6 @@ const TEXT_PAGE_MAX_CHARS = 120_000;
 const SIDE_TEXT_MAX_CHARS = 8_000;
 /** get_action_items reads this many of the newest summarized meetings, and returns at most this many items. */
 const ACTION_ITEM_MEETINGS = 200;
-const ACTION_ITEMS_MAX = 200;
-const ACTION_ITEMS_DEFAULT = 50;
 
 const ITEM_FILTER_PROPERTIES = {
   kinds: {
