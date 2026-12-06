@@ -1165,7 +1165,7 @@ async function feedbackTarget(env: Env, db: Db, userId: string, args: Record<str
 }> {
   const prompt = stringArg(args.prompt).replace(/^\//, '');
   const itemId = stringArg(args.item_id);
-  if (Boolean(prompt) === Boolean(itemId)) throw new UserFacingError('name either prompt or item_id');
+  if (Boolean(prompt) === Boolean(itemId)) throw new UserFacingError('Give exactly one of prompt (a saved prompt’s name) or item_id (an id from search, recent or get), so the user knows what the report is about.');
   if (prompt) {
     const saved = await savedPrompts.getBySlug(db, userId, prompt)
       ?? (await savedPrompts.list(db, userId)).find((p) => p.id === prompt || p.name.toLowerCase() === prompt.toLowerCase());
