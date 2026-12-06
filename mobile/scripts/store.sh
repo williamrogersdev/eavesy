@@ -35,11 +35,17 @@ command -v fastlane >/dev/null 2>&1 || { echo "fastlane is not installed: brew i
 [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] || { echo "Set APPLE_API_KEY and APPLE_API_ISSUER." >&2; exit 1; }
 key_path="${APPLE_API_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8}"
 [ -f "$key_path" ] || { echo "No API key file at $key_path" >&2; exit 1; }
-if [ "$mode" = submit ]; then
-  for name in REVIEW_FIRST_NAME REVIEW_LAST_NAME REVIEW_PHONE REVIEW_EMAIL REVIEW_DEMO_USER REVIEW_DEMO_PASSWORD; do
-    [ -n "${!name:-}" ] || { echo "Set $name: App Review can't be asked without it." >&2; exit 1; }
+# The review details go to Apple whole or not at all: every one of them for a
+# submission, and for a listing either all of them or none.
+review_names=(REVIEW_FIRST_NAME REVIEW_LAST_NAME REVIEW_PHONE REVIEW_EMAIL REVIEW_DEMO_USER REVIEW_DEMO_PASSWORD)
+review_set=0
+for name in "${review_names[@]}"; do [ -z "${!name:-}" ] || review_set=$((review_set + 1)); done
+if [ "$mode" = submit ] || [ "$review_set" -gt 0 ]; then
+  for name in "${review_names[@]}"; do
+    [ -n "${!name:-}" ] || { echo "Set $name: the App Review details are sent together or not at all." >&2; exit 1; }
   done
 fi
+[ -f "$root/store/review_notes.txt" ] || { echo "No $root/store/review_notes.txt" >&2; exit 1; }
 
 umask 077 # the key file below is never readable by anyone else
 work="$(mktemp -d)"

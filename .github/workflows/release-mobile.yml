@@ -33,10 +33,15 @@ jobs:
   # No secrets and no write access here: this job only runs the app's own code.
   test:
     name: Test on a simulator
-    if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
+      - name: Releases come from main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [[ "$REF" == refs/heads/main ]] || { echo "::error::Run this workflow on main, not $REF"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Sync core tests

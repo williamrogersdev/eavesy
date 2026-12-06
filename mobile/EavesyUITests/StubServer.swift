@@ -33,8 +33,9 @@ final class StubServer: @unchecked Sendable {
     private let handler: @Sendable (StubRequest) -> StubResponse
 
     init(port: UInt16, handler: @escaping @Sendable (StubRequest) -> StubResponse) throws {
+        // No address reuse: if something else holds the port, this throws and
+        // the test fails, instead of that something answering the app.
         let parameters = NWParameters.tcp
-        parameters.allowLocalEndpointReuse = true
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
         listener = try NWListener(using: parameters)
         self.handler = handler
@@ -82,7 +83,8 @@ final class StubServer: @unchecked Sendable {
     }
 
     private func send(_ response: StubResponse, on connection: NWConnection) {
-        let head = "HTTP/1.1 \(response.status) OK\r\ncontent-type: \(response.contentType)\r\ncontent-length: \(response.body.count)\r\nconnection: close\r\n\r\n"
+        let reason = HTTPURLResponse.localizedString(forStatusCode: response.status).capitalized
+        let head = "HTTP/1.1 \(response.status) \(reason)\r\ncontent-type: \(response.contentType)\r\ncontent-length: \(response.body.count)\r\nconnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + response.body, completion: .contentProcessed { _ in connection.cancel() })
     }
 }

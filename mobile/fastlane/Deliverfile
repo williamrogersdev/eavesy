@@ -22,8 +22,12 @@ review = {
   email_address: ENV["REVIEW_EMAIL"],
   demo_user: ENV["REVIEW_DEMO_USER"],
   demo_password: ENV["REVIEW_DEMO_PASSWORD"],
-  notes: File.read(ENV.fetch("REVIEW_NOTES_FILE")),
+  notes: (ENV["REVIEW_NOTES_FILE"] && File.exist?(ENV["REVIEW_NOTES_FILE"])) ? File.read(ENV["REVIEW_NOTES_FILE"]) : nil,
 }.reject { |_, value| value.to_s.empty? }
-# Apple takes the review details whole or not at all: sending the listing
-# without a contact leaves them as they are.
-app_review_information(review) if review[:phone_number]
+# Apple takes the review details whole or not at all, so they go only with a
+# contact. store.sh refuses a run that sets some of them and not the rest.
+if review[:phone_number]
+  app_review_information(review)
+else
+  UI.important("No review contact set: the App Review details at Apple are left as they are.")
+end
