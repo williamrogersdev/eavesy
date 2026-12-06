@@ -291,7 +291,11 @@ describe('MCP OAuth client metadata documents', () => {
   const CLIENT = 'https://claude.ai/oauth/mcp-client.json';
   const doc = (over: Record<string, unknown> = {}) => ({ client_id: CLIENT, client_name: 'Claude', redirect_uris: [REDIRECT], ...over });
   const serve = (body: unknown, status = 200) =>
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(body), { status }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      // Build the request for real: the runtime throws here on an option it doesn't take.
+      new Request(input as string, init);
+      return new Response(JSON.stringify(body), { status });
+    });
   afterEach(() => {
     vi.restoreAllMocks();
     forgetFailedClientDocuments();
