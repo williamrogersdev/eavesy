@@ -73,7 +73,9 @@ doesn't list the server.
 ### Ready
 
 - [x] HTTPS, Streamable HTTP, OAuth 2.0 with PKCE (S256), dynamic client
-      registration, refresh-token rotation, RFC 9728 and RFC 8414 metadata,
+      registration and client ID metadata documents (a `client_id` that is
+      the `https` URL of the client's own document, fetched once a day; see
+      `resolveClient` in `web/src/server/mcp-oauth.ts`), refresh-token rotation, RFC 9728 and RFC 8414 metadata,
       401 with `WWW-Authenticate`.
 - [x] Any `https` redirect URI and loopback on any port, so
       `https://claude.ai/api/mcp/auth_callback` and Claude Code both work.
@@ -111,9 +113,6 @@ doesn't list the server.
 
 ### Later
 
-- **Client ID metadata documents (CIMD)**. Claude registers with dynamic
-  client registration today, which works. Newer MCP revisions prefer CIMD
-  and deprecate registration, so add it before clients drop the old way.
 - **The 2026-07-28 MCP revision**, which is stateless (`server/discover`,
   no `initialize`). Claude still sends `initialize`, and the server answers
   the 2025 revisions only: a request with a newer `MCP-Protocol-Version`

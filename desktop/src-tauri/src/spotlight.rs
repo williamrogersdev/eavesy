@@ -1404,57 +1404,6 @@ pub async fn open_app_by_query(app: &AppHandle, target: &str) -> Result<MacApp, 
     Ok(found)
 }
 
-pub fn quit_app_target(
-    bundle_id: Option<&str>,
-    pid: Option<i32>,
-    force: bool,
-) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        if force {
-            if let Some(p) = pid {
-                let status = std::process::Command::new("/bin/kill")
-                    .args(["-9", &p.to_string()])
-                    .status()
-                    .map_err(|e| format!("Could not force quit app: {e}"))?;
-                if status.success() {
-                    return Ok(());
-                }
-            }
-        }
-        if let Some(bid) = bundle_id.filter(|b| !b.is_empty()) {
-            if bid
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-            {
-                let script = format!(r#"tell application id "{bid}" to quit"#);
-                let status = std::process::Command::new("/usr/bin/osascript")
-                    .args(["-e", &script])
-                    .status()
-                    .map_err(|e| format!("Could not quit app: {e}"))?;
-                if status.success() {
-                    return Ok(());
-                }
-            }
-        }
-        if let Some(p) = pid {
-            let status = std::process::Command::new("/bin/kill")
-                .args(["-TERM", &p.to_string()])
-                .status()
-                .map_err(|e| format!("Could not quit app: {e}"))?;
-            if status.success() {
-                return Ok(());
-            }
-        }
-        Err("Could not quit that application.".to_string())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (bundle_id, pid, force);
-        Err("Quitting applications is supported on macOS.".to_string())
-    }
-}
-
 pub fn open_file_path(
     app: &AppHandle,
     path: &str,
@@ -1524,90 +1473,6 @@ pub fn open_safe_url(app: &AppHandle, url: &str, hide_panel: bool) -> Result<(),
     }
 }
 
-pub fn run_allowlisted_system_action(
-    app: &AppHandle,
-    action_id: &str,
-    query: Option<&str>,
-) -> Result<(), String> {
-    let _ = sqlite::record_spotlight_usage(app, &format!("sys:{action_id}"), "system", query);
-    hide_spotlight_nonblocking(app, false);
-
-    #[cfg(target_os = "macos")]
-    {
-        let run = |prog: &str, args: &[&str]| -> Result<(), String> {
-            let status = std::process::Command::new(prog)
-                .args(args)
-                .status()
-                .map_err(|e| format!("Could not run system action: {e}"))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!("System action '{action_id}' failed."))
-            }
-        };
-
-        match action_id {
-            "sleep" => run("/usr/bin/pmset", &["sleepnow"]),
-            "lock_screen" => run(
-                "/usr/bin/osascript",
-                &[
-                    "-e",
-                    r#"tell application "System Events" to keystroke "q" using {control down, command down}"#,
-                ],
-            ),
-            "empty_trash" => run(
-                "/usr/bin/osascript",
-                &["-e", r#"tell application "Finder" to empty trash"#],
-            ),
-            "toggle_dark_mode" => run(
-                "/usr/bin/osascript",
-                &[
-                    "-e",
-                    r#"tell application "System Events" to tell appearance preferences to set dark mode to not dark mode"#,
-                ],
-            ),
-            "hide_other_apps" => run(
-                "/usr/bin/osascript",
-                &[
-                    "-e",
-                    r#"tell application "System Events" to set visible of every process whose visible is true and frontmost is false to false"#,
-                ],
-            ),
-            "system_settings" => run("/usr/bin/open", &["x-apple.systempreferences:"]),
-            "settings_wifi" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.wifi-settings-extension"],
-            ),
-            "settings_bluetooth" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.BluetoothSettings"],
-            ),
-            "settings_sound" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.Sound-Settings.extension"],
-            ),
-            "settings_displays" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.Displays-Settings.extension"],
-            ),
-            "settings_keyboard" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.Keyboard-Settings.extension"],
-            ),
-            "settings_privacy" => run(
-                "/usr/bin/open",
-                &["x-apple.systempreferences:com.apple.preference.security"],
-            ),
-            other => Err(format!("Unknown system action '{other}'.")),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = action_id;
-        Err("System actions are supported on macOS.".to_string())
-    }
-}
-
 /* -------------------------------------------------------------------------- */
 /*  Tauri IPC Commands                                                        */
 /* -------------------------------------------------------------------------- */
@@ -1637,15 +1502,6 @@ pub async fn spotlight_open_app(
 }
 
 #[tauri::command]
-pub async fn spotlight_quit_app(
-    bundle_id: Option<String>,
-    pid: Option<i32>,
-    force: Option<bool>,
-) -> Result<(), String> {
-    quit_app_target(bundle_id.as_deref(), pid, force.unwrap_or(false))
-}
-
-#[tauri::command]
 pub async fn spotlight_open_file(
     app: AppHandle,
     path: String,
@@ -1658,15 +1514,6 @@ pub async fn spotlight_open_file(
 #[tauri::command]
 pub async fn spotlight_open_url(app: AppHandle, url: String) -> Result<(), String> {
     open_safe_url(&app, &url, true)
-}
-
-#[tauri::command]
-pub async fn spotlight_run_system_action(
-    app: AppHandle,
-    action_id: String,
-    query: Option<String>,
-) -> Result<(), String> {
-    run_allowlisted_system_action(&app, &action_id, query.as_deref())
 }
 
 #[tauri::command]
