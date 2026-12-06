@@ -1,6 +1,9 @@
 import type { ProcessingEnv } from './shared';
 
-/** True of an import (`i`) and its recording (`m`) that nobody cancelled, deleted or failed. Shared by every guarded import write. */
+/**
+ * True of an import and its recording that nobody cancelled, deleted or failed. Shared by every
+ * guarded import write. The query around it must alias `recording_imports` as `i` and `meetings` as `m`.
+ */
 export const IMPORT_STILL_WANTED = `i.state = 'processing' AND m.deleted_at IS NULL AND m.status != 'failed'`;
 
 /** Guard the insert and its conflict update in one SQLite statement/snapshot. */
