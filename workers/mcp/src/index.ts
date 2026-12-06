@@ -824,7 +824,7 @@ const TOOL_DEFS: ToolDef[] = [
       'Find the passages in the user\'s recordings where something was said, with who-said-when detail: each passage has the ' +
       'recording\'s meeting_id and title, start and end times, and the words spoken. Use it for exact quotes or to locate the ' +
       'moment a topic came up; use search to find whole items. To look inside one recording only, start the query with the words ' +
-      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. A note says when only the newest recordings were read, so no passages is not proof nothing was said. ' +
+      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. A note says when the words were looked for in the newest recordings only, so no passages is not proof nothing was said. ' +
       'Counts against the user\'s daily search quota.',
     inputSchema: {
       type: 'object',

@@ -43,8 +43,8 @@ function folded(column: SQLWrapper, query: string): SQL {
 }
 const fields = { id: transcriptSegments.id, meetingId: meetings.id, title: meetings.title, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text };
 type LibrarySearchOptions = { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string };
-/** Said when only the newest recordings were read, so "nothing found" is not read as "not in the library". */
-export const NARROWED_WARNING = `Only the ${FALLBACK_RECORDINGS} newest recordings in range were searched. Older recordings may hold more.`;
+/** Said when the words were looked for in the newest recordings only (a match by meaning can still come from an older one), so "nothing found" is not read as "not in the library". */
+export const NARROWED_WARNING = `The words were looked for in the ${FALLBACK_RECORDINGS} newest recordings in range only. Older recordings may hold more.`;
 /** The passages for a question. `narrowed` is set when older recordings were left unread, also when nothing was found. */
 export async function librarySearch(db: AppDb, userId: string, question: string, opts: LibrarySearchOptions = {}): Promise<{ sources: LibrarySource[]; narrowed: boolean }> {
   const state = { narrowed: false };
