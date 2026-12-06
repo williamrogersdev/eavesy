@@ -20,5 +20,6 @@
   "advertising": false,
   "parentalControls": false,
   "ageAssurance": false,
-  "healthOrWellnessTopics": false
+  "healthOrWellnessTopics": false,
+  "socialMedia": false
 }

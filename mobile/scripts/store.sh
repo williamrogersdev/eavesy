@@ -45,7 +45,9 @@ ruby -rjson -e 'File.write(ARGV[0], JSON.generate(key_id: ARGV[1], issuer_id: AR
   "$work/key.json" "$APPLE_API_KEY" "$APPLE_API_ISSUER" "$key_path"
 chmod 600 "$work/key.json"
 
-args=(--api_key_path "$work/key.json" --app_version "$version")
+args=(--api_key_path "$work/key.json" --app_version "$version"
+  --metadata_path "$root/store/metadata" --app_rating_config_path "$root/store/age_rating.json")
+export REVIEW_NOTES_FILE="$root/store/review_notes.txt"
 if [ -n "${SCREENSHOTS:-}" ]; then
   ls "$SCREENSHOTS"/*.png >/dev/null 2>&1 || { echo "No .png files in $SCREENSHOTS" >&2; exit 1; }
   # deliver wants a folder per language.

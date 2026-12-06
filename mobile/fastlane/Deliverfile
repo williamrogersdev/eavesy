@@ -1,10 +1,8 @@
 # What `scripts/store.sh` hands to fastlane deliver. The texts are in
-# store/metadata; who App Review may call and the account it signs in with
+# store/metadata (the script passes the paths); who App Review may call and the account it signs in with
 # come from the environment, never from the repository.
 app_identifier "com.eavesy.mobile"
 platform "ios"
-metadata_path "./store/metadata"
-app_rating_config_path "./store/age_rating.json"
 skip_binary_upload true
 overwrite_screenshots true
 force true # no HTML preview to confirm: nobody is at the keyboard
@@ -24,6 +22,8 @@ review = {
   email_address: ENV["REVIEW_EMAIL"],
   demo_user: ENV["REVIEW_DEMO_USER"],
   demo_password: ENV["REVIEW_DEMO_PASSWORD"],
-  notes: File.read(File.join(__dir__, "..", "store", "review_notes.txt")),
+  notes: File.read(ENV.fetch("REVIEW_NOTES_FILE")),
 }.reject { |_, value| value.to_s.empty? }
-app_review_information(review)
+# Apple takes the review details whole or not at all: sending the listing
+# without a contact leaves them as they are.
+app_review_information(review) if review[:phone_number]
