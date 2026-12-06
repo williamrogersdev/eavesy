@@ -58,8 +58,8 @@ async function startSession(body: Record<string, unknown>, status = 201) {
   });
   expect(response.status).toBe(status);
   const { meetingId } = (await response.json()) as { meetingId: string };
-  return (await row<{ id: string; title: string; context_blurb: string | null; calendar_event_id: string | null }>(
-    'SELECT id, title, context_blurb, calendar_event_id FROM meetings WHERE id = ?',
+  return (await row<{ id: string; title: string; context_blurb: string | null; calendar_event_id: string | null; kind: string | null }>(
+    'SELECT id, title, context_blurb, calendar_event_id, kind FROM meetings WHERE id = ?',
     meetingId,
   ))!;
 }
@@ -169,6 +169,9 @@ describe('POST /api/sessions with a calendar', () => {
       [meeting.id]: { source: 'desktop', kind: 'meeting' },
       [memo.id]: { source: 'desktop', kind: 'recording' },
     });
+    // Kept on the recording too, so the change feed can tell phones which ones are meetings.
+    expect(meeting.kind).toBe('meeting');
+    expect(memo.kind).toBeNull();
   });
 
   it('logs the start on a retry once, if the first try saved the meeting but not the log', async () => {

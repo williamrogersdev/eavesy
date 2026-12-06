@@ -181,6 +181,7 @@ export const Route = createFileRoute('/api/sessions/')({
           language: parsed.data.language,
           contextBlurb: event ? [parsed.data.contextBlurb, eventBrief(event)].filter(Boolean).join('\n\n') : parsed.data.contextBlurb,
           calendarEventId: event?.id,
+          kind: parsed.data.kind,
           folderId: projectId,
           localFolderSlug: parsed.data.localFolderSlug,
           deviceId: actor.deviceId,
