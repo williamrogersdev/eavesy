@@ -17,10 +17,10 @@ final class LibraryTests: XCTestCase {
 
     private func change(_ type: String = "capture", _ id: String, kind: String = "note", title: String? = "A note", at created: Double = 1_000,
                         updated: Double? = nil, deleted: Double? = nil, preview: String? = nil, duration: Double? = nil,
-                        source: String? = nil, clientId: String? = nil) -> LibraryChange {
+                        source: String? = nil, clientId: String? = nil, meeting: Bool? = nil) -> LibraryChange {
         LibraryChange(type: type, id: id, clientId: clientId, kind: kind, title: title, preview: preview, contentType: nil, bytes: nil,
                       durationSec: duration, createdAt: created, updatedAt: updated ?? created, deletedAt: deleted, hasThumb: nil,
-                      deviceName: nil, thisDevice: nil, source: source)
+                      deviceName: nil, thisDevice: nil, source: source, meeting: meeting)
     }
 
     func testAPageOfTheFeedIsStoredWithItsCursor() throws {
@@ -70,18 +70,21 @@ final class LibraryTests: XCTestCase {
     func testFiltersSplitVoiceNotesFromMeetings() throws {
         try library.apply([
             change("session", "short", kind: "recording", duration: 40),
+            // Length says nothing: a long voice note stays a voice note.
             change("session", "long", kind: "recording", duration: 3_600),
+            change("session", "met", kind: "recording", duration: 300, meeting: true),
             change("session", "bot", kind: "recording", duration: 60, source: "bot"),
             change("capture", "note"),
             change("capture", "shot", kind: "screenshot"),
             change("capture", "old", kind: "image"),
             change("capture", "pic", kind: "photo"),
         ], cursor: "c")
-        XCTAssertEqual(library.page(.voice).map(\.remoteId), ["short"])
-        XCTAssertEqual(Set(library.page(.meetings).map(\.remoteId)), ["long", "bot"])
+        XCTAssertEqual(Set(library.page(.voice).map(\.remoteId)), ["short", "long"])
+        XCTAssertEqual(Set(library.page(.meetings).map(\.remoteId)), ["met", "bot"])
         XCTAssertEqual(library.page(.notes).map(\.remoteId), ["note"])
         XCTAssertEqual(Set(library.page(.pictures).map(\.remoteId)), ["shot", "old", "pic"])
-        XCTAssertTrue(library.item("session:long")?.isMeeting == true)
+        XCTAssertTrue(library.item("session:met")?.isMeeting == true)
+        XCTAssertFalse(library.item("session:long")?.isMeeting == true)
         XCTAssertEqual(library.item("capture:old")?.kind, .screenshot)
     }
 
