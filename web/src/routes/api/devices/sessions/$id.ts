@@ -6,6 +6,7 @@ import * as activityRepo from '@/db/repo/activity';
 import * as meetingsRepo from '@/db/repo/meetings';
 import { resolveIngestActor } from '@/server/device-auth';
 import { publishSync } from '@/server/drops-hub';
+import { reportError } from '@/server/observability';
 
 /** A recording the cloud is done with. One still being made is cancelled with DELETE /api/sessions/:id instead. */
 const FINISHED = new Set(['complete', 'failed']);
@@ -34,8 +35,18 @@ export const Route = createFileRoute('/api/devices/sessions/$id')({
         if (meeting.deletedAt !== null) return Response.json({ ok: true });
         if (!FINISHED.has(meeting.status)) return Response.json({ error: 'not_finished' }, { status: 409 });
         if (await meetingsRepo.softDelete(db, { meetingId: meeting.id, userId: actor.userId, onlyLive: true })) {
-          await activityRepo.log(db, { userId: actor.userId, eventType: 'meeting.delete', meetingId: meeting.id });
-          await publishSync(actor.userId, actor.deviceId);
+          // The delete is committed: a failure past here must not answer 500, or the
+          // device's retry finds it deleted and nothing is logged or announced.
+          try {
+            await activityRepo.log(db, { userId: actor.userId, eventType: 'meeting.delete', meetingId: meeting.id });
+          } catch (error) {
+            reportError('[devices/sessions] activity log', error, { userId: actor.userId, meetingId: meeting.id });
+          }
+          try {
+            await publishSync(actor.userId, actor.deviceId);
+          } catch (error) {
+            reportError('[devices/sessions] publish sync', error, { userId: actor.userId, meetingId: meeting.id });
+          }
         }
         return Response.json({ ok: true });
       },

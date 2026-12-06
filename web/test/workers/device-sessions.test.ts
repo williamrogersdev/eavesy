@@ -4,6 +4,17 @@ import { Route as deleteRoute } from '../../src/routes/api/devices/sessions/$id'
 import { Route as audioRoute } from '../../src/routes/api/devices/sessions/$id/audio';
 import { handler, insertMeeting, insertUser, resetTables, row, testEnv } from './support';
 
+async function segment(meetingId: string, idx: number, track: 'mixed' | 'mic' | 'system', bytes: Uint8Array) {
+  const key = `users/user_phone/meetings/${meetingId}/segments/${idx}-${track}.m4a`;
+  await testEnv.DB.prepare(
+    `INSERT INTO meeting_segments (id, meeting_id, idx, track, r2_key, bytes, offset_ms, duration_ms, transcribe_status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 60000, 'complete', ?)`,
+  )
+    .bind(`seg_${meetingId}_${idx}_${track}`, meetingId, idx, track, key, bytes.byteLength, idx * 60_000, Date.now())
+    .run();
+  await testEnv.AUDIO_BUCKET.put(key, bytes);
+}
+
 const actor = vi.hoisted(() => ({ userId: 'user_phone' }));
 vi.mock('../../src/server/device-auth', () => ({
   resolveIngestActor: async () => ({ userId: actor.userId, deviceId: 'dev_phone', isAnonymous: false }),
@@ -45,7 +56,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   actor.userId = 'user_phone';
   synced.count = 0;
-  await resetTables('activity_log', 'meetings', 'users');
+  await resetTables('activity_log', 'meeting_segments', 'meetings', 'users');
   await insertUser('user_phone');
   await insertUser('user_other');
   await insertMeeting({ id: 'm_done', userId: 'user_phone', status: 'complete', audioR2Key: KEY });
@@ -135,5 +146,72 @@ describe('GET /api/devices/sessions/:id/audio', () => {
 
   it('answers 404 for a recording with no audio yet', async () => {
     expect((await listen('m_live')).status).toBe(404);
+  });
+});
+
+describe('a recording finished from its minutes (no one file)', () => {
+  async function parts(id: string, query: string, range?: string) {
+    return audio({
+      request: new Request(`https://eavesy.test/api/devices/sessions/${id}/audio?${query}`, { headers: range ? { range } : undefined }),
+      params: { id },
+    });
+  }
+
+  beforeEach(async () => {
+    await insertMeeting({ id: 'm_phone', userId: 'user_phone', status: 'complete' });
+    await segment('m_phone', 1, 'mic', new Uint8Array([10, 11, 12, 13]));
+    await segment('m_phone', 0, 'mic', new Uint8Array([1, 2, 3]));
+    // Two tracks of one minute: the mic plays.
+    await segment('m_phone', 0, 'system', new Uint8Array([9, 9, 9]));
+  });
+
+  it('lists one part per minute, in order', async () => {
+    const response = await parts('m_phone', 'parts=1');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      whole: false,
+      parts: [
+        { index: 0, offsetMs: 0, durationMs: 60_000 },
+        { index: 1, offsetMs: 60_000, durationMs: 60_000 },
+      ],
+    });
+    // The plain route has no one file to give.
+    expect((await listen('m_phone')).status).toBe(404);
+  });
+
+  it('streams one minute, with ranges', async () => {
+    const whole = await parts('m_phone', 'part=0');
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('content-type')).toBe('audio/mp4');
+    expect(new Uint8Array(await whole.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    const ranged = await parts('m_phone', 'part=1', 'bytes=1-2');
+    expect(ranged.status).toBe(206);
+    expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(new Uint8Array([11, 12]));
+  });
+
+  it('types a minute from its key when the object has no type of its own', async () => {
+    const key = 'users/user_phone/meetings/m_phone/segments/2-mixed.wav';
+    await testEnv.DB.prepare(
+      `INSERT INTO meeting_segments (id, meeting_id, idx, track, r2_key, bytes, offset_ms, duration_ms, transcribe_status, created_at)
+       VALUES ('seg_wav', 'm_phone', 2, 'mixed', ?, 2, 120000, 60000, 'complete', ?)`,
+    )
+      .bind(key, Date.now())
+      .run();
+    await testEnv.AUDIO_BUCKET.put(key, new Uint8Array([4, 5]));
+    const response = await parts('m_phone', 'part=2');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('audio/wav');
+  });
+
+  it('answers 404 for a minute that isn’t there, or another user’s', async () => {
+    expect((await parts('m_phone', 'part=7')).status).toBe(404);
+    expect((await parts('m_phone', 'part=x')).status).toBe(404);
+    actor.userId = 'user_other';
+    expect((await parts('m_phone', 'parts=1')).status).toBe(404);
+    expect((await parts('m_phone', 'part=0')).status).toBe(404);
+  });
+
+  it('says when a recording has one file too', async () => {
+    expect(await (await parts('m_done', 'parts=1')).json()).toEqual({ whole: true, parts: [] });
   });
 });
