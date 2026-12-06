@@ -312,6 +312,12 @@ fn prune_does_nothing_when_root_cannot_be_listed() {
     std::fs::create_dir_all(root.join("x")).unwrap();
     state_row(&conn, &root.join("a").join("summary.md"));
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&root).is_ok() {
+        // Running as root: permissions do not apply, so nothing is unreadable.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        return;
+    }
     let result = prune_missing_file_state_in(&mut conn, &root);
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(result.unwrap(), 0);

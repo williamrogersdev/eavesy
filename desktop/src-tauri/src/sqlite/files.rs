@@ -363,6 +363,11 @@ pub(crate) fn record_file_observation_in(
 /// at least one entry (an unmounted volume leaves a missing or empty mount
 /// point). A row goes only when it lies under `root` and its folder is
 /// confirmed absent (`NotFound`); any other error keeps the row.
+///
+/// If a pruned folder later reappears (restored from Trash, remounted), its files
+/// are classified like any file with no baseline: one matching the content the app
+/// would write is re-adopted as the baseline, anything else counts as an edit, the
+/// same as for a folder the app has never seen.
 pub fn prune_missing_file_state<R: Runtime>(app: &AppHandle<R>, root: &Path) -> Result<usize, String> {
     let mut conn = open(app)?;
     prune_missing_file_state_in(&mut conn, root)
