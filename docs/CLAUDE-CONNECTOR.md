@@ -85,7 +85,9 @@ doesn't list the server.
 - [ ] **A test account** with sample recordings, notes and action items, for
       Anthropic's reviewer. Don't put its password in the portal; they ask
       for it by email.
-- [ ] **Check the firewall**: the OAuth endpoints must answer Anthropic's
+- [ ] **Check the firewall**: Anthropic's connector docs
+      (claude.com/docs/connectors/building/authentication, read 2026-12-05;
+      confirm the values there) say the OAuth endpoints must answer its
       servers (`160.79.104.0/21`) within 10 seconds. A Cloudflare WAF or bot
       rule on `mcp.eavesy.com` that challenges them breaks connecting.
 - [ ] **Run every tool** through the Inspector and as a custom connector on

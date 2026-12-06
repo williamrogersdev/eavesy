@@ -42,8 +42,11 @@ people this week?"*, *"Prep me for my 1:1 with Sam."*
 
 ## Tools
 
-Twelve tools read, and are marked read-only so Claude can run them without
-asking each time. Five change something, and need write access.
+The first eight only read, and are marked read-only so Claude can run them
+without asking each time. The next four change nothing in your library but
+are not read-only: they reach you on your Mac, add a report for you to
+review, or end the connection. The last five change your library and need
+write access.
 
 | Tool | What it does |
 |---|---|

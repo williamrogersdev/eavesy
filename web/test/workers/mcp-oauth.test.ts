@@ -202,7 +202,10 @@ describe('MCP OAuth client registration', () => {
   });
 
   it('rate-limits registrations per IP', async () => {
-    for (let i = 0; i < 300; i++) expect((await register()).status).toBe(201);
+    expect((await register()).status).toBe(201);
+    // One short of the hourly limit, without registering hundreds of clients to get there.
+    await testEnv.DB.prepare("UPDATE rate_limits SET count = 299 WHERE key LIKE 'mcp-register:%'").run();
+    expect((await register()).status).toBe(201);
     expect((await register()).status).toBe(429);
   });
 });
