@@ -8,6 +8,8 @@ import { candidateMeetingIds } from '@/server/search/library';
 import { parseSearchQuery } from '@/server/search/query';
 /** How many recordings passages are read from: the best word matches, plus the ones close in meaning. */
 const CANDIDATE_RECORDINGS = 40;
+/** With no candidate from the index, lines are read from this many of the newest recordings in range. */
+const FALLBACK_RECORDINGS = 300;
 const STOP = new Set(['the', 'and', 'for', 'was', 'are', 'did', 'how', 'why', 'who', 'can', 'our', 'your', 'across', 'recording', 'recordings', 'titled', 'what', 'when', 'where', 'which', 'with', 'this', 'that', 'have', 'were', 'does', 'about', 'from', 'they', 'their', 'there', 'would', 'could', 'should', 'meeting', 'meetings']);
 export function requestedRecordingTitle(question: string): string | undefined {
   return /\brecording\s+titled\s+["“]([^"”]+)["”]/iu.exec(question)?.[1].trim();
@@ -84,11 +86,12 @@ export async function librarySources(db: AppDb, userId: string, question: string
   const semanticHit = sql`${meetings.id} IN (SELECT value FROM json_each(${JSON.stringify(semantic)}))`;
   const semanticScore = semantic.length ? sql`CASE WHEN ${semanticHit} THEN 1 ELSE 0 END` : sql`0`;
   // The search index names the recordings the words are in, so only their lines are read. With no
-  // candidate (a word the index splits differently) every line is read, as before the index.
+  // candidate (a part of a word, or a word the index splits differently) the newest recordings are read.
   const candidates = terms.length ? await candidateMeetingIds(db, userId, parsed, CANDIDATE_RECORDINGS, { since: parsed.since, until: parsed.until }) : [];
-  const within = candidates.length
-    ? sql`${meetings.id} IN (SELECT value FROM json_each(${JSON.stringify([...new Set([...candidates, ...semantic])])}))`
-    : undefined;
+  // That fallback stops at the newest recordings in range, so its cost does not grow with the library.
+  const newest = candidates.length ? [] : (await db.select({ id: meetings.id }).from(meetings).where(owner).orderBy(desc(meetings.startedAt)).limit(FALLBACK_RECORDINGS + 1)).map(row => row.id);
+  const narrowed = newest.length > FALLBACK_RECORDINGS;
+  const within = sql`${meetings.id} IN (SELECT value FROM json_each(${JSON.stringify([...new Set([...(candidates.length ? candidates : newest.slice(0, FALLBACK_RECORDINGS)), ...semantic])])}))`;
   // Rank in SQL BEFORE limiting, so older relevant evidence cannot be crowded
   // out by recent segments matching common words. Hydrate only current rows.
   const rows = await db.select(fields).from(transcriptSegments).innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
@@ -98,7 +101,10 @@ export async function librarySources(db: AppDb, userId: string, question: string
   const counts = new Map<string, number>();
   const diverse = rows.filter(row => { const n = counts.get(row.meetingId) ?? 0; counts.set(row.meetingId, n + 1); return n < 6; });
   const ids = new Set(diverse.map(row => row.id));
-  return boundedSources([...diverse, ...rows.filter(row => !ids.has(row.id))], 48);
+  const sources = boundedSources([...diverse, ...rows.filter(row => !ids.has(row.id))], 48);
+  // Older recordings were not read: the answer must not claim the whole library lacks it.
+  if (narrowed && sources.length) sources[0] = { ...sources[0], contextTruncated: true };
+  return sources;
 }
 function boundedSources(rows: LibrarySource[], limit: number): LibrarySource[] {
   let remaining = 24_000;

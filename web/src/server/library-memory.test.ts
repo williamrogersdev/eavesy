@@ -54,6 +54,19 @@ describe('library evidence boundaries', () => {
     await librarySources(t.db, 'u1', 'launch on 1970-01-01', { ai, vectorize });
     expect(calls).toBe(2);
   });
+  test('a part of a word the index does not know is looked for in the newest recordings only', async () => {
+    const t = setup();
+    // "laun" is no word in the index; the line scan still finds it.
+    expect((await librarySources(t.db, 'u1', 'laun')).map(s => s.meetingId)).toEqual(['m1']);
+    for (let i = 0; i < 300; i++) {
+      t.sqlite.run("INSERT INTO meetings(id,user_id,title,started_at,source,status,created_at,updated_at) VALUES (?,'u1','later',?,'desktop','complete',1,1)", [`n${i}`, 10 + i]);
+    }
+    t.sqlite.run("INSERT INTO transcript_segments(id,meeting_id,start_ms,end_ms,text) VALUES ('sn0','n0',0,1,'A relaunch is planned.')");
+    // 301 recordings: the oldest, m1, is past the bound, and the result says it was narrowed.
+    const sources = await librarySources(t.db, 'u1', 'laun');
+    expect(sources.map(s => s.meetingId)).toEqual(['n0']);
+    expect(sources[0].contextTruncated).toBe(true);
+  });
   test('no matching sources abstains without inference', async () => {
     const t = setup(); let calls = 0;
     const result = await askLibrary(t.db, 'u1', 'nonexistent', { ai: { async run() { calls++; throw new Error('unexpected'); } } });

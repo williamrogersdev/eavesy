@@ -157,9 +157,9 @@ only. A time in the question limits the range. A question that only names a time
 gets the opening lines of that range's longest recordings, with no model call.
 
 When the index names no recording for the words (a part of a word, or a script
-the tokenizer splits differently), every line of the account in range is read,
-as before the index. That scan grows with the library; it returns at most 240
-lines.
+the tokenizer splits differently), lines are read from the 300 newest
+recordings in range instead, so the cost does not grow with the library. When
+older ones were left out, the result is marked as truncated.
 
 ## The iPhone app
 
