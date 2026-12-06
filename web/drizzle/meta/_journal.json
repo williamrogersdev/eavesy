@@ -463,6 +463,13 @@
       "when": 1796518018099,
       "tag": "0065_meeting_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1796519951394,
+      "tag": "0066_search_index",
+      "breakpoints": true
     }
   ]
 }

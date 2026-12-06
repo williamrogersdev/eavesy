@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { Link } from '@/components/ui/app-link';
 import { useCallback, useEffect, useState } from 'react';
-import { AudioLines, Check, Copy, Layers, Loader2, Search, Users, type LucideIcon } from 'lucide-react';
+import { AudioLines, Check, Copy, Image, Layers, Loader2, Search, Users, type LucideIcon } from 'lucide-react';
 import { Chip } from '@/components/launcher/ui';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton } from '@/components/ui/app-page';
 import { isRecord } from '@/lib/json';
@@ -19,6 +19,7 @@ function SearchPage() {
   const [items, setItems] = useState<SearchItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [kind, setKind] = useState<KindFilter>('all');
 
@@ -26,6 +27,7 @@ function SearchPage() {
     const normalized = query.trim();
     if (!normalized) {
       setItems([]);
+      setNote(null);
       setHasSearched(false);
       return;
     }
@@ -34,9 +36,13 @@ function SearchPage() {
     setKind('all');
     setError(null);
     try {
-      const r = await fetch(`/api/search?q=${encodeURIComponent(normalized)}`);
+      // The browser's zone, so "yesterday" and "last week" are the user's own days.
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const r = await fetch(`/api/search?q=${encodeURIComponent(normalized)}&limit=20${tz ? `&tz=${encodeURIComponent(tz)}` : ''}`);
       if (!r.ok) throw new Error(`Search failed (${r.status})`);
-      setItems(parseSearchItems(await r.json()));
+      const body: unknown = await r.json();
+      setItems(parseSearchItems(body));
+      setNote(isRecord(body) && typeof body.note === 'string' ? body.note : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -62,7 +68,7 @@ function SearchPage() {
       <AppPageHeader title="Search" />
 
       <form onSubmit={run} role="search" className="relative">
-        <label htmlFor="semantic-search" className="sr-only">Search recordings and dictations</label>
+        <label htmlFor="semantic-search" className="sr-only">Search recordings, dictations, notes and captures</label>
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ev-ink-2" />
         <input
           id="semantic-search"
@@ -89,6 +95,7 @@ function SearchPage() {
       ) : null}
 
       {error ? <AppAlert>{error}</AppAlert> : null}
+      {note && !error && items.length > 0 ? <p className="text-xs text-ev-ink-2">{note}</p> : null}
 
       {!loading && hasSearched && !error && items.length === 0 ? (
         <AppEmptyState
@@ -100,7 +107,7 @@ function SearchPage() {
 
       <ul aria-live="polite" className="flex flex-col divide-y divide-ev-line">
         {shown.map((item, i) => (
-          <li key={item.kind === 'meeting' ? item.meeting.id : item.dictation?.id ?? `dictation-${i}`}>
+          <li key={`${item.kind}-${item.kind === 'meeting' ? item.meeting.id : item.kind === 'capture' ? item.capture.id : item.dictation?.id ?? i}`}>
             {item.kind === 'meeting' ? (
               <Link
                 href={`/app/meetings/${item.meeting.id}`}
@@ -110,6 +117,22 @@ function SearchPage() {
                   <span className="truncate text-sm font-medium">{item.meeting.title}</span>
                   <span className="shrink-0 text-xs text-ev-ink-2">
                     {new Date(item.meeting.startedAt).toLocaleDateString()}
+                  </span>
+                </div>
+                {item.summary ? <p className="mt-1 line-clamp-2 text-sm text-ev-ink">{item.summary}</p> : null}
+                {item.excerpt ? (
+                  <p className="mt-1 line-clamp-2 text-sm text-ev-ink-2">{item.excerpt}</p>
+                ) : null}
+              </Link>
+            ) : item.kind === 'capture' ? (
+              <Link
+                href={`/app/captures/${item.capture.id}`}
+                className="-mx-2 block rounded-[var(--ev-r-ctl)] px-2 py-3 transition hover:bg-[var(--ev-hover)]"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="truncate text-sm font-medium">{item.capture.title || CAPTURE_LABELS[item.capture.kind] || 'Capture'}</span>
+                  <span className="shrink-0 text-xs text-ev-ink-2">
+                    {CAPTURE_LABELS[item.capture.kind] ?? 'Capture'} · {new Date(item.capture.createdAt).toLocaleDateString()}
                   </span>
                 </div>
                 {item.excerpt ? (
@@ -130,11 +153,15 @@ const KIND_FILTERS: { value: KindFilter; label: string; icon: LucideIcon }[] = [
   { value: 'all', label: 'All', icon: Layers },
   { value: 'meeting', label: 'Meetings', icon: Users },
   { value: 'dictation', label: 'Voice notes', icon: AudioLines },
+  { value: 'capture', label: 'Captures', icon: Image },
 ];
+
+const CAPTURE_LABELS: Record<string, string> = { note: 'Note', image: 'Screenshot', video: 'Screen recording', audio: 'Audio clip' };
 
 interface SearchMeeting {
   kind: 'meeting';
   excerpt?: string;
+  summary?: string;
   meeting: { id: string; title: string; startedAt: number };
 }
 
@@ -173,7 +200,13 @@ function DictationResult({ item }: { item: SearchDictation }) {
   );
 }
 
-type SearchItem = SearchMeeting | SearchDictation;
+interface SearchCapture {
+  kind: 'capture';
+  excerpt?: string;
+  capture: { id: string; kind: string; title: string; createdAt: number };
+}
+
+type SearchItem = SearchMeeting | SearchDictation | SearchCapture;
 
 function parseSearchItems(value: unknown): SearchItem[] {
   if (!isRecord(value) || !Array.isArray(value.items)) return [];
@@ -187,6 +220,12 @@ function parseSearchItems(value: unknown): SearchItem[] {
         : undefined;
       return [{ kind: 'dictation', excerpt, dictation }];
     }
+    if (item.kind === 'capture') {
+      const c = isRecord(item.capture) ? item.capture : null;
+      return c && typeof c.id === 'string' && typeof c.kind === 'string' && typeof c.title === 'string' && typeof c.createdAt === 'number'
+        ? [{ kind: 'capture', excerpt, capture: { id: c.id, kind: c.kind, title: c.title, createdAt: c.createdAt } }]
+        : [];
+    }
     if (item.kind !== 'meeting' || !isRecord(item.meeting)) return [];
     const meeting = item.meeting;
     if (
@@ -199,6 +238,7 @@ function parseSearchItems(value: unknown): SearchItem[] {
     return [{
       kind: 'meeting',
       excerpt,
+      summary: typeof item.summary === 'string' ? item.summary : undefined,
       meeting: { id: meeting.id, title: meeting.title, startedAt: meeting.startedAt },
     }];
   });

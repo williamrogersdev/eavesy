@@ -614,7 +614,10 @@ describe('MCP library items', () => {
       created_at: '2026-10-20T12:00:00.000Z',
       duration_sec: null,
       url: 'https://eavesy.com/app/meetings/meet_words',
+      // No length, no calendar event and one speaker: not a meeting.
+      recording_type: 'voice_note',
     });
+    expect(parsed.total).toBe(7);
     expect(parsed.items[4]).toMatchObject({ kind: 'note', excerpt: '# Groceries - oat milk - pricing stickers', url: null });
 
     expect(await ids(token, 'recent', { kinds: ['note', 'image'] })).toEqual(['cap_note', 'cap_old_note', 'cap_shot']);
@@ -636,15 +639,18 @@ describe('MCP library items', () => {
 
   it('search words across every kind and meaning across recordings and dictations, best first', async () => {
     const { token } = await mint();
-    const { items } = await call(token, 'search', { query: 'pricing' });
-    expect(items.map((item: { id: string; score: number }) => [item.id, item.score])).toEqual([
-      ['meet_words', 1],
-      ['dict_words', 1],
-      ['cap_note', 1],
-      ['cap_shot', 1],
-      ['meet_meaning', 0.7],
-      ['dict_meaning', 0.6],
-    ]);
+    const { items, understood } = await call(token, 'search', { query: 'pricing' });
+    // Word matches first, the title match on top; then what is only close in meaning.
+    expect(items.map((item: { id: string }) => item.id)).toEqual(['meet_words', 'dict_words', 'cap_note', 'cap_shot', 'meet_meaning', 'dict_meaning']);
+    const scores = items.map((item: { score: number }) => item.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(scores[0]).toBeLessThanOrEqual(1);
+    expect(scores[5]).toBeGreaterThan(0);
+    expect(items[0].matched_in).toEqual(expect.arrayContaining(['title', 'notes']));
+    // The passage that matched: here the user's own note on the recording.
+    expect(items[0].excerpt).toBe('Ask Ada about pricing.');
+    expect(items[4].matched_in).toEqual(['meaning']);
+    expect(understood).toEqual({ words: 'pricing' });
     expect(items.find((item: { id: string }) => item.id === 'meet_meaning').excerpt).toBe('We talked about what to charge.');
     expect(items.find((item: { id: string }) => item.id === 'cap_shot').excerpt).toBe('Pricing page: $10 a month');
     expect(vectorQueries).toHaveLength(1);
@@ -1320,7 +1326,11 @@ Will: Bump the cask before Friday.
     expect(await ids(token, 'renewal acme')).toEqual(['m_title']);
     // The words are in different columns.
     expect(await ids(token, 'acme discussion')).toEqual(['m_title']);
-    expect(await ids(token, 'acme zebra')).toEqual([]);
+    // A recording with only some of the words still comes back, after any with all of them.
+    expect(await ids(token, 'acme zebra')).toEqual(['m_title']);
+    expect(await ids(token, 'zebra')).toEqual([]);
+    // Other forms of a word match: "renewed" finds "renewal", "discussions" finds "discussion".
+    expect(await ids(token, 'acme discussions')).toEqual(['m_title']);
     // Recordings are also found by what was said.
     expect(await ids(token, 'bump cask')).toEqual(['m_said']);
     expect(await ids(token, 'cask friday')).toEqual(['m_said']);
@@ -1347,6 +1357,220 @@ Will: Bump the cask before Friday.
     expect(found.note).toEqual(expect.stringContaining('unavailable'));
     expect(await testEnv.DB.prepare(`SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'budget:user:search:%' AND count > 0`).first()).toEqual({ n: 0 });
     expect((await call(token, 'search_meetings', { query: 'acme renewal' })).map((meeting: { id: string }) => meeting.id)).toEqual(['m_title']);
+  });
+});
+
+describe('MCP search reads the time, the kind and the person from the question', () => {
+  const DAY = 86_400_000;
+  // Monday 00:00 UTC of this week, and of last week: the tests hold on any day they run.
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  const THIS_WEEK = today - ((new Date(today).getUTCDay() + 6) % 7) * DAY;
+  const LAST_WEEK = THIS_WEEK - 7 * DAY;
+  let modelCalls = 0;
+  const searchEnv = () =>
+    ({
+      DB: testEnv.DB,
+      AUDIO_BUCKET: testEnv.AUDIO_BUCKET,
+      AI: { run: async () => { modelCalls += 1; return { data: [Array.from({ length: 1024 }, () => 0.1)] }; } },
+      VECTORIZE: { query: async () => ({ matches: [] }) },
+    }) as unknown as Parameters<typeof mcpWorker.fetch>[1];
+  const call = async (token: string, name: string, args: Record<string, unknown>) => {
+    const body = (await (await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      searchEnv(),
+    )).json()) as { result?: { isError?: boolean; content?: { text: string }[] } };
+    expect(body.result?.isError, JSON.stringify(body)).toBeUndefined();
+    return JSON.parse(body.result?.content?.[0]?.text ?? 'null') as {
+      items: { id: string; excerpt: string | null; summary?: string; recording_type?: string; matched_in?: string[] }[];
+      understood?: { words?: string; people?: string[]; since?: string; until?: string; kinds?: string[]; recording_type?: string };
+      total: number;
+      by_day?: { date: string; count: number }[];
+      note?: string;
+    };
+  };
+  const idsOf = (result: { items: { id: string }[] }) => result.items.map((item) => item.id);
+
+  beforeEach(async () => {
+    modelCalls = 0;
+    const meeting = `INSERT INTO meetings (id, user_id, title, description, started_at, duration_sec, source, status, transcript_kind, speaker_names_json, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, 'desktop', 'complete', ?, ?, ?, ?)`;
+    const at = (id: string, user: string, title: string, when: number, seconds: number, kind: string, names: string | null = null) =>
+      testEnv.DB.prepare(meeting).bind(id, user, title, when, seconds, kind, names, when, when);
+    await testEnv.DB.prepare(`INSERT OR IGNORE INTO users (id, email, created_at, updated_at) VALUES ('user_other', 'other@example.com', 1, 1)`).run();
+    await testEnv.DB.batch([
+      // Last week: one real meeting, three short voice notes.
+      at('m_roadmap', 'user_mcp', 'Roadmap planning', LAST_WEEK + DAY + 3_600_000, 1_800, 'conversation', JSON.stringify({ you: 'Will', them: 'Jake Miller' })),
+      at('m_note_a', 'user_mcp', 'Voice note', LAST_WEEK + DAY, 12, 'solo'),
+      at('m_note_b', 'user_mcp', 'Voice note', LAST_WEEK + 2 * DAY, 45, 'solo'),
+      at('m_note_c', 'user_mcp', 'Voice note', LAST_WEEK + 3 * DAY, 20, 'solo'),
+      // An in-person meeting is recorded as one speaker; the device says it is a meeting (set below).
+      at('m_pricing_now', 'user_mcp', 'Catch-up', Date.now() - 1_000, 900, 'solo'),
+      at('m_pricing_old', 'user_mcp', 'Pricing workshop', LAST_WEEK - 60 * DAY, 2_400, 'conversation'),
+      at('m_theirs', 'user_other', 'Pricing with Jake Miller', LAST_WEEK + DAY, 1_800, 'conversation', JSON.stringify({ them: 'Jake Miller' })),
+      testEnv.DB.prepare(
+        `INSERT INTO summaries (id, meeting_id, tldr, decisions_json, action_items_json, follow_ups_json, open_questions_json, topics_json, mentions_json, generated_by_model, generated_at)
+         VALUES ('s_roadmap', 'm_roadmap', 'Agreed the first-quarter roadmap and who owns the importer.', '[]', '[]', '[]', '[]', '[]', '[]', 'test', ?)`,
+      ).bind(LAST_WEEK),
+      testEnv.DB.prepare(
+        `INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES
+         ('sg_1', 'm_roadmap', 0, 1000, 'them', 'The importer should ship before the billing work.'),
+         ('sg_2', 'm_pricing_now', 0, 1000, 'you', 'We priced the team plan at twelve dollars.'),
+         ('sg_3', 'm_note_b', 0, 1000, 'you', 'Remember to water the plants.')`,
+      ),
+    ]);
+    await testEnv.DB.prepare(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_pricing_now'`).run();
+  });
+
+  afterEach(async () => {
+    await testEnv.DB.batch([
+      testEnv.DB.prepare('DELETE FROM transcript_segments'),
+      testEnv.DB.prepare('DELETE FROM summaries'),
+      testEnv.DB.prepare('DELETE FROM meetings'),
+      testEnv.DB.prepare('DELETE FROM rate_limits'),
+      testEnv.DB.prepare(`DELETE FROM users WHERE id = 'user_other'`),
+    ]);
+  });
+
+  it('list last week’s meetings, not its voice notes, with each summary, and no model call', async () => {
+    const { token } = await mint();
+    const found = await call(token, 'search', { query: 'look at the meetings I had last week' });
+    expect(idsOf(found)).toEqual(['m_roadmap']);
+    expect(found.items[0]).toMatchObject({ recording_type: 'meeting', excerpt: 'Agreed the first-quarter roadmap and who owns the importer.' });
+    expect(found.total).toBe(1);
+    expect(found.understood).toEqual({
+      since: new Date(LAST_WEEK).toISOString(),
+      until: new Date(THIS_WEEK - 1).toISOString(),
+      kinds: ['meeting'],
+      recording_type: 'meeting',
+    });
+    expect(modelCalls).toBe(0);
+    // recent with the filter set gives the same.
+    expect(idsOf(await call(token, 'recent', { recording_type: 'meeting', since: new Date(LAST_WEEK).toISOString(), until: new Date(THIS_WEEK - 1).toISOString() }))).toEqual(['m_roadmap']);
+    // A week with no meeting in it lists its recordings instead, and says so.
+    await testEnv.DB.prepare(`UPDATE meetings SET transcript_kind = 'solo' WHERE id = 'm_roadmap'`).run();
+    const none = await call(token, 'search', { query: 'meetings last week', limit: 2 });
+    expect(idsOf(none)).toEqual(['m_note_b', 'm_roadmap']);
+    expect(none.note).toContain('marked as a meeting');
+    expect(none.understood?.recording_type).toBeUndefined();
+    await testEnv.DB.prepare(`UPDATE meetings SET transcript_kind = 'conversation' WHERE id = 'm_roadmap'`).run();
+    // A short recording the device started as a meeting is one.
+    await testEnv.DB.prepare(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_note_a'`).run();
+    expect(idsOf(await call(token, 'search', { query: 'meetings last week' }))).toEqual(['m_roadmap', 'm_note_a']);
+  });
+
+  it('list a busy week’s voice recordings by the longest, count them by day, and say so', async () => {
+    const { token } = await mint();
+    const found = await call(token, 'search', { query: 'look at the voice recordings I had last week', limit: 2 });
+    // The two longest of three, newest first.
+    expect(idsOf(found)).toEqual(['m_note_c', 'm_note_b']);
+    expect(found.items.every((item) => item.recording_type === 'voice_note')).toBe(true);
+    expect(found.items[1].excerpt).toBe('Remember to water the plants.');
+    expect(found.total).toBe(3);
+    expect(found.by_day).toEqual([1, 2, 3].map((n) => ({ date: new Date(LAST_WEEK + n * DAY).toISOString().slice(0, 10), count: 1 })));
+    expect(found.note).toContain('2 longest of 3');
+    expect(modelCalls).toBe(0);
+  });
+
+  it('find what was said with a person in a stretch of time', async () => {
+    const { token } = await mint();
+    const found = await call(token, 'search', { query: 'what did I talk about with Jake last week' });
+    expect(idsOf(found)).toEqual(['m_roadmap']);
+    expect(found.understood?.people).toEqual(['jake']);
+    expect(found.items[0].matched_in).toEqual(['people']);
+    expect(found.items[0].summary ?? found.items[0].excerpt).toContain('first-quarter roadmap');
+  });
+
+  it('look for a topic in this week’s meetings only, in any form of the word', async () => {
+    const { token } = await mint();
+    const found = await call(token, 'search', { query: 'what did my meetings say about pricing this week' });
+    // "pricing" finds "priced"; the older workshop is out of range.
+    expect(idsOf(found)).toEqual(['m_pricing_now']);
+    expect(found.items[0].excerpt).toContain('priced the team plan');
+    expect(found.items[0].matched_in).toEqual(['transcript']);
+    expect(found.understood).toMatchObject({ words: 'pricing', recording_type: 'meeting' });
+    // A filter the caller sets wins over the time in the question.
+    const wide = await call(token, 'search', { query: 'pricing this week', since: new Date(LAST_WEEK - 90 * DAY).toISOString() });
+    expect(idsOf(wide)).toEqual(['m_pricing_old', 'm_pricing_now']);
+  });
+
+  it('look for a name after "with" as plain words when no recording has it whole, and say so', async () => {
+    const { token } = await mint();
+    // "Billing Importer" is no person, and no recording has those two words together.
+    const found = await call(token, 'search', { query: 'what ships with Billing Importer' });
+    expect(idsOf(found)).toEqual(['m_roadmap']);
+    expect(found.understood?.people).toBeUndefined();
+    expect(found.understood?.words).toBe('ships billing importer');
+    expect(found.note).toContain('looked for as ordinary words');
+  });
+
+  it('follow the guests of a calendar event, and index a recording’s lines once it is complete', async () => {
+    const { token } = await mint();
+    const now = Date.now();
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO calendar_connections (id, user_id, provider, account_email, refresh_token_encrypted) VALUES ('conn_1', 'user_mcp', 'google', 'me@example.com', 'sealed')`),
+      testEnv.DB.prepare(
+        `INSERT INTO calendar_events (id, user_id, connection_id, provider_event_id, title, starts_at, ends_at, participants_json)
+         VALUES ('cal_1', 'user_mcp', 'conn_1', 'g_1', 'Sync', ?, ?, '[]')`,
+      ).bind(now, now),
+    ]);
+    try {
+      await testEnv.DB.prepare(`UPDATE meetings SET calendar_event_id = 'cal_1' WHERE id = 'm_note_a'`).run();
+      expect(idsOf(await call(token, 'search', { query: 'with Priya' }))).toEqual([]);
+      await testEnv.DB.prepare(`UPDATE calendar_events SET participants_json = ? WHERE id = 'cal_1'`)
+        .bind(JSON.stringify([{ name: 'Priya Raman', email: 'priya@example.com' }])).run();
+      expect(idsOf(await call(token, 'search', { query: 'with Priya' }))).toEqual(['m_note_a']);
+
+      // Lines that arrive while a recording is being transcribed are indexed when it completes.
+      await testEnv.DB.prepare(
+        `INSERT INTO meetings (id, user_id, title, description, started_at, source, status, created_at, updated_at)
+         VALUES ('m_live', 'user_mcp', 'Untitled', '', ?, 'desktop', 'processing', ?, ?)`,
+      ).bind(now, now, now).run();
+      await testEnv.DB.prepare(`INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('sg_live', 'm_live', 0, 1000, 'you', 'The xylophone budget is approved.')`).run();
+      expect(idsOf(await call(token, 'search', { query: 'xylophone' }))).toEqual([]);
+      await testEnv.DB.prepare(`UPDATE meetings SET status = 'complete' WHERE id = 'm_live'`).run();
+      expect(idsOf(await call(token, 'search', { query: 'xylophone' }))).toEqual(['m_live']);
+    } finally {
+      await testEnv.DB.prepare(`UPDATE meetings SET calendar_event_id = NULL`).run();
+      await testEnv.DB.prepare(`DELETE FROM calendar_events WHERE id = 'cal_1'`).run();
+      await testEnv.DB.prepare(`DELETE FROM calendar_connections WHERE id = 'conn_1'`).run();
+    }
+  });
+
+  it('never match another account’s recordings', async () => {
+    const { token } = await mint();
+    expect(idsOf(await call(token, 'search', { query: 'pricing with Jake Miller' }))).not.toContain('m_theirs');
+    expect(idsOf(await call(token, 'search', { query: 'Jake Miller' }))).toEqual(['m_roadmap']);
+  });
+
+  it('keep the index current when a recording is renamed, summarized or deleted', async () => {
+    const { token } = await mint();
+    await testEnv.DB.prepare(`UPDATE meetings SET title = 'Quarterly zeppelin review' WHERE id = 'm_note_a'`).run();
+    expect(idsOf(await call(token, 'search', { query: 'zeppelin' }))).toEqual(['m_note_a']);
+    expect(idsOf(await call(token, 'search', { query: 'roadmap' }))).toEqual(['m_roadmap']);
+    await testEnv.DB.prepare(`UPDATE summaries SET tldr = 'Talked about the aardvark budget.' WHERE meeting_id = 'm_roadmap'`).run();
+    expect(idsOf(await call(token, 'search', { query: 'aardvark' }))).toEqual(['m_roadmap']);
+    expect(idsOf(await call(token, 'search', { query: 'first-quarter' }))).toEqual([]);
+    await testEnv.DB.prepare(`UPDATE meetings SET deleted_at = 1 WHERE id = 'm_note_a'`).run();
+    expect(idsOf(await call(token, 'search', { query: 'zeppelin' }))).toEqual([]);
+    await testEnv.DB.prepare(`DELETE FROM meetings WHERE id = 'm_roadmap'`).run();
+    expect(await testEnv.DB.prepare(`SELECT count(*) AS n FROM search_docs WHERE item_id IN ('m_roadmap', 'm_note_a')`).first()).toEqual({ n: 0 });
+  });
+
+  it('build the index again from nothing with the migration’s own statements, twice over', async () => {
+    const { token } = await mint();
+    const migration = testEnv.TEST_MIGRATIONS.find((entry) => entry.name.includes('search_index'));
+    expect(migration).toBeDefined();
+    const before = await testEnv.DB.prepare('SELECT count(*) AS n FROM search_docs').first<{ n: number }>();
+    for (let round = 0; round < 2; round += 1) {
+      for (const query of migration?.queries ?? []) await testEnv.DB.prepare(query).run();
+    }
+    expect(await testEnv.DB.prepare('SELECT count(*) AS n FROM search_docs').first()).toEqual(before);
+    expect(await testEnv.DB.prepare('SELECT count(*) AS n FROM search_refresh').first()).toEqual({ n: 0 });
+    expect(idsOf(await call(token, 'search', { query: 'importer' }))).toEqual(['m_roadmap']);
   });
 });
 

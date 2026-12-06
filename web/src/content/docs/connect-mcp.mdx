@@ -117,8 +117,8 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 
 | Tool | What it does |
 |---|---|
-| `search` | Find items by topic, person or phrase across your whole library: recordings, dictations, notes, screenshots and other captures. Filter by `kinds`, `project`, and a `since`/`until` date range. |
-| `recent` | List your newest items, with the same filters. Good for "my last call" or "screenshots from this week". |
+| `search` | Find items across your whole library: recordings, dictations, notes, screenshots and other captures. It reads a question as you would ask it: a topic or a name ("pricing with Jake"), a time ("last week", "in November") and a kind ("meetings", "voice recordings", "screenshots"). Each result has the passage that matched and, for a recording, its summary. `kinds`, `recording_type`, `project` and a `since`/`until` range set the same filters exactly. |
+| `recent` | List your newest items, with the same filters. Good for "my last call" or "what did I just save". |
 | `get` | Read one item by the ID `search` or `recent` returned: a recording with its summary, your notes and the transcript; a dictation; a note's Markdown; or a screenshot with the image itself and any text read from it. |
 | `search_transcripts` | Find the passages where something was said, each with its recording, start and end time, and the words. |
 | `ask_library` | Answer a question across many recordings, with exact quotes and where they come from. It can abstain. Counts against your daily AI answer quota. |

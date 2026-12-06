@@ -1,5 +1,7 @@
 import { createAiRunner, creditsActive, type CreditEnv } from '../../../web/src/lib/ai/credit-runner';
-import { librarySources, askLibrary } from '../../../web/src/server/library-memory';
+import { librarySearch, askLibrary, NARROWED_WARNING } from '../../../web/src/server/library-memory';
+import { searchItems, type SearchHit, type SearchResult } from '../../../web/src/server/search/library';
+import { validTimeZone, type RecordingType } from '../../../web/src/server/search/query';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 import { and, desc, eq, gte, inArray, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
@@ -591,8 +593,6 @@ const NOTE_MAX_BYTES = 1024 * 1024;
 /** Everything search, recent and get reach. "meeting" is any recording, as in the other tools. */
 const ITEM_KINDS = ['meeting', 'dictation', 'note', 'image', 'video', 'audio'] as const;
 type ItemKind = (typeof ITEM_KINDS)[number];
-type CaptureKind = Exclude<ItemKind, 'meeting' | 'dictation'>;
-const CAPTURE_KINDS: readonly CaptureKind[] = ['note', 'image', 'video', 'audio'];
 /** get attaches an image this size or smaller, as the local CLI does. */
 const IMAGE_ATTACH_MAX_BYTES = 4 * 1024 * 1024;
 const ATTACHABLE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -618,6 +618,12 @@ const ITEM_FILTER_PROPERTIES = {
   project: { type: 'string', description: 'Only items filed under this project (by name, see list_projects). Dictations have no project, so they are left out.' },
   since: { type: 'string', description: 'Only items from this ISO 8601 date or time on, like 2026-10-01 or 2026-10-01T09:00:00Z. Times without an offset are UTC.' },
   until: { type: 'string', description: 'Only items up to this ISO 8601 date or time. A bare date includes that whole UTC day.' },
+  recording_type: {
+    type: 'string',
+    enum: ['meeting', 'voice_note'],
+    description:
+      'Only one sort of recording: meeting (recorded as a meeting, tied to a calendar event, or with two sides) or voice_note (everything else the user recorded, mostly short notes to themselves). Leave out for both.',
+  },
   limit: { type: 'integer', minimum: 1, maximum: 50, default: 10, description: 'How many items to return.' },
 };
 
@@ -641,12 +647,37 @@ const ITEM_LIST_OUTPUT = {
           app_name: { type: ['string', 'null'] },
           window_title: { type: ['string', 'null'] },
           page_url: { type: ['string', 'null'] },
-          score: { type: 'number', description: 'search only: 1 for a word match, lower for a match by meaning.' },
+          summary: { type: 'string', description: 'A recording\'s summary, when it says more than the excerpt.' },
+          recording_type: { type: 'string', enum: ['meeting', 'voice_note'], description: 'For a recording: a meeting, or a short voice note.' },
+          score: { type: 'number', description: 'search only: 0 to 1, higher is a better match.' },
+          matched_in: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'search only: where the words were found (title, people, summary, notes, transcript, text, app) or meaning.',
+          },
         },
         required: ['id', 'kind', 'title', 'excerpt', 'project', 'created_at', 'duration_sec', 'url'],
       },
     },
-    note: { type: 'string', description: 'Set when the results are narrower than asked, with the reason.' },
+    understood: {
+      type: 'object',
+      description: 'search only: how the query was read. words are what was looked for; since, until, kinds, recording_type and people were taken from it.',
+      properties: {
+        words: { type: 'string' },
+        people: { type: 'array', items: { type: 'string' } },
+        since: { type: 'string' },
+        until: { type: 'string' },
+        kinds: { type: 'array', items: { type: 'string' } },
+        recording_type: { type: 'string' },
+      },
+    },
+    total: { type: 'integer', description: 'How many items are in range when listing; how many matched, at least, when words were looked for.' },
+    by_day: {
+      type: 'array',
+      description: 'When a time range holds more items than were returned: how many each day.',
+      items: { type: 'object', properties: { date: { type: 'string' }, count: { type: 'integer' } }, required: ['date', 'count'] },
+    },
+    note: { type: 'string', description: 'Set when the results are narrower or wider than asked, with the reason.' },
   },
   required: ['items'],
 };
@@ -718,17 +749,25 @@ const TOOL_DEFS: ToolDef[] = [
     name: 'search',
     title: 'Search library',
     description:
-      'Find items in the user\'s Eavesy library by topic, person or phrase: recordings (meetings, calls), dictations, notes, ' +
-      'screenshots and other captures. Use a few distinctive words, not a sentence: every word must appear for a word match, and ' +
-      'recordings and dictations are also matched by meaning. Narrow with kinds, project, since and until. ' +
-      'Returns {items} with id, kind, title, excerpt, project and created_at, best match first; a note field says when meaning ' +
-      'search was unavailable and only word matches are shown. Next: pass an id to get. For exact quotes with timestamps use ' +
-      'search_transcripts; for the newest items with no topic use recent.',
+      'Find items in the user\'s Eavesy library: recordings (meetings, calls, voice notes), dictations, notes, screenshots and ' +
+      'other captures. Pass what the user asked for, in their words: a topic or a name ("pricing with Jake"), a time ' +
+      '("last week", "yesterday", "in November", "3 days ago") and a kind ("meetings", "voice recordings", "screenshots") are ' +
+      'all read from the query, so "meetings last week" lists that week\'s meetings and "what did we say about pricing this ' +
+      'week" looks for pricing in this week\'s items. kinds, since, until, project and recording_type set the same filters ' +
+      'exactly and win over the query. Words are matched in titles, summaries, the user\'s notes and what was said, best ' +
+      'match first, and by meaning when few words match. Returns {items, understood, total}: each item has id, kind, title, ' +
+      'created_at, the passage that matched as excerpt, and a recording\'s summary, which is often enough to answer; ' +
+      'understood says how the query was read; by_day counts a busy range; a note says when results are partial. ' +
+      'Next: pass an id to get for the whole item. For exact quotes with timestamps use search_transcripts.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', minLength: 1, maxLength: 1000, description: 'Words to look for, like "pricing Acme renewal".' },
+        query: { type: 'string', minLength: 1, maxLength: 1000, description: 'What to find, like "pricing Acme renewal" or "meetings with Sam last week".' },
         ...ITEM_FILTER_PROPERTIES,
+        timezone: {
+          type: 'string',
+          description: 'The user\'s IANA time zone, like America/Los_Angeles, for time words in the query such as "yesterday". UTC when left out.',
+        },
       },
       required: ['query'],
     },
@@ -740,9 +779,11 @@ const TOOL_DEFS: ToolDef[] = [
     name: 'recent',
     title: 'List recent items',
     description:
-      'List the newest items in the user\'s Eavesy library, newest first. Use it for "my last call", "what I noted yesterday" or ' +
-      '"screenshots from this week", with kinds, project, since and until. To page back, call again with until set to the ' +
-      'created_at of the last item. Returns {items} in the same shape as search. Next: pass an id to get.',
+      'List the newest items in the user\'s Eavesy library, newest first, when there is nothing to look for: "my last call" ' +
+      '(recording_type meeting, limit 1) or "what did I just save". Filter with kinds, recording_type, project, since and ' +
+      'until. To page back, call again with until set to the created_at of the last item. Returns {items, total} in the same ' +
+      'shape as search; a recording\'s excerpt is its summary. For a time in words ("last week") or a topic, use search. ' +
+      'Next: pass an id to get.',
     inputSchema: { type: 'object', properties: ITEM_FILTER_PROPERTIES },
     outputSchema: ITEM_LIST_OUTPUT,
     annotations: READ_ONLY,
@@ -783,7 +824,7 @@ const TOOL_DEFS: ToolDef[] = [
       'Find the passages in the user\'s recordings where something was said, with who-said-when detail: each passage has the ' +
       'recording\'s meeting_id and title, start and end times, and the words spoken. Use it for exact quotes or to locate the ' +
       'moment a topic came up; use search to find whole items. To look inside one recording only, start the query with the words ' +
-      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. ' +
+      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. A note says when the words were looked for in the newest recordings only, so no passages is not proof nothing was said. ' +
       'Counts against the user\'s daily search quota.',
     inputSchema: {
       type: 'object',
@@ -1113,8 +1154,6 @@ const MEETING_LISTING = {
   durationSec: schema.meetings.durationSec,
   folderId: schema.meetings.folderId,
 };
-/** A word search matches on this many of the query's words. */
-const WORD_MATCH_MAX_WORDS = 6;
 /** Vectorize returns at most 50 matches when metadata is asked for. */
 const VECTOR_TOP_K_MAX = 50;
 /**
@@ -1466,7 +1505,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         }
         return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, { ai, embedAi, vectorize: env.VECTORIZE }));
       }
-      const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, { embedAi, vectorize: env.VECTORIZE }));
+      const { sources, narrowed } = await withQuota(env, userId, 'search', () => librarySearch(db, userId, question, { embedAi, vectorize: env.VECTORIZE }));
       if (name === 'search_library') return sources;
       return {
         passages: sources.map((source) => ({
@@ -1477,7 +1516,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           text: source.text,
           url: `${meetingUrl(source.meetingId)}?t=${Math.floor(source.startMs / 1000)}`,
         })),
-        truncated: sources.some((source) => source.contextTruncated === true),
+        truncated: narrowed || sources.some((source) => source.contextTruncated === true),
+        ...(narrowed ? { note: NARROWED_WARNING } : {}),
       };
     }
     case 'search': {
@@ -1485,66 +1525,23 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (!query) throw new UserFacingError('query is required: a few words to look for. To list the newest items with no query, use recent.');
       if (query.length > 1000) throw new UserFacingError('query must be at most 1000 characters');
       const filter = await itemFilter(db, userId, args);
-      const limit = clampLimit(args.limit);
-      // Capture-only searches must run without a Workers AI / Vectorize call or search quota charge
-      // (`test/workers/mcp.test.ts`); default all-kind or meeting/dictation searches still merge capture vectors.
-      const byMeaning = filter.kinds.includes('meeting') || filter.kinds.includes('dictation');
-      const { matches: semantic, note } = byMeaning
-        ? await semanticMatchesOrNote(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX))
-        : { matches: [], note: undefined };
-      const excerpts = await vectorExcerpts(db, userId, semantic);
-      const [meetings, dictations, captures] = await Promise.all([
-        filter.kinds.includes('meeting') ? meetingHits(db, userId, query, limit, filter, semantic, excerpts) : [],
-        filter.kinds.includes('dictation') && !filter.project ? dictationHits(db, userId, query, limit, filter, semantic, excerpts) : [],
-        captureKinds(filter).length ? captureHits(db, userId, query, limit, filter, semantic, excerpts) : [],
-      ]);
-      const hits: ScoredItem[] = [
-        ...meetings.map(({ meeting, score, excerpt }) => ({ ...meetingItem(meeting, filter.projects, excerpt), score })),
-        ...dictations,
-        ...captures,
-      ];
-      return {
-        items: hits
-          .sort((a, b) => b.score - a.score || b.created_at.localeCompare(a.created_at))
-          .slice(0, limit),
-        ...(note ? { note } : {}),
-      };
+      const timeZone = stringArg(args.timezone);
+      if (timeZone && !validTimeZone(timeZone)) throw new UserFacingError(`timezone must be an IANA time zone, like America/Los_Angeles; "${timeZone}" is not one`);
+      // Meaning is asked for only when recordings or dictations are in scope and the words alone don't fill
+      // the page, so a search for notes or screenshots never calls a model or counts against the quota.
+      const result = await searchItems(db, {
+        ...searchScope(userId, filter, args),
+        query,
+        limit: clampLimit(args.limit),
+        timeZone: timeZone || undefined,
+        semantic: (text, topK) => semanticMatchesOrNote(env, userId, text, Math.min(topK, VECTOR_TOP_K_MAX)),
+      });
+      return itemList(result, filter.projects);
     }
     case 'recent': {
       const filter = await itemFilter(db, userId, args);
-      const limit = clampLimit(args.limit);
-      const [meetings, dictations, captures] = await Promise.all([
-        filter.kinds.includes('meeting')
-          ? db
-              .select(MEETING_LISTING)
-              .from(schema.meetings)
-              .where(meetingScope(userId, filter))
-              .orderBy(desc(schema.meetings.startedAt))
-              .limit(limit)
-          : [],
-        filter.kinds.includes('dictation') && !filter.project
-          ? db
-              .select(DICTATION_LISTING)
-              .from(schema.dictations)
-              .where(dictationScope(userId, filter))
-              .orderBy(desc(schema.dictations.createdAt))
-              .limit(limit)
-          : [],
-        captureKinds(filter).length
-          ? db
-              .select(CAPTURE_LISTING)
-              .from(schema.captures)
-              .where(captureScope(userId, filter))
-              .orderBy(desc(schema.captures.createdAt))
-              .limit(limit)
-          : [],
-      ]);
-      const items: ItemListing[] = [
-        ...meetings.map((m) => meetingItem(m, filter.projects, m.description)),
-        ...dictations.map((d) => dictationItem(d, excerptOf(d.cleanedText ?? d.transcript))),
-        ...captures.map((c) => captureItem(c, filter.projects, c.text)),
-      ];
-      return { items: items.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit) };
+      const result = await searchItems(db, { ...searchScope(userId, filter, args), query: '', limit: clampLimit(args.limit) });
+      return itemList(result, filter.projects);
     }
     case 'get': {
       const id = stringArg(args.id);
@@ -1565,18 +1562,22 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const query = stringArg(args.query);
       if (!query) return [];
       const limit = clampLimit(args.limit);
-      const filter: ItemFilter = { kinds: ['meeting'], projects: [] };
-      const { matches: semantic } = await semanticMatchesOrNote(env, userId, query, Math.min(limit * 3, VECTOR_TOP_K_MAX));
-      const hits = await meetingHits(db, userId, query, limit, filter, semantic, await vectorExcerpts(db, userId, semantic));
-      return hits.map(({ meeting: m, score, excerpt }) => ({
-        id: m.id,
-        title: m.title,
-        description: m.description,
-        excerpt,
-        score,
-        started_at: new Date(m.startedAt).toISOString(),
-        duration_sec: m.durationSec,
-        url: meetingUrl(m.id),
+      const result = await searchItems(db, {
+        userId,
+        query,
+        kinds: ['meeting'],
+        limit,
+        semantic: (text, topK) => semanticMatchesOrNote(env, userId, text, Math.min(topK, VECTOR_TOP_K_MAX)),
+      });
+      return result.hits.map((hit) => ({
+        id: hit.id,
+        title: hit.title,
+        description: hit.summary ?? '',
+        excerpt: hit.excerpt,
+        score: hit.score,
+        started_at: iso(hit.at),
+        duration_sec: hit.durationSec,
+        url: meetingUrl(hit.id),
       }));
     }
     case 'get_meeting': {
@@ -1784,10 +1785,10 @@ interface ItemListing {
   app_name?: string | null;
   window_title?: string | null;
   page_url?: string | null;
-}
-
-interface ScoredItem extends ItemListing {
-  score: number;
+  summary?: string;
+  recording_type?: RecordingType;
+  score?: number;
+  matched_in?: string[];
 }
 
 interface VectorMatch {
@@ -1797,41 +1798,10 @@ interface VectorMatch {
   score: number;
 }
 
-type MeetingRow = Pick<typeof schema.meetings.$inferSelect, 'id' | 'title' | 'description' | 'startedAt' | 'durationSec' | 'folderId'>;
-type DictationRow = Pick<typeof schema.dictations.$inferSelect, 'id' | 'title' | 'transcript' | 'cleanedText' | 'durationSec' | 'createdAt'>;
 type CaptureRow = Pick<
   typeof schema.captures.$inferSelect,
   'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl'
-> & {
-  text: string | null;
-};
-
-const DICTATION_LISTING = {
-  id: schema.dictations.id,
-  title: schema.dictations.title,
-  transcript: schema.dictations.transcript,
-  cleanedText: schema.dictations.cleanedText,
-  durationSec: schema.dictations.durationSec,
-  createdAt: schema.dictations.createdAt,
-};
-
-const CAPTURE_COLUMNS = {
-  id: schema.captures.id,
-  kind: schema.captures.kind,
-  captureMode: schema.captures.captureMode,
-  title: schema.captures.title,
-  durationSec: schema.captures.durationSec,
-  folderId: schema.captures.folderId,
-  createdAt: schema.captures.createdAt,
-  appName: schema.captures.appName,
-  windowTitle: schema.captures.windowTitle,
-  pageUrl: schema.captures.pageUrl,
-};
-/** A note or context capture's text can run long, so a listing reads only an excerpt. */
-const CAPTURE_LISTING = {
-  ...CAPTURE_COLUMNS,
-  text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), nullif(trim(${schema.captures.transcript}), ''), substr(${schema.captures.contextMd}, 1, ${EXCERPT_CHARS * 2}))`,
-};
+>;
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
   // Own projects first, so a name shared with a team project picks the user's own.
@@ -1892,51 +1862,62 @@ function meetingScope(userId: string, filter: ItemFilter): SQL | undefined {
   );
 }
 
-function dictationScope(userId: string, filter: ItemFilter): SQL | undefined {
-  return and(eq(schema.dictations.userId, userId), isNull(schema.dictations.deletedAt), inRange(schema.dictations.createdAt, filter));
-}
-
-function captureKinds(filter: ItemFilter): CaptureKind[] {
-  return CAPTURE_KINDS.filter((kind) => filter.kinds.includes(kind));
-}
-
-function captureScope(userId: string, filter: ItemFilter): SQL | undefined {
-  return and(
-    eq(schema.captures.userId, userId),
-    isNull(schema.captures.deletedAt),
-    inArray(schema.captures.kind, captureKinds(filter)),
-    filter.project ? eq(schema.captures.folderId, filter.project.id) : undefined,
-    inRange(schema.captures.createdAt, filter),
-  );
-}
-
 const meetingUrl = (id: string) => `https://eavesy.com/app/meetings/${id}`;
 const iso = (ms: number) => new Date(ms).toISOString();
 const projectName = (projects: Project[], folderId: string | null) => projects.find((p) => p.id === folderId)?.name ?? null;
 
-function meetingItem(m: MeetingRow, projects: Project[], excerpt: string | null): ItemListing {
+/** What a call's filters ask the shared search for. A filter that was not sent is left for the query to say. */
+function searchScope(userId: string, filter: ItemFilter, args: Record<string, unknown>) {
+  const recordingType = stringArg(args.recording_type);
+  if (recordingType && recordingType !== 'meeting' && recordingType !== 'voice_note') {
+    throw new UserFacingError(`unknown recording_type "${recordingType}": use meeting or voice_note`);
+  }
   return {
-    id: m.id,
-    kind: 'meeting',
-    title: m.title,
-    excerpt: excerptOf(excerpt),
-    project: projectName(projects, m.folderId),
-    created_at: iso(m.startedAt),
-    duration_sec: m.durationSec,
-    url: meetingUrl(m.id),
+    userId,
+    kinds: args.kinds === undefined || args.kinds === null ? undefined : filter.kinds,
+    since: filter.since,
+    until: filter.until,
+    folderId: filter.project?.id,
+    recordingType: (recordingType || undefined) as RecordingType | undefined,
   };
 }
 
-function dictationItem(d: DictationRow, excerpt: string | null): ItemListing {
+const captureUrl = (id: string, kind: string, captureMode: string | undefined) =>
+  kind === 'note' && captureMode !== 'context_snapshot' ? null : `https://eavesy.com/app/captures/${id}`;
+
+function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemListing {
   return {
-    id: d.id,
-    kind: 'dictation',
-    title: d.title,
-    excerpt: excerptOf(excerpt),
-    project: null,
-    created_at: iso(d.createdAt),
-    duration_sec: d.durationSec,
-    url: null,
+    id: hit.id,
+    kind: hit.kind,
+    title: hit.title,
+    excerpt: hit.excerpt,
+    project: projectName(projects, hit.folderId),
+    created_at: iso(hit.at),
+    duration_sec: hit.durationSec,
+    url: hit.source === 'meeting' ? meetingUrl(hit.id) : hit.source === 'dictation' ? null : captureUrl(hit.id, hit.kind, hit.capture?.captureMode),
+    ...(hit.capture
+      ? {
+          capture_mode: hit.capture.captureMode,
+          ...(hit.capture.appName ? { app_name: hit.capture.appName } : {}),
+          ...(hit.capture.windowTitle ? { window_title: hit.capture.windowTitle } : {}),
+          ...(hit.capture.pageUrl ? { page_url: hit.capture.pageUrl } : {}),
+        }
+      : {}),
+    ...(hit.recordingType ? { recording_type: hit.recordingType } : {}),
+    ...(hit.summary && hit.summary !== hit.excerpt ? { summary: hit.summary } : {}),
+    ...(scored ? { score: hit.score, ...(hit.matchedIn.length ? { matched_in: hit.matchedIn } : {}) } : {}),
+  };
+}
+
+/** What search and recent return. */
+function itemList(result: SearchResult, projects: Project[]) {
+  const scored = result.mode === 'search';
+  return {
+    items: result.hits.map((hit) => hitItem(hit, projects, scored)),
+    ...(Object.keys(result.understood).length ? { understood: result.understood } : {}),
+    total: result.total,
+    ...(result.byDay ? { by_day: result.byDay } : {}),
+    ...(result.note ? { note: result.note } : {}),
   };
 }
 
@@ -1949,7 +1930,7 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     project: projectName(projects, c.folderId),
     created_at: iso(c.createdAt),
     duration_sec: c.durationSec,
-    url: c.kind === 'note' && c.captureMode !== 'context_snapshot' ? null : `https://eavesy.com/app/captures/${c.id}`,
+    url: captureUrl(c.id, c.kind, c.captureMode),
     capture_mode: c.captureMode,
     ...(c.appName ? { app_name: c.appName } : {}),
     ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
@@ -1962,12 +1943,6 @@ function excerptOf(text: string | null | undefined): string | null {
   const flat = (text ?? '').replace(/\s+/g, ' ').trim();
   if (!flat) return null;
   return flat.length > EXCERPT_CHARS ? `${flat.slice(0, EXCERPT_CHARS - 1)}…` : flat;
-}
-
-/** The part of `text` around the first place `query` appears, or its start. */
-function snippet(text: string, query: string): string {
-  const at = text.toLowerCase().indexOf(query.toLowerCase());
-  return at > 80 ? `…${text.slice(at - 80)}` : text;
 }
 
 /** The query matched by meaning across recordings and dictations. Counts against the search quota. */
@@ -1998,16 +1973,6 @@ async function semanticMatchesOrNote(env: Env, userId: string, query: string, to
     reportError('MCP semantic search failed', error, { mcp_tool: 'search' });
     return { matches: [], note: 'Search by meaning is unavailable right now, so these are word matches only. Use the exact words you expect in the title or text.' };
   }
-}
-
-/**
- * Rows where every word of the query is in one of the columns, so "acme renewal" finds a title with both
- * words apart. One word, or a query of only short words, is matched whole.
- */
-function wordMatch(columns: SQLiteColumn[], query: string): SQL | undefined {
-  const words = [...new Set(query.split(/\s+/).filter((word) => word.length >= 2))].slice(0, WORD_MATCH_MAX_WORDS);
-  const anyColumn = (text: string) => or(...columns.map((column) => contains(column, containsPattern(text))));
-  return words.length > 1 ? and(...words.map(anyColumn)) : anyColumn(query);
 }
 
 /** A 404 that says what to do next. The same for an id that is someone else's. */
@@ -2043,178 +2008,6 @@ function pageFields(field: string, page: { total_chars?: number; next_offset?: n
 function sideText(text: string | null, args: ToolArgs): string | null {
   if (text === null || args[WHOLE] === true || text.length <= SIDE_TEXT_MAX_CHARS) return text;
   return `${text.slice(0, SIDE_TEXT_MAX_CHARS)}\n[cut: ${text.length - SIDE_TEXT_MAX_CHARS} more characters]`;
-}
-
-/** The stored text of each matched chunk, by vector id. */
-async function vectorExcerpts(db: Db, userId: string, matches: VectorMatch[]): Promise<Map<string, string | null>> {
-  if (!matches.length) return new Map();
-  const rows = await db
-    .select({ id: schema.embeddings.id, contentExcerpt: schema.embeddings.contentExcerpt })
-    .from(schema.embeddings)
-    .where(and(eq(schema.embeddings.userId, userId), inArray(schema.embeddings.id, matches.map((match) => match.vectorId))));
-  return new Map(rows.map((row) => [row.id, row.contentExcerpt]));
-}
-
-/** Each source's best-scoring match of one type. */
-function bestBySource(matches: VectorMatch[], sourceType: string): Map<string, VectorMatch> {
-  const best = new Map<string, VectorMatch>();
-  for (const match of matches) {
-    if (match.sourceType !== sourceType) continue;
-    const prior = best.get(match.sourceId);
-    if (!prior || match.score > prior.score) best.set(match.sourceId, match);
-  }
-  return best;
-}
-
-/** Recordings whose title or text has the query (score 1), merged with those that match by meaning. */
-async function meetingHits(
-  db: Db,
-  userId: string,
-  query: string,
-  limit: number,
-  filter: ItemFilter,
-  semantic: VectorMatch[],
-  excerpts: Map<string, string | null>,
-): Promise<{ meeting: MeetingRow; score: number; excerpt: string | null }[]> {
-  const best = bestBySource(semantic, 'meeting');
-  const [titleRows, semanticRows] = await Promise.all([
-    db
-      .select(MEETING_LISTING)
-      .from(schema.meetings)
-      .where(
-        and(
-          meetingScope(userId, filter),
-          wordMatch(
-            [
-              schema.meetings.title,
-              schema.meetings.description,
-              schema.meetings.summaryOverrideMd,
-              schema.meetings.transcriptOverrideMd,
-              // What was said, so a name or a term finds its recording when meaning search is off.
-              schema.meetings.agentTranscriptMd,
-            ],
-            query,
-          ),
-        ),
-      )
-      .orderBy(desc(schema.meetings.startedAt))
-      .limit(limit),
-    best.size
-      ? db
-          .select(MEETING_LISTING)
-          .from(schema.meetings)
-          .where(and(meetingScope(userId, filter), inArray(schema.meetings.id, [...best.keys()])))
-      : Promise.resolve([]),
-  ]);
-  const merged = new Map(titleRows.map((meeting) => [meeting.id, { meeting, score: 1, excerpt: meeting.description }]));
-  for (const meeting of semanticRows) {
-    const match = best.get(meeting.id);
-    if (!match) continue;
-    const prior = merged.get(meeting.id);
-    if (!prior || match.score > prior.score) {
-      merged.set(meeting.id, { meeting, score: match.score, excerpt: excerpts.get(match.vectorId) ?? meeting.description });
-    }
-  }
-  return [...merged.values()]
-    .sort((a, b) => b.score - a.score || b.meeting.startedAt - a.meeting.startedAt)
-    .slice(0, limit);
-}
-
-async function dictationHits(
-  db: Db,
-  userId: string,
-  query: string,
-  limit: number,
-  filter: ItemFilter,
-  semantic: VectorMatch[],
-  excerpts: Map<string, string | null>,
-): Promise<ScoredItem[]> {
-  const best = bestBySource(semantic, 'dictation');
-  const [wordRows, semanticRows] = await Promise.all([
-    db
-      .select(DICTATION_LISTING)
-      .from(schema.dictations)
-      .where(
-        and(
-          dictationScope(userId, filter),
-          wordMatch([schema.dictations.title, schema.dictations.transcript, schema.dictations.cleanedText], query),
-        ),
-      )
-      .orderBy(desc(schema.dictations.createdAt))
-      .limit(limit),
-    best.size
-      ? db
-          .select(DICTATION_LISTING)
-          .from(schema.dictations)
-          .where(and(dictationScope(userId, filter), inArray(schema.dictations.id, [...best.keys()])))
-      : Promise.resolve([]),
-  ]);
-  const byWord = new Set(wordRows.map((d) => d.id));
-  return [
-    ...wordRows.map((d) => ({ ...dictationItem(d, snippet(d.cleanedText ?? d.transcript, query)), score: 1 })),
-    ...semanticRows.flatMap((d) => {
-      const match = best.get(d.id);
-      if (!match || byWord.has(d.id)) return [];
-      return [{ ...dictationItem(d, excerpts.get(match.vectorId) ?? d.cleanedText ?? d.transcript), score: match.score }];
-    }),
-  ];
-}
-
-/** Notes and captures whose title, context metadata, or text has the query, merged with semantic matches. */
-async function captureHits(
-  db: Db,
-  userId: string,
-  query: string,
-  limit: number,
-  filter: ItemFilter,
-  semantic: VectorMatch[],
-  excerpts: Map<string, string | null>,
-): Promise<ScoredItem[]> {
-  const text = sql<string>`coalesce(${schema.captures.userNote}, ${schema.captures.selectedText}, ${schema.captures.transcript}, '')`;
-  const best = bestBySource(semantic, 'capture');
-  const [wordRows, semanticRows] = await Promise.all([
-    db
-      .select({
-        ...CAPTURE_COLUMNS,
-        // From a little before the first match. instr is 0 when only metadata matched, which starts at the top.
-        text: sql<string | null>`coalesce(nullif(trim(${schema.captures.userNote}), ''), nullif(trim(${schema.captures.selectedText}), ''), substr(${schema.captures.transcript}, max(1, instr(lower(${schema.captures.transcript}), lower(${query})) - 80), ${EXCERPT_CHARS * 2}), substr(${text}, 1, ${EXCERPT_CHARS * 2}))`,
-      })
-      .from(schema.captures)
-      .where(
-        and(
-          captureScope(userId, filter),
-          wordMatch(
-            [
-              schema.captures.title,
-              schema.captures.transcript,
-              schema.captures.appName,
-              schema.captures.windowTitle,
-              schema.captures.pageUrl,
-              schema.captures.userNote,
-              schema.captures.selectedText,
-            ],
-            query,
-          ),
-        ),
-      )
-      .orderBy(desc(schema.captures.createdAt))
-      .limit(limit),
-    best.size
-      ? db
-          .select(CAPTURE_LISTING)
-          .from(schema.captures)
-          .where(and(captureScope(userId, filter), inArray(schema.captures.id, [...best.keys()])))
-      : Promise.resolve([]),
-  ]);
-  const byWord = new Set(wordRows.map((c) => c.id));
-  return [
-    ...wordRows.map((c) => ({ ...captureItem(c, filter.projects, c.text), score: 1 })),
-    ...semanticRows.flatMap((c) => {
-      const match = best.get(c.id);
-      if (!match || byWord.has(c.id)) return [];
-      return [{ ...captureItem(c, filter.projects, excerpts.get(match.vectorId) ?? c.text), score: match.score }];
-    }),
-  ];
 }
 
 async function folderName(db: Db, userId: string, folderId: string | null): Promise<string | null> {
@@ -2340,7 +2133,7 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     c.bytes <= IMAGE_ATTACH_MAX_BYTES &&
     ATTACHABLE_IMAGE_TYPES.includes(c.contentType);
   const image = attach ? await env.AUDIO_BUCKET.get(c.r2Key) : null;
-  const { excerpt: _excerpt, ...listing } = captureItem({ ...c, text: null }, [], null);
+  const { excerpt: _excerpt, ...listing } = captureItem(c, [], null);
   const body = textPage(text, args);
   const value = {
     ...listing,

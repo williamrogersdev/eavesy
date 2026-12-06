@@ -9,7 +9,7 @@ describe('narrowByKind', () => {
     const items = [meeting('a'), dictation('b'), meeting('c')];
     const { counts, mixed, shown } = narrowByKind(items, 'meeting');
     expect(mixed).toBe(true);
-    expect(counts).toEqual({ all: 3, meeting: 2, dictation: 1 });
+    expect(counts).toEqual({ all: 3, meeting: 2, dictation: 1, capture: 0 });
     expect(shown.map((i) => i.id)).toEqual(['a', 'c']);
   });
 
@@ -23,5 +23,13 @@ describe('narrowByKind', () => {
     const { mixed, shown } = narrowByKind(items, 'meeting');
     expect(mixed).toBe(false);
     expect(shown).toEqual(items);
+  });
+
+  test('captures are a kind of their own', () => {
+    const items = [meeting('a'), { kind: 'capture' as const, id: 'b' }];
+    const { counts, mixed, shown } = narrowByKind(items, 'capture');
+    expect(mixed).toBe(true);
+    expect(counts.capture).toBe(1);
+    expect(shown.map((i) => i.id)).toEqual(['b']);
   });
 });

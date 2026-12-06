@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import { createFakeEnv } from '@/server/testing/fake-env';
-import { librarySources, askLibrary } from './library-memory';
+import { librarySources, librarySearch, askLibrary, NARROWED_WARNING } from './library-memory';
 import { validateLibraryAnswer } from '@/lib/ai/library-answer';
 function setup() {
   const t = createFakeEnv();
@@ -38,6 +38,41 @@ describe('library evidence boundaries', () => {
       const result = await askLibrary(t.db, 'u1', 'launch', { ai: { async run() { t.sqlite.exec(update); return { response: JSON.stringify({claims:[{text:"Launch on Friday.",kind:"decision",sourceIds:["sm1"]}],unanswered:[]}) }; } } });
       expect(result.abstained).toBe(true); expect(result.claims).toEqual([]);
     }
+  });
+  test('a question that only names a time is a listing, with no model call', async () => {
+    const t = setup(); let calls = 0;
+    const ai = { async run() { calls++; return { data: [new Array(1024).fill(0.1)] }; } };
+    const vectorize = { async query() { calls++; return { matches: [], count: 0 }; } };
+    // The fixture's recordings are from 1970: none last week, and nothing asked of the model.
+    expect(await librarySources(t.db, 'u1', 'what did I talk about last week', { ai, vectorize })).toEqual([]);
+    expect(calls).toBe(0);
+    // In range: how the recording begins.
+    const sources = await librarySources(t.db, 'u1', 'what did I say on 1970-01-01', { ai, vectorize });
+    expect(sources.map(s => s.meetingId)).toEqual(['m1']);
+    expect(calls).toBe(0);
+    // With something to look for, the model is asked.
+    await librarySources(t.db, 'u1', 'launch on 1970-01-01', { ai, vectorize });
+    expect(calls).toBe(2);
+  });
+  test('a part of a word the index does not know is looked for in the newest recordings only', async () => {
+    const t = setup();
+    // "laun" is no word in the index; the line scan still finds it.
+    expect((await librarySources(t.db, 'u1', 'laun')).map(s => s.meetingId)).toEqual(['m1']);
+    for (let i = 0; i < 300; i++) {
+      t.sqlite.run("INSERT INTO meetings(id,user_id,title,started_at,source,status,created_at,updated_at) VALUES (?,'u1','later',?,'desktop','complete',1,1)", [`n${i}`, 10 + i]);
+    }
+    t.sqlite.run("INSERT INTO transcript_segments(id,meeting_id,start_ms,end_ms,text) VALUES ('sn0','n0',0,1,'A relaunch is planned.')");
+    // 301 recordings: the oldest, m1, is past the bound, and the result says it was narrowed.
+    const sources = await librarySources(t.db, 'u1', 'laun');
+    expect(sources.map(s => s.meetingId)).toEqual(['n0']);
+    expect(sources[0].contextTruncated).toBe(true);
+    // Nothing in the newest 300 is said as such, not as "the library does not have it".
+    t.sqlite.run("DELETE FROM transcript_segments WHERE id='sn0'");
+    expect(await librarySearch(t.db, 'u1', 'laun')).toEqual({ sources: [], narrowed: true });
+    let calls = 0;
+    const answer = await askLibrary(t.db, 'u1', 'laun', { ai: { async run() { calls++; throw new Error('unexpected'); } } });
+    expect(answer).toMatchObject({ abstained: true, warnings: [NARROWED_WARNING] });
+    expect(calls).toBe(0);
   });
   test('no matching sources abstains without inference', async () => {
     const t = setup(); let calls = 0;

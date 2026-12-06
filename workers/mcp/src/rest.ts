@@ -87,7 +87,7 @@ function itemFilters(query: URLSearchParams): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   const kinds = listParam(query, 'kinds');
   if (kinds) args.kinds = kinds;
-  for (const name of ['project', 'since', 'until']) {
+  for (const name of ['project', 'since', 'until', 'recording_type']) {
     const value = query.get(name);
     if (value !== null) args[name] = value;
   }
@@ -126,7 +126,8 @@ export const API_ROUTES: ApiRoute[] = [
     handle: ({ ctx, query }) => {
       const q = query.get('q')?.trim();
       if (!q) throw new UserFacingError('q is required');
-      return ctx.call('search', { ...itemFilters(query), query: q });
+      const timezone = query.get('timezone');
+      return ctx.call('search', { ...itemFilters(query), query: q, ...(timezone ? { timezone } : {}) });
     },
   },
   {
