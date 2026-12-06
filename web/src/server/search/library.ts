@@ -14,8 +14,6 @@ import { ftsMatch, isBrowse, parseSearchQuery, SEARCH_KINDS, validTimeZone, type
 type CaptureKind = Exclude<SearchKind, 'meeting' | 'dictation'>;
 const CAPTURE_KINDS: readonly CaptureKind[] = ['note', 'image', 'video', 'audio'];
 
-/** A recording this long is a meeting even when one microphone heard it as one speaker. */
-export const MEETING_MIN_SECONDS = 300;
 const SUMMARY_CHARS = 400;
 const EXCERPT_CHARS = 320;
 /** Start and end of a matched word in a snippet, taken out before it is returned. */
@@ -116,13 +114,13 @@ export interface SearchResult {
 
 /** SQL for "this row of `meetings` is a meeting" (or, negated, a voice note). Never NULL, so the negation holds. */
 function recordingTypeIs(type: RecordingType): SQL {
-  const isMeeting = sql`(coalesce(${meetings.kind}, '') = 'meeting' OR coalesce(${meetings.transcriptKind}, '') = 'conversation' OR ${meetings.calendarEventId} IS NOT NULL OR ${meetings.source} = 'bot' OR coalesce(${meetings.durationSec}, 0) >= ${MEETING_MIN_SECONDS})`;
+  const isMeeting = sql`(coalesce(${meetings.kind}, '') = 'meeting' OR coalesce(${meetings.transcriptKind}, '') = 'conversation' OR ${meetings.calendarEventId} IS NOT NULL OR ${meetings.source} = 'bot')`;
   return type === 'meeting' ? isMeeting : sql`NOT ${isMeeting}`;
 }
 
 /** The same rule in code, for labelling a row. */
-export function recordingTypeOf(row: { kind: string | null; transcriptKind: string | null; calendarEventId: string | null; source: string; durationSec: number | null }): RecordingType {
-  return row.kind === 'meeting' || row.transcriptKind === 'conversation' || row.calendarEventId !== null || row.source === 'bot' || (row.durationSec ?? 0) >= MEETING_MIN_SECONDS
+export function recordingTypeOf(row: { kind: string | null; transcriptKind: string | null; calendarEventId: string | null; source: string }): RecordingType {
+  return row.kind === 'meeting' || row.transcriptKind === 'conversation' || row.calendarEventId !== null || row.source === 'bot'
     ? 'meeting'
     : 'voice_note';
 }
@@ -242,7 +240,7 @@ function meetingHit(row: MeetingRow, viewerId: string): SearchHit {
     durationSec: row.duration_sec,
     folderId: row.folder_id,
     status: row.status,
-    recordingType: recordingTypeOf({ kind: row.meeting_kind, transcriptKind: row.transcript_kind, calendarEventId: row.calendar_event_id, source: row.source, durationSec: row.duration_sec }),
+    recordingType: recordingTypeOf({ kind: row.meeting_kind, transcriptKind: row.transcript_kind, calendarEventId: row.calendar_event_id, source: row.source }),
     summary,
     excerpt: excerpt ?? clip(row.opening, EXCERPT_CHARS),
     matchedIn,
@@ -571,23 +569,29 @@ export async function searchItems(db: AppDb, req: SearchRequest): Promise<Search
     // A plain listing is newest first. A vague ask over a busy stretch ("voice recordings last week")
     // gets the longest recordings instead: the ones with the most said, and a summary.
     const vague = req.query.trim() !== '' && scope.since !== undefined && scope.captureKinds.length === 0;
-    const newest = await browse(db, req, scope, { substantial: false, offsetMs: zoneOffsetMs(now, req.timeZone) });
-    const substantial = vague && newest.total > req.limit;
-    const listed = substantial ? await browse(db, req, scope, { substantial: true, offsetMs: zoneOffsetMs(now, req.timeZone) }) : newest;
+    const offsetMs = zoneOffsetMs(now, req.timeZone);
+    let inScope = scope;
+    let newest = await browse(db, req, inScope, { substantial: false, offsetMs });
+    let widened: string | undefined;
+    // "Meetings last week" in a week with none marked as a meeting: its recordings, the longest first, and say so.
+    if (!newest.total && scope.recordingType && !req.recordingType) {
+      inScope = { ...scope, recordingType: undefined };
+      newest = await browse(db, req, inScope, { substantial: false, offsetMs });
+      if (newest.total) {
+        widened = `No recording in this range is ${scope.recordingType === 'meeting' ? 'marked as a meeting' : 'a voice note'}, so these are from every recording in it.`;
+        delete understood.recording_type;
+      }
+    }
+    const substantial = (vague || widened !== undefined) && newest.total > req.limit;
+    const listed = substantial ? await browse(db, req, inScope, { substantial: true, offsetMs }) : newest;
     const more = listed.total - listed.hits.length;
-    return {
-      ...listed,
-      mode: 'browse',
-      understood,
-      matched: 'none',
-      ...(more > 0
-        ? {
-            note: substantial
-              ? `Showing the ${listed.hits.length} longest of ${number(listed.total)} in this range, newest first. Add words to narrow it, or a shorter range.`
-              : `Showing the ${listed.hits.length} newest of ${number(listed.total)}. Add words to narrow it, or set until to page back.`,
-          }
-        : {}),
-    };
+    const cut = more <= 0
+      ? undefined
+      : substantial
+        ? `Showing the ${listed.hits.length} longest of ${number(listed.total)} in this range, newest first. Add words to narrow it, or a shorter range.`
+        : `Showing the ${listed.hits.length} newest of ${number(listed.total)}. Add words to narrow it, or set until to page back.`;
+    const note = [widened, cut].filter(Boolean).join(' ');
+    return { ...listed, mode: 'browse', understood, matched: 'none', ...(note ? { note } : {}) };
   }
 
   const strict = async (inScope: Scope) => {

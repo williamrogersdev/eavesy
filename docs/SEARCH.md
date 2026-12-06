@@ -41,15 +41,15 @@ device's zone).
 
 Most recordings in a library are short voice notes, so "meetings" has to mean
 something narrower than "any recording". A recording is a **meeting** when the
-device recorded it as one (`kind = 'meeting'`), it has two sides
-(`transcript_kind = 'conversation'`), is tied to a calendar event, came from
-the meeting bot, or runs 5 minutes or longer. Anything else is a
-**voice note**. The length rule is there because an in-person meeting is
-recorded as one speaker. The rule lives in `recordingTypeIs` / `recordingTypeOf`
-in `library.ts`.
+device recorded it as one (`kind = 'meeting'`), it is tied to a calendar event,
+it has two sides (`transcript_kind = 'conversation'`), or it came from the
+meeting bot. Anything else is a **voice note**. Length says nothing: a long
+voice note stays a voice note, as in the apps' own Meetings filter. The rule
+lives in `recordingTypeIs` / `recordingTypeOf` in `library.ts`.
 
-When "meetings about X" finds nothing among meetings, every recording is
-searched and the note says so.
+When a range has no meeting in it, or "meetings about X" matches nothing among
+meetings, every recording is used instead and the note says so. A listing
+widened this way puts the longest recordings first.
 
 ## The index
 

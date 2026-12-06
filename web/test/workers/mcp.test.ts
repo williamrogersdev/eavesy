@@ -1388,7 +1388,7 @@ describe('MCP search reads the time, the kind and the person from the question',
       at('m_note_a', 'user_mcp', 'Voice note', LAST_WEEK + DAY, 12, 'solo'),
       at('m_note_b', 'user_mcp', 'Voice note', LAST_WEEK + 2 * DAY, 45, 'solo'),
       at('m_note_c', 'user_mcp', 'Voice note', LAST_WEEK + 3 * DAY, 20, 'solo'),
-      // An in-person meeting is recorded as one speaker; its length says it is a meeting.
+      // An in-person meeting is recorded as one speaker; the device says it is a meeting (set below).
       at('m_pricing_now', 'user_mcp', 'Catch-up', Date.now() - 1_000, 900, 'solo'),
       at('m_pricing_old', 'user_mcp', 'Pricing workshop', LAST_WEEK - 60 * DAY, 2_400, 'conversation'),
       at('m_theirs', 'user_other', 'Pricing with Jake Miller', LAST_WEEK + DAY, 1_800, 'conversation', JSON.stringify({ them: 'Jake Miller' })),
@@ -1403,6 +1403,7 @@ describe('MCP search reads the time, the kind and the person from the question',
          ('sg_3', 'm_note_b', 0, 1000, 'you', 'Remember to water the plants.')`,
       ),
     ]);
+    await testEnv.DB.prepare(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_pricing_now'`).run();
   });
 
   afterEach(async () => {
@@ -1430,6 +1431,13 @@ describe('MCP search reads the time, the kind and the person from the question',
     expect(modelCalls).toBe(0);
     // recent with the filter set gives the same.
     expect(idsOf(await call(token, 'recent', { recording_type: 'meeting', since: new Date(LAST_WEEK).toISOString(), until: new Date(THIS_WEEK - 1).toISOString() }))).toEqual(['m_roadmap']);
+    // A week with no meeting in it lists its recordings instead, and says so.
+    await testEnv.DB.prepare(`UPDATE meetings SET transcript_kind = 'solo' WHERE id = 'm_roadmap'`).run();
+    const none = await call(token, 'search', { query: 'meetings last week', limit: 2 });
+    expect(idsOf(none)).toEqual(['m_note_b', 'm_roadmap']);
+    expect(none.note).toContain('marked as a meeting');
+    expect(none.understood?.recording_type).toBeUndefined();
+    await testEnv.DB.prepare(`UPDATE meetings SET transcript_kind = 'conversation' WHERE id = 'm_roadmap'`).run();
     // A short recording the device started as a meeting is one.
     await testEnv.DB.prepare(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_note_a'`).run();
     expect(idsOf(await call(token, 'search', { query: 'meetings last week' }))).toEqual(['m_roadmap', 'm_note_a']);

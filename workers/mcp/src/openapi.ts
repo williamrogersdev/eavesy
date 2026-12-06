@@ -29,7 +29,7 @@ const ITEM_FILTERS = [
   {
     name: 'recording_type',
     in: 'query',
-    description: 'Only recordings of this type: `meeting` (a conversation, a calendar meeting, or 5 minutes and longer) or `voice_note` (a short recording of one person).',
+    description: 'Only recordings of this type: `meeting` (recorded as a meeting, tied to a calendar event, or with two sides) or `voice_note` (every other recording).',
     schema: { type: 'string', enum: ['meeting', 'voice_note'] },
   },
   { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },

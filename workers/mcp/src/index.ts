@@ -605,7 +605,7 @@ const ITEM_FILTER_PROPERTIES = {
     type: 'string',
     enum: ['meeting', 'voice_note'],
     description:
-      'Only one sort of recording: meeting (a conversation, a calendar meeting, or anything of 5 minutes or more) or voice_note (the short things the user says to themselves). Leave out for both.',
+      'Only one sort of recording: meeting (recorded as a meeting, tied to a calendar event, or with two sides) or voice_note (everything else the user recorded, mostly short notes to themselves). Leave out for both.',
   },
   limit: { type: 'integer', minimum: 1, maximum: 50, default: 10, description: 'How many items to return.' },
 };
