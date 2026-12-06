@@ -446,7 +446,7 @@ pub fn toggle(app: &AppHandle) {
         if is_visible(&handle) {
             hide_on_main(&handle, true);
         } else {
-            show_on_main(&handle);
+            show_on_main(&handle, true);
         }
     });
 }
@@ -468,8 +468,29 @@ fn fit_on_main(app: &AppHandle, height: f64) {
     }
 }
 
-fn show_on_main(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(LABEL) else { return };
+/// Holds an open asked for before the drawer's page was listening.
+static GATE: crate::lazy_panel::Gate<()> = crate::lazy_panel::Gate::new();
+
+/// `toggle`: a click or shortcut, which cancels the same open still waiting.
+fn show_on_main(app: &AppHandle, toggle: bool) {
+    use crate::lazy_panel::Open;
+    let window = app.get_webview_window(LABEL);
+    match GATE.open((), window.is_some(), toggle, std::time::Instant::now()) {
+        Open::Show(()) => present(app, &window.expect("built")),
+        Open::Build => {
+            // Built on first use: a hidden drawer's web view is its own
+            // process, tens of MB, kept for a drawer most sessions never open.
+            if let Err(error) = install(app) {
+                GATE.failed();
+                if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
+                crate::telemetry::capture("sessions.install", &error);
+            }
+        }
+        Open::Wait | Open::Cancelled => {}
+    }
+}
+
+fn present(app: &AppHandle, window: &tauri::WebviewWindow) {
     let height = window
         .scale_factor()
         .ok()
@@ -480,12 +501,13 @@ fn show_on_main(app: &AppHandle) {
     if let Some((x, y, _low)) = crate::placement::anchored_popup(app, WIDTH, height) {
         let _ = window.set_position(tauri::LogicalPosition::new(x, y));
     }
-    imp::show(app, &window);
+    imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "overview:opened", ());
 }
 
 fn hide_on_main(app: &AppHandle, return_focus: bool) {
+    GATE.dismissed();
     if !is_visible(app) {
         return;
     }
@@ -499,8 +521,19 @@ pub fn is_visible(app: &AppHandle) -> bool {
     imp::is_visible(app)
 }
 
-/// Pre-builds the overview drawer hidden, so clicking Sessions opens instantly.
-pub fn install(app: &AppHandle) -> Result<(), String> {
+/// The drawer's page is listening: an open that built it can show it now,
+/// with nothing blank on screen and no `overview:opened` lost.
+#[tauri::command]
+pub fn overview_ready(app: AppHandle) {
+    if GATE.ready(std::time::Instant::now()).is_none() { return; }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(LABEL) { present(&handle, &window); }
+    });
+}
+
+/// Builds the drawer, hidden. Done on first use, not at launch.
+fn install(app: &AppHandle) -> Result<(), String> {
     let window = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("overview.html".into()))
         .title("Eavesy Sessions")
         .inner_size(WIDTH, DEFAULT_HEIGHT)
