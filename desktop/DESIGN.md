@@ -816,6 +816,33 @@ the synced calendars (every connected account, merged by
   that anything joins the call for you. **Join** only opens the meeting's
   link in your browser, so you join it yourself; keep that the one word for it.
 
+### The search window (Spotlight)
+
+There is one search box. ⌘Space opens it; the floating bar's "Search,
+capture, or ask…" opens it; the Quick note shortcut opens it with "Save as
+note" first. It finds Eavesy's actions, your captures (searched in the local
+store, transcripts included), apps and files, and it can ask Eavesy or save
+the text as a note.
+
+Order: a recording in progress (Enter stops it), then Ask or save when the
+text reads as a question (ends in "?" or has four or more words), then the
+top hit, Eavesy actions, your captures, Ask or save otherwise, apps, files,
+the web.
+
+Keys:
+
+| Key | Does |
+| --- | --- |
+| ↑ / ↓ (⌃P / ⌃N) | Move through results; headings are skipped |
+| Enter | Run the selected result; ⌘Enter pastes it where it applies |
+| Tab | Open the selected result's actions (same as ⌘K) |
+| Tab or ⇧Tab in actions, Esc | Back to the search box |
+| Esc | Clear the text, then leave note mode, then close |
+| ⌘, | Settings |
+
+Focus stays in the search box; results are a listbox it points to
+(`aria-activedescendant`), so result rows are never Tab stops.
+
 ## 6. Capture lifecycle: height-stable and without view switches
 
 Starting or stopping a capture **must not** swap the panel to a full

@@ -588,8 +588,7 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
         }),
         Action::Note => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || crate::hud::focus_note_on_main(&handle));
+                crate::spotlight::open_with(app, crate::spotlight::Opened { query: None, mode: Some("note".into()) });
             }
         }),
         Action::Overview => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {

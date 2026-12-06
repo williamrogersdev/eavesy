@@ -1638,16 +1638,44 @@ export async function hideSpotlight(): Promise<void> {
   await invoke('spotlight_hide');
 }
 
-export async function showSpotlight(): Promise<void> {
+/** What the search box opens with: text typed elsewhere, and `note` to put "Save as note" first. */
+export interface SpotlightOpened { query?: string | null; mode?: 'note' | null }
+
+export async function showSpotlight(opened: SpotlightOpened = {}): Promise<void> {
   if (!isDesktop()) return;
-  await invoke('spotlight_show');
+  await invoke('spotlight_show', { query: opened.query ?? null, mode: opened.mode ?? null });
 }
 
-export async function onSpotlightOpened(cb: () => void): Promise<UnlistenFn> {
+export async function onSpotlightOpened(cb: (opened: SpotlightOpened) => void): Promise<UnlistenFn> {
   const t = tauri();
   if (!t) return () => {};
-  return t.event.listen<unknown>('spotlight:opened', () => cb());
+  return t.event.listen<unknown>('spotlight:opened', (event) => {
+    const p = event.payload as { query?: unknown; mode?: unknown } | null;
+    cb({
+      query: typeof p?.query === 'string' ? p.query : null,
+      mode: p?.mode === 'note' ? 'note' : null,
+    });
+  });
 }
+
+/** Asks Eavesy: opens the main panel into the conversation and runs it. */
+export async function askEavesy(text: string): Promise<void> {
+  await invoke('hud_ask_eavesy', { text });
+}
+
+/** Saves a pasted or dropped image in capture history (25 MB at most). */
+export async function saveImage(file: File): Promise<void> {
+  const core = tauri()?.core;
+  if (!core) throw new Error('Couldn’t reach Eavesy to save that image.');
+  const buf = await file.arrayBuffer();
+  if (buf.byteLength > 25 * 1024 * 1024) throw new Error('That image is too large to keep (over 25 MB).');
+  // Raw bytes, not JSON: Tauri's invoke takes a body and headers here.
+  const invokeRaw = core.invoke.bind(core) as unknown as (cmd: string, body: Uint8Array, options: { headers: Record<string, string> }) => Promise<unknown>;
+  await invokeRaw('save_image_bytes', new Uint8Array(buf), {
+    headers: { 'x-image-name': encodeURIComponent(file.name || ''), 'x-image-mime': file.type || '' },
+  });
+}
+
 
 export async function onSpotlightAppsUpdated(cb: () => void): Promise<UnlistenFn> {
   const t = tauri();

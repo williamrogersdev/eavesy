@@ -192,6 +192,7 @@ fn set_state_from(app: &AppHandle, next: impl FnOnce(&HudState) -> Option<HudSta
     }
     crate::tray::set_recording(app, state.is_live());
     let _ = app.emit_to("main", "capture:state", state.clone());
+    let _ = app.emit_to("spotlight", "capture:state", state.clone());
     if app.get_webview_window("hud").is_none() {
         return true;
     }
@@ -711,21 +712,6 @@ fn is_low(app: &AppHandle) -> bool {
 
 fn emit_low(app: &AppHandle, low: bool) {
     let _ = app.emit_to("hud", "hud:position", serde_json::json!({ "low": low }));
-}
-
-/// Brings up the resting bar (if hidden) and focuses its inline Omni-Bar input.
-pub fn focus_note_on_main(app: &AppHandle) {
-    if crate::panel::is_visible(app) {
-        let _ = crate::panel::hide(app);
-    }
-    close_idle_drawers_on_main(app);
-    if prefs(app).hidden || prefs(app).quiet {
-        set_visibility_on_main(app, false, false);
-    } else {
-        show_on_main(app);
-    }
-    focus_editor_on_main(app);
-    let _ = app.emit_to("hud", "hud:focus-note", ());
 }
 
 /// The finished dictation whose transcript drawer is open under the pointer.

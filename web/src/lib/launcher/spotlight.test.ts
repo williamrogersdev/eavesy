@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { evaluateCalculation } from './calculator';
-import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from './fuzzy';
+import { fuzzyMatch, looksLikeQuestion, parseQuickUrl, queryAffinityBonus } from './fuzzy';
 
 describe('evaluateCalculation', () => {
   test('evaluates arithmetic, operator precedence, unary powers, and function args', () => {
@@ -65,5 +65,21 @@ describe('fuzzyMatch & ranking helpers', () => {
     expect(parseQuickUrl('slack')).toBeNull();
     expect(parseQuickUrl('report.pdf')).toBeNull();
     expect(parseQuickUrl('notes.txt')).toBeNull();
+  });
+});
+
+describe('the one search box', () => {
+  test('a question or a sentence goes to Ask Eavesy first; a few words search', () => {
+    expect(looksLikeQuestion('what did Sam say about pricing')).toBe(true);
+    expect(looksLikeQuestion('pricing?')).toBe(true);
+    expect(looksLikeQuestion('screenshots')).toBe(false);
+    expect(looksLikeQuestion('record meeting')).toBe(false);
+  });
+
+  test('"screenshot" and "screenshots" find the capture actions by name or keyword', () => {
+    for (const q of ['screenshot', 'screenshots']) {
+      expect(fuzzyMatch(q, 'Take screenshot', 'Pick an area to save screenshot screenshots capture screen image snap grab')).not.toBeNull();
+      expect(fuzzyMatch(q, 'Your screenshots', 'Browse, copy and paste recent screenshots screenshots screenshot history images snaps pictures')).not.toBeNull();
+    }
   });
 });

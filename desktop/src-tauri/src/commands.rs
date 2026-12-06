@@ -513,7 +513,7 @@ pub async fn hud_omni_drawer(app: AppHandle, open: bool) -> bool {
 /// closes HUD drawers, opens the main panel into the conversation, and runs it.
 #[tauri::command]
 pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: String) -> Result<(), String> {
-    if !matches!(window.label(), "hud" | "overview" | "main" | "settings") {
+    if !matches!(window.label(), "hud" | "overview" | "main" | "settings" | "spotlight") {
         return Err("This only works from Eavesy's own windows.".into());
     }
     let (trimmed, guard) = crate::assistant::thread::claim_send(&app, text)?;

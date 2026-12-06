@@ -31,6 +31,8 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Square,
+  StickyNote,
   Trash2,
   Video,
   X,
@@ -45,7 +47,14 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  askEavesy,
   captureScreenshot,
+  getCaptureStatus,
+  onCaptureState,
+  saveImage,
+  saveNote,
+  stopCapture,
+  type CaptureStatus,
   copyText,
   errMsg,
   fileIconUrl,
@@ -80,8 +89,8 @@ import {
 } from '@/lib/desktop/bridge';
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
-import { loadRecordings } from '@/lib/launcher/data';
-import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
+import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
+import { fuzzyMatch, looksLikeQuestion, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
 import type { Recording } from '@/lib/launcher/types';
 import { cn, formatDuration } from '@/lib/utils';
 
@@ -90,6 +99,8 @@ import { cn, formatDuration } from '@/lib/utils';
 /* -------------------------------------------------------------------------- */
 
 type SectionKey =
+  | 'live'
+  | 'ask'
   | 'calculator'
   | 'favorites'
   | 'suggestions'
@@ -101,16 +112,29 @@ type SectionKey =
   | 'web';
 
 const SECTION_TITLES: Record<SectionKey, string> = {
+  live: 'Recording now',
+  ask: 'Ask or save',
   calculator: 'Calculator',
   favorites: 'Favorites',
   suggestions: 'Suggestions',
-  top: 'Top Hit',
-  applications: 'Applications',
-  files: 'Files & Folders',
-  captures: 'Eavesy Captures',
-  commands: 'Commands',
+  top: 'Top hit',
+  applications: 'Apps',
+  files: 'Files and folders',
+  captures: 'Your captures',
+  commands: 'Eavesy',
   web: 'Web',
 };
+
+/** What a live recording is called in the search box. */
+function liveTitle(status: CaptureStatus): string {
+  switch (status.mode) {
+    case 'meeting': return 'Recording meeting';
+    case 'screen': return 'Recording screen';
+    case 'assistant': return 'Listening for Eavesy';
+    case 'dictation': return 'Dictating';
+    default: return 'Recording';
+  }
+}
 
 interface BuiltinCommand {
   id: string;
@@ -123,6 +147,21 @@ interface BuiltinCommand {
 }
 
 type SpotlightRow =
+  | {
+      kind: 'live';
+      id: string;
+      section: SectionKey;
+      status: CaptureStatus & { sessionId: string };
+      score: number;
+    }
+  | {
+      kind: 'ask';
+      id: string;
+      section: SectionKey;
+      mode: 'ask' | 'save';
+      text: string;
+      score: number;
+    }
   | {
       kind: 'calc';
       id: string;
@@ -321,6 +360,10 @@ function formatBytes(bytes: number | null): string {
 function primaryActionLabel(row: SpotlightRow | undefined): string {
   if (!row) return 'Open';
   switch (row.kind) {
+    case 'live':
+      return 'Stop recording';
+    case 'ask':
+      return row.mode === 'ask' ? 'Ask Eavesy' : 'Save note';
     case 'calc':
       return 'Copy Answer';
     case 'app':
@@ -365,6 +408,12 @@ export function Spotlight() {
   const [actionsQuery, setActionsQuery] = useState('');
   const [actionsSel, setActionsSel] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  // Set by the Quick note shortcut: "Save as note" comes first until the next open.
+  const [openMode, setOpenMode] = useState<'note' | null>(null);
+  const [capture, setCapture] = useState<CaptureStatus | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  // Bumped when captures change, so the capture search runs again.
+  const [capturesStamp, setCapturesStamp] = useState(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const actionsInputRef = useRef<HTMLInputElement>(null);
@@ -397,12 +446,15 @@ export function Spotlight() {
   }, []);
 
   const loadAllData = useCallback(async () => {
-    const [snap, recs] = await Promise.all([
-      desktop ? getSpotlightSnapshot() : Promise.resolve(browserDemoSnapshot()),
-      loadRecordings(Date.now()),
-    ]);
+    if (!desktop) {
+      setSnapshot(browserDemoSnapshot());
+      setRecordings(await loadRecordings(Date.now()));
+      return;
+    }
+    // Captures come from the local store's own search (see below), never demo data.
+    const [snap, status] = await Promise.all([getSpotlightSnapshot(), getCaptureStatus().catch(() => null)]);
     if (snap) setSnapshot(snap);
-    setRecordings(recs);
+    setCapture(status);
   }, [desktop]);
 
   // Initial load + background update subscriptions
@@ -414,8 +466,9 @@ export function Spotlight() {
 
     runTask(async () => {
       const offs = await Promise.all([
-        onSpotlightOpened(() => {
-          setQuery('');
+        onSpotlightOpened((opened) => {
+          setQuery(opened.query ?? '');
+          setOpenMode(opened.mode ?? null);
           setFiles([]);
           setSelected(0);
           setActionsOpen(false);
@@ -430,10 +483,10 @@ export function Spotlight() {
           });
         }),
         onRecordingsUpdated(() => {
-          runTask(async () => {
-            const recs = await loadRecordings(Date.now());
-            if (!disposed) setRecordings(recs);
-          });
+          if (!disposed) setCapturesStamp((n) => n + 1);
+        }),
+        onCaptureState((status) => {
+          if (!disposed) setCapture(status);
         }),
       ]);
       if (disposed) offs.forEach((off) => off());
@@ -445,6 +498,32 @@ export function Spotlight() {
       unlisteners.forEach((off) => off());
     };
   }, [focusSearch, loadAllData, runTask]);
+
+  // Your captures, searched in the local store: recent ones while the box is empty.
+  useEffect(() => {
+    if (!desktop) return;
+    const trimmed = query.trim();
+    if (trimmed.startsWith('/') || trimmed.startsWith('~')) {
+      setRecordings([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      loadRecordingPage(0, trimmed, 'all')
+        .then((page) => { if (!cancelled) setRecordings(page.items.slice(0, trimmed ? 6 : 5)); })
+        .catch(() => { if (!cancelled) setRecordings([]); });
+    }, trimmed ? 110 : 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [desktop, query, capturesStamp]);
+
+  const live = capture?.phase === 'recording' && capture.sessionId ? capture : null;
+  // A clock for the live row's elapsed time, running only while something records.
+  useEffect(() => {
+    if (!live) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [live]);
 
   // Debounced live Spotlight file search (`mdfind` / `~/...` browsing)
   useEffect(() => {
@@ -491,10 +570,10 @@ export function Spotlight() {
     return [
       {
         id: 'cmd:capture-history',
-        title: 'Capture History',
-        subtitle: 'Open Eavesy recordings, screenshots & clips',
+        title: 'Capture history',
+        subtitle: 'Everything you’ve recorded, written and captured',
         kindLabel: 'Command',
-        keywords: 'eavesy history captures recordings clips notes',
+        keywords: 'eavesy history captures recordings clips notes voice meetings screenshots',
         icon: <History className="h-4 w-4 text-[var(--lr-brand)]" />,
         run: runEavesy('cmd:capture-history', () => showLauncher()),
       },
@@ -509,17 +588,17 @@ export function Spotlight() {
       },
       {
         id: 'cmd:screenshot-history',
-        title: 'Screenshot History',
-        subtitle: 'Browse and paste recent screenshots',
+        title: 'Your screenshots',
+        subtitle: 'Browse, copy and paste recent screenshots',
         kindLabel: 'Command',
-        keywords: 'screenshots history images snaps visual',
+        keywords: 'screenshots screenshot history images snaps pictures',
         icon: <Camera className="h-4 w-4 text-emerald-400" />,
         run: runEavesy('cmd:screenshot-history', () => showClipboard('screenshots')),
       },
       {
         id: 'cmd:record-meeting',
-        title: 'Record Meeting Audio',
-        subtitle: 'Capture microphone + computer audio',
+        title: 'Record meeting',
+        subtitle: 'Both sides of a call: your mic and your Mac’s audio',
         kindLabel: 'Command',
         keywords: 'record meeting call audio system mic eavesy',
         icon: <Radio className="h-4 w-4 text-[var(--lr-brand)]" />,
@@ -529,10 +608,10 @@ export function Spotlight() {
       },
       {
         id: 'cmd:dictate',
-        title: 'Start Voice Dictation',
-        subtitle: 'Record microphone voice note and transcribe',
+        title: 'Record voice note',
+        subtitle: 'Talk, and Eavesy writes it down',
         kindLabel: 'Command',
-        keywords: 'dictate voice note mic speak transcribe',
+        keywords: 'voice note dictate mic speak transcribe record audio',
         icon: <Mic className="h-4 w-4 text-[var(--lr-brand)]" />,
         run: runEavesy('cmd:dictate', async () => {
           await startAudioCapture('mic');
@@ -540,10 +619,10 @@ export function Spotlight() {
       },
       {
         id: 'cmd:screenshot',
-        title: 'Take Screenshot',
-        subtitle: 'Capture screen image into Eavesy history',
+        title: 'Take screenshot',
+        subtitle: 'Pick an area to save',
         kindLabel: 'Command',
-        keywords: 'screenshot capture screen image snap',
+        keywords: 'screenshot screenshots capture screen image snap grab',
         icon: <Camera className="h-4 w-4 text-emerald-400" />,
         run: runEavesy('cmd:screenshot', async () => {
           await captureScreenshot();
@@ -551,10 +630,10 @@ export function Spotlight() {
       },
       {
         id: 'cmd:record-screen',
-        title: 'Record Screen Video',
-        subtitle: 'Record screen video + audio with transcript',
+        title: 'Record screen',
+        subtitle: 'Video of your screen, with sound and a transcript',
         kindLabel: 'Command',
-        keywords: 'screen video loom record demo capture',
+        keywords: 'record screen video recording demo capture',
         icon: <Video className="h-4 w-4 text-violet-400" />,
         run: runEavesy('cmd:record-screen', async () => {
           await startScreenCapture(true);
@@ -578,7 +657,7 @@ export function Spotlight() {
         title: 'Eavesy Settings & Shortcuts',
         subtitle: 'Configure ⌘Space hotkey, AI MCP endpoint & account',
         kindLabel: 'Command',
-        keywords: 'settings preferences hotkeys shortcut mcp ai agent raycast',
+        keywords: 'settings preferences hotkeys shortcuts keybinds mcp ai agents',
         icon: <Settings className="h-4 w-4 text-muted-foreground" />,
         run: runEavesy('cmd:settings', () => openSettingsWindow('shortcuts')),
       },
@@ -722,7 +801,12 @@ export function Spotlight() {
     const q = query.trim();
     const out: SpotlightRow[] = [];
 
-    // 1. Empty query: Raycast-style Favorites -> Smart Suggestions -> Commands -> Recent Captures
+    // A recording in progress is always first, whatever is typed: Enter stops it.
+    if (live?.sessionId) {
+      out.push({ kind: 'live', id: `live:${live.sessionId}`, section: 'live', status: { ...live, sessionId: live.sessionId }, score: 100_000 });
+    }
+
+    // 1. Empty query: Favorites, Suggestions, Eavesy commands, recent captures.
     if (!q) {
       const favApps = snapshot.apps
         .filter((a) => favoriteSet.has(a.id))
@@ -877,14 +961,15 @@ export function Spotlight() {
           .map((rec) => {
             const body = `${rec.summary ?? ''} ${rec.transcript ?? ''}`;
             const hit = fuzzyMatch(q, rec.title, body);
-            if (!hit) return null;
+            // On the desktop the store already matched it (words in the transcript count too).
+            if (!hit && !desktop) return null;
             return {
               kind: 'capture' as const,
               id: `rec:${rec.id}`,
               section: 'captures' as SectionKey,
               rec,
-              indices: hit.indices,
-              score: hit.score - 40,
+              indices: hit?.indices ?? [],
+              score: (hit?.score ?? 300) - 40,
             };
           })
           .filter((x): x is NonNullable<typeof x> => x !== null)
@@ -915,13 +1000,28 @@ export function Spotlight() {
       const topHit = topCandidates[0];
       const topId = !calc && topHit && topHit.score >= 520 ? topHit.id : null;
 
+      const askRows: SpotlightRow[] = calc
+        ? []
+        : (openMode === 'note' ? (['save', 'ask'] as const) : (['ask', 'save'] as const)).map((mode) => ({
+            kind: 'ask' as const,
+            id: `ask:${mode}`,
+            section: 'ask',
+            mode,
+            text: q,
+            score: 0,
+          }));
+      // Quick note, or a question: Ask or save comes first. Otherwise Eavesy's
+      // own results (actions, then captures) come before apps and files.
+      const askFirst = openMode === 'note' || looksLikeQuestion(q);
+      if (askFirst) out.push(...askRows);
       if (topId && topHit) {
         out.push({ ...topHit, section: 'top' });
       }
+      out.push(...matchedCmds.filter((r) => r.id !== topId));
+      out.push(...matchedCaptures.filter((r) => r.id !== topId));
+      if (!askFirst) out.push(...askRows);
       out.push(...matchedApps.filter((r) => r.id !== topId));
       out.push(...matchedFiles.filter((r) => r.id !== topId));
-      out.push(...matchedCaptures.filter((r) => r.id !== topId));
-      out.push(...matchedCmds.filter((r) => r.id !== topId));
     }
 
     // Direct URL or Google search fallback
@@ -951,7 +1051,7 @@ export function Spotlight() {
     }
 
     return out;
-  }, [commands, favoriteSet, files, query, recordings, snapshot.apps, snapshot.usage]);
+  }, [commands, desktop, favoriteSet, files, live, openMode, query, recordings, snapshot.apps, snapshot.usage]);
 
   // Keep selected index clamped when results change
   useEffect(() => {
@@ -982,6 +1082,23 @@ export function Spotlight() {
     async (row: SpotlightRow, opts?: { paste?: boolean }) => {
       const q = query.trim() || undefined;
       switch (row.kind) {
+        case 'live': {
+          await stopCapture(row.status.sessionId);
+          flash('Stopped. Saving…');
+          return;
+        }
+        case 'ask': {
+          if (row.mode === 'ask') {
+            await hideSpotlight();
+            await askEavesy(row.text);
+          } else {
+            await saveNote(row.text);
+            setQuery('');
+            setOpenMode(null);
+            flash('Saved note');
+          }
+          return;
+        }
         case 'calc': {
           const text = String(row.calc.formatted);
           if (opts?.paste) {
@@ -1043,6 +1160,55 @@ export function Spotlight() {
     const q = query.trim() || undefined;
 
     switch (currentRow.kind) {
+      case 'live':
+        return [
+          {
+            id: 'stop-live',
+            label: 'Stop recording',
+            icon: <Square className="h-4 w-4" />,
+            shortcut: '↵',
+            run: async () => {
+              close();
+              await stopCapture(currentRow.status.sessionId);
+              flash('Stopped. Saving…');
+            },
+          },
+        ];
+      case 'ask':
+        return [
+          {
+            id: 'ask-eavesy',
+            label: 'Ask Eavesy',
+            icon: <Sparkles className="h-4 w-4" />,
+            run: async () => {
+              close();
+              await hideSpotlight();
+              await askEavesy(currentRow.text);
+            },
+          },
+          {
+            id: 'save-note',
+            label: 'Save as note',
+            icon: <StickyNote className="h-4 w-4" />,
+            run: async () => {
+              await saveNote(currentRow.text);
+              setQuery('');
+              setOpenMode(null);
+              close();
+              flash('Saved note');
+            },
+          },
+          {
+            id: 'copy-text',
+            label: 'Copy text',
+            icon: <Copy className="h-4 w-4" />,
+            run: async () => {
+              await copyText(currentRow.text);
+              close();
+              flash('Copied');
+            },
+          },
+        ];
       case 'calc':
         return [
           {
@@ -1354,9 +1520,9 @@ export function Spotlight() {
         return;
       }
 
-      // Actions menu owns navigation while open
+      // Actions menu owns navigation while open. Tab and ⇧Tab go back to the search box.
       if (actionsOpen) {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' || e.key === 'Tab') {
           e.preventDefault();
           setActionsOpen(false);
           focusSearch();
@@ -1376,14 +1542,10 @@ export function Spotlight() {
         return;
       }
 
-      // ⌘1 – ⌘9 quick-launch top 9 visible items (Raycast parity!)
-      if (meta && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
-        const idx = Number(e.key) - 1;
-        const target = rows[idx];
-        if (target) {
-          e.preventDefault();
-          runTask(() => executeRow(target));
-        }
+      // Tab from the search box moves into the selected result's own actions.
+      if (e.key === 'Tab' && !e.shiftKey && !meta && e.target === inputRef.current) {
+        e.preventDefault();
+        if (currentRow) toggleActions();
         return;
       }
 
@@ -1457,6 +1619,8 @@ export function Spotlight() {
         if (query) {
           setQuery('');
           setSelected(0);
+        } else if (openMode) {
+          setOpenMode(null);
         } else {
           runTask(hideSpotlight);
         }
@@ -1472,8 +1636,9 @@ export function Spotlight() {
       focusSearch,
       handleToggleFavorite,
       loadAllData,
+      openMode,
       query,
-      rows,
+      rows.length,
       runTask,
       toggleActions,
     ],
@@ -1511,7 +1676,7 @@ export function Spotlight() {
             <Search className="h-[18px] w-[18px]" strokeWidth={2.2} />
           </span>
           <label htmlFor={inputId} className="sr-only">
-            Search applications, files, captures, or commands
+            Search Eavesy, your captures, apps and files, or ask Eavesy
           </label>
           <input
             id={inputId}
@@ -1527,7 +1692,16 @@ export function Spotlight() {
               setQuery(e.target.value);
               setSelected(0);
             }}
-            placeholder="Search for apps, files, captures, or commands…"
+            placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
+            onPaste={(e) => {
+              const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
+              if (!desktop || images.length === 0) return;
+              e.preventDefault();
+              runTask(async () => {
+                for (const image of images) await saveImage(image);
+                flash(images.length === 1 ? 'Saved image' : `Saved ${images.length} images`);
+              }, 'Couldn’t save that image');
+            }}
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
@@ -1568,7 +1742,6 @@ export function Spotlight() {
             const prevSection = idx > 0 ? rows[idx - 1].section : null;
             const showHeader = row.section !== prevSection;
             const isSelected = idx === selected;
-            const quickNum = idx < 9 ? idx + 1 : null;
 
             return (
               <div key={`${row.section}:${row.id}`}>
@@ -1589,6 +1762,7 @@ export function Spotlight() {
                     role="option"
                     aria-selected={isSelected}
                     type="button"
+                    tabIndex={-1}
                     data-row-idx={idx}
                     onMouseEnter={() => setSelected(idx)}
                     onClick={() => runTask(() => executeRow(row))}
@@ -1623,7 +1797,7 @@ export function Spotlight() {
                     idx={idx}
                     row={row}
                     active={isSelected}
-                    quickNum={quickNum}
+                    now={now}
                     isFavorite={
                       row.kind === 'app'
                         ? favoriteSet.has(row.app.id)
@@ -1640,7 +1814,7 @@ export function Spotlight() {
           })}
         </main>
 
-        {/* Bottom Floating Footer Bar (matching Raycast screenshot) */}
+        {/* Footer: settings, the selected result's main action, and its other actions */}
         <footer
           style={{ background: 'var(--sp-footer-fade)' }}
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between px-3 pb-2.5 pt-4"
@@ -1695,7 +1869,7 @@ export function Spotlight() {
               )}
             >
               <span>Actions</span>
-              <span className="flex items-center gap-0.5">
+              <span className="flex items-center gap-0.5" title="Tab or ⌘K">
                 <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px]">
                   ⌘
                 </kbd>
@@ -1783,7 +1957,7 @@ function SpotlightItemRow({
   idx,
   row,
   active,
-  quickNum,
+  now,
   isFavorite,
   onHover,
   onSelect,
@@ -1792,7 +1966,7 @@ function SpotlightItemRow({
   idx: number;
   row: Exclude<SpotlightRow, { kind: 'calc' }>;
   active: boolean;
-  quickNum: number | null;
+  now: number;
   isFavorite: boolean;
   onHover: () => void;
   onSelect: () => void;
@@ -1802,9 +1976,31 @@ function SpotlightItemRow({
   let subtitle: string | null = null;
   let kindLabel: string;
   let indices: number[] = [];
-  let showRunningDot = false;
 
   switch (row.kind) {
+    case 'live': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--ev-rec,#e5484d)]/15">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--ev-rec,#e5484d)]" aria-hidden="true" />
+        </span>
+      );
+      title = liveTitle(row.status);
+      const elapsed = row.status.startedAtMs ? Math.max(0, now - row.status.startedAtMs) : 0;
+      subtitle = row.status.startedAtMs ? formatDuration(elapsed) : null;
+      kindLabel = '↵ Stop';
+      break;
+    }
+    case 'ask': {
+      icon = (
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)]">
+          {row.mode === 'ask' ? <Sparkles className="h-4 w-4 text-[var(--lr-brand)]" /> : <StickyNote className="h-4 w-4 text-amber-400" />}
+        </span>
+      );
+      title = row.mode === 'ask' ? 'Ask Eavesy' : 'Save as note';
+      subtitle = `“${row.text}”`;
+      kindLabel = row.mode === 'ask' ? 'Assistant' : 'Note';
+      break;
+    }
     case 'app': {
       const iconSrc = fileIconUrl(row.app.iconPath);
       icon = iconSrc ? (
@@ -1824,7 +2020,6 @@ function SpotlightItemRow({
       title = row.app.name;
       kindLabel = 'Application';
       indices = row.indices;
-      showRunningDot = row.app.isRunning;
       break;
     }
     case 'file': {
@@ -1885,6 +2080,7 @@ function SpotlightItemRow({
       role="option"
       aria-selected={active}
       type="button"
+      tabIndex={-1}
       data-row-idx={idx}
       onMouseMove={onHover}
       onClick={onSelect}
@@ -1895,15 +2091,8 @@ function SpotlightItemRow({
           : 'text-foreground/90 hover:bg-[var(--sp-row-hover)]',
       )}
     >
-      {/* Icon + subtle Raycast-style running dot underneath */}
       <span className="relative flex h-7 w-7 shrink-0 items-center justify-center">
         {icon}
-        {showRunningDot && (
-          <span
-            aria-label="Running"
-            className="absolute -bottom-[2px] left-1/2 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[var(--sp-dot)]"
-          />
-        )}
       </span>
 
       {/* Title + optional quiet subtitle */}
@@ -1918,25 +2107,12 @@ function SpotlightItemRow({
         )}
       </span>
 
-      {/* Right-hand kind label + optional Favorite pin + 1..9 quick-launch keycap */}
+      {/* Right-hand kind label and Favorite pin */}
       <span className="flex shrink-0 items-center gap-2">
         {isFavorite && row.section !== 'favorites' && (
           <Pin className="h-3 w-3 text-muted-foreground/60" aria-label="Pinned favorite" />
         )}
         <span className="text-[12px] text-muted-foreground/75">{kindLabel}</span>
-        {quickNum !== null && (
-          <kbd
-            title={`⌘${quickNum}`}
-            className={cn(
-              'grid h-[20px] min-w-[20px] place-items-center rounded-[5px] border font-mono text-[11px] font-medium tabular-nums',
-              active
-                ? 'border-[var(--sp-chip-border)] bg-[var(--sp-chip-active-bg)] text-foreground'
-                : 'border-[var(--sp-border-subtle)] bg-[var(--sp-chip-bg)] text-muted-foreground/80',
-            )}
-          >
-            {quickNum}
-          </kbd>
-        )}
       </span>
     </button>
   );

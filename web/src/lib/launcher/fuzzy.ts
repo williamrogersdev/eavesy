@@ -1,6 +1,5 @@
 /**
- * Raycast-style fuzzy matcher, match-index highlighter, and smart frecency
- * ranker for the Spotlight UI. Mirrors `desktop/src-tauri/src/spotlight.rs`
+ * Fuzzy matching and ranking for the search window. Mirrors `desktop/src-tauri/src/spotlight.rs`
  * so instant keystroke filtering matches the Rust/MCP search engine.
  */
 
@@ -165,4 +164,9 @@ export function parseQuickUrl(raw: string): string | null {
     }
   }
   return null;
+}
+
+/** Typed text that reads as a question or a sentence goes to Ask Eavesy first. */
+export function looksLikeQuestion(q: string): boolean {
+  return q.trim().endsWith('?') || q.split(/\s+/).filter(Boolean).length >= 4;
 }
