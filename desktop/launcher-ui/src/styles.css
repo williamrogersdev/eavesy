@@ -2001,8 +2001,10 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   outline: none;
   box-shadow: var(--ev-focus);
 }
+/* The query field is the window's main control: a navy underline marks
+   its focus instead of a ring that would double the panel border. */
 .spotlight-panel input:focus-visible {
-  box-shadow: none;
+  box-shadow: inset 0 -2px 0 0 var(--ev-coat);
 }
 .sp-kbd {
   display: inline-grid;
