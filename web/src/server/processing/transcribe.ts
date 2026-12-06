@@ -1,7 +1,7 @@
 import * as dictionary from '@/db/repo/dictionary';
 import { repairTranscriptSegments, repairAi } from '@/lib/ai/repair-transcript';
 import { guardedImportWrite } from './import-guard';
-import { createAiRunner } from '@/lib/ai/credit-runner';
+import { aiRunner } from '@/lib/ai/workers-ai';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { meetings, meetingSegments, transcriptSegments, users } from '@/db/schema';
 import * as projectsRepo from '@/db/repo/projects';
@@ -74,7 +74,7 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
     contextBlurb: meeting.contextBlurb,
     vocabulary: [...meetingVocabulary(calendar), ...entries.map(e => e.to), ...contextTerms(project, team), ...parseVocabulary(userRow?.customVocabularyJson).reverse()],
     spoken: userRow ? spokenLanguages(userRow) : [],
-    ai: env.AI,
+    ai: aiRunner(env, 'transcription'),
   });
   const language = whisperLanguage(meeting.language) ?? transcription.language ?? null;
 
@@ -239,7 +239,7 @@ export async function handleTranscribeSegment(
       const object = await env.AUDIO_BUCKET.get(segment.r2Key);
       if (!object) throw new Error(`segment object missing: ${segment.r2Key}`);
       const audio = new Uint8Array(await object.arrayBuffer());
-      const transcriber = new WorkersAiSegmentTranscriber(meeting.source === 'import' ? createAiRunner(env, 'import-transcription') : env.AI);
+      const transcriber = new WorkersAiSegmentTranscriber(aiRunner(env, 'transcription'));
       const prefs = await userPrefs(db, meeting.userId);
       const entries = await dictionary.listForTranscription(db, meeting.userId);
       const calendar = meeting.source === 'import' ? null : await loadMeetingContext(db, meeting);

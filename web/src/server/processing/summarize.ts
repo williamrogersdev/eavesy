@@ -1,6 +1,4 @@
 import { guardedImportWrite } from './import-guard';
-import { createAiRunner, LIBRARY_MODEL } from '@/lib/ai/credit-runner';
-import { creditSummary } from '@/lib/ai/credit-summary';
 import { and, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import {
   activityLog,
@@ -269,7 +267,8 @@ async function writeSummary(
   const { project, team } = await projectsRepo.contextForMeeting(db, meeting);
   // The calendar's view of the meeting; the last one with the same people only for the final notes.
   const calendar = await loadMeetingContext(db, meeting, { previous: mode.final });
-  const useCredits = env.AI_SUMMARY_PROVIDER === 'workers-ai' && meeting.source === 'import';
+  // An import can be cancelled while its notes are written; its writes recheck that below.
+  const isImport = meeting.source === 'import';
   let answered: string | undefined;
   const args = {
     transcript,
@@ -288,12 +287,11 @@ async function writeSummary(
     chapters: wantChapters,
     notesLanguage: userRow?.notesLanguage,
   };
-  const parsed = useCredits ? await creditSummary(createAiRunner(env, 'import-summary'), args)
-    : await requestMeetingSummary(anthropicForUser(plan.summary.apiKey ?? env.ANTHROPIC_API_KEY), args);
+  const parsed = await requestMeetingSummary(anthropicForUser(plan.summary.apiKey ?? env.ANTHROPIC_API_KEY), args);
   const current = (await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1))[0];
-  if (!current || current.deletedAt || (useCredits && current.status === 'failed')) return;
-  const model = useCredits ? LIBRARY_MODEL : answeredBy(summaryModel(!mode.final, plan.summary.model), answered);
-  const generatedByModel = useCredits ? `workers-ai:${model}` : plan.summary.apiKey ? `byo-anthropic:${model}` : model;
+  if (!current || current.deletedAt || (isImport && current.status === 'failed')) return;
+  const model = answeredBy(summaryModel(!mode.final, plan.summary.model), answered);
+  const generatedByModel = plan.summary.apiKey ? `byo-anthropic:${model}` : model;
   const now = Date.now();
   const values = {
     ...summaryValues(parsed),
@@ -321,7 +319,7 @@ async function writeSummary(
         ? undefined
         : sql`(select status from meetings where id = ${meetingId}) in ('recording', 'uploading')`,
     });
-  if (useCredits) {
+  if (isImport) {
     const result = await guardedImportWrite(env, write.toSQL(), meetingId).run();
     if (!result.meta.changes) return;
   } else await write;
@@ -339,7 +337,7 @@ async function writeSummary(
           sql`${meetings.deletedAt} IS NULL`,
           // Completed by another path meanwhile: it queued the follow-ups.
           ne(meetings.status, 'complete'),
-          useCredits ? sql`${meetings.status} != 'failed' AND EXISTS (SELECT 1 FROM recording_imports WHERE meeting_id = ${meetingId} AND state = 'processing')` : undefined,
+          isImport ? sql`${meetings.status} != 'failed' AND EXISTS (SELECT 1 FROM recording_imports WHERE meeting_id = ${meetingId} AND state = 'processing')` : undefined,
         ),
       )
       .returning({ id: meetings.id });

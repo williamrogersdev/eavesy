@@ -22,9 +22,12 @@ filename order and the journal order give the same schema.
 any mismatch between files and `meta/_journal.json`. Generate new migrations
 with `drizzle-kit generate` from an up-to-date main so numbers stay unique.
 
-## Pilot migration aliases
+## Migration aliases (0030–0033)
 
-The credit pilot's additive tables and raw transcript column were applied from
+The `ai_credit_budgets` and `ai_credit_usage` tables hold what a Workers AI
+credits trial spent in autumn 2026. The trial's code was removed in December
+2026; the tables stay as its record and nothing writes to them. Those tables
+and the raw transcript column were applied from
 an older checkout before its production release mismatch was identified. Their
 original names (0012_personal_dictionary, 0013_credit_usage_and_imports,
 0014_ai_credit_budget, 0015_transcript_raw_text) were recorded in production.

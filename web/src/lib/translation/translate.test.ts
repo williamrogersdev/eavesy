@@ -17,6 +17,12 @@ describe('quick translation', () => {
     expect(JSON.stringify(submitted)).toContain('untrusted text');
     expect(JSON.stringify(submitted)).toContain('Spanish');
   });
+  test('reads the OpenAI reply shape and asks the model not to reason', async () => {
+    let submitted: unknown;
+    const ai = { run: async (_model: string, input: unknown) => { submitted = input; return { response: '', choices: [{ finish_reason: 'stop', message: { content: '<think>plan</think>{"translation":"Hello"}' } }] }; } } as WorkersAiRunner;
+    expect((await translateText(ai, { text: 'Hola', source: 'auto', target: 'en' })).translation).toBe('Hello');
+    expect(submitted).toMatchObject({ chat_template_kwargs: { enable_thinking: false } });
+  });
   test('same language avoids paid generation', async () => {
     const ai = { run: async () => { throw new Error('should not call'); } } as WorkersAiRunner;
     expect((await translateText(ai, { text: 'Hello', source: 'en', target: 'en' })).translation).toBe('Hello');

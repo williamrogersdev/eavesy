@@ -6,7 +6,7 @@ import { isGlossaryReadBack, isHallucination } from './two-track';
 import { fixBuiltInTerms, whisperPrompt } from './vocabulary';
 import { isRecord } from '@/lib/json';
 
-const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
+import { TRANSCRIPTION_MODEL as WHISPER_MODEL } from '@/lib/ai/workers-ai';
 
 export interface FileTranscriptionResult {
   text: string;
