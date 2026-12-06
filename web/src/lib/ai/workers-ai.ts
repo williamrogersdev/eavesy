@@ -13,8 +13,12 @@ export const WORKERS_AI_MODELS = {
   transcription: '@cf/openai/whisper-large-v3-turbo',
   /** Search and library vectors. Changing it means re-embedding the whole index. */
   embedding: EMBEDDING_MODEL,
-  /** Drafts answers across recordings, and translates. */
-  text: '@cf/qwen/qwen3-30b-a3b-fp8',
+  /**
+   * Drafts answers across recordings, and translates. Workers AI retires models:
+   * when answers and translation both fail, check this id against the catalog
+   * (docs/ARCHITECTURE.md, "AI models").
+   */
+  text: '@cf/qwen/qwen3.8-27b',
   /** Audits a drafted answer against its sources, and repairs transcript wording. */
   audit: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
 } as const;
@@ -23,6 +27,34 @@ export const TRANSCRIPTION_MODEL = WORKERS_AI_MODELS.transcription;
 export const LIBRARY_MODEL = WORKERS_AI_MODELS.text;
 export const LIBRARY_AUDIT_MODEL = WORKERS_AI_MODELS.audit;
 export const REPAIR_MODEL = WORKERS_AI_MODELS.audit;
+
+/** Passed to the text model where speed matters more than deliberation (translation). */
+export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } } as const;
+
+/**
+ * The text of a chat reply. Older Workers AI models put it in `response`
+ * (a string, or an object when JSON was asked for); newer ones answer in the
+ * OpenAI shape, `choices[0].message.content`. `response` wins unless it is
+ * empty. A leading `<think>` block, which some reasoning models leave in the
+ * content, is dropped.
+ */
+export function replyContent(result: unknown): unknown {
+  if (!result || typeof result !== 'object') return undefined;
+  const { response, choices } = result as { response?: unknown; choices?: { message?: { content?: unknown } }[] };
+  for (const value of [response, Array.isArray(choices) ? choices[0]?.message?.content : undefined]) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string') return value;
+    const text = value.replace(/^\s*<think>[\s\S]*?<\/think>/, '').trim();
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** True when the model stopped because it ran out of tokens, so the reply is cut off. */
+export function replyCutShort(result: unknown): boolean {
+  const reason = (result as { choices?: { finish_reason?: unknown }[] } | null)?.choices?.[0]?.finish_reason;
+  return typeof reason === 'string' && reason !== 'stop';
+}
 
 /** What a call is for. It only labels the log line for a failed call. */
 export const AI_PURPOSES = [
