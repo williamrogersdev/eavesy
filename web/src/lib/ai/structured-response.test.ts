@@ -8,3 +8,14 @@ for (const shape of ['object', 'string', 'choices']) {
     expect((await answerLibrary(ai, 'When is launch?', [source])).claims[0].citations[0].id).toBe('s');
   });
 }
+test('a draft cut off at the token limit is dropped, and the audit still answers', async () => {
+  const reply = { claims: [{ text: 'Launch is Friday.', kind: 'decision', sourceIds: ['s'] }], unanswered: [] };
+  const inputs: string[] = [];
+  let call = 0;
+  const ai = { run: async (_model: string, input: unknown) => {
+    inputs.push(JSON.stringify(input));
+    return call++ === 0 ? { choices: [{ finish_reason: 'length', message: { content: JSON.stringify(reply) } }] } : { response: reply };
+  } };
+  expect((await answerLibrary(ai, 'When is launch?', [source])).claims[0].citations[0].id).toBe('s');
+  expect(inputs[1]).toContain('No valid draft exists');
+});

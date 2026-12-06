@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { WorkersAiRunner } from './embed';
-import { LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, replyContent } from './workers-ai';
+import { LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, replyContent, replyCutShort } from './workers-ai';
 export interface LibrarySource {
   id: string; meetingId: string; title: string; startMs: number; endMs: number; text: string; contextTruncated?: boolean;
 }
@@ -84,6 +84,11 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
         { role: 'user', content: JSON.stringify({ question, sources: sources.map(({ id, title, startMs, endMs, text }) => ({ id, title, startMs, endMs, text })), ...(draft === undefined ? {} : { draft }) }) },
       ],
     });
+    if (replyCutShort(result)) {
+      console.warn(JSON.stringify({ message: 'library answer cut short', stage }));
+      if (stage === 'draft') return undefined;
+      throw new LibraryVerificationError();
+    }
     const response = replyContent(result);
     if (response === undefined || response === null) {
       if (stage === 'draft') return undefined;
