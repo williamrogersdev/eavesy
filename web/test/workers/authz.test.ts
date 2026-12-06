@@ -279,6 +279,18 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: { call: { path: `/api/devices/captures/${CAPTURE}/thumb`, params: { id: CAPTURE }, body: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), headers: { 'content-type': 'image/jpeg' } }, status: 404 },
     },
   },
+  '/api/devices/sessions/$id': {
+    DELETE: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/devices/sessions/${MEETING}`, params: { id: MEETING } }, status: 404 },
+    },
+  },
+  '/api/devices/sessions/$id/audio': {
+    GET: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/devices/sessions/${MEETING}/audio`, params: { id: MEETING } }, status: 404 },
+    },
+  },
   '/api/devices/changes': {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/devices/changes' }, excludes: [CAPTURE, MEETING] } },
   },

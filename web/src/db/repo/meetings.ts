@@ -28,6 +28,8 @@ export async function start(
     contextBlurb?: string;
     folderId?: string;
     calendarEventId?: string;
+    /** The device recorded it as a meeting. */
+    kind?: 'meeting';
     isAnonymous: boolean;
     audioFormat?: 'm4a' | 'webm' | 'opus';
     /** When the device says recording began; kept only if it is earlier than now. */
@@ -52,6 +54,7 @@ export async function start(
     contextBlurb: args.contextBlurb,
     folderId: args.folderId,
     calendarEventId: args.calendarEventId,
+    kind: args.kind ?? null,
     audioFormat: args.audioFormat,
     expiresAt: args.isAnonymous ? now + 24 * 60 * 60 * 1000 : null,
     createdAt: now,
@@ -119,11 +122,26 @@ export async function update(
   return updated.length > 0;
 }
 
-export async function softDelete(db: AppDb, args: { meetingId: string; userId: string }): Promise<boolean> {
+/**
+ * Marks a meeting deleted and bumps `updated_at`, so the device change feed
+ * hands the tombstone to the user's other devices. With `onlyLive`, a meeting
+ * already deleted is left as it was and the answer is false.
+ */
+export async function softDelete(
+  db: AppDb,
+  args: { meetingId: string; userId: string; onlyLive?: boolean },
+): Promise<boolean> {
+  const now = Date.now();
   const deleted = await db
     .update(meetings)
-    .set({ deletedAt: Date.now(), updatedAt: Date.now() })
-    .where(and(eq(meetings.id, args.meetingId), eq(meetings.userId, args.userId)))
+    .set({ deletedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(meetings.id, args.meetingId),
+        eq(meetings.userId, args.userId),
+        args.onlyLive ? isNull(meetings.deletedAt) : undefined,
+      ),
+    )
     .returning({ id: meetings.id });
   return deleted.length > 0;
 }
