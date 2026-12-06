@@ -6,6 +6,29 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-06 - desktop
+
+### Added
+
+- Mac app: restyle the search window in Eavesy's own design ([#482](https://github.com/williamrogersdev/eavesy/pull/482))
+- Mac app: one search window for actions, captures and asking ([#478](https://github.com/williamrogersdev/eavesy/pull/478))
+- Mac app: capture shortcuts, macOS conflict fix, five-page Settings ([#460](https://github.com/williamrogersdev/eavesy/pull/460))
+- Mac app: add Spotlight search, local AI MCP, and redesigned Shortcuts UI ([#455](https://github.com/williamrogersdev/eavesy/pull/455))
+
+### Changed
+
+- Mac app: reuse what the sessions poll knows about each process ([#459](https://github.com/williamrogersdev/eavesy/pull/459))
+- Mac app: build the clipboard panel and sessions drawer on first use ([#465](https://github.com/williamrogersdev/eavesy/pull/465))
+- Mac app: strip symbols from the release binary ([#458](https://github.com/williamrogersdev/eavesy/pull/458))
+- Mac app: stop the idle HUD repainting every frame for the mascot blink ([#457](https://github.com/williamrogersdev/eavesy/pull/457))
+
+### Fixed
+
+- Mac app: hold a lazy panel's open until its page listens ([#470](https://github.com/williamrogersdev/eavesy/pull/470))
+- Mac app: accurate rollback messages for "Turn off in macOS" ([#467](https://github.com/williamrogersdev/eavesy/pull/467))
+- Mac app: undo "Turn off in macOS" when Eavesy can't take the keys ([#463](https://github.com/williamrogersdev/eavesy/pull/463))
+- Mac app: safer "Turn off in macOS" and review fixes for #460 ([#462](https://github.com/williamrogersdev/eavesy/pull/462))
+
 ## [0.16.0] - 2026-12-05 - desktop
 
 ### Added
