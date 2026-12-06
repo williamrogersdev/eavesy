@@ -479,6 +479,16 @@ Will: Bump it.
     }
   });
 
+  it('say that answers across recordings are unavailable when paid answers are off, and still find passages', async () => {
+    const { token } = await mint();
+    // The test Worker has no AI credits set up, as an account whose credits are paused or over.
+    const answer = await tool(token, 'ask_library', { question: 'What did we decide about the cask fix?' });
+    expect(answer.error?.message).toContain('not available for this Eavesy account right now');
+    expect(answer.error?.message).toContain('search_transcripts');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error).toBeUndefined();
+  });
+
   it('answer a request that is not an object, and keep internal errors to themselves', async () => {
     const { token } = await mint();
     expect((await raw(token, null)).error?.code).toBe(-32600);

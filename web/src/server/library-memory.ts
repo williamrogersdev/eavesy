@@ -36,7 +36,7 @@ function folded(column: SQLWrapper, query: string): SQL {
   return expression;
 }
 const fields = { id: transcriptSegments.id, meetingId: meetings.id, title: meetings.title, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text };
-export async function librarySources(db: AppDb, userId: string, question: string, opts: { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> } = {}): Promise<LibrarySource[]> {
+export async function librarySources(db: AppDb, userId: string, question: string, opts: { ai?: WorkersAiRunner; embedAi?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> } = {}): Promise<LibrarySource[]> {
   const owner = and(eq(meetings.userId, userId), isNull(meetings.deletedAt), eq(meetings.status, 'complete'));
   const title = requestedRecordingTitle(question);
   if (title) {
@@ -52,9 +52,11 @@ export async function librarySources(db: AppDb, userId: string, question: string
   }
   const terms = queryTerms(question);
   const semantic: string[] = [];
-  if (opts.ai && opts.vectorize) {
+  // `embedAi` lets a caller embed the question on a different runner than the one that writes answers.
+  const embedAi = opts.embedAi ?? opts.ai;
+  if (embedAi && opts.vectorize) {
     try {
-      const [vector] = await embedTexts(opts.ai, [question]);
+      const [vector] = await embedTexts(embedAi, [question]);
       // Filter on `userId` alone: it is the only metadata the index is built on
       // (docs/DEPLOY.md), and Vectorize refuses a filter on anything else. The
       // kind is checked here instead.
@@ -102,7 +104,7 @@ function boundedSources(rows: LibrarySource[], limit: number): LibrarySource[] {
   return result;
 }
 
-export async function askLibrary(db: AppDb, userId: string, question: string, opts: { ai: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> }): Promise<LibraryAnswer> {
+export async function askLibrary(db: AppDb, userId: string, question: string, opts: { ai: WorkersAiRunner; embedAi?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> }): Promise<LibraryAnswer> {
   const sources = await librarySources(db, userId, question, opts);
   const answer = await answerLibrary(opts.ai, question, sources);
   if (!answer.claims.length) return answer;

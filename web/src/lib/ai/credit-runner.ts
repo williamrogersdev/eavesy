@@ -61,6 +61,12 @@ export function creditsConfigured(env: CreditEnv): boolean {
   return env.AI_CREDITS_ENABLED === 'true';
 }
 
+/** Credits are on and can be spent right now: not paused, and before the date they stop. */
+export function creditsActive(env: CreditEnv, now = Date.now()): boolean {
+  const stop = Date.parse(env.AI_CREDITS_STOP_AT ?? '');
+  return creditsConfigured(env) && env.AI_CREDITS_PAUSED !== 'true' && Number.isFinite(stop) && now < stop;
+}
+
 /**
  * The purposes the credit pilot pays for (docs/pilots/workers-ai-credit-pilot.md):
  * imports, transcript-backed library answers and the MCP library tools.
