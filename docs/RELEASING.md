@@ -196,10 +196,16 @@ prints the app's size.
 mobile/scripts/release.sh upload
 ```
 
-archives with Xcode's automatic signing and uploads the build to App Store
+signs that archive for distribution and uploads the build to App Store
 Connect. `ipa` does the same but leaves the `.ipa` in `mobile/build/export`
 instead of uploading it. The build number is the UTC time unless
 `BUILD_NUMBER` is set; the version is `MARKETING_VERSION` in the project.
+
+The archive is built unsigned and signed only at export. Signing the archive
+itself would make Xcode create a development profile, which Apple refuses
+until the team has a registered device; distribution signing has no such
+need. The script gives the unsigned app a local ad-hoc signature first so the
+export can read its entitlements (the App Group).
 
 The team is read from `APPLE_TEAM_ID`, or from the first signing identity in
 the keychain. The team ID is not kept in the project file. Xcode signs in to
@@ -210,18 +216,16 @@ the `.p8` is looked for in `~/.appstoreconnect/private_keys/`, or at
 
 ### Once, at Apple
 
-1. **A registered device.** Automatic signing makes a development profile
-   before it archives, and a profile needs at least one device in the team.
-   Plug an iPhone into the Mac and run the app from Xcode once, or add the
-   phone's UDID at developer.apple.com → Certificates, Identifiers & Profiles
-   → Devices. Until then the archive stops with "Your team has no devices".
-2. **The identifiers.** `com.eavesy.mobile`, `com.eavesy.mobile.share` and the
-   App Group `group.com.eavesy.mobile`. Xcode registers them on the first
-   signed build when it is allowed to (`-allowProvisioningUpdates`, which the
-   script passes).
-3. **The app record.** App Store Connect → Apps → "+" → New App, platform iOS,
-   bundle ID `com.eavesy.mobile`. An upload is refused until it exists.
-4. **Testers.** After the first build is processed, add it to a group under
+1. **The app record.** App Store Connect → Apps → "+" → New App, platform iOS,
+   bundle ID `com.eavesy.mobile`. Apple has no API for this step. Until it
+   exists an upload stops with "Error Downloading App Information"; `ipa`
+   works without it.
+2. **The identifiers and certificate.** `com.eavesy.mobile`,
+   `com.eavesy.mobile.share`, the App Group `group.com.eavesy.mobile`, an
+   Apple Distribution certificate and the App Store profiles. Xcode makes
+   them on the first export (`-allowProvisioningUpdates`, which the script
+   passes).
+3. **Testers.** After the first build is processed, add it to a group under
    TestFlight. External testers need Apple's beta review; internal ones don't.
 
 The app declares that it uses no encryption beyond what iOS provides
