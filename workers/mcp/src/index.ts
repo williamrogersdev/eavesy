@@ -178,6 +178,26 @@ function isThisResource(resource: string | null, origin: string): boolean {
   }
 }
 
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/**
+ * What a person sees when an app sent them here with a request we can't trust
+ * enough to send back: a page that says so, not a line of bare text.
+ */
+function connectErrorPage(reason: string): Response {
+  const safe = reason.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>This app can’t connect to Eavesy</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#f2f0ea;color:#16213f;font:15px/1.5 ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:26rem;background:#fff;border:1px solid rgb(22 33 63/.12);border-radius:20px;padding:32px;box-shadow:0 8px 24px rgb(22 33 63/.08)}
+h1{margin:0 0 8px;font-size:20px;font-weight:800}p{margin:0 0 12px;color:#4b5570}code{font:13px ui-monospace,Menlo,monospace;color:#9a5b00}a{color:inherit}
+@media(prefers-color-scheme:dark){body{background:#17181c;color:#f3f4f6}main{background:#1f2127;border-color:rgb(255 255 255/.12)}p{color:#b6bac4}code{color:#f2b233}}
+</style></head><body><main><h1>This app can’t connect to Eavesy</h1><p>The app that sent you here made a request Eavesy can’t accept, so nothing was shared with it.</p><p><code>${safe}</code></p><p>Go back to the app and start connecting again. If it keeps happening, <a href="https://eavesy.com/contact">tell us</a>.</p></main></body></html>`;
+  return new Response(html, {
+    status: 400,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" },
+  });
+}
+
 /** The OAuth endpoints. Null for any other path. */
 async function routeOAuth(request: Request, env: Env, url: URL, path: string[]): Promise<Response | null> {
   const origin = url.origin;
@@ -217,10 +237,7 @@ async function routeOAuth(request: Request, env: Env, url: URL, path: string[]):
     if (request.method !== 'GET') return new Response('method not allowed', { status: 405 });
     const validated = await validateAuthorization(db, authorizationParams(url.searchParams));
     if (!validated.ok && !validated.redirect) {
-      return new Response(`Eavesy can't connect this app: ${validated.error.error_description ?? validated.error.error}.`, {
-        status: 400,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      });
+      return connectErrorPage(validated.error.error_description ?? validated.error.error);
     }
     if (!validated.ok) return Response.redirect(validated.redirectTo, 302);
     if (!isThisResource(url.searchParams.get('resource'), origin)) {

@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
 import type { D1Database } from '@cloudflare/workers-types';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import { Route as AuthorizeRoute } from '../../src/routes/api/oauth/authorize';
 import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
@@ -253,7 +253,7 @@ describe('MCP OAuth authorization', () => {
     const query = await authorizeQuery(client, { scope: 'read write' });
     expect(await (await describe(query)).json()).toEqual({
       clientName: 'Claude',
-      redirectHost: 'claude.ai',
+      returnsTo: { kind: 'web', label: 'claude.ai' },
       scopes: ['read', 'write'],
     });
     actor.userId = null;
@@ -284,6 +284,64 @@ describe('MCP OAuth authorization', () => {
     const url = new URL(redirectTo);
     expect(url.searchParams.get('error')).toBe('access_denied');
     expect(url.searchParams.get('code')).toBeNull();
+  });
+});
+
+describe('MCP OAuth client metadata documents', () => {
+  const CLIENT = 'https://claude.ai/oauth/mcp-client.json';
+  const doc = (over: Record<string, unknown> = {}) => ({ client_id: CLIENT, client_name: 'Claude', redirect_uris: [REDIRECT], ...over });
+  const serve = (body: unknown, status = 200) =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(body), { status }));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('says so in the server metadata', async () => {
+    const metadata = (await (await mcp('/.well-known/oauth-authorization-server')).json()) as Record<string, unknown>;
+    expect(metadata.client_id_metadata_document_supported).toBe(true);
+  });
+
+  it('takes a client that publishes its own document, with no registration', async () => {
+    const fetched = serve(doc());
+    const query = await authorizeQuery(CLIENT);
+    const response = await mcp(`/authorize?${query}`, { redirect: 'manual' });
+    expect(response.status).toBe(302);
+    expect(new URL(response.headers.get('location')!).pathname).toBe('/connect/mcp');
+    const described = await handler(AuthorizeRoute, 'GET')({ request: new Request(`https://eavesy.com/api/oauth/authorize?${query}`), params: {} });
+    expect(await described.json()).toMatchObject({ clientName: 'Claude', clientHost: 'claude.ai' });
+    // Kept for a day: the second look did not fetch again.
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect((await toolsList((await tokens(CLIENT)).access_token)).status).toBe(200);
+  });
+
+  it('refuses a document that names another client, wants a secret, or lists a redirect it may not use', async () => {
+    for (const bad of [
+      doc({ client_id: 'https://claude.ai/other.json' }),
+      doc({ token_endpoint_auth_method: 'client_secret_post' }),
+      doc({ redirect_uris: ['http://evil.example/cb'] }),
+      doc({ redirect_uris: [] }),
+    ]) {
+      serve(bad);
+      expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
+      vi.restoreAllMocks();
+    }
+    serve(doc(), 404);
+    expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
+  });
+
+  it('never fetches an address that is not a public https page with a path', async () => {
+    const fetched = serve(doc());
+    for (const id of ['https://claude.ai', 'https://localhost/client.json', 'https://10.0.0.1/client.json', 'https://[::1]/client.json', 'http://claude.ai/client.json', 'https://claude.ai/a/../client.json', 'https://printer.local/client.json']) {
+      expect((await mcp(`/authorize?${await authorizeQuery(id)}`)).status).toBe(400);
+    }
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('keeps using the copy it has when the document can’t be fetched again', async () => {
+    serve(doc());
+    await mcp(`/authorize?${await authorizeQuery(CLIENT)}`, { redirect: 'manual' });
+    await testEnv.DB.prepare('UPDATE oauth_clients SET created_at = 0 WHERE id = ?').bind(CLIENT).run();
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('down'));
+    expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`, { redirect: 'manual' })).status).toBe(302);
   });
 });
 

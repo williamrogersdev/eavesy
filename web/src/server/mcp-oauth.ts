@@ -1,7 +1,8 @@
 /**
  * OAuth 2.1 for the hosted MCP server, per the MCP authorization spec: public
- * clients only (PKCE S256, no secrets), dynamic client registration, one-time
- * codes, short-lived access tokens with rotating refresh tokens.
+ * clients only (PKCE S256, no secrets), which either register themselves or
+ * publish a client ID metadata document, one-time codes, short-lived access
+ * tokens with rotating refresh tokens.
  *
  * The MCP Worker serves the metadata, `/register`, `/authorize` and `/token`;
  * the web app serves the consent screen (it has the Clerk session) and mints
@@ -157,6 +158,87 @@ export async function registerClient(db: Db, body: unknown, now = Date.now()): P
   };
 }
 
+// --- Client ID metadata documents ------------------------------------------
+
+const CLIENT_DOCUMENT_TTL_MS = 24 * 60 * 60 * 1_000;
+const CLIENT_DOCUMENT_MAX_BYTES = 16 * 1_024;
+const CLIENT_DOCUMENT_TIMEOUT_MS = 5_000;
+
+/**
+ * A client id that is the URL of the client's own metadata document
+ * (draft-ietf-oauth-client-id-metadata-document): https, a real host name,
+ * a path, and nothing a fetch could be steered with.
+ */
+export function isClientDocumentUrl(clientId: string): boolean {
+  if (!clientId.startsWith('https://') || clientId.length > 2_000) return false;
+  let url: URL;
+  try {
+    url = new URL(clientId);
+  } catch {
+    return false;
+  }
+  // `href` differs when the URL had dot segments, a default port or odd casing.
+  if (url.href !== clientId || url.pathname === '/' || url.hash || url.username || url.password) return false;
+  const host = url.hostname;
+  if (!host.includes('.') || host.startsWith('[') || /^[\d.]+$/.test(host)) return false;
+  return !/(^|\.)(localhost|local|internal|lan|home|arpa)$/.test(host);
+}
+
+interface ClientRow {
+  id: string;
+  name: string;
+  redirectUrisJson: string;
+  createdAt: number;
+}
+
+/** The document at `clientId`, checked. Null when it can't be fetched or doesn't hold up. */
+async function fetchClientDocument(clientId: string): Promise<{ name: string; redirectUris: string[] } | null> {
+  try {
+    const response = await fetch(clientId, {
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(CLIENT_DOCUMENT_TIMEOUT_MS),
+    });
+    if (response.status !== 200) return null;
+    const text = await response.text();
+    if (text.length > CLIENT_DOCUMENT_MAX_BYTES) return null;
+    const doc: unknown = JSON.parse(text);
+    if (typeof doc !== 'object' || doc === null) return null;
+    const record = doc as Record<string, unknown>;
+    // The document must name itself, or any page that returns JSON could pass for a client.
+    if (record.client_id !== clientId) return null;
+    // Every client is public: one that says it has a secret is asking for something we don't do.
+    const method = record.token_endpoint_auth_method;
+    if ((method !== undefined && method !== 'none') || record.client_secret !== undefined) return null;
+    const uris = record.redirect_uris;
+    if (!Array.isArray(uris) || !uris.length || uris.length > MAX_REDIRECT_URIS || !uris.every(isAllowedRedirectUri)) return null;
+    const rawName = typeof record.client_name === 'string' ? record.client_name.trim() : '';
+    return { name: (rawName || new URL(clientId).hostname).slice(0, MAX_CLIENT_NAME), redirectUris: uris };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The client behind a `client_id`: a registered one, or one that publishes its
+ * own metadata document. A document is kept for a day, and a copy that can't
+ * be refreshed is still used, so a client's outage doesn't sign its users out.
+ */
+export async function resolveClient(db: Db, clientId: string, now = Date.now()): Promise<ClientRow | undefined> {
+  if (!clientId) return undefined;
+  const stored = (await db.select().from(schema.oauthClients).where(eq(schema.oauthClients.id, clientId)).limit(1))[0];
+  if (!isClientDocumentUrl(clientId)) return stored;
+  if (stored && now - stored.createdAt < CLIENT_DOCUMENT_TTL_MS) return stored;
+  const doc = await fetchClientDocument(clientId);
+  if (!doc) return stored;
+  const row = { id: clientId, name: doc.name, redirectUrisJson: JSON.stringify(doc.redirectUris), createdAt: now };
+  await db
+    .insert(schema.oauthClients)
+    .values(row)
+    .onConflictDoUpdate({ target: schema.oauthClients.id, set: { name: row.name, redirectUrisJson: row.redirectUrisJson, createdAt: now } });
+  return row;
+}
+
 // --- Authorization request -------------------------------------------------
 
 export interface AuthorizationParams {
@@ -174,6 +256,8 @@ export type ValidatedAuthorization =
       ok: true;
       clientId: string;
       clientName: string;
+      /** The host that published the client's metadata document. Unset for a registered client, whose name is only what it told us. */
+      clientHost?: string;
       redirectUri: string;
       codeChallenge: string;
       scopes: McpScope[];
@@ -190,10 +274,7 @@ export function authorizationParams(search: URLSearchParams): AuthorizationParam
 }
 
 export async function validateAuthorization(db: Db, params: AuthorizationParams): Promise<ValidatedAuthorization> {
-  const clientId = params.client_id ?? '';
-  const client = clientId
-    ? (await db.select().from(schema.oauthClients).where(eq(schema.oauthClients.id, clientId)).limit(1))[0]
-    : undefined;
+  const client = await resolveClient(db, params.client_id ?? '');
   if (!client) return { ok: false, redirect: false, error: oauthError('invalid_client', 'unknown client_id') };
 
   const registered = parseStringArray(client.redirectUrisJson);
@@ -219,7 +300,16 @@ export async function validateAuthorization(db: Db, params: AuthorizationParams)
   const scopes = parseScopeParam(params.scope);
   if (!scopes) return fail(oauthError('invalid_scope', `supported scopes: ${MCP_SCOPES.join(' ')}`));
 
-  return { ok: true, clientId: client.id, clientName: client.name, redirectUri, codeChallenge: challenge, scopes, state };
+  return {
+    ok: true,
+    clientId: client.id,
+    clientName: client.name,
+    clientHost: isClientDocumentUrl(client.id) ? new URL(client.id).hostname : undefined,
+    redirectUri,
+    codeChallenge: challenge,
+    scopes,
+    state,
+  };
 }
 
 /**
@@ -317,7 +407,7 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   if (redirectUri !== null && redirectUri !== row.redirectUri) return oauthError('invalid_grant', 'redirect_uri does not match');
   if ((await pkceChallenge(verifier)) !== row.codeChallenge) return oauthError('invalid_grant', 'PKCE verification failed');
 
-  const client = (await db.select().from(schema.oauthClients).where(eq(schema.oauthClients.id, clientId)).limit(1))[0];
+  const client = await resolveClient(db, clientId, now);
   if (!client) return oauthError('invalid_client');
 
   const scopes = parseMcpScopes(row.scopesJson);
@@ -418,6 +508,7 @@ export function authorizationServerMetadata(origin: string) {
     token_endpoint_auth_methods_supported: ['none'],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
+    client_id_metadata_document_supported: true,
   };
 }
 
