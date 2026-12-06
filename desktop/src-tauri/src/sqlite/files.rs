@@ -368,19 +368,50 @@ pub fn prune_missing_file_state<R: Runtime>(app: &AppHandle<R>, root: &Path) -> 
     prune_missing_file_state_in(&mut conn, root)
 }
 
+/// True only when `folder` is certainly absent: every component below `root`
+/// is looked at without following symlinks, and a symlink or any error other
+/// than `NotFound` before the missing component means "unsure".
+fn folder_confirmed_gone(root: &Path, folder: &Path) -> bool {
+    let Ok(relative) = folder.strip_prefix(root) else { return false };
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return false;
+        }
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return false,
+            Ok(_) => {}
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+    false
+}
+
 pub(super) fn prune_missing_file_state_in(conn: &mut Connection, root: &Path) -> Result<usize, String> {
     match std::fs::metadata(root) {
         Ok(meta) if meta.is_dir() => {}
-        _ => return Ok(0),
+        _ => {
+            tracing::info!("filesystem state prune skipped: recordings root is missing or not a folder");
+            return Ok(0);
+        }
     }
     match std::fs::read_dir(root) {
-        Ok(mut entries) => {
-            if !matches!(entries.next(), Some(Ok(_))) {
-                tracing::info!("filesystem state prune skipped: recordings root is empty or unreadable");
+        Ok(mut entries) => match entries.next() {
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                tracing::info!(kind = ?error.kind(), "filesystem state prune skipped: recordings root could not be listed");
                 return Ok(0);
             }
+            None => {
+                tracing::info!("filesystem state prune skipped: recordings root is empty");
+                return Ok(0);
+            }
+        },
+        Err(error) => {
+            tracing::info!(kind = ?error.kind(), "filesystem state prune skipped: recordings root could not be listed");
+            return Ok(0);
         }
-        Err(_) => return Ok(0),
     }
 
     let paths: Vec<String> = {
@@ -402,10 +433,10 @@ pub(super) fn prune_missing_file_state_in(conn: &mut Connection, root: &Path) ->
             continue;
         }
         let Some(folder) = file.parent() else { continue };
-        let gone = *folder_gone.entry(folder.to_path_buf()).or_insert_with(|| {
-            matches!(std::fs::metadata(folder), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        });
-        if gone {
+        if *folder_gone
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| folder_confirmed_gone(root, folder))
+        {
             stale.push(path);
         }
     }
@@ -416,20 +447,29 @@ pub(super) fn prune_missing_file_state_in(conn: &mut Connection, root: &Path) ->
     let transaction = conn
         .transaction()
         .map_err(|error| format!("begin file state prune: {error}"))?;
+    let mut removed = 0;
     for batch in stale.chunks(500) {
-        let marks = vec!["?"; batch.len()].join(",");
-        transaction
+        // A folder that came back since the scan keeps its baseline.
+        let still_gone: Vec<&&str> = batch
+            .iter()
+            .filter(|path| Path::new(**path).parent().is_some_and(|folder| folder_confirmed_gone(root, folder)))
+            .collect();
+        if still_gone.is_empty() {
+            continue;
+        }
+        let marks = vec!["?"; still_gone.len()].join(",");
+        removed += transaction
             .execute(
                 &format!("DELETE FROM filesystem_state WHERE file_path IN ({marks})"),
-                rusqlite::params_from_iter(batch.iter()),
+                rusqlite::params_from_iter(still_gone.iter().map(|path| **path)),
             )
             .map_err(|error| format!("prune file state: {error}"))?;
     }
     transaction
         .commit()
         .map_err(|error| format!("commit file state prune: {error}"))?;
-    tracing::info!(pruned = stale.len(), "pruned file state for recordings gone from disk");
-    Ok(stale.len())
+    tracing::info!(pruned = removed, "pruned file state for recordings gone from disk");
+    Ok(removed)
 }
 
 pub fn relocate_recording_folder<R: Runtime>(

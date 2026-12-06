@@ -330,3 +330,32 @@ fn prune_does_nothing_when_root_is_a_file() {
     assert_eq!(state_count(&conn), 1);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[cfg(unix)]
+#[test]
+fn prune_keeps_rows_behind_a_symlinked_folder() {
+    let mut conn = db();
+    let root = temp_root("symlink");
+    let elsewhere = std::env::temp_dir().join(format!("eavesy-unmounted-{}", uuid::Uuid::new_v4()));
+    std::os::unix::fs::symlink(&elsewhere, root.join("external")).unwrap(); // dangling, like an unmounted volume
+    state_row(&conn, &root.join("external").join("summary.md"));
+    state_row(&conn, &root.join("external").join("deeper").join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 0);
+    assert_eq!(state_count(&conn), 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_recreated_folder_is_pruned_again_only_once_it_is_gone() {
+    let mut conn = db();
+    let root = temp_root("recreate");
+    std::fs::create_dir_all(root.join("keep")).unwrap();
+    let back = root.join("back");
+    state_row(&conn, &back.join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 1);
+    std::fs::create_dir_all(&back).unwrap();
+    state_row(&conn, &back.join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 0);
+    assert_eq!(state_count(&conn), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
