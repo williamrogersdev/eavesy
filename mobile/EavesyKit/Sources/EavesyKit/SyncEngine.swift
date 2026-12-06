@@ -66,13 +66,40 @@ public actor SyncEngine {
             try store.update(item.id) { $0.state = .failed; $0.lastError = "The file is missing." }
             return
         }
-        let id = try await api.uploadCapture(clientId: item.id, file: file, contentType: contentType, title: item.title, capturedAt: item.createdAt)
+        // The image itself goes up once; a retry that only owes the small picture skips it.
+        let id: String
+        if let sent = item.remoteId {
+            id = sent
+        } else {
+            let mode: String? = switch item.kind {
+            case .photo: "photo"
+            case .screenshot: "screenshot"
+            default: nil
+            }
+            id = try await api.uploadCapture(clientId: item.id, file: file, contentType: contentType, title: item.title, capturedAt: item.createdAt, mode: mode)
+            try store.update(item.id) { $0.remoteId = id }
+        }
+        if item.kind != .note, item.thumbUploaded != true, let thumb = Self.thumbnail(of: file) {
+            do {
+                try await api.uploadThumb(id: id, jpeg: thumb)
+            } catch APIError.http(let status, _) where [404, 405, 413, 415].contains(status) {
+                // A server without thumbnails, or one that won't take this one: lists fall back to the image.
+            }
+        }
         try store.update(item.id) {
-            $0.remoteId = id
+            $0.thumbUploaded = true
             $0.state = .synced
             $0.lastError = nil
             $0.nextAttemptAt = nil
         }
+    }
+
+    /// A list-row picture under the server's size limit.
+    static func thumbnail(of file: URL) -> Data? {
+        for (edge, quality) in [(800, 0.6), (480, 0.5)] {
+            if let data = ImageEncoder.thumbnail(of: file, maxPixel: edge, quality: quality), data.count <= 250_000 { return data }
+        }
+        return nil
     }
 
     private func syncRecording(_ item: OutboxItem) async throws {

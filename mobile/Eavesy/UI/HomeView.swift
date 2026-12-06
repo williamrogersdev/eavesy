@@ -21,7 +21,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !model.signedIn { SignInRow().padding(.top, 10) }
-                    LibraryList(filter: filter, query: query.trimmingCharacters(in: .whitespaces))
+                    LibraryList()
                 }
                 .padding(.horizontal, Ev.gutter)
                 .padding(.bottom, 24)
@@ -32,7 +32,7 @@ struct HomeView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 10) {
                     TitleBar(showingSettings: $showingSettings)
-                    if !model.library.isEmpty {
+                    if !model.isEmpty {
                         ListBar(filter: $filter, query: $query, searching: $searching)
                     }
                 }
@@ -48,6 +48,8 @@ struct HomeView: View {
             .navigationDestination(for: Detail.self) { DetailView(detail: $0) }
         }
         .onAppear { Launch.firstScreen() }
+        .onChange(of: filter) { narrow() }
+        .onChange(of: query) { narrow() }
         .sheet(isPresented: $showingSettings) { SettingsView() }
         .sheet(isPresented: $model.composingNote) { NoteComposer() }
         .sheet(isPresented: Binding(get: { model.signIn != .idle }, set: { if !$0 { model.cancelSignIn() } })) {
@@ -76,6 +78,18 @@ struct HomeView: View {
         } message: {
             Text(model.notice ?? "")
         }
+    }
+
+    /// The list is read from the phone's library for the kind and words chosen.
+    private func narrow() {
+        let kind: LibraryFilter = switch filter {
+        case nil: .all
+        case .voice: .voice
+        case .meeting: .meetings
+        case .note: .notes
+        case .screen: .pictures
+        }
+        model.show(kind, matching: query.trimmingCharacters(in: .whitespaces))
     }
 
     private func keep(_ picked: PhotosPickerItem?, as kind: OutboxItem.Kind, then clear: @escaping () -> Void) {

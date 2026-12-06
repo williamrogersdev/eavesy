@@ -86,13 +86,15 @@ public struct EavesyAPI: Sendable {
 
     /// Stores a note (`text/markdown`) or an image. Safe to repeat: the server
     /// keeps one capture per `clientId`.
-    public func uploadCapture(clientId: UUID, file: URL, contentType: String, title: String, capturedAt: Date) async throws -> String {
-        let headers = [
+    /// `mode` says what an image is: `photo` or `screenshot`.
+    public func uploadCapture(clientId: UUID, file: URL, contentType: String, title: String, capturedAt: Date, mode: String? = nil) async throws -> String {
+        var headers = [
             "content-type": contentType,
             "x-client-capture-id": clientId.uuidString.lowercased(),
             "x-title": title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "",
             "x-captured-at": String(Int(capturedAt.timeIntervalSince1970 * 1000)),
         ]
+        if let mode { headers["x-capture-mode"] = mode }
         let (data, _) = try await raw("POST", "/api/devices/captures", headers: headers, body: .file(file))
         return try decode(Created.self, data).id
     }
@@ -103,8 +105,32 @@ public struct EavesyAPI: Sendable {
     }
 
     public func captureContent(id: String) async throws -> Data {
-        let path = "/api/devices/captures/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "_-"))) ?? id)
-        return try await raw("GET", path).0
+        try await raw("GET", Self.capturePath(id)).0
+    }
+
+    /// The small picture for a list row. 404 when the account has none for it.
+    public func captureThumb(id: String) async throws -> Data {
+        try await raw("GET", Self.capturePath(id) + "?thumb=1").0
+    }
+
+    /// Gives the account a small JPEG of an image capture, for other devices' lists.
+    public func uploadThumb(id: String, jpeg: Data) async throws {
+        _ = try await raw("PUT", Self.capturePath(id) + "/thumb", headers: ["content-type": "image/jpeg"], body: .data(jpeg))
+    }
+
+    private static func capturePath(_ id: String) -> String {
+        "/api/devices/captures/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "_-"))) ?? id)
+    }
+
+    // MARK: Changes
+
+    /// One page of everything that changed in the account since `cursor`
+    /// (nil: since the beginning), oldest change first, deletions included.
+    public func changes(cursor: String?, limit: Int = 200) async throws -> ChangePage {
+        var parts = URLComponents()
+        parts.path = "/api/devices/changes"
+        parts.queryItems = [.init(name: "limit", value: String(limit))] + (cursor.map { [.init(name: "cursor", value: $0)] } ?? [])
+        return try await json("GET", parts.string ?? parts.path)
     }
 
     // MARK: Recordings

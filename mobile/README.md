@@ -7,7 +7,7 @@ here.
 
 | Path | What it is |
 |---|---|
-| `EavesyKit/` | Swift package: API client, offline outbox, sync engine. No UIKit, so `swift test` runs on a Mac. |
+| `EavesyKit/` | Swift package: API client, offline outbox, library database, sync. No UIKit, so `swift test` runs on a Mac. |
 | `Eavesy/` | The SwiftUI app: library, capture dock, recorder, shortcuts. |
 | `EavesyShare/` | Share extension ("Save to Eavesy" in the share sheet). |
 | `Config/` | Info.plists and entitlements. |
@@ -30,9 +30,19 @@ here.
   the Mac does, then finalizes with `?archive=none`. It keeps recording with
   the screen locked (`UIBackgroundModes: audio`).
 - **Notes and images** go to `/api/devices/captures`.
-- **Library.** `/api/sessions?all=1` and `/api/devices/captures?all=1`, merged
-  with the outbox, cached for offline, refreshed on launch, on pull, and when
-  the live socket (`/api/devices/live`) says another device saved something.
+- **Library.** The account's items live in a SQLite file on the phone
+  (`LibraryStore`), kept current by one change feed,
+  `GET /api/devices/changes`, which returns what changed since a cursor,
+  deletions included (`LibrarySync`). The list reads a page of 50 at a time
+  and search runs on the phone (FTS5). The feed is read on launch, on pull,
+  after an upload, and when the live socket (`/api/devices/live`) says another
+  device saved something. Once the feed returns something this phone
+  captured, its outbox folder goes: the outbox only holds unfinished work.
+- **Pictures in the list** are small JPEGs. The phone makes one for each
+  image it captures and gives it to the account
+  (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
+  `?thumb=1`. Thumbnails and fetched originals are kept in Caches
+  (`MediaCache`), originals up to 500 MB.
 - **Screenshots.** iOS doesn't let an app capture other apps' screens. The
   Screenshot button opens your recent screenshots to pick from, and the share
   extension takes one straight from the screenshot preview. Shared items wait

@@ -9,7 +9,7 @@ struct DetailView: View {
     let detail: Detail
 
     var body: some View {
-        let entry = model.library.first { $0.id == detail.entryId }
+        let entry = model.entry(detail.entryId)
         ScrollView {
             if let entry {
                 let look = EntryLook(entry, signedIn: model.signedIn, store: model.store)
@@ -64,14 +64,15 @@ struct DetailView: View {
             case .recording:
                 if let meetingId = item.remoteId, item.finalized { RecordingBody(meetingId: meetingId) }
             }
-        case .session(let session):
-            RecordingBody(meetingId: session.id)
-        case .capture(let capture):
-            if capture.kind == "note" {
-                RemoteNote(id: capture.id, title: capture.title)
-            } else {
-                Picture(source: .remote(capture.id))
-                if let words = capture.transcript, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        case .remote(let item):
+            switch item.kind {
+            case .recording:
+                RecordingBody(meetingId: item.remoteId)
+            case .note:
+                RemoteNote(item: item)
+            case .photo, .screenshot:
+                Picture(source: .remote(item.remoteId))
+                if let words = item.preview, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     SectionLabel("Words in this picture")
                     NoteText(text: words)
                 }
@@ -193,7 +194,7 @@ private struct Picture: View {
         }
         .task(id: source) {
             do {
-                image = try await Pictures.load(source, api: model.api)
+                image = try await Pictures.load(source, api: model.api, media: model.media)
                 failed = image == nil
             } catch {
                 model.loadFailed(error)
@@ -349,27 +350,31 @@ private struct Transcript: View {
     }
 }
 
-/// A note another device saved, fetched when opened.
+/// A note in the account. Shown from this phone's copy when it has one, and
+/// read from the account when it doesn't or the note has changed.
 private struct RemoteNote: View {
     @Environment(AppModel.self) private var model
-    let id: String
-    let title: String
+    let item: LibraryRow
     @State private var text: String?
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let text {
-                NoteText(text: DetailView.body(of: text, titled: title))
+            if let text = text ?? item.body {
+                NoteText(text: DetailView.body(of: text, titled: item.title))
             } else if failed {
                 Unavailable()
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
             }
         }
-        .task(id: id) {
+        // Again when the note changes on another device while this page is open.
+        .task(id: "\(item.id)-\(item.updatedAt)") {
+            guard item.body == nil else { return }
             do {
-                text = String(decoding: try await model.api.captureContent(id: id), as: UTF8.self)
+                let fetched = String(decoding: try await model.api.captureContent(id: item.remoteId), as: UTF8.self)
+                text = fetched
+                model.remember(text: fetched, for: item)
             } catch {
                 model.loadFailed(error)
                 failed = true

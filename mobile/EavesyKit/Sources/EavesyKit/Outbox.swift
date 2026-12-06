@@ -49,6 +49,9 @@ public struct OutboxItem: Codable, Identifiable, Sendable, Equatable {
     /// The meeting or capture id once the server has it.
     public var remoteId: String?
     public var finalized = false
+    /// An image's small picture has been given to the account. Optional so
+    /// items saved by an earlier build still load.
+    public var thumbUploaded: Bool?
     public var attempts = 0
     public var nextAttemptAt: Date?
     public var lastError: String?
