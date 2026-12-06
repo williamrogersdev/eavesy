@@ -104,15 +104,24 @@ was refused: connect that way again after any change to the OAuth code.
 
 ### Still open
 
-- [ ] **A test account** with sample recordings, notes and action items, for
-      Anthropic's reviewer. The submission says one can be provided on
-      request. Don't put its password in the portal; they ask for it by email.
-      The sample library is in `scripts/sample-library`: four short recordings
-      of a made-up bike shop (three meetings and a customer call), written so that search, action items and
-      questions across recordings all have something to find. Run
-      `python3 scripts/sample-library/make.py` on a Mac to speak them into
-      WAV files, sign in to the test account, choose the files at
-      `/app/import`, and save each `##` section of `notes.md` as a note with `save_note`.
+- [x] **A test account** with sample recordings, notes and action items, for
+      Anthropic's reviewer. It is the user "Maya Reviewer" in Clerk, made on
+      2026-12-06 with no password: set one in the Clerk dashboard when a
+      reviewer asks, and send it by email, never through the portal. New
+      devices are also asked for an emailed code (Clerk's device trust), which
+      goes to the account's address, so expect to pass one on.
+      It holds the sample library in `scripts/sample-library`: four short
+      recordings of a made-up bike shop (three meetings and a customer call)
+      and the two notes in `notes.md`, written so that search and action
+      items have something to find. To rebuild it, run
+      `python3 scripts/sample-library/make.py` on a Mac and record or upload
+      the WAV files as that user. `/app/import` does not work for this while
+      the AI credits pilot is expired but still switched on (imports fail
+      with "could not be transcribed"; see
+      `docs/pilots/workers-ai-credit-pilot.md`, "After the pilot"), so the
+      samples were sent through the recorder's upload route instead. All of
+      them carry the day they were loaded, so a question about "last week"
+      has nothing older to find.
 - [ ] **Check the firewall**: Anthropic's connector docs
       (claude.com/docs/connectors/building/authentication, read 2026-12-05;
       confirm the values there) say the OAuth endpoints must answer its
