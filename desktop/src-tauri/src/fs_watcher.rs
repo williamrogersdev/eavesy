@@ -152,6 +152,11 @@ fn spawn_reconciler<R: Runtime>(
                 crate::telemetry::capture("filesystem.startup-folder-scan", &error.to_string());
             }
             seed_existing_files_until(&app, &stopped);
+            if !stopped.load(Ordering::Acquire) {
+                if let Err(error) = sqlite::prune_missing_file_state(&app, &root) {
+                    crate::telemetry::capture("filesystem.state-prune", &error);
+                }
+            }
             // A folder may move after the initial scan while other records recover.
             // Replay those queued events before cloud writes can recreate old paths.
             let _ = startup_sender.send(WatchMessage::StartupBarrier);
