@@ -42,7 +42,7 @@ function folded(column: SQLWrapper, query: string): SQL {
   return expression;
 }
 const fields = { id: transcriptSegments.id, meetingId: meetings.id, title: meetings.title, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text };
-type LibrarySearchOptions = { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string };
+type LibrarySearchOptions = { ai?: WorkersAiRunner; embedAi?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string };
 /** Said when the words were looked for in the newest recordings only (a match by meaning can still come from an older one), so "nothing found" is not read as "not in the library". */
 export const NARROWED_WARNING = `The words were looked for in the ${FALLBACK_RECORDINGS} newest recordings in range only. Older recordings may hold more.`;
 /** The passages for a question. `narrowed` is set when older recordings were left unread, also when nothing was found. */
@@ -78,10 +78,12 @@ async function findSources(db: AppDb, userId: string, question: string, opts: Li
   const wanted = new Set([...parsed.terms, ...parsed.phrases.flatMap(phrase => phrase.split(' ')), ...parsed.people.flatMap(name => name.split(' '))]);
   const terms = ranged ? queryTerms(question).filter(term => wanted.has(term)) : queryTerms(question);
   const semantic: string[] = [];
+  // `embedAi` lets a caller embed the question on a different runner than the one that writes answers.
+  const embedAi = opts.embedAi ?? opts.ai;
   // A question that only names a time is a listing: no model call for it.
-  if (opts.ai && opts.vectorize && !(ranged && !terms.length)) {
+  if (embedAi && opts.vectorize && !(ranged && !terms.length)) {
     try {
-      const [vector] = await embedTexts(opts.ai, [question]);
+      const [vector] = await embedTexts(embedAi, [question]);
       // Filter on `userId` alone: it is the only metadata the index is built on
       // (docs/DEPLOY.md), and Vectorize refuses a filter on anything else. The
       // kind is checked here instead.
@@ -148,7 +150,7 @@ function boundedSources(rows: LibrarySource[], limit: number): LibrarySource[] {
   return result;
 }
 
-export async function askLibrary(db: AppDb, userId: string, question: string, opts: { ai: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> }): Promise<LibraryAnswer> {
+export async function askLibrary(db: AppDb, userId: string, question: string, opts: { ai: WorkersAiRunner; embedAi?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> }): Promise<LibraryAnswer> {
   const { sources, narrowed } = await librarySearch(db, userId, question, opts);
   const answer = await answerLibrary(opts.ai, question, sources);
   // Nothing found in the newest recordings is not "the library does not have it".

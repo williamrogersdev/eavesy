@@ -197,10 +197,15 @@ async function fetchClientDocument(clientId: string): Promise<{ name: string; re
   try {
     const response = await fetch(clientId, {
       headers: { accept: 'application/json' },
-      redirect: 'error',
+      // Not 'error': the Workers runtime only takes 'follow' or 'manual', and
+      // throws on anything else. A redirect comes back as a 3xx and is refused below.
+      redirect: 'manual',
       signal: AbortSignal.timeout(CLIENT_DOCUMENT_TIMEOUT_MS),
     });
-    if (response.status !== 200 || !response.body) return null;
+    if (response.status !== 200 || !response.body) {
+      console.error('[mcp-oauth] client document not served', new URL(clientId).hostname, response.status);
+      return null;
+    }
     if (Number(response.headers.get('content-length') ?? 0) > CLIENT_DOCUMENT_MAX_BYTES) return null;
     // Stop reading at the cap, so a host can't make us buffer whatever it likes.
     const reader = response.body.getReader();
@@ -234,7 +239,8 @@ async function fetchClientDocument(clientId: string): Promise<{ name: string; re
     if (!Array.isArray(uris) || !uris.length || uris.length > MAX_REDIRECT_URIS || !uris.every(isAllowedRedirectUri)) return null;
     const rawName = typeof record.client_name === 'string' ? record.client_name.trim() : '';
     return { name: (rawName || new URL(clientId).hostname).slice(0, MAX_CLIENT_NAME), redirectUris: uris };
-  } catch {
+  } catch (error) {
+    console.error('[mcp-oauth] client document fetch failed', new URL(clientId).hostname, error instanceof Error ? error.message : String(error));
     return null;
   }
 }

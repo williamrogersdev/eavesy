@@ -404,17 +404,17 @@ Will: Bump it.
     expect(recent[0].project).toBe('eavesy');
   });
 
-  const raw = async (token: string, body: unknown) =>
+  const raw = async (token: string, body: unknown, vars: Record<string, string> = {}) =>
     failuresAsErrors(await (await mcpWorker.fetch(
       new Request('https://mcp.eavesy.com/', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
       }),
-      mcpEnv(),
+      mcpEnv(vars),
     )).json<{ result?: { isError?: boolean; content?: { text: string }[] }; error?: { code: number; message: string } }>());
-  const tool = (token: string, name: string, args: unknown) =>
-    raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  const tool = (token: string, name: string, args: unknown, vars: Record<string, string> = {}) =>
+    raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, vars);
 
   it('clamp list limits to 1–50 and ignore ones that are not numbers', async () => {
     const { token } = await mint();
@@ -477,6 +477,22 @@ Will: Bump it.
     } finally {
       await testEnv.DB.prepare('DELETE FROM rate_limits').run();
     }
+  });
+
+  it('say that answers across recordings are unavailable when paid answers are off, and still find passages', async () => {
+    const { token } = await mint();
+    // The test Worker has no AI credits set up, as an account whose credits are paused or over.
+    const answer = await tool(token, 'ask_library', { question: 'What did we decide about the cask fix?' });
+    expect(answer.error?.message).toContain('not available for this Eavesy account right now');
+    expect(answer.error?.message).toContain('search_transcripts');
+    // Credits switched on but paused, over, or pointed at an account that isn't set up: the same answer.
+    const on = { AI_CREDITS_ENABLED: 'true', AI_CREDITS_STOP_AT: '2099-01-01T00:00:00Z' };
+    for (const vars of [{ ...on, AI_CREDITS_PAUSED: 'true' }, { ...on, AI_CREDITS_STOP_AT: '2000-01-01T00:00:00Z' }, on]) {
+      const refused = await tool(token, 'ask_library', { question: 'What did we decide about the cask fix?' }, vars);
+      expect(refused.error?.message).toContain('not available for this Eavesy account right now');
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error).toBeUndefined();
   });
 
   it('answer a request that is not an object, and keep internal errors to themselves', async () => {

@@ -196,3 +196,11 @@ test('falls back to the words when search by meaning fails, and fails when there
   expect((await librarySources(db, 'u1', 'launch Friday', broken)).map((source) => source.meetingId)).toEqual(['m1']);
   await expect(librarySources(db, 'u1', 'what about that', broken)).rejects.toThrow('index down');
 });
+
+test('the question is embedded on embedAi when one is given', async () => {
+  const { db } = setup();
+  const used: string[] = [];
+  const runner = (name: string) => ({ async run() { used.push(name); return { data: [Array(1024).fill(0)] }; } });
+  await librarySources(db, 'u1', 'launch Friday', { ai: runner('answers'), embedAi: runner('embed'), vectorize: { async query() { return { count: 0, matches: [] }; } } });
+  expect(used).toEqual(['embed']);
+});
