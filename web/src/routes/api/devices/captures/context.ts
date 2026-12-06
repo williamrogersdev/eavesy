@@ -5,7 +5,7 @@ import { getDb } from '@/db/client';
 import { pid } from '@/db/ids';
 import * as capturesRepo from '@/db/repo/captures';
 import { embeddings } from '@/db/schema';
-import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
+import { aiRunner, type WorkersAiEnv } from '@/lib/ai/workers-ai';
 import { embedTexts } from '@/lib/ai/embed';
 import { buildCaptureContextMd, buildCaptureEmbeddingText } from '@/lib/captures/context-md';
 import { isSupportedImageType, extractVisualText } from '@/lib/vision';
@@ -301,13 +301,13 @@ async function indexCaptureEmbeddings(
   try {
     const { env } = getCloudflareContext();
     const vectorize = (env as { VECTORIZE?: VectorizeIndex }).VECTORIZE;
-    const creditEnv = env as CreditEnv;
-    if (!vectorize || !creditEnv.AI) return;
+    const aiEnv = env as WorkersAiEnv;
+    if (!vectorize || !aiEnv.AI) return;
 
     const chunks = chunkText(trimmed, 2_000).slice(0, 16);
     if (!chunks.length) return;
 
-    const vectors = await embedTexts(createAiRunner(creditEnv, 'library-embedding'), chunks);
+    const vectors = await embedTexts(aiRunner(aiEnv, 'library-embedding'), chunks);
     const vectorRows = vectors.map((values, chunkIdx) => ({
       id: `${args.captureId}__${chunkIdx}`,
       values,

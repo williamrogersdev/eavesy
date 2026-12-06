@@ -7,13 +7,11 @@ import { meetings } from '@/db/schema';
 import { resolveActor } from '@/server/auth';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import type { ProcessingEnv } from '@/server/processing-worker';
-import { creditsConfigured } from '@/lib/ai/credit-runner';
 export const Route = createFileRoute('/api/library/reindex')({ server: { handlers: {
   POST: async ({ request }) => {
     let actor;
     try { actor = await resolveActor(); } catch { return Response.json({ error: 'unauthenticated' }, { status: 401 }); }
     const env = getCloudflareContext<ProcessingEnv>().env;
-    if (!creditsConfigured(env) || env.AI_CREDITS_PAUSED === 'true') return Response.json({ error: 'Credit processing is not enabled.' }, { status: 503 });
     const parsed = z.object({ cursor: z.string().max(200).optional() }).safeParse(await request.json().catch(() => null));
     if (!parsed.success) return Response.json({ error: 'Invalid cursor' }, { status: 400 });
     const limited = await guardUserQuota(actor.userId, 'library-reindex');

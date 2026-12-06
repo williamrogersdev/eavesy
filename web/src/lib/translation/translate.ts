@@ -1,5 +1,5 @@
 import type { WorkersAiRunner } from '@/lib/ai/embed';
-import { LIBRARY_MODEL } from '@/lib/ai/credit-runner';
+import { LIBRARY_MODEL } from '@/lib/ai/workers-ai';
 import { isLanguage, languageName, MAX_TRANSLATION_TEXT, type TranslationResult, type SourceLanguage, type Language } from './languages';
 
 export function translationInput(value: unknown): { text: string; source: SourceLanguage; target: Language } {

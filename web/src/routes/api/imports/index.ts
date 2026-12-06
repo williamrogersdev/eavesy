@@ -3,6 +3,7 @@ import { getDb } from '@/db/client';
 import { resolveActor } from '@/server/auth';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { meetings, recordingImports } from '@/db/schema';
+import { getCloudflareContext } from '@/server/cloudflare-context';
 import { guardSpend, guardUserQuota } from '@/server/rate-limit';
 import { createImport, shownImportState } from '@/server/imports/service';
 export const Route = createFileRoute('/api/imports/')({ server: { handlers: {
@@ -17,6 +18,8 @@ export const Route = createFileRoute('/api/imports/')({ server: { handlers: {
   POST: async ({ request }) => {
     let actor;
     try { actor = await resolveActor(); } catch { return Response.json({ error: 'unauthenticated' }, { status: 401 }); }
+    // Said before anything is uploaded: without a speech model the file could only fail later.
+    if (!getCloudflareContext<{ AI?: unknown }>().env.AI) return Response.json({ error: 'This server has no speech model set up, so it cannot transcribe imports.' }, { status: 503 });
     const quota = await guardUserQuota(actor.userId, 'process');
     if (quota) return quota;
     const limited = await guardSpend(request, 'process', { perMin: 10, perDay: 2000 });
