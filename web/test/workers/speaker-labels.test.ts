@@ -1,0 +1,72 @@
+import { applyD1Migrations } from 'cloudflare:test';
+import { drizzle } from 'drizzle-orm/d1';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import * as schema from '../../src/db/schema';
+import { labelSpeakers } from '../../src/server/processing/speakers';
+import type { ProcessingEnv } from '../../src/server/processing/shared';
+import { insertMeeting, insertSegment, insertUser, resetTables, runtimeEnv, testEnv } from './support';
+
+const db = drizzle(testEnv.DB, { schema });
+const KEY = 'users/u-speakers/meetings/m-speakers/import/original.wav';
+/** Two voices: one talks for the first 12 seconds, the other after. */
+const TWO_VOICES = { results: { channels: [{ alternatives: [{ words: [
+  { word: 'a', start: 0, end: 12, speaker: 4 }, { word: 'b', start: 12.5, end: 30, speaker: 1 },
+] }] }] } };
+
+async function lines() {
+  return db.select().from(schema.transcriptSegments).orderBy(schema.transcriptSegments.startMs);
+}
+async function seed(audioR2Key: string | undefined = KEY) {
+  await insertUser('u-speakers');
+  await insertMeeting({ id: 'm-speakers', userId: 'u-speakers', status: 'processing', source: 'import', audioR2Key });
+  await testEnv.DB.prepare(
+    `INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, text) VALUES
+     ('l1', 'm-speakers', 0, 6000, 'Shall we start?'), ('l2', 'm-speakers', 6000, 12000, 'Three things today.'), ('l3', 'm-speakers', 13000, 29000, 'The booking page works.')`,
+  ).run();
+  await testEnv.AUDIO_BUCKET.put(KEY, new Uint8Array([1, 2, 3]));
+  return (await db.select().from(schema.meetings))[0];
+}
+const env = (run: (model: string, input: unknown) => Promise<unknown>) => runtimeEnv(undefined, { run }) as unknown as ProcessingEnv;
+
+beforeAll(async () => { await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS); });
+beforeEach(async () => {
+  await resetTables('transcript_segments', 'meeting_segments', 'meetings', 'users');
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+it('labels each line of a one-file recording with the voice that spoke it', async () => {
+  const meeting = await seed();
+  const calls: { model: string; input: { audio?: { contentType?: string }; diarize?: boolean } }[] = [];
+  const labelled = await labelSpeakers(db, env(async (model, input) => { calls.push({ model, input: input as never }); return TWO_VOICES; }), meeting, await lines());
+  expect(calls).toHaveLength(1);
+  expect(calls[0].model).toBe('@cf/deepgram/nova-3');
+  expect(calls[0].input.audio?.contentType).toBe('audio/wav');
+  expect(calls[0].input.diarize).toBe(true);
+  expect(labelled.map((line) => line.speakerId)).toEqual(['speaker_0', 'speaker_0', 'speaker_1']);
+  expect((await lines()).map((line) => line.speakerId)).toEqual(['speaker_0', 'speaker_0', 'speaker_1']);
+
+  // Already labelled: the recording is not listened to again.
+  await labelSpeakers(db, env(async () => { throw new Error('should not be called'); }), meeting, await lines());
+  expect(calls).toHaveLength(1);
+});
+
+it('leaves the transcript as it is when the model fails, hears one voice, or there is no single file', async () => {
+  const meeting = await seed();
+  const down = await labelSpeakers(db, env(async () => { throw new Error('model unavailable'); }), meeting, await lines());
+  expect(down.map((line) => line.speakerId)).toEqual([null, null, null]);
+
+  const oneVoice = { results: { channels: [{ alternatives: [{ words: [{ word: 'a', start: 0, end: 30, speaker: 0 }] }] }] } };
+  await labelSpeakers(db, env(async () => oneVoice), meeting, await lines());
+  expect((await lines()).map((line) => line.speakerId)).toEqual([null, null, null]);
+
+  // A recording in several segments has no file that covers it.
+  await resetTables('transcript_segments', 'meeting_segments', 'meetings', 'users');
+  const parts = await seed(undefined);
+  await testEnv.DB.prepare(`UPDATE meetings SET audio_r2_key = NULL`).run();
+  await insertSegment({ id: 's0', meetingId: 'm-speakers', idx: 0, r2Key: KEY });
+  await insertSegment({ id: 's1', meetingId: 'm-speakers', idx: 1, r2Key: KEY });
+  let called = 0;
+  await labelSpeakers(db, env(async () => { called += 1; return TWO_VOICES; }), { ...parts, audioR2Key: null }, await lines());
+  expect(called).toBe(0);
+});
