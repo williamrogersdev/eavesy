@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { WorkersAiRunner } from './embed';
-import { LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, replyContent, replyCutShort } from './workers-ai';
+import { LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, NO_THINKING, replyContent, replyCutShort } from './workers-ai';
 export interface LibrarySource {
   id: string; meetingId: string; title: string; startMs: number; endMs: number; text: string; contextTruncated?: boolean;
 }
@@ -68,7 +68,8 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
   if (model === LIBRARY_AUDIT_MODEL) throw new LibraryVerificationError();
   async function generate(stage: 'draft' | 'audit', draft?: unknown): Promise<unknown> {
     const result = await ai.run(stage === 'draft' ? model : LIBRARY_AUDIT_MODEL, {
-      max_tokens: stage === 'draft' ? 8192 : 3072, temperature: 0, response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
+      // The draft model's reasoning took a realistic question past a minute; the audit below is the check.
+      max_tokens: stage === 'draft' ? 4096 : 3072, temperature: 0, ...(stage === 'draft' ? NO_THINKING : {}), response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
         type: 'object', additionalProperties: false,
         properties: {
           claims: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, properties: {

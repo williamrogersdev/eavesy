@@ -28,7 +28,11 @@ export const LIBRARY_MODEL = WORKERS_AI_MODELS.text;
 export const LIBRARY_AUDIT_MODEL = WORKERS_AI_MODELS.audit;
 export const REPAIR_MODEL = WORKERS_AI_MODELS.audit;
 
-/** Passed to the text model where speed matters more than deliberation (translation). */
+/**
+ * Turns off the text model's reasoning. Measured on 2026-12-06: with it on, a
+ * twelve-excerpt answer draft took over 55 s; with it off, 17 s, and a
+ * translation about 1 s.
+ */
 export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } } as const;
 
 /**

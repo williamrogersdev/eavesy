@@ -322,7 +322,7 @@ or feature switch: a purpose is limited only by the quotas in
 | Transcript repair (spelling from the personal dictionary) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | runs inside transcription; a failure keeps the words as spoken |
 | Rolling notes, final summary, cleaned transcript for agents | Claude (rolling: Haiku; final: the user's summary model) | Anthropic | one per recording; `regenerate` quota for re-runs |
 | Search and library vectors | `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions) | `AI` binding | `search` quota for queries; `library-reindex` for backfills |
-| Answers across recordings: `/app/memory`, `POST /api/library/ask`, MCP `ask_library` | draft `@cf/qwen/qwen3.8-27b`, audit `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | `chat` quota, given back when no answer is written |
+| Answers across recordings: `/app/memory`, `POST /api/library/ask`, MCP `ask_library` | draft `@cf/qwen/qwen3.8-27b` (thinking off), audit `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | `chat` quota, given back when no answer is written |
 | Translation | `@cf/qwen/qwen3.8-27b`, thinking off | `AI` binding | `translate` quota; per-IP and server-wide `translation` budget |
 | Assistant chat, briefs, dictation polish, reply and prompt suggestions, screenshots | Claude, or the provider the user picked | Anthropic / the user's provider | `chat`, `regenerate` and the spend budgets |
 
