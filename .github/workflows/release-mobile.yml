@@ -30,11 +30,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Test, upload, submit
+  # No secrets and no write access here: this job only runs the app's own code.
+  test:
+    name: Test on a simulator
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Sync core tests
+        working-directory: mobile/EavesyKit
+        run: swift test
+
+      # The stand-in for trying the build on a phone. It also takes the
+      # App Store screenshots.
+      - name: Smoke test on a simulator
+        run: OUT="$RUNNER_TEMP/smoke" mobile/scripts/smoke.sh "$RUNNER_TEMP/screenshots"
+
+      - name: Keep the screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: error
+
+      - name: Keep the smoke test result
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test
+          path: ${{ runner.temp }}/smoke/smoke.xcresult
+          if-no-files-found: ignore
+
+  release:
+    name: Upload and submit
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 90
     environment: ios-release
     permissions:
       contents: write # pushes the release tag
@@ -69,24 +102,11 @@ jobs:
           fi
           echo "version=$next" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Sync core tests
-        working-directory: mobile/EavesyKit
-        run: swift test
-
-      # The stand-in for trying the build on a phone. It also takes the
-      # App Store screenshots.
-      - name: Smoke test on a simulator
-        run: OUT="$RUNNER_TEMP/smoke" mobile/scripts/smoke.sh "$RUNNER_TEMP/screenshots"
-
-      - name: Keep the smoke test result
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Fetch the screenshots
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: smoke-test
-          path: |
-            ${{ runner.temp }}/smoke/smoke.xcresult
-            ${{ runner.temp }}/screenshots
-          if-no-files-found: ignore
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
 
       - name: Write the API key
         env:
@@ -94,9 +114,9 @@ jobs:
           API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
           [[ -n "$API_KEY_ID" && -n "$API_PRIVATE_KEY" ]] || { echo "::error::The ios-release environment has no APPLE_API_KEY / APPLE_API_PRIVATE_KEY"; exit 1; }
+          umask 077
           path="$RUNNER_TEMP/AuthKey_$API_KEY_ID.p8"
           printf '%s' "$API_PRIVATE_KEY" > "$path"
-          chmod 600 "$path"
           echo "APPLE_API_KEY_PATH=$path" >> "$GITHUB_ENV"
 
       - name: Archive, sign and upload
@@ -109,13 +129,6 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/release" mobile/scripts/release.sh upload
           echo "build=$(sed -n 2p "$RUNNER_TEMP/release/released.txt")" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Tag the release
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          git tag "mobile-v$VERSION"
-          git push origin "mobile-v$VERSION"
 
       - name: Update the listing and submit to App Review
         if: inputs.submit
@@ -132,14 +145,28 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           BUILD: ${{ steps.upload.outputs.build }}
         run: |
-          # Apple takes a few minutes to process an upload before it can be submitted.
-          for attempt in $(seq 1 12); do
-            mobile/scripts/store.sh submit "$VERSION" "$BUILD" && exit 0
-            echo "Attempt $attempt failed; the build may still be processing. Waiting 5 minutes."
+          # Apple takes a few minutes to process an upload before it can be
+          # submitted: store.sh says so with exit 75. Anything else fails at once.
+          for attempt in $(seq 1 8); do
+            status=0
+            mobile/scripts/store.sh submit "$VERSION" "$BUILD" || status=$?
+            [[ "$status" -eq 0 ]] && exit 0
+            [[ "$status" -eq 75 ]] || { echo "::error::Could not submit build $BUILD for review"; exit "$status"; }
+            echo "Build $BUILD is still processing (attempt $attempt of 8). Waiting 5 minutes."
             sleep 300
           done
-          echo "::error::Could not submit build $BUILD for review"
+          echo "::error::Apple had not processed build $BUILD after 40 minutes"
           exit 1
+
+      # Last, so a run that failed above leaves the version free to try again.
+      # If the upload went through but the submission did not, run again with
+      # the same version: Apple takes a second build of it.
+      - name: Tag the release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag "mobile-v$VERSION"
+          git push origin "mobile-v$VERSION"
 
       - name: Remove the API key
         if: always()

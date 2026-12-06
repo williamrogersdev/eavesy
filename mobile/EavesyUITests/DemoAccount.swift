@@ -16,6 +16,11 @@ final class DemoAccount: @unchecked Sendable {
     private var seen: [String] = []
 
     var requests: [String] { lock.withLock { seen } }
+    /// The titles of what the app sent and the account kept.
+    var keptTitles: [String] { lock.withLock { uploaded.compactMap { $0["title"] as? String } } }
+    /// How many times the feed has handed a kept capture back to the app.
+    var keptServed: Int { lock.withLock { served } }
+    private var served = 0
 
     func answer(_ request: StubRequest) -> StubResponse {
         lock.withLock { seen.append("\(request.method) \(request.path)") }
@@ -37,8 +42,10 @@ final class DemoAccount: @unchecked Sendable {
             ] as [String: Any]])
         case ("POST", "/api/assistant/library"):
             return .json(["data": ["items": Self.todo.map { item in
-                ["meeting_id": "meeting-1", "meeting_title": "Weekly planning", "started_at": ISO8601DateFormatter().string(from: now.addingTimeInterval(-3 * 3600)),
-                 "text": item.0, "owner": item.1, "due": item.2]
+                var row = ["meeting_id": "meeting-1", "meeting_title": "Weekly planning", "started_at": ISO8601DateFormatter().string(from: now.addingTimeInterval(-3 * 3600)),
+                           "text": item.0, "owner": item.1]
+                if let due = item.2 { row["due"] = due }
+                return row
             }]])
         case ("POST", "/api/assistant/turn"):
             return .json(["content": [["type": "text", "text": Self.answer]]])
@@ -65,6 +72,7 @@ final class DemoAccount: @unchecked Sendable {
         let sent = lock.withLock { uploaded }
         let from = Int(cursor ?? "") ?? -1
         let rows = from < 0 ? library + sent : Array(sent.dropFirst(from))
+        if !sent.isEmpty, from < sent.count { lock.withLock { served += 1 } }
         return .json(["items": rows, "cursor": String(sent.count), "more": false])
     }
 

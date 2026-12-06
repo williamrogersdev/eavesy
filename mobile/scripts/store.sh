@@ -16,6 +16,9 @@
 #
 #   REVIEW_FIRST_NAME, REVIEW_LAST_NAME, REVIEW_PHONE, REVIEW_EMAIL
 #   REVIEW_DEMO_USER, REVIEW_DEMO_PASSWORD
+#
+# Exits 75 when Apple has not finished processing the build yet (try again in
+# a few minutes), and 1 for anything a retry won't fix.
 set -euo pipefail
 
 mode="${1:-}"
@@ -38,12 +41,12 @@ if [ "$mode" = submit ]; then
   done
 fi
 
+umask 077 # the key file below is never readable by anyone else
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # fastlane reads the key from a JSON file; it lives only for this run.
 ruby -rjson -e 'File.write(ARGV[0], JSON.generate(key_id: ARGV[1], issuer_id: ARGV[2], key: File.read(ARGV[3]), in_house: false))' \
   "$work/key.json" "$APPLE_API_KEY" "$APPLE_API_ISSUER" "$key_path"
-chmod 600 "$work/key.json"
 
 args=(--api_key_path "$work/key.json" --app_version "$version"
   --metadata_path "$root/store/metadata" --app_rating_config_path "$root/store/age_rating.json")
@@ -62,7 +65,14 @@ if [ "$mode" = submit ]; then
 fi
 
 cd "$root"
-FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1 fastlane deliver "${args[@]}"
+if ! FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1 fastlane deliver "${args[@]}" 2>&1 | tee "$work/deliver.log"; then
+  # A build Apple is still processing isn't listed yet, or can't be chosen.
+  if grep -qiE "Build number: .* does not exist|still processing|not finished processing|PROCESSING" "$work/deliver.log"; then
+    echo "Apple has not finished processing build $build yet." >&2
+    exit 75
+  fi
+  exit 1
+fi
 if [ "$mode" = submit ]; then
   echo "Submitted Eavesy $version ($build) for review. It is released when Apple approves it."
 else

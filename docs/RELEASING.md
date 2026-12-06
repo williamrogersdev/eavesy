@@ -188,7 +188,7 @@ gh workflow run release-mobile.yml -f bump=patch
 ```
 
 It runs on `main` and does four things in order, stopping at the first that
-fails:
+fails. The tests run in a job of their own that holds no secrets:
 
 1. **Tests it.** The sync core tests, then the smoke test: the real app on an
    iPhone simulator, driven through its main paths against a stand-in for the
@@ -196,13 +196,15 @@ fails:
 2. **Uploads it.** Archives the Release build, signs it for distribution and
    uploads it to App Store Connect (`mobile/scripts/release.sh upload`). The
    build reaches the Internal group in TestFlight by itself.
-3. **Tags it** `mobile-vX.Y.Z`. The tag is the record of the release: `bump`
-   counts from the newest one, and `version` sets an exact one. The first
-   release takes `MARKETING_VERSION` from the project.
-4. **Submits it to App Review** with the listing in `mobile/store` and the
+3. **Submits it to App Review** with the listing in `mobile/store` and the
    screenshots the smoke test took (`mobile/scripts/store.sh submit`). Apple
    releases it to the App Store when the review passes. `-f submit=false`
    stops after TestFlight.
+4. **Tags it** `mobile-vX.Y.Z`, last, so a run that failed leaves the version
+   free to run again. The tag is the record of the release: `bump` counts
+   from the newest one, and `version` sets an exact one. The first release is
+   0.1.0, the `MARKETING_VERSION` in the project, unless `version` says
+   otherwise; the App Store shows that number.
 
 Apple's review is done by people on real iPhones. If they reject a build, the
 reason is in App Store Connect → Eavesy → Distribution, and by email to the
@@ -295,7 +297,9 @@ the `.p8` is looked for in `~/.appstoreconnect/private_keys/`, or at
    Integrations → Team Keys). Admin, because signing in the cloud needs it; a
    Developer key can neither sign nor submit.
 4. **The `ios-release` environment** in the repository's settings, limited to
-   `main`, with these secrets:
+   `main`, with the secrets below. It has no required reviewers, so anyone who
+   can run workflows on `main` can release; add reviewers there if that ever
+   stops being only the owner.
 
    | Secret | What it is |
    | --- | --- |

@@ -66,7 +66,7 @@ final class SmokeTests: XCTestCase {
         app.buttons["Done"].tap()
 
         // What the meetings left open.
-        let todo = text(containing: "to do").firstMatch
+        let todo = app.staticTexts["3 things to do from your meetings"]
         if todo.waitForExistence(timeout: 5) {
             todo.tap()
             XCTAssertTrue(app.staticTexts["Send the revised launch plan"].waitForExistence(timeout: 10), "the to-do list is empty")
@@ -85,8 +85,11 @@ final class SmokeTests: XCTestCase {
         shot("05-note")
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Gift ideas for Maya"].waitForExistence(timeout: 10), "the saved note isn't in the list")
-        let sent = expectation(for: NSPredicate { _, _ in self.account.requests.contains("POST /api/devices/captures") }, evaluatedWith: nil)
-        wait(for: [sent], timeout: 30)
+        // The account kept it under its title, and the feed gave it back as the account's.
+        let account = account!
+        let kept = expectation(for: NSPredicate { _, _ in account.keptTitles == ["Gift ideas for Maya"] && account.keptServed > 0 }, evaluatedWith: nil)
+        wait(for: [kept], timeout: 45)
+        XCTAssertTrue(app.staticTexts["Gift ideas for Maya"].exists, "the note left the list once the account had it")
 
         // Settings: who is signed in, and the way out and the way to delete the account.
         app.buttons["Account and settings"].tap()

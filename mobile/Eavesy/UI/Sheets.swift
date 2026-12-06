@@ -230,17 +230,25 @@ struct SettingsView: View {
                     model.beginSignIn()
                 }
                 .buttonStyle(CoatButtonStyle())
-                // Said before anything leaves the phone: App Review asks for it, and so would anyone.
-                Text("Once you sign in, what you save is sent to your Eavesy account, where AI services from Cloudflare and Anthropic write the transcripts, summaries and answers.")
-                    .font(.footnote)
-                    .foregroundStyle(Ev.ink3)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     /// The policies, and where an account is deleted: the site does that, after asking for the email.
     private var legal: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Said before anything leaves the phone, and still there afterwards.
+            Text(model.signedIn
+                ? "What you save is sent to your Eavesy account, where AI services from Cloudflare and Anthropic write the transcripts, summaries and answers."
+                : "Once you sign in, what you save is sent to your Eavesy account, where AI services from Cloudflare and Anthropic write the transcripts, summaries and answers.")
+                .font(.footnote)
+                .foregroundStyle(Ev.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+            links
+        }
+    }
+
+    private var links: some View {
         HStack(spacing: 18) {
             Link("Privacy", destination: model.base.appendingPathComponent("privacy"))
             Link("Terms", destination: model.base.appendingPathComponent("terms"))

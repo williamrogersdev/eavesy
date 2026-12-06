@@ -68,7 +68,7 @@ fi
 # device) is needed. Apple's distribution signing happens at export.
 settings=(CURRENT_PROJECT_VERSION="$build_number" CODE_SIGNING_ALLOWED=NO)
 if [ -n "${VERSION:-}" ]; then
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "VERSION must look like 1.2 or 1.2.3." >&2; exit 1; }
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 1.2.3." >&2; exit 1; }
   settings+=(MARKETING_VERSION="$VERSION")
 fi
 ${run[@]+"${run[@]}"} xcodebuild "${base[@]}" -archivePath "$archive" "${settings[@]}" archive
@@ -93,7 +93,8 @@ fi
 codesign --force --sign - --entitlements "$root/Config/EavesyShare.entitlements" "$app/PlugIns/EavesyShare.appex"
 codesign --force --sign - --entitlements "$root/Config/Eavesy.entitlements" "$app"
 
-version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist" 2>/dev/null || echo "?")"
+version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist" 2>/dev/null)" ||
+  { echo "The archive has no version in its Info.plist." >&2; exit 1; }
 
 destination=export
 [ "$mode" = upload ] && destination=upload
