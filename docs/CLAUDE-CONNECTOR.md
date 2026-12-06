@@ -82,25 +82,34 @@ doesn't list the server.
       URLs; README; Apache-2.0 licence; passes `claude plugin validate
       --strict`; public repository.
 
-### To do before submitting
+### Submitted
+
+Both were submitted for review on 2026-12-05 from the Claude organization
+that owns the listing (track them at <https://claude.ai/directory/manage>):
+
+- **Connector** `eavesy`: `https://mcp.eavesy.com`, sign-in always required,
+  OAuth with a client ID metadata document, 17 tools, read and write.
+  Categories Productivity and Communication.
+- **Plugin** `plugins/eavesy`, following `main`, auto-publish on.
+
+Adding the server in Claude as a custom connector is what found that
+Claude's own client (`https://claude.ai/oauth/mcp-oauth-client-metadata`)
+was refused: connect that way again after any change to the OAuth code.
+
+### Still open
 
 - [ ] **A test account** with sample recordings, notes and action items, for
-      Anthropic's reviewer. Don't put its password in the portal; they ask
-      for it by email.
+      Anthropic's reviewer. The submission says one can be provided on
+      request. Don't put its password in the portal; they ask for it by email.
 - [ ] **Check the firewall**: Anthropic's connector docs
       (claude.com/docs/connectors/building/authentication, read 2026-12-05;
       confirm the values there) say the OAuth endpoints must answer its
       servers (`160.79.104.0/21`) within 10 seconds. A Cloudflare WAF or bot
       rule on `mcp.eavesy.com` that challenges them breaks connecting.
-- [ ] **Run every tool** through the Inspector and as a custom connector on
-      the deployed server (above).
-- [ ] **Listing text**: name `Eavesy`, a one-line description (up to 200
-      characters), a longer one (up to 2,000), and the icon
-      (`plugins/eavesy/.claude-plugin/icon.png`, 512 px).
-- [ ] **Three example prompts** that work on the test account:
-  1. "What did we decide about pricing in my last call with Acme?"
-  2. "List my open action items from this week and who owns each."
-  3. "Find where we talked about the rollout date and quote what was said."
+- [ ] **Run the three example prompts** in Claude with the connector, on an
+      account with recordings. Every tool was run against the deployed
+      server with a script, not through the MCP Inspector, so the
+      submission's "self-tested" box was left unticked.
 - [ ] Turn off tokens in the URL path (`MCP_ALLOW_PATH_TOKENS=false`) once
       no connection still uses one. The directory wants credentials in
       headers only; the logs show `mcp token sent in URL path` when one is used.
