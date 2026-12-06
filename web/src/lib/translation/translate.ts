@@ -1,5 +1,5 @@
 import type { WorkersAiRunner } from '@/lib/ai/embed';
-import { LIBRARY_MODEL } from '@/lib/ai/workers-ai';
+import { LIBRARY_MODEL, NO_THINKING } from '@/lib/ai/workers-ai';
 import { isLanguage, languageName, MAX_TRANSLATION_TEXT, type TranslationResult, type SourceLanguage, type Language } from './languages';
 
 export function translationInput(value: unknown): { text: string; source: SourceLanguage; target: Language } {
@@ -21,7 +21,7 @@ Preserve meaning, tone, names, numbers, URLs, paragraph breaks, and uncertainty.
 If the text is already in the target language, preserve it. Return JSON only: {"translation":"translated text"}.` },
       { role: 'user', content: JSON.stringify({ text }) },
     ],
-    temperature: 0, max_tokens: 4096, response_format: { type: 'json_object' },
+    temperature: 0, max_tokens: 4096, response_format: { type: 'json_object' }, ...NO_THINKING,
   }) as { response?: unknown; choices?: { finish_reason?: string; message?: { content?: string } }[] };
   const choice = result?.choices?.[0];
   if (choice?.finish_reason && choice.finish_reason !== 'stop') throw new Error('Translation was cut short. Try a shorter passage.');
