@@ -5,7 +5,6 @@ import {
   Calculator,
   Camera,
   ClipboardPaste,
-  Command as CommandIcon,
   Copy,
   CornerDownLeft,
   ExternalLink,
@@ -19,21 +18,16 @@ import {
   FolderOpen,
   Globe,
   History,
-  Lock,
   Mic,
-  Moon,
   Pin,
   PinOff,
-  Power,
   Radio,
   RefreshCw,
   Search,
   Settings,
-  SlidersHorizontal,
   Sparkles,
   Square,
   StickyNote,
-  Trash2,
   Video,
   X,
 } from 'lucide-react';
@@ -70,11 +64,9 @@ import {
   openWebApp,
   pasteClip,
   pasteToFrontmost,
-  quitSpotlightApp,
   recordSpotlightUsage,
   refreshSpotlightApps,
   revealInFinder,
-  runSystemAction,
   searchSpotlightFiles,
   showClipboard,
   showLauncher,
@@ -141,7 +133,7 @@ interface BuiltinCommand {
   id: string;
   title: string;
   subtitle: string;
-  kindLabel: 'Command' | 'System';
+  kindLabel: 'Command';
   keywords: string;
   icon: ReactNode;
   run: (query: string) => void | Promise<void>;
@@ -292,7 +284,7 @@ function HighlightedText({ text, indices }: { text: string; indices: number[] })
         inMatch ? (
           <mark
             key={start}
-            className="rounded-[2px] bg-[var(--lr-brand-soft)] px-[0.5px] font-semibold text-foreground"
+            className="rounded-[2px] bg-[var(--ev-manila-soft)] px-[0.5px] font-semibold text-[var(--ev-manila-ink)]"
           >
             {slice}
           </mark>
@@ -308,34 +300,34 @@ function HighlightedText({ text, indices }: { text: string; indices: number[] })
 }
 
 function fileIcon(file: FileResult): ReactNode {
-  if (file.isDir) return <Folder className="h-4 w-4 text-sky-400" />;
+  if (file.isDir) return <Folder className="h-4 w-4 text-[var(--ev-ink-2)]" />;
   const ext = file.extension?.toLowerCase();
   if (!ext) return <File className="h-4 w-4 text-muted-foreground" />;
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'avif'].includes(ext)) {
-    return <FileImage className="h-4 w-4 text-emerald-400" />;
+    return <FileImage className="h-4 w-4 text-[var(--ev-screen)]" />;
   }
   if (['mp4', 'mov', 'mkv', 'webm'].includes(ext)) {
-    return <FileVideo className="h-4 w-4 text-violet-400" />;
+    return <FileVideo className="h-4 w-4 text-[var(--ev-screen)]" />;
   }
   if (['m4a', 'mp3', 'wav', 'aac', 'flac'].includes(ext)) {
-    return <FileAudio className="h-4 w-4 text-amber-400" />;
+    return <FileAudio className="h-4 w-4 text-[var(--ev-voice)]" />;
   }
   if (
     ['ts', 'tsx', 'js', 'jsx', 'rs', 'swift', 'py', 'go', 'json', 'toml', 'yaml', 'yml', 'sql', 'html', 'css'].includes(
       ext,
     )
   ) {
-    return <FileCode2 className="h-4 w-4 text-cyan-400" />;
+    return <FileCode2 className="h-4 w-4 text-[var(--ev-ink-2)]" />;
   }
   return <FileText className="h-4 w-4 text-muted-foreground" />;
 }
 
 function captureIcon(rec: Recording): ReactNode {
-  if (rec.hasVideo || rec.source === 'screen') return <Video className="h-4 w-4 text-violet-400" />;
-  if (rec.source === 'screenshot' || rec.source === 'image') return <Camera className="h-4 w-4 text-emerald-400" />;
-  if (rec.source === 'both' || rec.source === 'system') return <Radio className="h-4 w-4 text-[var(--lr-brand)]" />;
-  if (rec.source === 'note') return <FileText className="h-4 w-4 text-amber-400" />;
-  return <Mic className="h-4 w-4 text-[var(--lr-brand)]" />;
+  if (rec.hasVideo || rec.source === 'screen') return <Video className="h-4 w-4 text-[var(--ev-screen)]" />;
+  if (rec.source === 'screenshot' || rec.source === 'image') return <Camera className="h-4 w-4 text-[var(--ev-screen)]" />;
+  if (rec.source === 'both' || rec.source === 'system') return <Radio className="h-4 w-4 text-[var(--ev-meeting)]" />;
+  if (rec.source === 'note') return <FileText className="h-4 w-4 text-[var(--ev-note)]" />;
+  return <Mic className="h-4 w-4 text-[var(--ev-voice)]" />;
 }
 
 function formatRelative(ms: number): string {
@@ -568,16 +560,13 @@ export function Spotlight() {
       await hideSpotlight();
       await fn();
     };
-    const runSys = (actionId: string) => async (q: string) => {
-      await runSystemAction(actionId, q || undefined);
-    };
 
     return [
       {
         id: 'cmd:capture-history',
         ...EAVESY_ACTIONS['cmd:capture-history'],
         kindLabel: 'Command',
-        icon: <History className="h-4 w-4 text-[var(--lr-brand)]" />,
+        icon: <History className="h-4 w-4 text-[var(--ev-ink-2)]" />,
         run: runEavesy('cmd:capture-history', () => showLauncher()),
       },
       {
@@ -586,21 +575,21 @@ export function Spotlight() {
         subtitle: 'Browse and paste recently copied items',
         kindLabel: 'Command',
         keywords: 'clipboard history copy paste snippets recent',
-        icon: <ClipboardPaste className="h-4 w-4 text-sky-400" />,
+        icon: <ClipboardPaste className="h-4 w-4 text-[var(--ev-ink-2)]" />,
         run: runEavesy('cmd:clipboard-history', () => showClipboard('clipboard')),
       },
       {
         id: 'cmd:screenshot-history',
         ...EAVESY_ACTIONS['cmd:screenshot-history'],
         kindLabel: 'Command',
-        icon: <Camera className="h-4 w-4 text-emerald-400" />,
+        icon: <Camera className="h-4 w-4 text-[var(--ev-screen)]" />,
         run: runEavesy('cmd:screenshot-history', () => showClipboard('screenshots')),
       },
       {
         id: 'cmd:record-meeting',
         ...EAVESY_ACTIONS['cmd:record-meeting'],
         kindLabel: 'Command',
-        icon: <Radio className="h-4 w-4 text-[var(--lr-brand)]" />,
+        icon: <Radio className="h-4 w-4 text-[var(--ev-meeting)]" />,
         run: runEavesy('cmd:record-meeting', async () => {
           await startAudioCapture('mixed');
         }),
@@ -609,7 +598,7 @@ export function Spotlight() {
         id: 'cmd:dictate',
         ...EAVESY_ACTIONS['cmd:dictate'],
         kindLabel: 'Command',
-        icon: <Mic className="h-4 w-4 text-[var(--lr-brand)]" />,
+        icon: <Mic className="h-4 w-4 text-[var(--ev-voice)]" />,
         run: runEavesy('cmd:dictate', async () => {
           await startAudioCapture('mic');
         }),
@@ -618,7 +607,7 @@ export function Spotlight() {
         id: 'cmd:screenshot',
         ...EAVESY_ACTIONS['cmd:screenshot'],
         kindLabel: 'Command',
-        icon: <Camera className="h-4 w-4 text-emerald-400" />,
+        icon: <Camera className="h-4 w-4 text-[var(--ev-screen)]" />,
         run: runEavesy('cmd:screenshot', async () => {
           await captureScreenshot();
         }),
@@ -627,7 +616,7 @@ export function Spotlight() {
         id: 'cmd:record-screen',
         ...EAVESY_ACTIONS['cmd:record-screen'],
         kindLabel: 'Command',
-        icon: <Video className="h-4 w-4 text-violet-400" />,
+        icon: <Video className="h-4 w-4 text-[var(--ev-screen)]" />,
         run: runEavesy('cmd:record-screen', async () => {
           await startScreenCapture(true);
         }),
@@ -638,7 +627,7 @@ export function Spotlight() {
         subtitle: 'Store copied text or image in capture history',
         kindLabel: 'Command',
         keywords: 'clipboard paste save clip snippet',
-        icon: <ClipboardPaste className="h-4 w-4 text-sky-400" />,
+        icon: <ClipboardPaste className="h-4 w-4 text-[var(--ev-ink-2)]" />,
         run: async (q) => {
           await recordSpotlightUsage('cmd:paste-clip', 'command', q || undefined).catch(() => {});
           await pasteClip();
@@ -675,114 +664,6 @@ export function Spotlight() {
           if (fresh) setSnapshot(fresh);
           flash('Refreshed applications');
         },
-      },
-      {
-        id: 'sys:toggle_dark_mode',
-        title: 'Toggle Appearance (Dark / Light Mode)',
-        subtitle: 'Switch macOS appearance immediately',
-        kindLabel: 'System',
-        keywords: 'dark mode light theme appearance system',
-        icon: <Moon className="h-4 w-4 text-amber-300" />,
-        run: runSys('toggle_dark_mode'),
-      },
-      {
-        id: 'sys:system_settings',
-        title: 'System Settings',
-        subtitle: 'Open macOS System Settings',
-        kindLabel: 'System',
-        keywords: 'system preferences macos settings control panel',
-        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('system_settings'),
-      },
-      {
-        id: 'sys:settings_keyboard',
-        title: 'Keyboard Shortcuts Settings',
-        subtitle: 'Open macOS Keyboard settings (manage Spotlight ⌘Space)',
-        kindLabel: 'System',
-        keywords: 'keyboard shortcuts spotlight hotkey macos settings',
-        icon: <CommandIcon className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('settings_keyboard'),
-      },
-      {
-        id: 'sys:settings_wifi',
-        title: 'Wi-Fi Settings',
-        subtitle: 'Open macOS Wi-Fi preferences',
-        kindLabel: 'System',
-        keywords: 'wifi network internet wireless settings',
-        icon: <SlidersHorizontal className="h-4 w-4 text-sky-400" />,
-        run: runSys('settings_wifi'),
-      },
-      {
-        id: 'sys:settings_bluetooth',
-        title: 'Bluetooth Settings',
-        subtitle: 'Open macOS Bluetooth preferences',
-        kindLabel: 'System',
-        keywords: 'bluetooth headphones airpods devices settings',
-        icon: <SlidersHorizontal className="h-4 w-4 text-sky-400" />,
-        run: runSys('settings_bluetooth'),
-      },
-      {
-        id: 'sys:settings_sound',
-        title: 'Sound Settings',
-        subtitle: 'Open macOS Sound input & output preferences',
-        kindLabel: 'System',
-        keywords: 'sound audio volume mic speakers output input settings',
-        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('settings_sound'),
-      },
-      {
-        id: 'sys:settings_displays',
-        title: 'Display Settings',
-        subtitle: 'Open macOS Displays preferences',
-        kindLabel: 'System',
-        keywords: 'display monitor screen resolution brightness settings',
-        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('settings_displays'),
-      },
-      {
-        id: 'sys:settings_privacy',
-        title: 'Privacy & Security Settings',
-        subtitle: 'Open macOS Privacy & Security preferences',
-        kindLabel: 'System',
-        keywords: 'privacy security permissions microphone screen accessibility',
-        icon: <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('settings_privacy'),
-      },
-      {
-        id: 'sys:hide_other_apps',
-        title: 'Hide Other Applications',
-        subtitle: 'Minimize visual clutter across open windows',
-        kindLabel: 'System',
-        keywords: 'hide apps windows focus clean desktop',
-        icon: <AppWindow className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('hide_other_apps'),
-      },
-      {
-        id: 'sys:lock_screen',
-        title: 'Lock Screen',
-        subtitle: 'Lock this Mac immediately',
-        kindLabel: 'System',
-        keywords: 'lock screen security sleep away',
-        icon: <Lock className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('lock_screen'),
-      },
-      {
-        id: 'sys:sleep',
-        title: 'Sleep Mac',
-        subtitle: 'Put your Mac to sleep',
-        kindLabel: 'System',
-        keywords: 'sleep power suspend mac',
-        icon: <Power className="h-4 w-4 text-muted-foreground" />,
-        run: runSys('sleep'),
-      },
-      {
-        id: 'sys:empty_trash',
-        title: 'Empty Trash',
-        subtitle: 'Permanently delete items in Trash',
-        kindLabel: 'System',
-        keywords: 'empty trash bin delete clean',
-        icon: <Trash2 className="h-4 w-4 text-red-400" />,
-        run: runSys('empty_trash'),
       },
     ];
   }, [flash]);
@@ -1275,36 +1156,6 @@ export function Spotlight() {
             },
           },
         ];
-        if (app.isRunning) {
-          list.push(
-            {
-              id: 'quit-app',
-              label: `Quit ${app.name}`,
-              icon: <Power className="h-4 w-4" />,
-              shortcut: '⌘Q',
-              destructive: true,
-              run: async () => {
-                await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: false });
-                flash(`Sent quit to ${app.name}`);
-                close();
-                window.setTimeout(() => runTask(loadAllData), 450);
-              },
-            },
-            {
-              id: 'force-quit-app',
-              label: `Force Quit ${app.name}`,
-              icon: <X className="h-4 w-4" />,
-              shortcut: '⌘⌥Q',
-              destructive: true,
-              run: async () => {
-                await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: true });
-                flash(`Force quit ${app.name}`);
-                close();
-                window.setTimeout(() => runTask(loadAllData), 350);
-              },
-            },
-          );
-        }
         return list;
       }
 
@@ -1464,7 +1315,7 @@ export function Spotlight() {
           },
         ];
     }
-  }, [currentRow, favoriteSet, flash, focusSearch, handleToggleFavorite, loadAllData, query, runTask]);
+  }, [currentRow, favoriteSet, flash, focusSearch, handleToggleFavorite, query]);
 
   const filteredActions = useMemo(() => {
     const q = actionsQuery.trim().toLowerCase();
@@ -1578,18 +1429,6 @@ export function Spotlight() {
         }
       }
 
-      // ⌘Q quit running app
-      if (meta && e.key.toLowerCase() === 'q' && currentRow?.kind === 'app' && currentRow.app.isRunning) {
-        e.preventDefault();
-        const app = currentRow.app;
-        runTask(async () => {
-          await quitSpotlightApp({ bundleId: app.bundleId, pid: app.pid, force: e.altKey });
-          flash(e.altKey ? `Force quit ${app.name}` : `Sent quit to ${app.name}`);
-          window.setTimeout(() => runTask(loadAllData), 400);
-        });
-        return;
-      }
-
       if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
         e.preventDefault();
         setSelected((s) => (rows.length ? (s + 1) % rows.length : 0));
@@ -1625,10 +1464,8 @@ export function Spotlight() {
       currentRow,
       executeRow,
       filteredActions,
-      flash,
       focusSearch,
       handleToggleFavorite,
-      loadAllData,
       openMode,
       query,
       rows.length,
@@ -1698,7 +1535,7 @@ export function Spotlight() {
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
-            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--lr-brand)] outline-none placeholder:text-muted-foreground/75"
+            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
           {query && (
             <button
@@ -1722,7 +1559,7 @@ export function Spotlight() {
           id={listboxId}
           role="listbox"
           aria-label="Search results"
-          className="launcher-list min-h-0 flex-1 overflow-y-auto px-2 pb-14 pt-1.5"
+          className="launcher-list min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1.5"
         >
           {rows.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
@@ -1740,7 +1577,7 @@ export function Spotlight() {
               <div key={`${row.section}:${row.id}`}>
                 {showHeader && (
                   <div className="flex items-center justify-between px-2.5 pb-1 pt-2.5 first:pt-1.5">
-                    <span className="text-[11px] font-medium text-muted-foreground/85">
+                    <span className="text-[11px] font-semibold text-[var(--ev-ink-3)]" style={{ font: 'var(--ev-t-small)' }}>
                       {SECTION_TITLES[row.section]}
                     </span>
                     {row.section === 'files' && filesLoading && (
@@ -1779,7 +1616,7 @@ export function Spotlight() {
                       <span className="max-w-full truncate font-mono text-[24px] font-semibold tabular-nums text-foreground">
                         {row.calc.formatted}
                       </span>
-                      <span className="mt-1 rounded bg-[var(--lr-brand-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--lr-brand)]">
+                      <span className="mt-1 rounded bg-[var(--ev-manila-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ev-manila-ink)]">
                         Answer · ↵ Copy
                       </span>
                     </div>
@@ -1807,12 +1644,9 @@ export function Spotlight() {
           })}
         </main>
 
-        {/* Footer: settings, the selected result's main action, and its other actions */}
-        <footer
-          style={{ background: 'var(--sp-footer-fade)' }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-between px-3 pb-2.5 pt-4"
-        >
-          <div className="pointer-events-auto flex items-center gap-2">
+        {/* Footer: settings and status on the left; the selected result's keys on the right */}
+        <footer className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-[var(--sp-border-subtle)] bg-[var(--sp-footer-bg)] px-2.5 text-[12px]">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() =>
@@ -1821,34 +1655,28 @@ export function Spotlight() {
                   await openSettingsWindow('shortcuts');
                 })
               }
-              title="Eavesy Settings (⌘,)"
-              aria-label="Open Eavesy Settings"
-              className="grid h-8 w-8 place-items-center rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] text-muted-foreground shadow-lg backdrop-blur-md transition-colors hover:bg-[var(--sp-row-active)] hover:text-foreground"
+              title="Settings (⌘,)"
+              aria-label="Open Eavesy settings"
+              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--sp-row-hover)] hover:text-foreground"
             >
               <Settings className="h-3.5 w-3.5" />
             </button>
             {toast && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] px-3 py-1 text-[12px] font-medium text-foreground shadow-lg backdrop-blur-md"
-              >
+              <span role="status" aria-live="polite" className="truncate font-medium text-[var(--ev-leaf)]">
                 {toast}
               </span>
             )}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--sp-chip-border)] bg-[var(--sp-pill-bg)] p-1 pl-3 text-[12px] shadow-xl backdrop-blur-md">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               disabled={!currentRow}
               onClick={() => currentRow && runTask(() => executeRow(currentRow))}
-              className="flex items-center gap-2 rounded-full py-0.5 pr-2 font-medium text-foreground transition-opacity hover:opacity-85 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-foreground transition-colors hover:bg-[var(--sp-row-hover)] disabled:opacity-40"
             >
               <span>{primaryActionLabel(currentRow)}</span>
-              <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px] text-muted-foreground">
-                ↵
-              </kbd>
+              <kbd className="sp-kbd">↵</kbd>
             </button>
             <span className="h-3.5 w-px bg-[var(--sp-border)]" aria-hidden="true" />
             <button
@@ -1857,19 +1685,12 @@ export function Spotlight() {
               onClick={toggleActions}
               aria-expanded={actionsOpen}
               className={cn(
-                'flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-muted-foreground transition-colors hover:bg-[var(--sp-row-hover)] hover:text-foreground disabled:opacity-40',
+                'flex items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-[var(--sp-row-hover)] hover:text-foreground disabled:opacity-40',
                 actionsOpen && 'bg-[var(--sp-row-active)] text-foreground',
               )}
             >
               <span>Actions</span>
-              <span className="flex items-center gap-0.5" title="Tab or ⌘K">
-                <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px]">
-                  ⌘
-                </kbd>
-                <kbd className="grid h-5 min-w-[20px] place-items-center rounded-[5px] border border-[var(--sp-chip-border)] bg-[var(--sp-chip-bg)] px-1 font-sans text-[10px]">
-                  K
-                </kbd>
-              </span>
+              <kbd className="sp-kbd" title="Tab or ⌘K">Tab</kbd>
             </button>
           </div>
         </footer>
@@ -1902,10 +1723,10 @@ export function Spotlight() {
                       className={cn(
                         'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors',
                         i === actionsSel ? 'bg-[var(--sp-row-active)]' : '',
-                        act.destructive ? 'text-red-400' : 'text-foreground',
+                        act.destructive ? 'text-[var(--ev-warn-ink)]' : 'text-foreground',
                       )}
                     >
-                      <span className={act.destructive ? 'text-red-400' : 'text-muted-foreground'}>
+                      <span className={act.destructive ? 'text-[var(--ev-warn-ink)]' : 'text-muted-foreground'}>
                         {act.icon}
                       </span>
                       <span className="min-w-0 flex-1 truncate">{act.label}</span>
@@ -1973,8 +1794,8 @@ function SpotlightItemRow({
   switch (row.kind) {
     case 'live': {
       icon = (
-        <span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--ev-rec,#e5484d)]/15">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--ev-rec,#e5484d)]" aria-hidden="true" />
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--ev-rec-soft)]">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--ev-rec)]" aria-hidden="true" />
         </span>
       );
       title = liveTitle(row.status);
@@ -1986,7 +1807,7 @@ function SpotlightItemRow({
     case 'ask': {
       icon = (
         <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)]">
-          {row.mode === 'ask' ? <Sparkles className="h-4 w-4 text-[var(--lr-brand)]" /> : <StickyNote className="h-4 w-4 text-amber-400" />}
+          {row.mode === 'ask' ? <Sparkles className="h-4 w-4 text-[var(--ev-ink)]" /> : <StickyNote className="h-4 w-4 text-[var(--ev-note)]" />}
         </span>
       );
       title = row.mode === 'ask' ? 'Ask Eavesy' : 'Save as note';
@@ -2056,7 +1877,7 @@ function SpotlightItemRow({
     }
     case 'web': {
       icon = (
-        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)] text-sky-400">
+        <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-[var(--sp-chip-bg)] text-[var(--ev-ink-2)]">
           <Globe className="h-4 w-4" />
         </span>
       );
@@ -2080,7 +1901,7 @@ function SpotlightItemRow({
       className={cn(
         'group flex h-[42px] w-full items-center gap-3 rounded-[9px] px-2.5 text-left transition-colors',
         active
-          ? 'bg-[var(--sp-row-active)] text-foreground'
+          ? 'bg-[var(--sp-row-active)] text-foreground shadow-[inset_2px_0_0_var(--ev-coat)]'
           : 'text-foreground/90 hover:bg-[var(--sp-row-hover)]',
       )}
     >
