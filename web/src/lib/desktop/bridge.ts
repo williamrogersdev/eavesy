@@ -1595,15 +1595,6 @@ export async function openSpotlightApp(path: string, query?: string): Promise<vo
   await invoke('spotlight_open_app', { path, query: query ?? null });
 }
 
-export async function quitSpotlightApp(opts: { bundleId?: string | null; pid?: number | null; force?: boolean }): Promise<void> {
-  if (!isDesktop()) return;
-  await invoke('spotlight_quit_app', {
-    bundleId: opts.bundleId ?? null,
-    pid: opts.pid ?? null,
-    force: opts.force ?? false,
-  });
-}
-
 export async function openSpotlightFile(path: string, opts?: { reveal?: boolean; query?: string }): Promise<void> {
   if (!isDesktop()) return;
   await invoke('spotlight_open_file', {
@@ -1616,11 +1607,6 @@ export async function openSpotlightFile(path: string, opts?: { reveal?: boolean;
 export async function openSpotlightUrl(url: string): Promise<void> {
   if (!isDesktop()) return;
   await invoke('spotlight_open_url', { url });
-}
-
-export async function runSystemAction(actionId: string, query?: string): Promise<void> {
-  if (!isDesktop()) return;
-  await invoke('spotlight_run_system_action', { actionId, query: query ?? null });
 }
 
 export async function toggleSpotlightFavorite(itemKey: string, itemKind: string): Promise<boolean> {

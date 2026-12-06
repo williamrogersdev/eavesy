@@ -1977,41 +1977,51 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Spotlight Search Panel (frosted glass)                             */
+/*  The search window: warm paper over the native blur, navy ink, one        */
+/*  marigold. Every colour comes from the --ev-* tokens, so dark mode follows. */
 /* -------------------------------------------------------------------------- */
 .spotlight-panel {
-  --lr-brand: #d94e34;
-  --lr-brand-soft: rgb(217 78 52 / 0.16);
-  --sp-bg: rgb(246 247 249 / 0.88);
-  --sp-border: rgb(15 23 42 / 0.12);
-  --sp-border-subtle: rgb(15 23 42 / 0.08);
-  --sp-row-hover: rgb(15 23 42 / 0.05);
-  --sp-row-active: rgb(15 23 42 / 0.09);
-  --sp-chip-bg: rgb(15 23 42 / 0.05);
-  --sp-chip-active-bg: rgb(15 23 42 / 0.10);
-  --sp-chip-border: rgb(15 23 42 / 0.12);
-  --sp-pill-bg: rgb(255 255 255 / 0.86);
-  --sp-popover-bg: rgb(250 250 252 / 0.96);
-  --sp-footer-fade: linear-gradient(to top, rgb(246 247 249 / 0.92) 45%, transparent);
-  --sp-dot: rgb(15 23 42 / 0.45);
+  --sp-bg: color-mix(in srgb, var(--ev-paper) 90%, transparent);
+  --sp-border: var(--ev-line-strong);
+  --sp-border-subtle: var(--ev-line);
+  --sp-row-hover: color-mix(in srgb, var(--ev-ink) 5%, transparent);
+  --sp-row-active: var(--ev-coat-soft);
+  --sp-chip-bg: var(--ev-well);
+  --sp-chip-active-bg: var(--ev-raised);
+  --sp-chip-border: var(--ev-line);
+  --sp-popover-bg: var(--ev-raised);
+  --sp-footer-bg: color-mix(in srgb, var(--ev-well) 70%, transparent);
   background: var(--sp-bg);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  color: var(--ev-ink);
+  font: var(--ev-t-body);
 }
-
-@media (prefers-color-scheme: dark) {
-  .spotlight-panel {
-    --lr-brand: #f0654a;
-    --lr-brand-soft: rgb(240 101 74 / 0.22);
-    --sp-bg: rgb(22 23 26 / 0.86);
-    --sp-border: rgb(255 255 255 / 0.13);
-    --sp-border-subtle: rgb(255 255 255 / 0.08);
-    --sp-row-hover: rgb(255 255 255 / 0.06);
-    --sp-row-active: rgb(255 255 255 / 0.11);
-    --sp-chip-bg: rgb(255 255 255 / 0.06);
-    --sp-chip-active-bg: rgb(255 255 255 / 0.14);
-    --sp-chip-border: rgb(255 255 255 / 0.14);
-    --sp-pill-bg: rgb(32 33 38 / 0.90);
-    --sp-popover-bg: rgb(28 29 34 / 0.97);
-    --sp-footer-fade: linear-gradient(to top, rgb(22 23 26 / 0.94) 45%, transparent);
-    --sp-dot: rgb(255 255 255 / 0.55);
+.spotlight-panel :focus-visible {
+  outline: none;
+  box-shadow: var(--ev-focus);
+}
+/* The query field is the window's main control: a navy underline marks
+   its focus instead of a ring that would double the panel border. */
+.spotlight-panel input:focus-visible {
+  box-shadow: inset 0 -2px 0 0 var(--ev-coat);
+}
+/* Forced colours drop box-shadow: fall back to a system outline. */
+@media (forced-colors: active) {
+  .spotlight-panel :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
+}
+.sp-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--ev-line);
+  background: var(--ev-well);
+  color: var(--ev-ink-2);
+  font: 500 10.5px/1 var(--ev-font-round);
 }
