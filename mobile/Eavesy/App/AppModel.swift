@@ -106,6 +106,11 @@ final class AppModel {
     private(set) var level = 0.0
     var isRecording: Bool { recorder != nil }
 
+    /// The meeting under way or about to start, from the account's calendars.
+    private(set) var calendar: CalendarNow?
+    /// The conversation with Eavesy that is open, if one is.
+    var asking: AskScope?
+
     // What the capture screen should present next.
     var composingNote = false
     var takingPhoto = false
@@ -273,7 +278,10 @@ final class AppModel {
         await boot?.value
         guard signedIn, let librarySync else { return }
         do {
+            // The calendar is a nicety: its failure never hides the library.
+            async let meetings = try? api.calendar()
             try await librarySync.pull()
+            calendar = await meetings ?? calendar
             if account == nil, let account = try? await api.account() {
                 self.account = account
                 UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: "account")
@@ -302,7 +310,9 @@ final class AppModel {
         }
     }
 
-    func startRecording() async {
+    /// `meeting`: record this calendar meeting, so the account files the
+    /// recording under it with who was invited.
+    func startRecording(for meeting: CalendarEvent? = nil) async {
         // Claimed before the first await, so two quick taps start one recording.
         guard recorder == nil, !startingRecording else { return }
         startingRecording = true
@@ -312,7 +322,7 @@ final class AppModel {
             return
         }
         do {
-            let recorder = try Recorder(store: store)
+            let recorder = try Recorder(store: store, meeting: meeting?.title)
             recorder.onLevel = { [weak self] in self?.level = $0 }
             recorder.onSegment = { [weak self] in self?.sync() }
             recorder.onInterrupted = { [weak self] in self?.stopRecording() }
@@ -658,6 +668,7 @@ final class AppModel {
         tokenBox.value = nil
         signedIn = false
         account = nil
+        calendar = nil
         UserDefaults.standard.removeObject(forKey: "account")
         library?.clear()
         media.clear()

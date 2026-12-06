@@ -9,18 +9,29 @@ what exists today, the architecture doc wins.
 
 ## What the app is for
 
-A companion to the Mac app. You open it, or don't even open it, and capture one
-of four things:
+Eavesy on the phone, not a recorder beside it. It does three things:
 
-- a **voice note**
+**Captures.** You open it, or don't even open it, and keep one of:
+
+- a **recording**: a meeting you are in, or a voice note to yourself
 - a **typed note**
 - a **picture**
 - a **screenshot**
 
-Each one is saved on the phone at once, goes to your account when there is a
-network, and shows up on your Macs and at eavesy.com. What you saved elsewhere
-shows up on the phone. AI features (search, ask, summaries) run on what is in
-the account.
+**Understands.** A recording comes back as more than a transcript: who spoke,
+what it was about, what was decided, who does what by when, what to follow up
+and what is still open. A recording made during a meeting in your calendar is
+filed under that meeting, with who was invited, wherever it was recorded: this
+phone, a Mac, or the notetaker that joined the call.
+
+**Answers.** Ask Eavesy a question and it reads everything in your account
+(meetings, voice notes, notes, pictures, from every device) and answers from
+it, saying which recording or note each fact came from. Ask from the library,
+or from inside one recording about that recording.
+
+Each capture is saved on the phone at once, goes to your account when there is
+a network, and shows up on your Macs and at eavesy.com. What you saved
+elsewhere shows up on the phone.
 
 Three rules decide every trade-off below:
 
@@ -284,8 +295,10 @@ budget.
 |---|---|---|
 | Transcript, title, summary of a voice note | Existing pipeline (`/api/sessions`, processing queue). Already works. | None |
 | Search | Local FTS5 answers as you type; server semantic search (`/api/search`) merges in when online | Accept device tokens on `/api/search` |
-| Ask your library | `/api/assistant/library` already accepts device tokens. One input at the top of the library; answers stream in and cite items you can tap. | None expected; confirm its response shape |
-| Ask about one item | `/api/meetings/{id}/chat` already accepts device tokens | Same for captures, later |
+| Ask Eavesy | `POST /api/assistant/turn` with `features: ["phone"]`. The server runs the library tools itself (search, list, read a recording, action items, projects) and returns the answer; the phone sends only the conversation and its clock. An Ask button in the title bar, and typing a question into search offers to ask it. | A `phone` feature: the library tools only, and a prompt about the phone rather than the Mac |
+| Ask about one recording | `/api/meetings/{id}/chat`, from the recording's page. Answered from its transcript and summary. | None |
+| Meeting summary | `/api/sessions/{id}/result` already returns the overview, decisions, action items (owner, due), follow-ups and open questions. The phone shows all of them, the user's own notes, and who spoke. | None |
+| The meeting you are in | `GET /api/calendar-events` gives the meeting under way and the next one. The library offers it with one Record button from 30 minutes before; the recording is sent with `kind: "meeting"`, so the server links it to the event and briefs the summary with the title and attendees. | None |
 | Text in pictures and screenshots | Vision text recognition on the phone at save time (a system framework, no download). The text feeds local search at once and is sent to the account so the Mac and site can search it too. | A small route to store it in `captures.transcript`, which exists and is unused for images |
 | Live captions while recording | On-device speech recognition. Later, and only if it holds the launch and battery budgets. | None |
 
@@ -326,26 +339,32 @@ Migrations only add columns, tables and enum values.
 
 Each step is its own PR and leaves the app shippable.
 
-1. **Make what exists fast.** Launch work off the main thread, signposts and
-   MetricKit for launch and save times, a CI step that reports the thinned app
-   size. HEIC resize for pictures. Voice bitrate after a quality check.
+1. **Make what exists fast.** Launch work off the main thread, signposts for
+   launch and save times, a CI step that reports the app size. Pictures sized
+   before upload. Voice bitrate after a quality check.
 2. **Feed and database.** `GET /api/devices/changes`, `library.sqlite`, paged
    list, deletions, thumbnails. Outbox pruning. This removes the 100-item
    ceiling.
-3. **Uploads that finish by themselves.** App Group storage, shared Keychain,
+3. **Ask and meetings.** Ask Eavesy over the whole account and about one
+   recording, the full meeting summary, the calendar's current meeting with
+   one-tap Record. Moved up: this is what makes the phone Eavesy rather than a
+   recorder.
+4. **Uploads that finish by themselves.** App Group storage, shared Keychain,
    background `URLSession`, share extension uploading alone, the
    content-carrying intent and the one-press screenshot shortcut.
-4. **Edit, delete, play.** Note editing with the conflict rule, deleting,
-   audio playback in the detail view.
-5. **Search and ask.** Local FTS, `/api/search` for devices, the ask input,
-   on-device text recognition for images.
-6. **Push and presence.** APNs spike, then registration, silent sync pushes,
+5. **Edit, delete, play.** Note editing with the conflict rule, deleting
+   (a finished recording needs a device-token delete on the server), audio
+   playback in the detail view.
+6. **Deeper understanding.** On-device text recognition for pictures, server
+   semantic search merged into local search, answers that link to the items
+   they cite, action items across meetings as their own view, asking by voice.
+7. **Push and presence.** APNs spike, then registration, silent sync pushes,
    the "ready" notification, background refresh, the recording Live Activity
    and widgets.
-7. **Release.** Signing team, CI archive, TestFlight.
+8. **Release.** Signing team, CI archive, TestFlight.
 
-Steps 1 to 3 are what "tap and start, never lose it, quick" depends on. Steps
-4 to 6 can be reordered freely.
+Steps 1, 2 and 4 are what "tap and start, never lose it, quick" depends on.
+Step 3 is what makes it worth opening. Steps 5 to 7 can be reordered freely.
 
 ## Open questions
 
