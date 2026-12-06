@@ -157,6 +157,7 @@ item; on a phone the own slot is `TEAMID.com.eavesy.mobile`.
 
 What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md).
 
-- App Store / TestFlight release (signing team, CI archive).
+- A CI job for TestFlight. Releases are made from a Mac with
+  `mobile/scripts/release.sh`; see [`docs/RELEASING.md`](../docs/RELEASING.md#iphone-app).
 - Server semantic search merged into local search; the Drop inbox.
 - Live captions while recording; Android.
