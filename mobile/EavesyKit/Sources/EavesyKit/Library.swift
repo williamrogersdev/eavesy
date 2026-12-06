@@ -27,11 +27,12 @@ public struct LibraryRow: Sendable, Identifiable, Equatable {
     public var deviceName: String?
     public var thisDevice: Bool
     public var source: String?
+    /// The account says this recording is a meeting: started as one, linked to a calendar event, or the bot's.
+    public var meeting = false
 
     public var date: Date { Date(timeIntervalSince1970: createdAt / 1_000) }
 
-    /// A long recording, or one a meeting bot made, reads as a meeting.
-    public var isMeeting: Bool { kind == .recording && (source == "bot" || (durationSec ?? 0) > 20 * 60) }
+    public var isMeeting: Bool { kind == .recording && (meeting || source == "bot") }
 }
 
 /// One row of the account's change feed (`GET /api/devices/changes`).
@@ -52,6 +53,8 @@ public struct LibraryChange: Decodable, Sendable, Equatable {
     public var deviceName: String?
     public var thisDevice: Bool?
     public var source: String?
+    /// Recordings only: made as a meeting. Absent from a server that doesn't say.
+    public var meeting: Bool? = nil
 
     public var key: String { "\(type):\(id)" }
 }
@@ -69,12 +72,32 @@ public enum LibraryFilter: Sendable, Equatable {
     fileprivate var sql: String? {
         switch self {
         case .all: nil
-        case .voice: "items.kind = 'recording' AND NOT (IFNULL(items.source, '') = 'bot' OR IFNULL(items.duration_sec, 0) > 1200)"
-        case .meetings: "items.kind = 'recording' AND (IFNULL(items.source, '') = 'bot' OR IFNULL(items.duration_sec, 0) > 1200)"
+        case .voice: "items.kind = 'recording' AND NOT (items.meeting = 1 OR IFNULL(items.source, '') = 'bot')"
+        case .meetings: "items.kind = 'recording' AND (items.meeting = 1 OR IFNULL(items.source, '') = 'bot')"
         case .notes: "items.kind = 'note'"
         case .pictures: "items.kind IN ('photo', 'screenshot')"
         }
     }
+}
+
+/// An edit or delete made on this phone that the account hasn't taken yet.
+public struct PendingChange: Sendable, Equatable {
+    public enum Action: String, Sendable { case delete, edit }
+    public var key: String
+    public var action: Action
+    /// An edit's whole new text, and the title that goes with it.
+    public var text: String?
+    public var title: String?
+    /// The note's change time when the edit began.
+    public var baseUpdatedAt: Double?
+    public var due: Date
+    public var attempts: Int
+    public var remoteId: String
+    public var clientId: String?
+    /// The row's own title, for saying what happened to it.
+    public var itemTitle: String?
+
+    public var isSession: Bool { key.hasPrefix("session:") }
 }
 
 public struct LibraryError: Error, Equatable, Sendable {
@@ -85,7 +108,7 @@ public struct LibraryError: Error, Equatable, Sendable {
 /// keeps current. Lists read a page at a time, so opening the app costs the
 /// same with fifty items or fifty thousand, and search works with no network.
 public final class LibraryStore: @unchecked Sendable {
-    private static let schemaVersion: Int32 = 1
+    private static let schemaVersion: Int32 = 2
     /// Recursive: statements inside `transaction` take it again.
     private let lock = NSRecursiveLock()
     private var db: OpaquePointer?
@@ -125,7 +148,30 @@ public final class LibraryStore: @unchecked Sendable {
         var version: Int32 = 0
         try query("PRAGMA user_version") { version = sqlite3_column_int($0, 0) }
         guard version != Self.schemaVersion else { return }
-        guard version == 0 else { throw LibraryError(message: "schema \(version) is newer than this build") }
+        guard version < Self.schemaVersion else { throw LibraryError(message: "schema \(version) is newer than this build") }
+        if version == 0 { try createV1() }
+        // 2: which recordings are meetings, and edits and deletes made here that the
+        // account hasn't taken yet. The feed is read again from the beginning, so
+        // rows already here learn the new field.
+        try exec("""
+        BEGIN;
+        ALTER TABLE items ADD COLUMN meeting INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE pending (
+            key TEXT PRIMARY KEY,
+            action TEXT NOT NULL,
+            text TEXT,
+            title TEXT,
+            base_updated_at REAL,
+            due_at REAL NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0
+        );
+        DELETE FROM sync_state WHERE name = 'cursor';
+        PRAGMA user_version = 2;
+        COMMIT;
+        """)
+    }
+
+    private func createV1() throws {
         try exec("""
         BEGIN;
         CREATE TABLE items (
@@ -163,7 +209,7 @@ public final class LibraryStore: @unchecked Sendable {
             INSERT INTO items_fts (rowid, title, preview, body) VALUES (new.rowid, new.title, new.preview, new.body);
         END;
         CREATE TABLE sync_state (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-        PRAGMA user_version = \(Self.schemaVersion);
+        PRAGMA user_version = 1;
         COMMIT;
         """)
     }
@@ -187,6 +233,8 @@ public final class LibraryStore: @unchecked Sendable {
             for change in changes {
                 if change.deletedAt != nil {
                     try run("DELETE FROM items WHERE key = ?", [change.key])
+                    // Gone from the account: an edit or delete still waiting here has nothing left to act on.
+                    try run("DELETE FROM pending WHERE key = ?", [change.key])
                     removed.append(change.key)
                 } else {
                     try upsert(change)
@@ -210,19 +258,19 @@ public final class LibraryStore: @unchecked Sendable {
         // A note's text is kept until the note changes; then it is read again.
         try run("""
         INSERT INTO items (key, remote_id, client_id, is_session, kind, title, preview, content_type, duration_sec,
-                           created_at, updated_at, has_thumb, device_name, this_device, source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           created_at, updated_at, has_thumb, device_name, this_device, source, meeting)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (key) DO UPDATE SET
             client_id = excluded.client_id, kind = excluded.kind, title = excluded.title, preview = excluded.preview,
             content_type = excluded.content_type, duration_sec = excluded.duration_sec, created_at = excluded.created_at,
             body = CASE WHEN excluded.updated_at = items.updated_at THEN items.body ELSE NULL END,
             updated_at = excluded.updated_at, has_thumb = excluded.has_thumb, device_name = excluded.device_name,
-            this_device = excluded.this_device, source = excluded.source
+            this_device = excluded.this_device, source = excluded.source, meeting = excluded.meeting
         """, [
             change.key, change.id, change.clientId?.lowercased(), change.type == "session", kind.rawValue,
             change.title?.isEmpty == false ? change.title! : Self.untitled(kind), change.preview, change.contentType,
             change.durationSec, change.createdAt, change.updatedAt, change.hasThumb ?? false, change.deviceName,
-            change.thisDevice ?? false, change.source,
+            change.thisDevice ?? false, change.source, change.meeting ?? false,
         ])
     }
 
@@ -250,15 +298,15 @@ public final class LibraryStore: @unchecked Sendable {
 
     /// A page of the list, newest first. `after` is the last row of the page before.
     public func page(_ filter: LibraryFilter = .all, after: LibraryRow? = nil, limit: Int = 50) -> [LibraryRow] {
-        var clauses: [String] = []
+        var clauses = [Self.notDeleting]
         var values: [Any?] = []
         if let sql = filter.sql { clauses.append("(\(sql))") }
         if let after {
-            clauses.append("(created_at < ? OR (created_at = ? AND key < ?))")
+            clauses.append("(items.created_at < ? OR (items.created_at = ? AND items.key < ?))")
             values += [after.createdAt, after.createdAt, after.id]
         }
-        let filtering = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
-        return rows("SELECT \(Self.columns) FROM items \(filtering) ORDER BY created_at DESC, key DESC LIMIT ?", values + [limit])
+        let filtering = "WHERE " + clauses.joined(separator: " AND ")
+        return rows("SELECT \(Self.columns) FROM items \(Self.edits) \(filtering) ORDER BY items.created_at DESC, items.key DESC LIMIT ?", values + [limit])
     }
 
     /// Items whose title, preview or text has every word of `text`, best match first.
@@ -269,20 +317,20 @@ public final class LibraryStore: @unchecked Sendable {
         let match = words.joined(separator: " ") + "*"
         let filtering = filter.sql.map { "AND (\($0))" } ?? ""
         return rows("""
-        SELECT \(Self.columns) FROM items_fts JOIN items ON items.rowid = items_fts.rowid
-        WHERE items_fts MATCH ? \(filtering)
+        SELECT \(Self.columns) FROM items_fts JOIN items ON items.rowid = items_fts.rowid \(Self.edits)
+        WHERE items_fts MATCH ? AND \(Self.notDeleting) \(filtering)
         ORDER BY items_fts.rank, items.created_at DESC
         LIMIT ?
         """, [match, limit])
     }
 
     public func item(_ id: String) -> LibraryRow? {
-        rows("SELECT \(Self.columns) FROM items WHERE key = ?", [id]).first
+        rows("SELECT \(Self.columns) FROM items \(Self.edits) WHERE items.key = ?", [id]).first
     }
 
     /// The row for something a device captured under this id (an outbox item's own id).
     public func item(clientId: String) -> LibraryRow? {
-        rows("SELECT \(Self.columns) FROM items WHERE client_id = ? LIMIT 1", [clientId.lowercased()]).first
+        rows("SELECT \(Self.columns) FROM items \(Self.edits) WHERE items.client_id = ? LIMIT 1", [clientId.lowercased()]).first
     }
 
     /// Which of these client ids the account already has: an outbox item whose
@@ -299,7 +347,7 @@ public final class LibraryStore: @unchecked Sendable {
 
     public var count: Int {
         var total = 0
-        try? query("SELECT COUNT(*) FROM items") { total = Int(sqlite3_column_int64($0, 0)) }
+        try? query("SELECT COUNT(*) FROM items WHERE \(Self.notDeleting)") { total = Int(sqlite3_column_int64($0, 0)) }
         return total
     }
 
@@ -319,17 +367,113 @@ public final class LibraryStore: @unchecked Sendable {
         try? run("DELETE FROM items WHERE key = ?", [id])
     }
 
+    /// A note as the account now has it, after an edit from here went through.
+    public func saved(_ id: String, body: String, title: String, updatedAt: Double) {
+        try? run("UPDATE items SET body = ?, title = ?, updated_at = ? WHERE key = ?", [body, title, updatedAt, id])
+    }
+
+    /// Forgets the text kept for a note, so its page reads the account's copy again.
+    public func forgetBody(_ id: String) {
+        try? run("UPDATE items SET body = NULL WHERE key = ?", [id])
+    }
+
+    // MARK: Edits and deletes waiting to be sent
+
+    /// Hides a row now and sends its delete at `due`, unless `undoDelete` comes first.
+    public func queueDelete(_ id: String, due: Date) {
+        try? run("""
+        INSERT INTO pending (key, action, due_at) VALUES (?, 'delete', ?)
+        ON CONFLICT (key) DO UPDATE SET action = 'delete', text = NULL, title = NULL, due_at = excluded.due_at, attempts = 0
+        """, [id, due.timeIntervalSince1970])
+    }
+
+    /// Brings a row back. False when its delete has already been sent.
+    @discardableResult
+    public func undoDelete(_ id: String) -> Bool {
+        var undone = false
+        try? transaction {
+            var waiting = false
+            try query("SELECT 1 FROM pending WHERE key = ? AND action = 'delete'", [id]) { _ in waiting = true }
+            guard waiting else { return }
+            try run("DELETE FROM pending WHERE key = ?", [id])
+            undone = true
+        }
+        return undone
+    }
+
+    /// Shows a note's new text at once and sends it at `due`. A second edit
+    /// before the first is sent keeps the first's starting point, so the
+    /// conflict check still compares with what the user began from.
+    public func queueEdit(_ id: String, text: String, title: String, from updatedAt: Double, due: Date) {
+        try? run("""
+        INSERT INTO pending (key, action, text, title, base_updated_at, due_at) VALUES (?, 'edit', ?, ?, ?, ?)
+        ON CONFLICT (key) DO UPDATE SET text = excluded.text, title = excluded.title, due_at = excluded.due_at, attempts = 0
+        WHERE pending.action = 'edit'
+        """, [id, text, title, updatedAt, due.timeIntervalSince1970])
+    }
+
+    /// Everything waiting, soonest first.
+    public var pending: [PendingChange] {
+        var out: [PendingChange] = []
+        try? query("""
+        SELECT pending.key, pending.action, pending.text, pending.title, pending.base_updated_at, pending.due_at,
+               pending.attempts, items.remote_id, items.client_id, items.title
+        FROM pending LEFT JOIN items ON items.key = pending.key ORDER BY pending.due_at
+        """) { row in
+            guard let key = Self.text(row, 0), let action = Self.text(row, 1).flatMap(PendingChange.Action.init(rawValue:)) else { return }
+            out.append(PendingChange(
+                key: key,
+                action: action,
+                text: Self.text(row, 2),
+                title: Self.text(row, 3),
+                baseUpdatedAt: sqlite3_column_type(row, 4) == SQLITE_NULL ? nil : sqlite3_column_double(row, 4),
+                due: Date(timeIntervalSince1970: sqlite3_column_double(row, 5)),
+                attempts: Int(sqlite3_column_int(row, 6)),
+                remoteId: Self.text(row, 7) ?? String(key.split(separator: ":", maxSplits: 1).last ?? ""),
+                clientId: Self.text(row, 8),
+                itemTitle: Self.text(row, 9)
+            ))
+        }
+        return out
+    }
+
+    /// Tries a change again at `due`.
+    public func postpone(_ id: String, to due: Date) {
+        try? run("UPDATE pending SET due_at = ?, attempts = attempts + 1 WHERE key = ?", [due.timeIntervalSince1970, id])
+    }
+
+    /// A change that went through, or that can't: it no longer waits. With
+    /// `text`, only if it is still that edit (not one made again meanwhile).
+    public func settle(_ id: String, text: String? = nil) {
+        if let text {
+            try? run("DELETE FROM pending WHERE key = ? AND action = 'edit' AND text = ?", [id, text])
+        } else {
+            try? run("DELETE FROM pending WHERE key = ?", [id])
+        }
+    }
+
+    /// An edit still waiting now starts from `updatedAt` (an earlier edit from here made that change).
+    public func rebaseEdit(_ id: String, from updatedAt: Double) {
+        try? run("UPDATE pending SET base_updated_at = ? WHERE key = ? AND action = 'edit'", [updatedAt, id])
+    }
+
     /// Signing out: nothing of the account stays on the phone.
     public func clear() {
-        try? exec("DELETE FROM items; DELETE FROM sync_state;")
+        try? exec("DELETE FROM items; DELETE FROM sync_state; DELETE FROM pending;")
     }
 
     // MARK: SQLite
 
+    /// A row whose delete is waiting is already gone as far as the lists go.
+    private static let notDeleting = "items.key NOT IN (SELECT key FROM pending WHERE action = 'delete')"
+    /// An edit made here shows until the account has it.
+    private static let edits = "LEFT JOIN pending AS edit ON edit.key = items.key AND edit.action = 'edit'"
+
     private static let columns = [
-        "key", "remote_id", "client_id", "is_session", "kind", "title", "preview", "body", "content_type", "duration_sec",
-        "created_at", "updated_at", "has_thumb", "device_name", "this_device", "source",
-    ].map { "items.\($0)" }.joined(separator: ", ")
+        "items.key", "items.remote_id", "items.client_id", "items.is_session", "items.kind", "COALESCE(edit.title, items.title)",
+        "items.preview", "COALESCE(edit.text, items.body)", "items.content_type", "items.duration_sec", "items.created_at",
+        "items.updated_at", "items.has_thumb", "items.device_name", "items.this_device", "items.source", "items.meeting",
+    ].joined(separator: ", ")
 
     private func rows(_ sql: String, _ values: [Any?]) -> [LibraryRow] {
         var out: [LibraryRow] = []
@@ -352,7 +496,8 @@ public final class LibraryStore: @unchecked Sendable {
                 hasThumb: sqlite3_column_int(row, 12) != 0,
                 deviceName: Self.text(row, 13),
                 thisDevice: sqlite3_column_int(row, 14) != 0,
-                source: Self.text(row, 15)
+                source: Self.text(row, 15),
+                meeting: sqlite3_column_int(row, 16) != 0
             ))
         }
         return out

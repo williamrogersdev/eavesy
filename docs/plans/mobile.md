@@ -328,6 +328,8 @@ All in `web/`, all additive, all behind the existing device-token auth
 | Deletes bump `updated_at`; device-token `DELETE /api/devices/captures/{id}` | Small |
 | Thumbnails: `PUT /api/devices/captures/{id}/thumb` and `?thumb=1` on the `GET` | Small |
 | `x-if-updated-at` on note `PUT`, answering 409 | Small |
+| Device-token `DELETE /api/devices/sessions/{id}` for finished recordings; `meeting` on feed items (built) | Small |
+| Device-token audio stream `GET /api/devices/sessions/{id}/audio`, whole file or per minute (built) | Small |
 | Device tokens on `/api/search` | Small |
 | Store recognized text for an image capture | Small |
 | `captures.source` gains `ios`; pictures stop being stored as `capture_mode: screenshot` | Small, one migration |
@@ -356,9 +358,11 @@ Each step is its own PR and leaves the app shippable.
    recorded by `SyncEngine.record`, the extension's own background session,
    `SaveToEavesyIntent`. The library database and media cache stay in the
    app's container: only the app reads them.)
-5. **Edit, delete, play.** Note editing with the conflict rule, deleting
-   (a finished recording needs a device-token delete on the server), audio
-   playback in the detail view.
+5. **Edit, delete, play.** Built: note editing with the conflict rule (both
+   texts kept), deleting with a 5-second undo from the detail page or a row
+   swipe (`DELETE /api/devices/sessions/{id}` for finished recordings), audio
+   streamed in the detail view with scrub and 1×/1.5×/2×, and the feed's
+   `meeting` flag.
 6. **Deeper understanding.** On-device text recognition for pictures (built:
    `TextReader`, sent with `PUT /api/devices/captures/{id}/text`), server
    semantic search merged into local search, answers that link to the items
