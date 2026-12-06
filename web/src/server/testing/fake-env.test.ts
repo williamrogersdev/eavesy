@@ -24,7 +24,15 @@ describe('fakeD1 changes', () => {
     const d1 = db();
     await d1.prepare(`UPDATE t SET v = 'z'`).run();
     expect((await d1.prepare(`SELECT 1`).run()).meta.changes).toBe(0);
+    expect((await d1.prepare(`WITH x AS (SELECT 1 AS n) SELECT n FROM x`).run()).meta.changes).toBe(0);
+    expect((await d1.prepare(`UPDATE t SET v = 'q' WHERE id = 99`).run()).meta.changes).toBe(0);
     expect(d1.prepare(`CREATE TABLE u (id INTEGER)`).runSync().meta.changes).toBe(0);
+  });
+
+  test('a write behind a WITH counts its rows', async () => {
+    const d1 = db();
+    const r = await d1.prepare(`WITH ids AS (SELECT id FROM t WHERE v = 'x') UPDATE t SET v = 'z' WHERE id IN ids`).run();
+    expect(r.meta.changes).toBe(2);
   });
 
   test('RETURNING gives the rows and the same count', async () => {
