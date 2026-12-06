@@ -47,6 +47,7 @@ struct LibraryList: View {
                             EntryRow(date: row.0.date, look: row.1, last: index == rows.count - 1)
                         }
                         .buttonStyle(RowButtonStyle())
+                        .swipeToDelete(enabled: model.canDelete(row.0)) { model.delete(row.0) }
                     }
                 }
                 // Reaching the end of what is loaded reads the next page.
@@ -173,7 +174,7 @@ struct EntryLook {
             title = item.title
             switch item.kind {
             case .recording:
-                (kind, kindLabel, symbol) = (.voice, "Voice note", "waveform")
+                (kind, kindLabel, symbol) = item.meeting == true ? (.meeting, "Meeting", "person.2") : (.voice, "Voice note", "waveform")
                 if let length = Self.length(Double(item.durationMs) / 1_000) { bits.append(length) }
             case .note:
                 (kind, kindLabel, symbol) = (.note, "Note", "note.text")
@@ -347,5 +348,80 @@ struct Thumbnail: View {
                     missing = image == nil
                 }
         }
+    }
+}
+
+extension View {
+    /// Swiping the row left shows Delete; swiping far enough deletes. The same
+    /// is in its long-press menu and its accessibility actions.
+    func swipeToDelete(enabled: Bool, perform: @escaping () -> Void) -> some View {
+        modifier(SwipeToDelete(enabled: enabled, perform: perform))
+    }
+}
+
+private struct SwipeToDelete: ViewModifier {
+    let enabled: Bool
+    let perform: () -> Void
+    @State private var offset: CGFloat = 0
+    @State private var open = false
+    private let button: CGFloat = 84
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .background(Ev.paper)
+                .offset(x: offset)
+                .background(alignment: .trailing) {
+                    Button(role: .destructive) { delete() } label: {
+                        Label("Delete", systemImage: "trash")
+                            .labelStyle(.iconOnly)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: max(-offset, 0))
+                            .frame(maxHeight: .infinity)
+                            .background(Ev.rec)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(offset < 0 ? 1 : 0)
+                    .accessibilityHidden(true)
+                }
+                .clipped()
+                // Ahead of the row's own tap, so a swipe never also opens the row.
+                // A vertical drag still scrolls: the list's pan takes it first.
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { drag in
+                            // Only a sideways drag: a scroll passes through untouched.
+                            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+                            offset = min(0, (open ? -button : 0) + drag.translation.width)
+                        }
+                        .onEnded { drag in
+                            let moved = (open ? -button : 0) + drag.translation.width
+                            withAnimation(.snappy(duration: 0.22)) {
+                                if moved < -220 || drag.predictedEndTranslation.width < -420 {
+                                    delete()
+                                } else if moved < -button / 2 && abs(drag.translation.width) > abs(drag.translation.height) {
+                                    offset = -button
+                                    open = true
+                                } else {
+                                    offset = 0
+                                    open = false
+                                }
+                            }
+                        }
+                )
+                .contextMenu {
+                    Button("Delete", systemImage: "trash", role: .destructive, action: perform)
+                }
+                .accessibilityAction(named: "Delete", perform)
+        } else {
+            content
+        }
+    }
+
+    private func delete() {
+        offset = 0
+        open = false
+        perform()
     }
 }

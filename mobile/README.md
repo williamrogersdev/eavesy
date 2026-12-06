@@ -58,6 +58,19 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   meeting, read with `POST /api/assistant/library` (`action_items`, open) on
   each refresh. A row on the first page says how many; a meeting's name opens
   its page. Read-only for now.
+- **Edit, delete, play** (`LibraryWriter`). A synced note opens in the
+  editor and is sent back with `PUT /api/devices/captures` and
+  `x-if-updated-at`. If the note changed on another device first (409) or was
+  deleted there (404), nothing is lost: the account's text stays and the edit
+  becomes a new note, and the phone says so. Notes, pictures and recordings
+  delete from their page or with a swipe on their row. The row goes at once
+  and Undo is offered for 5 seconds before `DELETE /api/devices/captures/{id}`
+  or `DELETE /api/devices/sessions/{id}` is sent; other devices drop it through
+  the feed. Edits and deletes wait in the library (`pending`) until the account
+  has them, so being offline loses neither. A recording plays on its page as it
+  streams (`GET /api/devices/sessions/{id}/audio`, or minute by minute with
+  `?parts=1` and `?part=N` when it has no single file): play, pause, scrub and
+  1×, 1.5×, 2×. Recordings the feed marks as meetings are labelled Meeting.
 - **Meetings.** `GET /api/calendar-events` gives the meeting under way or
   starting within 30 minutes; the library shows it with a Record button. That
   recording is sent with `kind: "meeting"` and the event's title, so the
@@ -99,5 +112,5 @@ What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md
 
 - App Store / TestFlight release (signing team, CI archive).
 - The share extension uploading by itself, without opening the app.
-- Editing or deleting synced items, audio playback, search, the Drop inbox.
+- Server semantic search merged into local search; the Drop inbox.
 - Live captions while recording; Android.
