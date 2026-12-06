@@ -178,6 +178,10 @@ export const API_ROUTES: ApiRoute[] = [
     scope: 'read',
     handle: async ({ ctx, query }) => {
       const param = (name: string) => query.get(name) ?? undefined;
+      const limit = query.get('limit');
+      if (limit !== null && !(/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= 200)) {
+        throw new UserFacingError('limit must be a whole number from 1 to 200');
+      }
       const result = (await ctx.call('get_action_items', {
         status: param('status'),
         owner: param('owner'),
@@ -185,7 +189,7 @@ export const API_ROUTES: ApiRoute[] = [
         meeting_id: param('meeting_id'),
         since: param('since'),
         // The API has always returned every item it found, up to the cap.
-        limit: query.get('limit') === null ? 200 : Number(query.get('limit')),
+        limit: limit === null ? 200 : Number(limit),
       })) as { items: unknown[]; truncated: boolean };
       return { action_items: result.items, truncated: result.truncated };
     },

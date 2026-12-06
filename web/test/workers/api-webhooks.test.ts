@@ -188,6 +188,8 @@ describe('REST API', () => {
     const note = await apiJson(key, 'POST', '/notes', { text: '# Plan\n\nShip it' });
     expect(note).toEqual({ status: 201, body: expect.objectContaining({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Plan' }) });
 
+    expect(await apiJson(key, 'GET', '/action-items?limit=abc')).toMatchObject({ status: 400 });
+    expect(await apiJson(key, 'GET', '/action-items?limit=0')).toMatchObject({ status: 400 });
     expect(await apiJson(key, 'PATCH', '/meetings/meet_one/action-items/0', { completed: true, text: 'Ship the boat' })).toMatchObject({ status: 409 });
     expect(await apiJson(key, 'PATCH', '/meetings/meet_one/action-items/0', { completed: true, text: 'Ship the cask' })).toEqual({
       status: 200,
