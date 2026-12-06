@@ -31,7 +31,10 @@ export const LIBRARY_MODEL = WORKERS_AI_MODELS.text;
 export const LIBRARY_AUDIT_MODEL = WORKERS_AI_MODELS.audit;
 export const REPAIR_MODEL = WORKERS_AI_MODELS.audit;
 
-/** Passed to the text model where speed matters more than deliberation (translation). */
+/**
+ * Turns off the text model's reasoning, for translation and for answer drafts:
+ * with it on, both are too slow to wait for (docs/ARCHITECTURE.md, "AI models").
+ */
 export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } } as const;
 
 /**

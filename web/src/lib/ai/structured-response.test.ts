@@ -19,3 +19,12 @@ test('a draft cut off at the token limit is dropped, and the audit still answers
   expect((await answerLibrary(ai, 'When is launch?', [source])).claims[0].citations[0].id).toBe('s');
   expect(inputs[1]).toContain('No valid draft exists');
 });
+test('the draft is asked not to reason; the audit model is not sent that switch', async () => {
+  const reply = { claims: [{ text: 'Launch is Friday.', kind: 'decision', sourceIds: ['s'] }], unanswered: [] };
+  const inputs: Record<string, unknown>[] = [];
+  const ai = { run: async (_model: string, input: unknown) => { inputs.push(input as Record<string, unknown>); return { response: reply }; } };
+  await answerLibrary(ai, 'When is launch?', [source]);
+  expect(inputs[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, max_tokens: 8192 });
+  expect(inputs[1]).not.toHaveProperty('chat_template_kwargs');
+  expect(inputs[1]).toMatchObject({ max_tokens: 8192 });
+});
