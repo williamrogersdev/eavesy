@@ -59,7 +59,7 @@ const FILLER = new Set([
   'discuss', 'discussed', 'discussing', 'mention', 'mentioned', 'speak', 'spoke', 'happened', 'up', 'out', 'went', 'go',
   'going', 'made', 'make', 'thing', 'things', 'stuff', 'ones', 'during', 'across', 'within', 'around', 'recent', 'recently',
   'latest', 'lately', 'eavesy', 'library', 'ago', 'last', 'past', 'week', 'weeks', 'day', 'days', 'month', 'months', 'year',
-  'years', 'today', 'yesterday', 'im', 'ive', 'id', 'were', 'whats', 'between', 'through', 'throughout', 'every', 'each',
+  'years', 'today', 'yesterday', 'im', 'ive', 'id', 'whats', 'between', 'through', 'throughout', 'every', 'each',
   // "meeting notes about onboarding": the notes of a meeting are not a word to look for.
   'note', 'notes',
 ]);
@@ -364,18 +364,18 @@ const quote = (text: string) => `"${text.replace(/"/g, '""')}"`;
 /**
  * The FTS5 MATCH expression for a parsed query. `all`: every word, phrase and name must be there.
  * `any`: every name, and at least one of the words. Null when there is nothing to match.
- * With `owner`, only that user's rows are ranked. `columns` narrows where the words may be.
+ * With `owner`, only that user's rows are ranked. `notes: false` leaves the user's own notes out.
  */
 export function ftsMatch(
   parsed: Pick<ParsedQuery, 'terms' | 'phrases' | 'people'>,
   mode: 'all' | 'any',
-  opts: { owner?: string; columns?: string } = {},
+  opts: { owner?: string; notes?: boolean } = {},
 ): string | null {
   const must = parsed.people.map(quote);
   const may = [...parsed.phrases, ...parsed.terms].map(quote);
   if (!must.length && !may.length) return null;
   const parts = [...must];
   if (may.length) parts.push(mode === 'all' || may.length === 1 ? may.join(' AND ') : `(${may.join(' OR ')})`);
-  const text = `{${opts.columns ?? 'title people summary notes body'}} : (${parts.join(' AND ')})`;
+  const text = `{${opts.notes === false ? 'title people summary body' : 'title people summary notes body'}} : (${parts.join(' AND ')})`;
   return opts.owner ? `${text} AND user_id : ${quote(opts.owner)}` : text;
 }

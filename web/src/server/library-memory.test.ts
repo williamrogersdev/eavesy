@@ -39,6 +39,21 @@ describe('library evidence boundaries', () => {
       expect(result.abstained).toBe(true); expect(result.claims).toEqual([]);
     }
   });
+  test('a question that only names a time is a listing, with no model call', async () => {
+    const t = setup(); let calls = 0;
+    const ai = { async run() { calls++; return { data: [new Array(1024).fill(0.1)] }; } };
+    const vectorize = { async query() { calls++; return { matches: [], count: 0 }; } };
+    // The fixture's recordings are from 1970: none last week, and nothing asked of the model.
+    expect(await librarySources(t.db, 'u1', 'what did I talk about last week', { ai, vectorize })).toEqual([]);
+    expect(calls).toBe(0);
+    // In range: how the recording begins.
+    const sources = await librarySources(t.db, 'u1', 'what did I say on 1970-01-01', { ai, vectorize });
+    expect(sources.map(s => s.meetingId)).toEqual(['m1']);
+    expect(calls).toBe(0);
+    // With something to look for, the model is asked.
+    await librarySources(t.db, 'u1', 'launch on 1970-01-01', { ai, vectorize });
+    expect(calls).toBe(2);
+  });
   test('no matching sources abstains without inference', async () => {
     const t = setup(); let calls = 0;
     const result = await askLibrary(t.db, 'u1', 'nonexistent', { ai: { async run() { calls++; throw new Error('unexpected'); } } });

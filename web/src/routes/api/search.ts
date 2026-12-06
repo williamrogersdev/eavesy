@@ -92,7 +92,7 @@ function searchItem(hit: SearchHit) {
     return {
       kind: 'meeting' as const,
       ...common,
-      meeting: { id: hit.id, title: hit.title, description: hit.summary ?? '', startedAt: hit.at, durationSec: hit.durationSec, recordingType: hit.recordingType },
+      meeting: { id: hit.id, title: hit.title, description: hit.description ?? '', startedAt: hit.at, durationSec: hit.durationSec, recordingType: hit.recordingType },
     };
   }
   if (hit.source === 'dictation') {

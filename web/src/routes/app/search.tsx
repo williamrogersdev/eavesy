@@ -107,7 +107,7 @@ function SearchPage() {
 
       <ul aria-live="polite" className="flex flex-col divide-y divide-ev-line">
         {shown.map((item, i) => (
-          <li key={item.kind === 'meeting' ? item.meeting.id : item.kind === 'capture' ? item.capture.id : item.dictation?.id ?? `dictation-${i}`}>
+          <li key={`${item.kind}-${item.kind === 'meeting' ? item.meeting.id : item.kind === 'capture' ? item.capture.id : item.dictation?.id ?? i}`}>
             {item.kind === 'meeting' ? (
               <Link
                 href={`/app/meetings/${item.meeting.id}`}

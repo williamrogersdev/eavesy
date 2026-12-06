@@ -170,6 +170,12 @@ WHEN (SELECT status FROM meetings WHERE id = old.meeting_id) = 'complete' BEGIN
 	INSERT INTO search_refresh (source, item_id) VALUES ('meeting', old.meeting_id);
 END;
 --> statement-breakpoint
+-- The guests of a calendar event are the people on its recordings.
+CREATE TRIGGER IF NOT EXISTS `search_calendar_events_au` AFTER UPDATE OF `participants_json` ON `calendar_events`
+WHEN old.participants_json IS NOT new.participants_json BEGIN
+	INSERT INTO search_refresh (source, item_id) SELECT 'meeting', id FROM meetings WHERE calendar_event_id = new.id AND deleted_at IS NULL;
+END;
+--> statement-breakpoint
 CREATE TRIGGER IF NOT EXISTS `search_dictations_ai` AFTER INSERT ON `dictations` BEGIN
 	INSERT INTO search_refresh (source, item_id) VALUES ('dictation', new.id);
 END;

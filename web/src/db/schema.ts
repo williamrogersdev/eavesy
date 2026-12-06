@@ -897,7 +897,7 @@ export const embeddings = sqliteTable(
 
 /**
  * One row per searchable item (a recording, a dictation, a capture) with its text gathered into the
- * columns search weighs differently. Kept by SQL triggers (`drizzle/0065_search_index.sql`), never
+ * columns search weighs differently. Kept by SQL triggers (`drizzle/0066_search_index.sql`), never
  * written from code, and mirrored into the FTS5 table `search_fts`. See `docs/SEARCH.md`.
  */
 export const searchDocs = sqliteTable(

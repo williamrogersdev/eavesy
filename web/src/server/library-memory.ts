@@ -64,7 +64,8 @@ export async function librarySources(db: AppDb, userId: string, question: string
   const wanted = new Set([...parsed.terms, ...parsed.phrases.flatMap(phrase => phrase.split(' ')), ...parsed.people.flatMap(name => name.split(' '))]);
   const terms = ranged ? queryTerms(question).filter(term => wanted.has(term)) : queryTerms(question);
   const semantic: string[] = [];
-  if (opts.ai && opts.vectorize) {
+  // A question that only names a time is a listing: no model call for it.
+  if (opts.ai && opts.vectorize && !(ranged && !terms.length)) {
     const [vector] = await embedTexts(opts.ai, [question]);
     const matches = await opts.vectorize.query(vector, { topK: 30, filter: { userId, sourceType: 'meeting' }, returnMetadata: 'all' });
     for (const match of matches.matches) if (typeof match.metadata?.sourceId === 'string') semantic.push(match.metadata.sourceId);

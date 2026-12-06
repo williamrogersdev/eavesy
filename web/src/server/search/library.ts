@@ -75,6 +75,8 @@ export interface SearchHit {
   durationSec: number | null;
   folderId: string | null;
   status?: string;
+  /** A recording's stored description. */
+  description?: string;
   /** For a recording: a meeting or a voice note. */
   recordingType?: RecordingType;
   /** A recording's summary, cut short. */
@@ -193,9 +195,11 @@ const MEETING_COLUMNS = sql`
   ${meetings.id} AS id, ${meetings.userId} AS user_id, ${meetings.title} AS title, ${meetings.startedAt} AS started_at,
   ${meetings.durationSec} AS duration_sec, ${meetings.folderId} AS folder_id, ${meetings.status} AS status,
   ${meetings.source} AS source, ${meetings.kind} AS meeting_kind, ${meetings.transcriptKind} AS transcript_kind, ${meetings.calendarEventId} AS calendar_event_id,
+  substr(${meetings.description}, 1, ${SUMMARY_CHARS * 2}) AS description,
   substr(coalesce(nullif(trim(${meetings.summaryOverrideMd}), ''), (SELECT tldr FROM summaries WHERE summaries.meeting_id = ${meetings.id}), nullif(${meetings.description}, '')), 1, ${SUMMARY_CHARS * 2}) AS summary`;
 
 interface MeetingRow {
+  description: string | null;
   id: string;
   user_id: string;
   title: string;
@@ -240,6 +244,7 @@ function meetingHit(row: MeetingRow, viewerId: string): SearchHit {
     durationSec: row.duration_sec,
     folderId: row.folder_id,
     status: row.status,
+    description: row.description ?? '',
     recordingType: recordingTypeOf({ kind: row.meeting_kind, transcriptKind: row.transcript_kind, calendarEventId: row.calendar_event_id, source: row.source }),
     summary,
     excerpt: excerpt ?? clip(row.opening, EXCERPT_CHARS),
@@ -391,7 +396,7 @@ async function wordMatches(db: AppDb, req: SearchRequest, scope: Scope, parsed: 
   const own = ftsMatch(parsed, mode, { owner: req.userId });
   if (!own) return [];
   // A teammate's recordings are matched without their private notes, and are not narrowed by owner in the index.
-  const team = req.includeTeam ? ftsMatch(parsed, mode, { columns: 'title people summary body' }) : null;
+  const team = req.includeTeam ? ftsMatch(parsed, mode, { notes: false }) : null;
   const filters = meetingFilters(req, scope);
   const [ownMeetings, teamMeetings, dictationRows, captureRows] = await Promise.all([
     scope.wantMeetings ? matchMeetings(db, own, and(ownMeeting(req.userId), filters), limit) : [],
@@ -594,10 +599,10 @@ export async function searchItems(db: AppDb, req: SearchRequest): Promise<Search
     return { ...listed, mode: 'browse', understood, matched: 'none', ...(note ? { note } : {}) };
   }
 
-  const strict = async (inScope: Scope) => {
-    const all = await wordMatches(db, req, inScope, parsed, 'all', req.limit);
+  const strict = async (inScope: Scope, asked: ParsedQuery = parsed) => {
+    const all = await wordMatches(db, req, inScope, asked, 'all', req.limit);
     // Not enough with every word: add the ones with some of them, after.
-    const some = all.length < req.limit && parsed.terms.length + parsed.phrases.length > 1 ? await wordMatches(db, req, inScope, parsed, 'any', req.limit) : [];
+    const some = all.length < req.limit && asked.terms.length + asked.phrases.length > 1 ? await wordMatches(db, req, inScope, asked, 'any', req.limit) : [];
     const seen = new Set(all.map(({ hit }) => keyOf(hit)));
     return { all: all.map(({ hit }) => hit), partial: some.filter(({ hit }) => !seen.has(keyOf(hit))).map(({ hit }) => hit) };
   };
@@ -614,6 +619,7 @@ export async function searchItems(db: AppDb, req: SearchRequest): Promise<Search
     return semanticHits(db, req, inScope, asked.matches);
   };
 
+  let inScope = scope;
   let { all, partial } = await strict(scope);
   let semantic = await meaning(scope, short && all.length >= req.limit);
   let widened: string | undefined;
@@ -625,9 +631,22 @@ export async function searchItems(db: AppDb, req: SearchRequest): Promise<Search
     if (all.length || partial.length || semantic.length) {
       widened = `Nothing matched among ${scope.recordingType === 'meeting' ? 'meetings' : 'voice notes'}, so these are from every recording.`;
       delete understood.recording_type;
+      inScope = wider;
     }
   }
-  const note = [widened, (asked as { note?: string } | undefined)?.note].filter(Boolean).join(' ');
+  // "Pricing with Stripe Connect": what follows "with" was read as a person, and nothing has it.
+  // Look for it as ordinary words instead, and say so.
+  let demoted: string | undefined;
+  if (!all.length && !partial.length && parsed.people.length) {
+    const plain: ParsedQuery = { ...parsed, people: [], terms: [...new Set([...parsed.terms, ...parsed.people.flatMap((name) => name.split(' '))])] };
+    ({ all, partial } = await strict(inScope, plain));
+    if (all.length || partial.length) {
+      demoted = `Nothing has "${parsed.people.join('", "')}" on it as written, so ${parsed.people.length > 1 ? 'they were' : 'it was'} looked for as ordinary words.`;
+      delete understood.people;
+      understood.words = [...plain.phrases.map((phrase) => `"${phrase}"`), ...plain.terms].join(' ');
+    }
+  }
+  const note = [widened, demoted, (asked as { note?: string } | undefined)?.note].filter(Boolean).join(' ');
   const fused = fuse(all, semantic, partial);
   const lexical = [...all, ...partial];
   return {

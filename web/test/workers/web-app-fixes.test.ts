@@ -216,11 +216,16 @@ describe('search', () => {
     expect(pctItems).toEqual(['meet_pct']);
 
     // Nothing typed is a wildcard or an operator: these are words like any other, and no title has them.
-    for (const q of ['Bud%', 'B_dget', 'Bud*', 'title:zzz OR approved"']) {
-      const wild = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent(q)}`);
-      expect(wild.status).toBe(200);
-      expect(((await wild.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id), q).toEqual(q.includes('approved') ? ['meet_pct'] : []);
-    }
+    const found = async (q: string) => {
+      const response = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent(q)}`);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id);
+    };
+    expect(await found('Bud%')).toEqual([]);
+    expect(await found('B_dget')).toEqual([]);
+    expect(await found('Bud*')).toEqual([]);
+    // A column filter and an OR typed in are words: "approved" is found, "zzz" is not required to be a title.
+    expect(await found('title:zzz OR approved"')).toEqual(['meet_pct']);
 
     for (const limit of ['-1', '0', 'abc']) {
       const response = await call(SearchRoute, 'GET', `/api/search?q=Budget&limit=${limit}`);

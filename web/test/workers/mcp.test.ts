@@ -1478,6 +1478,49 @@ describe('MCP search reads the time, the kind and the person from the question',
     expect(idsOf(wide)).toEqual(['m_pricing_old', 'm_pricing_now']);
   });
 
+  it('look for a name after "with" as plain words when no recording has it whole, and say so', async () => {
+    const { token } = await mint();
+    // "Billing Importer" is no person, and no recording has those two words together.
+    const found = await call(token, 'search', { query: 'what ships with Billing Importer' });
+    expect(idsOf(found)).toEqual(['m_roadmap']);
+    expect(found.understood?.people).toBeUndefined();
+    expect(found.understood?.words).toBe('ships billing importer');
+    expect(found.note).toContain('looked for as ordinary words');
+  });
+
+  it('follow the guests of a calendar event, and index a recording’s lines once it is complete', async () => {
+    const { token } = await mint();
+    const now = Date.now();
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO calendar_connections (id, user_id, provider, account_email, refresh_token_encrypted) VALUES ('conn_1', 'user_mcp', 'google', 'me@example.com', 'sealed')`),
+      testEnv.DB.prepare(
+        `INSERT INTO calendar_events (id, user_id, connection_id, provider_event_id, title, starts_at, ends_at, participants_json)
+         VALUES ('cal_1', 'user_mcp', 'conn_1', 'g_1', 'Sync', ?, ?, '[]')`,
+      ).bind(now, now),
+    ]);
+    try {
+      await testEnv.DB.prepare(`UPDATE meetings SET calendar_event_id = 'cal_1' WHERE id = 'm_note_a'`).run();
+      expect(idsOf(await call(token, 'search', { query: 'with Priya' }))).toEqual([]);
+      await testEnv.DB.prepare(`UPDATE calendar_events SET participants_json = ? WHERE id = 'cal_1'`)
+        .bind(JSON.stringify([{ name: 'Priya Raman', email: 'priya@example.com' }])).run();
+      expect(idsOf(await call(token, 'search', { query: 'with Priya' }))).toEqual(['m_note_a']);
+
+      // Lines that arrive while a recording is being transcribed are indexed when it completes.
+      await testEnv.DB.prepare(
+        `INSERT INTO meetings (id, user_id, title, description, started_at, source, status, created_at, updated_at)
+         VALUES ('m_live', 'user_mcp', 'Untitled', '', ?, 'desktop', 'processing', ?, ?)`,
+      ).bind(now, now, now).run();
+      await testEnv.DB.prepare(`INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('sg_live', 'm_live', 0, 1000, 'you', 'The xylophone budget is approved.')`).run();
+      expect(idsOf(await call(token, 'search', { query: 'xylophone' }))).toEqual([]);
+      await testEnv.DB.prepare(`UPDATE meetings SET status = 'complete' WHERE id = 'm_live'`).run();
+      expect(idsOf(await call(token, 'search', { query: 'xylophone' }))).toEqual(['m_live']);
+    } finally {
+      await testEnv.DB.prepare(`UPDATE meetings SET calendar_event_id = NULL`).run();
+      await testEnv.DB.prepare(`DELETE FROM calendar_events WHERE id = 'cal_1'`).run();
+      await testEnv.DB.prepare(`DELETE FROM calendar_connections WHERE id = 'conn_1'`).run();
+    }
+  });
+
   it('never match another account’s recordings', async () => {
     const { token } = await mint();
     expect(idsOf(await call(token, 'search', { query: 'pricing with Jake Miller' }))).not.toContain('m_theirs');

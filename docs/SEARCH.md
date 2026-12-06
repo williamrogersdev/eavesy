@@ -16,7 +16,7 @@ on the iPhone uses. The code is `web/src/server/search/`:
 |---|---|---|
 | A time | Limits the range. Weeks start on Monday. | "last week", "yesterday", "in November", "3 days ago", "on Tuesday", "2026-11-01 to 2026-11-15" |
 | A kind | Limits what is searched. | "meetings", "calls", "voice recordings", "dictations", "screenshots", "notes" |
-| `with <Name>` | The name must be on the item. | "with Jake", "with Sam Lee and Ada" |
+| `with <Name>` | The name must be on the item: a speaker, a guest, or in its text. When nothing has it, the name is looked for as ordinary words and the note says so. | "with Jake", "with Sam Lee and Ada" |
 | `"a phrase"` | Those words, in that order. | "annual plan" |
 | Anything else | The words to look for. Filler ("what did I talk about") is dropped. | "pricing", "importer" |
 
@@ -69,7 +69,8 @@ people, then the summary and notes, then the text.
 ### How it stays current
 
 Triggers on `meetings`, `summaries`, `user_notes`, `transcript_segments`,
-`dictations` and `captures` insert a row into `search_refresh`. A trigger on
+`calendar_events` (its guests), `dictations` and `captures` insert a row into
+`search_refresh`. A trigger on
 `search_refresh` rebuilds that item's row in `search_docs` and removes the
 request. No application code writes the index.
 
@@ -106,18 +107,29 @@ above.
 
 ### D1 export
 
-`wrangler d1 export` does not export a database that has a virtual table. To
-take an export, drop the index, export, and put it back. Only `search_fts` is
-dropped; `search_docs` keeps the rows:
+`wrangler d1 export` does not export a database that has a virtual table. D1's
+Time Travel backups are not affected, and are the way to restore.
+
+If a SQL export is needed, the index has to come out for the length of it.
+Dropping `search_fts` alone is not enough: the three `search_docs_*` triggers
+write to it, so every write to a recording, dictation or capture would fail.
+Drop them with it:
 
 ```sql
+DROP TRIGGER search_docs_ai;
+DROP TRIGGER search_docs_ad;
+DROP TRIGGER search_docs_au;
 DROP TABLE search_fts;
--- export, then run the CREATE VIRTUAL TABLE statement from 0066_search_index.sql and:
-INSERT INTO search_fts (search_fts) VALUES ('rebuild');
 ```
 
-Search by words fails while the index is gone, so do this in a quiet moment.
-D1's own Time Travel backups are not affected.
+Writes carry on and `search_docs` keeps following them. Searches fail until
+the index is back, so pick a quiet moment. After the export, run the `CREATE
+VIRTUAL TABLE` and the three `search_docs_*` `CREATE TRIGGER` statements from
+`0066_search_index.sql` again, then fill the index from the rows:
+
+```sql
+INSERT INTO search_fts (search_fts) VALUES ('rebuild');
+```
 
 ## Meaning
 
@@ -141,7 +153,13 @@ with a note.
 `search_transcripts` and `ask_library` (`web/src/server/library-memory.ts`)
 read transcript lines. They use the index to pick the 40 recordings a question
 is most likely about, plus the ones close in meaning, and read lines from those
-only. A time in the question limits the range.
+only. A time in the question limits the range. A question that only names a time
+gets the opening lines of that range's longest recordings, with no model call.
+
+When the index names no recording for the words (a part of a word, or a script
+the tokenizer splits differently), every line of the account in range is read,
+as before the index. That scan grows with the library; it returns at most 240
+lines.
 
 ## The iPhone app
 
