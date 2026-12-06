@@ -107,6 +107,12 @@ was refused: connect that way again after any change to the OAuth code.
 - [ ] **A test account** with sample recordings, notes and action items, for
       Anthropic's reviewer. The submission says one can be provided on
       request. Don't put its password in the portal; they ask for it by email.
+      The sample library is in `scripts/sample-library`: four short recordings
+      of a made-up bike shop (three meetings and a customer call), written so that search, action items and
+      questions across recordings all have something to find. Run
+      `python3 scripts/sample-library/make.py` on a Mac to speak them into
+      WAV files, sign in to the test account, choose the files at
+      `/app/import`, and save each `##` section of `notes.md` as a note with `save_note`.
 - [ ] **Check the firewall**: Anthropic's connector docs
       (claude.com/docs/connectors/building/authentication, read 2026-12-05;
       confirm the values there) say the OAuth endpoints must answer its
