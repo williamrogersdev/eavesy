@@ -288,13 +288,21 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
 - `GET /api/devices/changes?cursor=&limit=` is one feed of finished recordings
   and device-shared captures (images, notes) from every device, deletions
   included (`deletedAt`), oldest change first. The cursor is opaque: one
-  `(updated_at, id)` position per table.
+  `(updated_at, id)` position per table. `meeting` is true for a recording a
+  device started as a meeting (`meetings.kind`), one linked to a calendar
+  event, or one the meeting bot took.
 - `GET/POST/PUT /api/devices/captures` list, upload and edit captures. A note
   `PUT` with `x-if-updated-at` answers 409 when the note changed since.
 - `GET` or `DELETE /api/devices/captures/:id`; `?thumb=1` returns the small
   JPEG the uploading device sent with `PUT /api/devices/captures/:id/thumb`
   (no server-side resizing). `PUT .../text` stores text a phone recognized in
   a picture as its transcript.
+- `DELETE /api/devices/sessions/:id` soft-deletes a finished (`complete` or
+  `failed`) recording of the account, from any of its devices; the tombstone
+  reaches the other devices through the feed. A repeat answers 200; a
+  recording still being made answers 409 (`DELETE /api/sessions/:id` cancels
+  those). `GET /api/devices/sessions/:id/audio` streams its audio with `Range`
+  support.
 - `GET /api/search` also accepts device tokens (a paired device can already read the whole library through `/api/assistant/library`); the website's session works as before.
 
 ## Search and MCP

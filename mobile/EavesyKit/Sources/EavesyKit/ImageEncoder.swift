@@ -24,16 +24,45 @@ public enum ImageEncoder {
     /// Nil when the bytes aren't an image or it couldn't be made (`isImage`
     /// tells the two apart).
     public static func photo(from data: Data, maxPixel: Int = photoMaxPixel, quality: Double = photoQuality) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
-        if type.conforms(to: .png) || type.conforms(to: .gif) || type.conforms(to: .webP) { return data }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        switch photo(source, maxPixel: maxPixel, quality: quality) {
+        case .original: return data
+        case .made(let bytes, _): return bytes
+        case nil: return nil
+        }
+    }
+
+    /// What `photo(from:)` decides for a picture in a file.
+    public enum Kept: Equatable, Sendable {
+        /// The file can be kept as it is; its content type.
+        case original(String)
+        /// New bytes and their content type.
+        case made(Data, String)
+    }
+
+    /// The same, read from a file: a picture kept as it is is never read
+    /// whole, and one that is sized is decoded only at the smaller size. What
+    /// the share extension uses, which has little memory to spare.
+    public static func photo(fromFile file: URL, maxPixel: Int = photoMaxPixel, quality: Double = photoQuality) -> Kept? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return photo(source, maxPixel: maxPixel, quality: quality)
+    }
+
+    /// Whether a file is a picture at all.
+    public static func isImage(file: URL) -> Bool {
+        CGImageSourceCreateWithURL(file as CFURL, nil).flatMap(CGImageSourceGetType) != nil
+    }
+
+    private static func photo(_ source: CGImageSource, maxPixel: Int, quality: Double) -> Kept? {
+        guard let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
+        if type.conforms(to: .png) || type.conforms(to: .gif) || type.conforms(to: .webP) { return .original(type.preferredMIMEType ?? "image/png") }
         if type.conforms(to: .jpeg), let longest = longestEdge(source), longest <= maxPixel {
             // Small enough already: the same pixels, without where it was taken.
             // If that copy can't be made, it is drawn again below, which drops it too.
-            guard hasPlace(source) else { return data }
-            if let copy = withoutPlace(source) { return copy }
+            guard hasPlace(source) else { return .original("image/jpeg") }
+            if let copy = withoutPlace(source) { return .made(copy, "image/jpeg") }
         }
-        return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }
+        return downsized(source, maxPixel: maxPixel).flatMap { jpeg($0, quality: quality) }.map { .made($0, "image/jpeg") }
     }
 
     /// A frame straight from the camera. `orientation` is the EXIF value (1...8).
@@ -87,5 +116,17 @@ public enum ImageEncoder {
         if let maxPixel, max(image.width, image.height) > maxPixel { properties[kCGImageDestinationImageMaxPixelSize] = maxPixel }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+}
+
+public enum ImageBytes {
+    /// The media type the server files these bytes under.
+    public static func contentType(_ data: Data) -> String {
+        let head = [UInt8](data.prefix(12))
+        if head.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
+        if head.starts(with: [0x47, 0x49, 0x46]) { return "image/gif" }
+        if head.count == 12, head[4...7].elementsEqual([0x66, 0x74, 0x79, 0x70]) { return "image/heic" }
+        if head.count == 12, head[8...11].elementsEqual([0x57, 0x45, 0x42, 0x50]) { return "image/webp" }
+        return "image/jpeg"
     }
 }

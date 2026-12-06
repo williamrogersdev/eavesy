@@ -82,34 +82,72 @@ public final class OutboxStore: @unchecked Sendable {
     private var cache: [UUID: OutboxItem] = [:]
     private var observers: [@Sendable () -> Void] = []
 
+    /// Whether `load` turns an item left mid-recording into one ready to send.
+    /// Only the process that records (the app) does; the share extension
+    /// would otherwise end a recording the app is still making.
+    private let recovers: Bool
+
     /// `loadNow: false` leaves reading what is already on disk to `load()`, so
     /// an app can draw its first screen before touching the outbox.
-    public init(root: URL, loadNow: Bool = true) throws {
+    public init(root: URL, loadNow: Bool = true, recovers: Bool = true) throws {
         self.root = root
+        self.recovers = recovers
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         if loadNow { load() }
     }
 
-    /// Reads the items on disk that this store doesn't hold yet. Safe to call
-    /// off the main thread and more than once: anything saved since the store
-    /// was made (a recording that has just started, say) is left as it is.
+    /// Reads what is on disk: items this store doesn't hold yet, and newer
+    /// copies of ones it does (another process, the share extension, may have
+    /// saved or changed them). Safe to call off the main thread and more than
+    /// once: anything saved in this process since the store was made (a
+    /// recording that has just started, say) is never replaced by an older read.
     public func load() {
-        let decoder = JSONDecoder()
         var found: [OutboxItem] = []
         for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("item.json")),
-                  var item = try? decoder.decode(OutboxItem.self, from: data) else { continue }
-            // The app died while recording: what reached disk is the recording.
-            if item.state == .recording { item.state = .pending }
+            guard UUID(uuidString: folder.lastPathComponent) != nil, let item = Self.read(folder) else { continue }
             found.append(item)
         }
         lock.withLock {
-            // Not one saved since (it is newer than the disk), nor one removed while this was reading.
-            for item in found where cache[item.id] == nil && FileManager.default.fileExists(atPath: folder(for: item.id).path) {
+            for item in found where FileManager.default.fileExists(atPath: folder(for: item.id).path) {
+                if let held = cache[item.id] {
+                    // Read again under the lock: the copy read above may be older than one saved meanwhile.
+                    if held != item, let current = withFileLock(item.id, { Self.read(folder(for: item.id)) }) { cache[item.id] = current }
+                    continue
+                }
+                guard var item = withFileLock(item.id, { Self.read(folder(for: item.id)) }) else { continue }
+                // The app died while recording: what reached disk is the recording.
+                // Written back, so every process (and every later update) sees it.
+                if item.state == .recording, recovers {
+                    item.state = .pending
+                    try? write(item)
+                }
                 cache[item.id] = item
             }
         }
         notify()
+    }
+
+    private static func read(_ folder: URL) -> OutboxItem? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("item.json")) else { return nil }
+        return try? JSONDecoder().decode(OutboxItem.self, from: data)
+    }
+
+    private func write(_ item: OutboxItem) throws {
+        try JSONEncoder().encode(item).write(to: folder(for: item.id).appendingPathComponent("item.json"), options: .atomic)
+    }
+
+    /// Holds an item's lock file while `body` runs, so two processes changing
+    /// one item take turns. Held for a read and a write, never across a wait,
+    /// so iOS never suspends a process holding it.
+    private func withFileLock<T>(_ id: UUID, _ body: () throws -> T) rethrows -> T {
+        let fd = open(folder(for: id).appendingPathComponent(".lock").path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { return try body() }
+        flock(fd, LOCK_EX)
+        defer {
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
+        return try body()
     }
 
     public func folder(for id: UUID) -> URL {
@@ -132,21 +170,27 @@ public final class OutboxStore: @unchecked Sendable {
     public func save(_ item: OutboxItem) throws {
         let dir = folder(for: item.id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try JSONEncoder().encode(item).write(to: dir.appendingPathComponent("item.json"), options: .atomic)
-        lock.withLock { cache[item.id] = item }
+        try lock.withLock {
+            try withFileLock(item.id) { try write(item) }
+            cache[item.id] = item
+        }
         notify()
     }
 
-    /// Reads, changes and saves one item under the lock's ordering, so the
-    /// recorder and the sync engine never overwrite each other's fields.
+    /// Reads, changes and saves one item, so the recorder, the sync engine and
+    /// another process never overwrite each other's fields. The change is made
+    /// to the copy on disk, which is never older than this store's.
     @discardableResult
     public func update(_ id: UUID, _ change: (inout OutboxItem) -> Void) throws -> OutboxItem? {
         let updated: OutboxItem? = try lock.withLock {
-            guard var item = cache[id] else { return nil }
-            change(&item)
-            try JSONEncoder().encode(item).write(to: folder(for: id).appendingPathComponent("item.json"), options: .atomic)
-            cache[id] = item
-            return item
+            try withFileLock(id) {
+                guard FileManager.default.fileExists(atPath: folder(for: id).path),
+                      var item = Self.read(folder(for: id)) ?? cache[id] else { return nil }
+                change(&item)
+                try write(item)
+                cache[id] = item
+                return item
+            }
         }
         if updated != nil { notify() }
         return updated
@@ -188,7 +232,7 @@ public extension OutboxStore {
     /// Saves image bytes (a photo or a screenshot), ready to sync.
     @discardableResult
     func addImage(_ data: Data, contentType: String, kind: OutboxItem.Kind, at date: Date = Date()) throws -> OutboxItem {
-        let ext = ["image/png": "png", "image/heic": "heic", "image/webp": "webp", "image/gif": "gif"][contentType] ?? "jpg"
+        let ext = Self.fileExtension(contentType)
         var item = OutboxItem(kind: kind, title: kind == .screenshot ? "Screenshot" : "Photo", createdAt: date)
         item.file = "image.\(ext)"
         item.contentType = contentType
@@ -196,6 +240,29 @@ public extension OutboxStore {
         try data.write(to: folder(for: item.id).appendingPathComponent(item.file!), options: .atomic)
         try save(item)
         return item
+    }
+
+    /// Keeps an image file by copying it, never reading it whole into memory:
+    /// what the share extension uses, which has little memory to spare.
+    @discardableResult
+    func addImage(file: URL, contentType: String, kind: OutboxItem.Kind, at date: Date = Date()) throws -> OutboxItem {
+        var item = OutboxItem(kind: kind, title: kind == .screenshot ? "Screenshot" : "Photo", createdAt: date)
+        item.file = "image.\(Self.fileExtension(contentType))"
+        item.contentType = contentType
+        let dir = folder(for: item.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.copyItem(at: file, to: dir.appendingPathComponent(item.file!))
+            try save(item)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+        return item
+    }
+
+    static func fileExtension(_ contentType: String) -> String {
+        ["image/png": "png", "image/heic": "heic", "image/webp": "webp", "image/gif": "gif"][contentType] ?? "jpg"
     }
 
     /// A note is named after its first line, as on the Mac.

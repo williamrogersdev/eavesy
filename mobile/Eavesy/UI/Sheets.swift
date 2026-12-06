@@ -6,8 +6,15 @@ import SwiftUI
 struct NoteComposer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
+    /// A note being changed, rather than a new one.
+    var editing: LibraryEntry?
+    @State private var text: String
     @FocusState private var focused: Bool
+
+    init(editing: LibraryEntry? = nil, text: String = "") {
+        self.editing = editing
+        _text = State(initialValue: text)
+    }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -21,11 +28,11 @@ struct NoteComposer: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Circle().fill(Ev.note).frame(width: 7, height: 7)
-                    Text("Note").font(Ev.ui).foregroundStyle(Ev.ink2)
+                    Text(editing == nil ? "Note" : "Edit note").font(Ev.ui).foregroundStyle(Ev.ink2)
                 }
                 Spacer()
                 Button {
-                    model.saveNote(text)
+                    if let editing { model.saveEdit(editing, text: text) } else { model.saveNote(text) }
                     dismiss()
                 } label: {
                     Text("Save")

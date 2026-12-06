@@ -53,7 +53,11 @@ struct HomeView: View {
                 .background(Ev.paper)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !searching { CaptureDock() }
+                VStack(spacing: 0) {
+                    if let deleted = model.deleted { UndoBar(deleted: deleted) }
+                    if !searching { CaptureDock() }
+                }
+                .animation(.snappy(duration: 0.25), value: model.deleted)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Detail.self) { DetailView(detail: $0) }
@@ -462,5 +466,32 @@ private struct SignInRow: View {
         .padding(.vertical, 6)
         .background(Ev.raised, in: RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous).stroke(Ev.line))
+    }
+}
+
+/// Says what was just deleted, with a few seconds to take it back.
+private struct UndoBar: View {
+    @Environment(AppModel.self) private var model
+    let deleted: AppModel.Deleted
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "trash").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ev.onCoat.opacity(0.8))
+            Text("Deleted \u{201C}\(deleted.title)\u{201D}")
+                .font(.subheadline)
+                .foregroundStyle(Ev.onCoat)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Undo") { model.undoDelete() }
+                .font(Ev.ui)
+                .foregroundStyle(Ev.onCoat)
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+        .background(Ev.coat, in: RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous))
+        .padding(.horizontal, Ev.gutter)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
