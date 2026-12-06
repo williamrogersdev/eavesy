@@ -121,6 +121,9 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
   // One file holds the whole recording, so its voices can be told apart before the notes are written.
   const stored = await db.select().from(transcriptSegments).where(eq(transcriptSegments.meetingId, meetingId)).orderBy(transcriptSegments.startMs);
   const speakers = new Map((await labelSpeakers(db, env, meeting, stored)).map((line) => [line.id, line.speakerId]));
+  // Labelling can take minutes; a recording deleted meanwhile gets no notes.
+  const [current] = await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1);
+  if (!current || current.deletedAt !== null || transcriptionAbandoned(current)) return;
   const fullText = repaired
     .map((segment, index) => {
       const speaker = speakers.get(webLineId(meetingId, index, segment.startMs)) ?? segment.speakerId;

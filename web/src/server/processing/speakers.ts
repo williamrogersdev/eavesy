@@ -2,6 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { meetingSegments, transcriptSegments, type meetings } from '@/db/schema';
 import { aiRunner, SPEAKER_MODEL } from '@/lib/ai/workers-ai';
 import { assignSpeakers, spokenWords } from '@/lib/transcription/speakers';
+import { IMPORT_STILL_WANTED } from './import-guard';
 import { type Db, type ProcessingEnv, runBatched } from './shared';
 
 /** Shorter than this is a voice note; nobody needs telling apart. */
@@ -46,8 +47,8 @@ export async function labelSpeakers(
   lines: Line[],
 ): Promise<Line[]> {
   try {
-    // Someone else's labels (the Mac's two tracks, a notetaker) are left alone. Our own, when a
-    // write stopped part-way, are finished: the same audio gives the same voices the same numbers.
+    // The Mac's two tracks are left alone. Numbered labels with gaps are finished only when a
+    // new run agrees with every label already stored (checked below).
     const unlabelled = lines.filter((line) => line.speakerId === null);
     if (lines.length < 2 || unlabelled.length === 0) return lines;
     if (lines.some((line) => line.speakerId !== null && !OURS.test(line.speakerId))) return lines;
@@ -82,19 +83,31 @@ export async function labelSpeakers(
       speakers: new Set(assigned.values()).size,
     }));
     if (assigned.size === 0) return lines;
+    // Labels already stored must be the ones this run would give. If they are not (a notetaker's
+    // own numbers, or the model numbering the voices differently this time), nothing is added:
+    // two numberings in one transcript would name the wrong people.
+    if (lines.some((line) => line.speakerId !== null && assigned.get(line.id) !== line.speakerId)) {
+      console.log(JSON.stringify({ message: 'speaker labels skipped: stored labels differ', meetingId: meeting.id }));
+      return lines;
+    }
 
     // Only lines nobody has labelled meanwhile; an edited line keeps its words and gains a speaker.
     // The model call can take minutes: the recording may have been deleted, or the import
     // cancelled, meanwhile. Each write checks again, as every other import write does.
     const live = meeting.source === 'import'
       ? sql`EXISTS (SELECT 1 FROM recording_imports i JOIN meetings m ON m.id = i.meeting_id
-          WHERE i.meeting_id = ${meeting.id} AND i.state = 'processing' AND m.deleted_at IS NULL AND m.status != 'failed')`
+          WHERE i.meeting_id = ${meeting.id} AND ${sql.raw(IMPORT_STILL_WANTED)})`
       : sql`EXISTS (SELECT 1 FROM meetings m WHERE m.id = ${meeting.id} AND m.deleted_at IS NULL)`;
     await runBatched(db, [...assigned].map(([id, speakerId]) =>
       db.update(transcriptSegments).set({ speakerId })
         .where(and(eq(transcriptSegments.id, id), eq(transcriptSegments.meetingId, meeting.id), isNull(transcriptSegments.speakerId), live)),
     ));
-    return lines.map((line) => ({ ...line, speakerId: assigned.get(line.id) ?? line.speakerId }));
+    // What was stored, not what was asked for: a write the guard refused must not reach the notes.
+    const stored = new Map((await db
+      .select({ id: transcriptSegments.id, speakerId: transcriptSegments.speakerId })
+      .from(transcriptSegments)
+      .where(eq(transcriptSegments.meetingId, meeting.id))).map((row) => [row.id, row.speakerId]));
+    return lines.map((line) => ({ ...line, speakerId: stored.get(line.id) ?? line.speakerId }));
   } catch (error) {
     console.warn(JSON.stringify({
       message: 'speaker labels unavailable; transcript left unlabelled',

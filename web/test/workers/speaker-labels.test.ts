@@ -81,6 +81,11 @@ it('finishes labels a stopped write left half done, and leaves other labels and 
   await labelSpeakers(db, env(async () => TWO_VOICES), meeting, await lines());
   expect((await lines()).map((line) => line.speakerId)).toEqual(['speaker_0', 'speaker_0', 'speaker_1']);
 
+  // Stored numbers that a new run would give differently: nothing is added beside them.
+  await testEnv.DB.prepare(`UPDATE transcript_segments SET speaker_id = CASE id WHEN 'l1' THEN 'speaker_1' ELSE NULL END`).run();
+  await labelSpeakers(db, env(async () => TWO_VOICES), meeting, await lines());
+  expect((await lines()).map((line) => line.speakerId)).toEqual(['speaker_1', null, null]);
+
   // The Mac's own labels are never mixed with numbered ones.
   await testEnv.DB.prepare(`UPDATE transcript_segments SET speaker_id = CASE id WHEN 'l1' THEN 'you' ELSE NULL END`).run();
   let called = 0;
@@ -90,6 +95,13 @@ it('finishes labels a stopped write left half done, and leaves other labels and 
   // No recording_imports row in the processing state: the import is gone, so nothing is written.
   await testEnv.DB.prepare(`UPDATE transcript_segments SET speaker_id = NULL`).run();
   await testEnv.DB.prepare(`DELETE FROM recording_imports`).run();
-  await labelSpeakers(db, env(async () => TWO_VOICES), meeting, await lines());
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  warn.mockClear();
+  let listened = 0;
+  const refused = await labelSpeakers(db, env(async () => { listened += 1; return TWO_VOICES; }), meeting, await lines());
+  // The model was heard and nothing threw: the guard, not an error, kept the labels out.
+  expect(listened).toBe(1);
+  expect(warn).not.toHaveBeenCalled();
   expect((await lines()).map((line) => line.speakerId)).toEqual([null, null, null]);
+  expect(refused.map((line) => line.speakerId)).toEqual([null, null, null]);
 });
