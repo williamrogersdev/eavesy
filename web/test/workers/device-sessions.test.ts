@@ -189,6 +189,20 @@ describe('a recording finished from its minutes (no one file)', () => {
     expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(new Uint8Array([11, 12]));
   });
 
+  it('types a minute from its key when the object has no type of its own', async () => {
+    const key = 'users/user_phone/meetings/m_phone/segments/2-mixed.wav';
+    await testEnv.DB.prepare(
+      `INSERT INTO meeting_segments (id, meeting_id, idx, track, r2_key, bytes, offset_ms, duration_ms, transcribe_status, created_at)
+       VALUES ('seg_wav', 'm_phone', 2, 'mixed', ?, 2, 120000, 60000, 'complete', ?)`,
+    )
+      .bind(key, Date.now())
+      .run();
+    await testEnv.AUDIO_BUCKET.put(key, new Uint8Array([4, 5]));
+    const response = await parts('m_phone', 'part=2');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('audio/wav');
+  });
+
   it('answers 404 for a minute that isn’t there, or another user’s', async () => {
     expect((await parts('m_phone', 'part=7')).status).toBe(404);
     expect((await parts('m_phone', 'part=x')).status).toBe(404);

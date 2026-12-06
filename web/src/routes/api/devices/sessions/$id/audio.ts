@@ -7,6 +7,12 @@ import { audioResponse } from '@/server/audio-response';
 import { resolveIngestActor } from '@/server/device-auth';
 
 const AUDIO_TYPE = { m4a: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', wav: 'audio/wav', mp3: 'audio/mpeg' } as const;
+/** A minute's type from its key's extension (`.m4a` from the apps, `.wav` from the meeting bot), for objects stored without one. */
+function segmentType(key: string): string {
+  const ext = key.slice(key.lastIndexOf('.') + 1).toLowerCase();
+  return ext in AUDIO_TYPE ? AUDIO_TYPE[ext as keyof typeof AUDIO_TYPE] : 'audio/mp4';
+}
+
 /** Which track of a minute plays when a recording has more than one: the mix, else the speaker's own mic. */
 const TRACK_ORDER = { mixed: 0, mic: 1, system: 2 } as const;
 
@@ -69,7 +75,7 @@ export const Route = createFileRoute('/api/devices/sessions/$id/audio')({
           const index = /^\d{1,6}$/.test(part) ? Number(part) : NaN;
           const key = playableParts(rows).find((row) => row.idx === index)?.r2Key;
           if (!key) return Response.json({ error: 'not_found' }, { status: 404 });
-          return audioResponse(request, key, { cacheControl: 'private, max-age=3600', fallbackType: 'audio/mp4' });
+          return audioResponse(request, key, { cacheControl: 'private, max-age=3600', fallbackType: segmentType(key) });
         }
 
         if (!meeting.audioR2Key) return Response.json({ error: 'not_found' }, { status: 404 });
