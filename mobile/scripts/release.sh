@@ -7,15 +7,16 @@
 #   release.sh upload   Signed archive, uploaded to App Store Connect (TestFlight).
 #
 # Signing is Xcode's automatic signing. The team comes from APPLE_TEAM_ID, or
-# from the first signing identity in the keychain. Xcode talks to Apple either
-# as the account signed in under Xcode > Settings > Accounts, or, when all
-# three are set, with an App Store Connect API key:
+# from the keychain when every signing identity there belongs to one team.
+# Xcode talks to Apple either as the account signed in under Xcode > Settings >
+# Accounts, or, when the first two of these are set, with an App Store Connect
+# API key:
 #
 #   APPLE_API_KEY        key ID
 #   APPLE_API_ISSUER     issuer ID
 #   APPLE_API_KEY_PATH   the .p8 file (default ~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8)
 #
-# BUILD_NUMBER sets the build number (default: the UTC time, yyyymmddHHMM, so
+# BUILD_NUMBER sets the build number (default: the UTC time, yyyymmddHHMMSS, so
 # each upload is newer than the last). OUT sets where the archive and the .ipa
 # go (default mobile/build). What has to exist at Apple first is in
 # docs/RELEASING.md under "iPhone app".
@@ -30,9 +31,10 @@ esac
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OUT:-$root/build}"
 archive="$out/Eavesy.xcarchive"
-build_number="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
+build_number="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}"
 mkdir -p "$out"
-rm -rf "$archive" "$out/export"
+rm -rf "$archive"
+[ "$mode" = check ] || rm -rf "$out/export"
 
 # On a machine shared with other builds, take a turn in its build queue.
 run=()
@@ -49,10 +51,19 @@ if [ "$mode" = check ]; then
 fi
 
 team="${APPLE_TEAM_ID:-}"
+team_from="APPLE_TEAM_ID"
 if [ -z "$team" ]; then
-  team="$(security find-identity -v -p codesigning | sed -nE 's/.*\(([A-Z0-9]{10})\)".*/\1/p' | head -1)"
+  team_from="the keychain"
+  teams="$(security find-identity -v -p codesigning | sed -nE 's/.*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)"
+  [ -n "$teams" ] || { echo "Set APPLE_TEAM_ID: no signing identity in the keychain to read it from." >&2; exit 1; }
+  if [ "$(printf '%s\n' "$teams" | wc -l)" -gt 1 ]; then
+    echo "Set APPLE_TEAM_ID: the keychain has signing identities from more than one team." >&2
+    exit 1
+  fi
+  team="$teams"
 fi
-[ -n "$team" ] || { echo "Set APPLE_TEAM_ID: no signing identity in the keychain to read it from." >&2; exit 1; }
+[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "APPLE_TEAM_ID must be the 10-character team ID." >&2; exit 1; }
+echo "Signing for team $team (from $team_from)."
 
 auth=(-allowProvisioningUpdates)
 if [ -n "${APPLE_API_KEY:-}" ] || [ -n "${APPLE_API_ISSUER:-}" ]; then
@@ -76,6 +87,8 @@ if ! ${run[@]+"${run[@]}"} xcodebuild "${base[@]}" -archivePath "$archive" \
   exit 1
 fi
 
+version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist" 2>/dev/null || echo "?")"
+
 destination=export
 [ "$mode" = upload ] && destination=upload
 options="$out/ExportOptions.plist"
@@ -97,7 +110,6 @@ PLIST
 ${run[@]+"${run[@]}"} xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out/export" \
   -exportOptionsPlist "$options" "${auth[@]}"
 
-version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist")"
 if [ "$mode" = upload ]; then
   echo "Uploaded Eavesy $version ($build_number). It shows in TestFlight once Apple has processed it."
 else
