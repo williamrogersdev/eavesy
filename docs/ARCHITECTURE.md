@@ -302,7 +302,8 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
   reaches the other devices through the feed. A repeat answers 200; a
   recording still being made answers 409 (`DELETE /api/sessions/:id` cancels
   those). `GET /api/devices/sessions/:id/audio` streams its audio with `Range`
-  support.
+  support. A recording finished from its minutes (every phone recording) has
+  no single file: `?parts=1` lists the minutes and `?part=N` streams one.
 - `GET /api/search` also accepts device tokens (a paired device can already read the whole library through `/api/assistant/library`); the website's session works as before.
 
 ## Search and MCP
