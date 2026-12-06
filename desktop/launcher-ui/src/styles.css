@@ -2006,6 +2006,13 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .spotlight-panel input:focus-visible {
   box-shadow: inset 0 -2px 0 0 var(--ev-coat);
 }
+/* Forced colours drop box-shadow: fall back to a system outline. */
+@media (forced-colors: active) {
+  .spotlight-panel :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 .sp-kbd {
   display: inline-grid;
   place-items: center;
