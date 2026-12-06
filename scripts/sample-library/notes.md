@@ -1,6 +1,7 @@
 # Sample notes
 
-Saved in the test account with `save_note`, next to the recordings.
+Saved in the test account with `save_note`, next to the recordings. Each `##`
+section is one note: the heading is its title and the list is its text.
 
 ## Riverside School lease: numbers
 
