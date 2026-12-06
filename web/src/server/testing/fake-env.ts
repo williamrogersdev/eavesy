@@ -5,10 +5,19 @@ import type { ProcessingEnv, ProcessingMessage } from '@/server/processing-worke
 
 const MIGRATIONS = join(import.meta.dir, '../../../drizzle');
 
-// Rows the last statement changed, without rows changed by triggers, as D1
-// reports it. Bun's own run().changes counted trigger rows in some versions.
-function changesOf(sqlite: Database) {
-  return (sqlite.query('SELECT changes() AS changes').get() as { changes: number }).changes;
+// D1 reports, for a write, the rows that statement changed, leaving out rows
+// its triggers changed. Bun 1.3.13's run().changes counted trigger rows, so
+// ask SQLite's changes(), which only a write updates: anything else is 0.
+const WRITE = /^\s*(?:--[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i;
+
+function execute(sqlite: Database, query: string, params: unknown[]) {
+  const q = sqlite.query(query);
+  // D1 returns rows for writes with RETURNING, also inside a batch.
+  const results = /\bRETURNING\b/i.test(query) ? q.all(...(params as never[])) : (q.run(...(params as never[])), []);
+  const changes = WRITE.test(query)
+    ? (sqlite.query('SELECT changes() AS changes').get() as { changes: number }).changes
+    : 0;
+  return { results, success: true, meta: { changes } };
 }
 
 export function fakeD1(sqlite: Database) {
@@ -17,23 +26,8 @@ export function fakeD1(sqlite: Database) {
     async all() {
       return { results: sqlite.query(query).all(...(params as never[])), success: true, meta: {} };
     },
-    runSync() {
-      if (/\bRETURNING\b/i.test(query)) {
-        const results = sqlite.query(query).all(...(params as never[]));
-        return { results, success: true, meta: { changes: changesOf(sqlite) } };
-      }
-      sqlite.query(query).run(...(params as never[]));
-      return { results: [], success: true, meta: { changes: changesOf(sqlite) } };
-    },
-    async run() {
-      // D1 batch returns rows for mutations with RETURNING, too.
-      if (/\bRETURNING\b/i.test(query)) {
-        const results = sqlite.query(query).all(...(params as never[]));
-        return { results, success: true, meta: { changes: changesOf(sqlite) } };
-      }
-      sqlite.query(query).run(...(params as never[]));
-      return { results: [], success: true, meta: { changes: changesOf(sqlite) } };
-    },
+    runSync: () => execute(sqlite, query, params),
+    run: async () => execute(sqlite, query, params),
     async first(column?: string) {
       const row = sqlite.query(query).get(...(params as never[])) as Record<string, unknown> | null;
       return column && row ? row[column] : row;
