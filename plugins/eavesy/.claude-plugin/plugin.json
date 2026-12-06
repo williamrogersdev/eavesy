@@ -1,10 +1,16 @@
 {
   "name": "eavesy",
-  "version": "0.1.0",
-  "description": "Give Claude Code your Eavesy meetings, dictations and action items over MCP. Sign in with OAuth, no token to paste.",
-  "author": { "name": "Eavesy", "email": "hello@eavesy.com" },
+  "displayName": "Eavesy",
+  "version": "0.2.0",
+  "description": "Give Claude your Eavesy meetings, dictations, notes and action items. Search what was said and decided, recap a call, work through action items, and save a session handoff. Sign in with OAuth, no token to paste.",
+  "author": { "name": "Eavesy", "email": "hello@eavesy.com", "url": "https://eavesy.com" },
   "homepage": "https://eavesy.com/docs/connect-mcp",
   "repository": "https://github.com/williamrogersdev/eavesy",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "meetings", "transcripts", "dictation", "context"]
+  "keywords": ["mcp", "meetings", "transcripts", "dictation", "notes", "action-items", "context"],
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://eavesy.com/privacy",
+  "termsOfServiceUrl": "https://eavesy.com/terms",
+  "documentationUrl": "https://eavesy.com/docs/connect-mcp",
+  "supportUrl": "https://eavesy.com/contact"
 }

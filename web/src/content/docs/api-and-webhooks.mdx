@@ -44,7 +44,7 @@ All paths are under `https://mcp.eavesy.com/v1`.
 | `GET /items/{id}/file` | A capture's original file (image, video, audio or note). | read |
 | `PATCH /items/{id}` | Rename an item (`title`) or file it under a project (`project`, or `null` to take it out). If it fails partway, send it again. | write |
 | `POST /notes` | Save Markdown as a note (`text`, optional `title` and `project`). | write |
-| `GET /action-items` | Action items from your recordings (`status`: `open`, `completed` or `all`; `owner`). | read |
+| `GET /action-items` | Action items from your recordings (`status`: `open`, `completed` or `all`; `owner`, `project`, `meeting_id`, `since`, `limit`). | read |
 | `PATCH /meetings/{id}/action-items/{index}` | Mark one done or open (`completed`, and `text` to guard against a list that changed). | write |
 | `GET /projects` | Your projects. | read |
 | `GET /me` | The account and key in use. | read |

@@ -202,7 +202,7 @@ describe('MCP OAuth client registration', () => {
   });
 
   it('rate-limits registrations per IP', async () => {
-    for (let i = 0; i < 20; i++) expect((await register()).status).toBe(201);
+    for (let i = 0; i < 300; i++) expect((await register()).status).toBe(201);
     expect((await register()).status).toBe(429);
   });
 });
@@ -292,7 +292,7 @@ describe('MCP OAuth tokens', () => {
     expect(issued.refresh_token).toMatch(/^rt_/);
     const response = await toolsList(issued.access_token);
     expect(response.status).toBe(200);
-    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(16);
+    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(12);
 
     const listed = await (await handler(McpTokensRoute, 'GET')({ request: new Request('https://eavesy.com/api/mcp-tokens'), params: {} })).json();
     expect(listed).toEqual([

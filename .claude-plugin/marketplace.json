@@ -11,7 +11,8 @@
     {
       "name": "eavesy",
       "source": "./plugins/eavesy",
-      "description": "Give Claude Code your Eavesy meetings, dictations and action items over MCP."
+      "description": "Give Claude your Eavesy meetings, dictations, notes and action items: search what was said, recap a call, work through action items, save a handoff.",
+      "version": "0.2.0"
     }
   ]
 }
