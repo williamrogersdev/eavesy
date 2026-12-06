@@ -479,20 +479,44 @@ Will: Bump it.
     }
   });
 
-  it('say that answers across recordings are unavailable when paid answers are off, and still find passages', async () => {
+  it('answer across recordings on the account’s own model, and say what to do when it is down or the day is spent', async () => {
     const { token } = await mint();
-    // The test Worker has no AI credits set up, as an account whose credits are paused or over.
-    const answer = await tool(token, 'ask_library', { question: 'What did we decide about the cask fix?' });
-    expect(answer.error?.message).toContain('not available for this Eavesy account right now');
-    expect(answer.error?.message).toContain('search_transcripts');
-    // Credits switched on but paused, over, or pointed at an account that isn't set up: the same answer.
-    const on = { AI_CREDITS_ENABLED: 'true', AI_CREDITS_STOP_AT: '2099-01-01T00:00:00Z' };
-    for (const vars of [{ ...on, AI_CREDITS_PAUSED: 'true' }, { ...on, AI_CREDITS_STOP_AT: '2000-01-01T00:00:00Z' }, on]) {
-      const refused = await tool(token, 'ask_library', { question: 'What did we decide about the cask fix?' }, vars);
-      expect(refused.error?.message).toContain('not available for this Eavesy account right now');
-    }
+    const question = 'What did we decide about the cask fix?';
+    await testEnv.DB.prepare(
+      `INSERT INTO transcript_segments (id, meeting_id, start_ms, end_ms, speaker_id, text) VALUES ('ask1', 'm1', 0, 4000, 'you', 'We decided to ship the cask fix on Friday.')`,
+    ).run();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error).toBeUndefined();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const asked = (ai: unknown) => tool(token, 'ask_library', { question }, { AI: ai } as unknown as Record<string, string>);
+    const used = async () => (await testEnv.DB.prepare(`SELECT count FROM rate_limits WHERE key LIKE 'budget:user:chat:%'`).first<{ count: number }>())?.count ?? 0;
+    try {
+      // A working model: every claim comes back with the passage it cites.
+      const answering = {
+        run: async (model: string, input: { messages?: { content: string }[] }) => {
+          if (model.includes('embedding')) throw new Error('no vectors in this test');
+          const sources = (JSON.parse(input.messages?.[1].content ?? '{}') as { sources: { id: string }[] }).sources;
+          return { response: { claims: [{ text: 'The cask fix ships Friday.', kind: 'decision', sourceIds: [sources[0].id] }], unanswered: [] } };
+        },
+      };
+      const answer = await asked(answering);
+      expect(answer.error).toBeUndefined();
+      expect(answer.result?.content?.[0].text).toContain('We decided to ship the cask fix on Friday.');
+      expect(await used()).toBe(1);
+
+      // The model is down: a message that says what to do instead, and the use is given back.
+      const down = await asked({ run: async () => { throw new Error('model unavailable'); } });
+      expect(down.error?.message).toContain('answer model did not respond');
+      expect(down.error?.message).toContain('search_transcripts');
+      expect(await used()).toBe(1);
+      // Passages are still found by their words.
+      expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error).toBeUndefined();
+
+      // The day's answers are spent.
+      await testEnv.DB.prepare(`UPDATE rate_limits SET count = 300 WHERE key LIKE 'budget:user:chat:%'`).run();
+      expect((await asked(answering)).error?.message).toContain('today’s limit');
+    } finally {
+      await testEnv.DB.batch([testEnv.DB.prepare('DELETE FROM rate_limits'), testEnv.DB.prepare(`DELETE FROM transcript_segments WHERE id = 'ask1'`)]);
+    }
   });
 
   it('answer a request that is not an object, and keep internal errors to themselves', async () => {

@@ -1,12 +1,13 @@
 /** Offline contracts by default. --live explicitly sends only synthetic fixtures. */
-import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cases } from './fixtures';
-import { fakeD1 } from '../../src/server/testing/fake-env';
 import { answerLibrary, validateLibraryAnswer } from '../../src/lib/ai/library-answer';
-import { createAiRunner, LIBRARY_MODEL, PRICING_VERSION, TEXT_MODELS } from '../../src/lib/ai/credit-runner';
-import type { CreditEnv } from '../../src/lib/ai/credit-runner';
+import { LIBRARY_MODEL } from '../../src/lib/ai/workers-ai';
+import type { WorkersAiRunner } from '../../src/lib/ai/embed';
+
+/** Models tried side by side with --compare. */
+const COMPARE_MODELS = [LIBRARY_MODEL, '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
 
 const live = process.argv.includes('--live');
 const output = join(import.meta.dir, 'out');
@@ -24,25 +25,24 @@ if (!live) {
   writeFileSync(join(output, 'offline.json'), JSON.stringify(report, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(report));
 } else {
-  const maxArg = process.argv.find(a => a.startsWith('--max-usd='));
-  if (!maxArg || !Number.isFinite(Number(maxArg.split('=')[1])) || Number(maxArg.split('=')[1]) <= 0 || Number(maxArg.split('=')[1]) > 100) throw new Error('Live evaluation requires --max-usd=<approved cumulative ceiling, at most 100>');
-  const ceiling = maxArg.split('=')[1];
-  const ledgerPath = join(output, 'ledger.sqlite');
-  const sqlite = new Database(ledgerPath, { create: true });
-  chmodSync(ledgerPath, 0o600);
-  sqlite.exec(readFileSync(join(import.meta.dir, '../../drizzle/0032_ai_credit_budget.sql'), 'utf8').replaceAll('--> statement-breakpoint', '').replaceAll('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ').replaceAll('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS '));
-  const env: CreditEnv = {
-    DB: fakeD1(sqlite) as CreditEnv['DB'], AI_CREDITS_ENABLED: 'true',
-    WORKERS_AI_ACCOUNT_ID: process.env.WORKERS_AI_ACCOUNT_ID,
-    AI_CREDITS_EXPECTED_ACCOUNT_ID: process.env.AI_CREDITS_EXPECTED_ACCOUNT_ID,
-    WORKERS_AI_API_KEY: process.env.WORKERS_AI_API_KEY,
-    AI_CREDITS_BUDGET_USD: ceiling, AI_CREDITS_DAILY_BUDGET_USD: ceiling,
-    AI_CREDITS_STOP_AT: process.env.AI_CREDITS_STOP_AT,
+  // Runs on your own Cloudflare account at Workers AI list prices: 10 short fixtures per model.
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!accountId || !token) throw new Error('Live evaluation needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (Workers AI read)');
+  const ai: WorkersAiRunner = {
+    async run(model, input) {
+      const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`, {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(input), signal: AbortSignal.timeout(90_000),
+      });
+      if (!response.ok) throw new Error(`Workers AI request failed (${response.status})`);
+      const envelope = await response.json() as { success?: boolean; result?: unknown };
+      if (envelope.success !== true || envelope.result === undefined) throw new Error('Workers AI returned an invalid response');
+      return envelope.result;
+    },
   };
-  if (!env.AI_CREDITS_EXPECTED_ACCOUNT_ID || env.WORKERS_AI_ACCOUNT_ID !== env.AI_CREDITS_EXPECTED_ACCOUNT_ID) throw new Error('Set WORKERS_AI_ACCOUNT_ID to the credit account');
-  const ai = createAiRunner(env, 'synthetic-evaluation');
   const compare = process.argv.includes('--compare');
-  const models = compare ? Object.keys(TEXT_MODELS) : [LIBRARY_MODEL];
+  const models = compare ? COMPARE_MODELS : [LIBRARY_MODEL];
   const results: unknown[] = [];
   for (const model of models) for (const c of cases) {
     const start = Date.now();
@@ -56,7 +56,6 @@ if (!live) {
     } catch (e) { results.push({ model, id: c.id, passed: false, error: e instanceof Error ? e.message : 'Inference or evidence validation failed', latencyMs: Date.now() - start }); }
   }
   const path = join(output, `live-${Date.now()}.json`);
-  writeFileSync(path, JSON.stringify({ pricingVersion: PRICING_VERSION, mode: 'live-synthetic', automaticChecksOnly: true, requiresHumanQualityReview: true, results }, null, 2), { mode: 0o600 });
-  console.log(JSON.stringify({ cases: results.length, output: path, billingVerified: false }));
-  sqlite.close();
+  writeFileSync(path, JSON.stringify({ mode: 'live-synthetic', automaticChecksOnly: true, requiresHumanQualityReview: true, results }, null, 2), { mode: 0o600 });
+  console.log(JSON.stringify({ cases: results.length, output: path }));
 }

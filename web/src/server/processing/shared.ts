@@ -6,11 +6,11 @@ import { type WorkersAiRunner } from '@/lib/ai/embed';
 import type { QueueMessage } from '@/server/queue';
 import { isRecord } from '@/lib/json';
 
-import type { CreditEnv } from '@/lib/ai/credit-runner';
+import type { WorkersAiEnv } from '@/lib/ai/workers-ai';
 import type { CanaryEnv, MeetingBotsEnv } from '@/server/meeting-bots/control';
 import type { EmailEnv } from '@/server/email/resend';
 
-export interface ProcessingEnv extends CreditEnv, MeetingBotsEnv, CanaryEnv, EmailEnv {
+export interface ProcessingEnv extends WorkersAiEnv, MeetingBotsEnv, CanaryEnv, EmailEnv {
   DB: D1Database;
   AUDIO_BUCKET: R2Bucket;
   VECTORIZE: VectorizeIndex;

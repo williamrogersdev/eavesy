@@ -15,7 +15,7 @@ import {
   userNotes,
   users,
 } from '@/db/schema';
-import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
+import { aiRunner } from '@/lib/ai/workers-ai';
 import { embedTexts, type WorkersAiRunner } from '@/lib/ai/embed';
 import { parseSpeakerNames, speakerName } from '@/lib/transcription/two-track';
 import { consumeRateLimit, userQuotaPolicy } from '@/server/rate-limit-store';
@@ -322,7 +322,7 @@ export async function searchLibrary(
     try {
       const quotaOk = opts.skipQuotaCheck || !env.DB || (await consumeRateLimit(env.DB, userQuotaPolicy('search', userId))).allowed;
       if (!quotaOk) return { matches: [] };
-      const [queryVector] = await embedTexts(createAiRunner(env as CreditEnv, 'search-embedding'), [text]);
+      const [queryVector] = await embedTexts(aiRunner(env, 'search-embedding'), [text]);
       const found = await env.VECTORIZE.query(queryVector, { topK, filter: { userId }, returnMetadata: 'all' });
       return {
         matches: (found.matches ?? []).flatMap((m) => {

@@ -1,4 +1,4 @@
-import { createAiRunner } from '@/lib/ai/credit-runner';
+import { aiRunner } from '@/lib/ai/workers-ai';
 import { and, eq, max } from 'drizzle-orm';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { dictations, embeddings, meetings, summaries, transcriptSegments } from '@/db/schema';
@@ -114,7 +114,7 @@ async function replaceEmbeddings(
   const readAt = source.readAt ?? Date.now();
   const chunks = chunkText(source.text, 2_000);
   // No text left (every line deleted) still clears what search finds.
-  const vectors = chunks.length ? await embedTexts(createAiRunner(env, 'library-embedding'), chunks) : [];
+  const vectors = chunks.length ? await embedTexts(aiRunner(env, 'library-embedding'), chunks) : [];
   const previous = await db
     .select({ id: embeddings.id })
     .from(embeddings)

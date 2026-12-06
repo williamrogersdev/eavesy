@@ -121,7 +121,7 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `recent` | List your newest items, with the same filters. Good for "my last call" or "what did I just save". |
 | `get` | Read one item by the ID `search` or `recent` returned: a recording with its summary, your notes and the transcript; a dictation; a note's Markdown; or a screenshot with the image itself and any text read from it. |
 | `search_transcripts` | Find the passages where something was said, each with its recording, start and end time, and the words. |
-| `ask_library` | Answer a question across many recordings, with exact quotes and where they come from. It can abstain. Counts against your daily AI answer quota. |
+| `ask_library` | Answer a question across many recordings, with exact quotes and where they come from. It can abstain. Counts against your daily chat limit. |
 | `get_action_items` | List action items by status (`open`, `completed`, `all`), `owner`, `project`, one recording (`meeting_id`) or recordings `since` a date. |
 | `list_projects` | List your projects and the ones your team shares. |
 | `get_account_info` | Show which Eavesy account and connection the agent is using, its access, and when it expires. Useful when results look like they come from the wrong account. |
@@ -228,7 +228,10 @@ Eavesy note in the eavesy project."*
 
 The other tools only read, and are marked read-only so a client can choose to
 run them without asking each time; whether it asks is up to the client.
-`ask_library` counts against your daily AI answer quota.
+`ask_library` has an Eavesy model write the answer, so it counts against your
+daily chat limit (see [fair-use limits](/docs/fair-use-limits)). If the limit
+is reached or the model is unavailable, it says so, and `search_transcripts`
+still finds the passages.
 
 `search` and `recent` return `{ items }`, each with an `id`, `kind`
 (`meeting`, `dictation`, `note`, `image`, `video` or `audio`), `title`,
