@@ -43,6 +43,26 @@ function setup() {
 }
 
 describe('recording changes', () => {
+  test('marks meetings: started as one, linked to a calendar event, or taken by the bot', async () => {
+    const t = setup();
+    t.meeting('m_voice', { updatedAt: 100 });
+    t.meeting('m_started', { updatedAt: 110 });
+    t.meeting('m_calendar', { updatedAt: 120 });
+    t.meeting('m_bot', { updatedAt: 130 });
+    t.run(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_started'`);
+    t.run(`UPDATE meetings SET calendar_event_id = 'evt_1' WHERE id = 'm_calendar'`);
+    t.run(`UPDATE meetings SET source = 'bot' WHERE id = 'm_bot'`);
+    const rows = await listRecordingChanges(t.db, { userId: 'u1', after: null, limit: 10 });
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.meeting]))).toEqual({
+      m_voice: false,
+      m_started: true,
+      m_calendar: true,
+      m_bot: true,
+    });
+    await t.capture('note');
+    expect((await listCaptureChanges(t.db, { userId: 'u1', after: null, limit: 10 }))[0].meeting).toBe(false);
+  });
+
   test('finished recordings of every device, deleted ones included, oldest change first', async () => {
     const t = setup();
     t.meeting('m_new', { updatedAt: 300, tldr: 'x'.repeat(400), device: 'd_phone' });
