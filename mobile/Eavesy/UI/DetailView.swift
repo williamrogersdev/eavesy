@@ -7,6 +7,8 @@ struct DetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let detail: Detail
+    @State private var editing: LibraryEntry?
+    @State private var confirmingDelete = false
 
     var body: some View {
         let entry = model.entry(detail.entryId)
@@ -29,6 +31,28 @@ struct DetailView: View {
             if let entry, case .local(let item) = entry, item.kind == .note, let text = item.text {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: text) }
             }
+            if let entry, model.canEdit(entry) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit") { editing = entry }
+                }
+            }
+            if let entry, model.canDelete(entry) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                }
+            }
+        }
+        .confirmationDialog("Delete this from every device?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                guard let entry else { return }
+                model.delete(entry)
+                dismiss()
+            }
+        } message: {
+            Text("You can undo for a few seconds.")
+        }
+        .sheet(item: Binding(get: { editing.map(EditTarget.init) }, set: { editing = $0?.entry })) { target in
+            NoteComposer(editing: target.entry, text: Self.text(of: target.entry) ?? "")
         }
         // Discarded, or gone from the account: there is nothing left to show.
         .onChange(of: entry == nil) { _, gone in if gone { dismiss() } }
@@ -63,11 +87,17 @@ struct DetailView: View {
                 if let image = look.image { Picture(source: image) }
                 WordsInPicture(words: item.text)
             case .recording:
-                if let meetingId = item.remoteId, item.finalized { RecordingBody(meetingId: meetingId) }
+                if let meetingId = item.remoteId, item.finalized {
+                    if item.state == .synced, model.signedIn {
+                        RecordingPlayer(recordingId: meetingId, knownDuration: Double(item.durationMs) / 1_000)
+                    }
+                    RecordingBody(meetingId: meetingId)
+                }
             }
         case .remote(let item):
             switch item.kind {
             case .recording:
+                if model.signedIn { RecordingPlayer(recordingId: item.remoteId, knownDuration: item.durationSec) }
                 RecordingBody(meetingId: item.remoteId)
             case .note:
                 RemoteNote(item: item)
@@ -116,6 +146,14 @@ struct DetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    /// A note's whole text, as the editor starts from it.
+    private static func text(of entry: LibraryEntry) -> String? {
+        switch entry {
+        case .local(let item): item.text
+        case .remote(let row): row.body
         }
     }
 
@@ -399,7 +437,8 @@ private struct RemoteNote: View {
 
     var body: some View {
         Group {
-            if let text = text ?? item.body {
+            // The library's copy first: it has this phone's own edits, sent or not.
+            if let text = item.body ?? text {
                 NoteText(text: DetailView.body(of: text, titled: item.title))
             } else if failed {
                 Unavailable()
@@ -420,4 +459,10 @@ private struct RemoteNote: View {
             }
         }
     }
+}
+
+/// The note the editor sheet is open for.
+private struct EditTarget: Identifiable {
+    let entry: LibraryEntry
+    var id: String { entry.id }
 }
