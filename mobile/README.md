@@ -61,7 +61,9 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   (`LibraryStore`), kept current by one change feed,
   `GET /api/devices/changes`, which returns what changed since a cursor,
   deletions included (`LibrarySync`). The list reads a page of 50 at a time
-  and search runs on the phone (FTS5). The feed is read on launch, on pull,
+  and search runs on the phone (FTS5). A time or a kind typed into it is a
+  filter, not words (`SearchQuery`): "meetings last week", "screenshots
+  yesterday", "pricing this week". The feed is read on launch, on pull,
   after an upload, and when the live socket (`/api/devices/live`) says another
   device saved something. Once the feed returns something this phone
   captured, its outbox folder goes: the outbox only holds unfinished work.
@@ -155,6 +157,7 @@ item; on a phone the own slot is `TEAMID.com.eavesy.mobile`.
 
 What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md).
 
-- App Store / TestFlight release (signing team, CI archive).
+- A CI job for TestFlight. Releases are made from a Mac with
+  `mobile/scripts/release.sh`; see [`docs/RELEASING.md`](../docs/RELEASING.md#iphone-app).
 - Server semantic search merged into local search; the Drop inbox.
 - Live captions while recording; Android.

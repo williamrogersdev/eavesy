@@ -311,17 +311,32 @@ public final class LibraryStore: @unchecked Sendable {
 
     /// Items whose title, preview or text has every word of `text`, best match first.
     /// The last word matches as a prefix, so results arrive while typing.
-    public func search(_ text: String, filter: LibraryFilter = .all, limit: Int = 50) -> [LibraryRow] {
-        let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { "\"\($0)\"" }
-        guard !words.isEmpty else { return [] }
-        let match = words.joined(separator: " ") + "*"
-        let filtering = filter.sql.map { "AND (\($0))" } ?? ""
+    ///
+    /// A time or a kind in what was typed is a filter, not words: "meetings last week"
+    /// lists last week's meetings, and "pricing yesterday" looks for pricing in
+    /// yesterday's items. A kind the user picked (`filter`) wins over one they typed.
+    public func search(_ text: String, filter: LibraryFilter = .all, limit: Int = 50,
+                       now: Date = Date(), calendar: Calendar = .current) -> [LibraryRow] {
+        let asked = SearchQuery(text, now: now, calendar: calendar)
+        var clauses = [Self.notDeleting]
+        var values: [Any?] = []
+        if let sql = (filter == .all ? asked.filter ?? .all : filter).sql { clauses.append("(\(sql))") }
+        if let since = asked.since { clauses.append("items.created_at >= ?"); values.append(since) }
+        if let until = asked.until { clauses.append("items.created_at <= ?"); values.append(until) }
+        let filtering = clauses.joined(separator: " AND ")
+
+        guard !asked.words.isEmpty else {
+            // Only a time or a kind was named: what is in it, newest first.
+            guard asked.understood else { return [] }
+            return rows("SELECT \(Self.columns) FROM items \(Self.edits) WHERE \(filtering) ORDER BY items.created_at DESC, items.key DESC LIMIT ?", values + [limit])
+        }
+        let match = asked.words.map { "\"\($0)\"" }.joined(separator: " ") + "*"
         return rows("""
         SELECT \(Self.columns) FROM items_fts JOIN items ON items.rowid = items_fts.rowid \(Self.edits)
-        WHERE items_fts MATCH ? AND \(Self.notDeleting) \(filtering)
+        WHERE items_fts MATCH ? AND \(filtering)
         ORDER BY items_fts.rank, items.created_at DESC
         LIMIT ?
-        """, [match, limit])
+        """, [match] + values + [limit])
     }
 
     public func item(_ id: String) -> LibraryRow? {
