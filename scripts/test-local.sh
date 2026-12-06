@@ -6,7 +6,7 @@
 #   scripts/test-local.sh            web + workers + desktop (what CI runs)
 #   scripts/test-local.sh web        just web + workers
 #   scripts/test-local.sh desktop    just Rust + Swift
-#   scripts/test-local.sh mobile     iPhone app: sync core tests + simulator build
+#   scripts/test-local.sh mobile     iPhone app: sync core tests, simulator build, smoke test
 #   scripts/test-local.sh ux hud     opt-in browser checks (headless Chromium)
 #   scripts/test-local.sh all        everything above
 set -uo pipefail
@@ -78,6 +78,7 @@ run_mobile() {
   step "mobile sync core tests" in_dir mobile/EavesyKit swift test
   step "mobile app build (simulator)" in_dir mobile xcodebuild -project Eavesy.xcodeproj -scheme Eavesy \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$TMP/mobile" CODE_SIGNING_ALLOWED=NO build
+  step "mobile smoke test (simulator)" env OUT="$TMP/mobile-smoke" "$ROOT/mobile/scripts/smoke.sh"
 }
 
 run_ux() {

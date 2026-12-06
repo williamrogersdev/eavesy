@@ -17,9 +17,10 @@
 #   APPLE_API_ISSUER     issuer ID
 #   APPLE_API_KEY_PATH   the .p8 file (default ~/.appstoreconnect/private_keys/AuthKey_<key ID>.p8)
 #
-# BUILD_NUMBER sets the build number (default: the UTC time, yyyymmddHHMMSS, so
-# each upload is newer than the last). OUT sets where the archive and the .ipa
-# go (default mobile/build). What has to exist at Apple first is in
+# VERSION sets the version people see (default: MARKETING_VERSION in the
+# project). BUILD_NUMBER sets the build number (default: the UTC time,
+# yyyymmddHHMMSS, so each upload is newer than the last). OUT sets where the
+# archive and the .ipa go (default mobile/build). What has to exist at Apple first is in
 # docs/RELEASING.md under "iPhone app".
 set -euo pipefail
 
@@ -65,8 +66,12 @@ fi
 
 # Archived without signing, so no development profile (and no registered
 # device) is needed. Apple's distribution signing happens at export.
-${run[@]+"${run[@]}"} xcodebuild "${base[@]}" -archivePath "$archive" \
-  CURRENT_PROJECT_VERSION="$build_number" CODE_SIGNING_ALLOWED=NO archive
+settings=(CURRENT_PROJECT_VERSION="$build_number" CODE_SIGNING_ALLOWED=NO)
+if [ -n "${VERSION:-}" ]; then
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 1.2.3." >&2; exit 1; }
+  settings+=(MARKETING_VERSION="$VERSION")
+fi
+${run[@]+"${run[@]}"} xcodebuild "${base[@]}" -archivePath "$archive" "${settings[@]}" archive
 app="$archive/Products/Applications/Eavesy.app"
 
 if [ "$mode" = check ]; then
@@ -88,7 +93,8 @@ fi
 codesign --force --sign - --entitlements "$root/Config/EavesyShare.entitlements" "$app/PlugIns/EavesyShare.appex"
 codesign --force --sign - --entitlements "$root/Config/Eavesy.entitlements" "$app"
 
-version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist" 2>/dev/null || echo "?")"
+version="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$archive/Info.plist" 2>/dev/null)" ||
+  { echo "The archive has no version in its Info.plist." >&2; exit 1; }
 
 destination=export
 [ "$mode" = upload ] && destination=upload
@@ -118,6 +124,7 @@ if ! ${run[@]+"${run[@]}"} xcodebuild -exportArchive -archivePath "$archive" -ex
   exit 1
 fi
 
+printf '%s\n%s\n' "$version" "$build_number" >"$out/released.txt"
 if [ "$mode" = upload ]; then
   echo "Uploaded Eavesy $version ($build_number). It shows in TestFlight once Apple has processed it."
 else

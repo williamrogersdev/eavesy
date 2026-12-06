@@ -180,10 +180,80 @@ that's green, push the first tag.
 
 ## iPhone app
 
-The iPhone app (`mobile/`) goes to TestFlight from a Mac with
-`mobile/scripts/release.sh`. There is no CI job for it yet: the Mac app's
-certificate (Developer ID) can't sign an iPhone app, so CI would need its own
-distribution certificate and profiles first.
+The iPhone app (`mobile/`) is released by the **Release iPhone app** workflow
+(`release-mobile.yml`), with nobody trying the build on a phone:
+
+```bash
+gh workflow run release-mobile.yml -f bump=patch
+```
+
+It runs on `main` and does four things in order, stopping at the first that
+fails. The tests run in a job of their own that holds no secrets:
+
+1. **Tests it.** The sync core tests, then the smoke test: the real app on an
+   iPhone simulator, driven through its main paths against a stand-in for the
+   account. This is the check that replaces a phone.
+2. **Uploads it.** Archives the Release build, signs it for distribution and
+   uploads it to App Store Connect (`mobile/scripts/release.sh upload`). The
+   build reaches the Internal group in TestFlight by itself.
+3. **Submits it to App Review** with the listing in `mobile/store` and the
+   screenshots the smoke test took (`mobile/scripts/store.sh submit`). Apple
+   releases it to the App Store when the review passes. `-f submit=false`
+   stops after TestFlight.
+4. **Tags it** `mobile-vX.Y.Z`, last, so a run that failed leaves the version
+   free to run again. A run with `submit=false` isn't tagged either: run it
+   again with the same `version` to send that version for review. The tag is the record of the release: `bump` counts
+   from the newest one, and `version` sets an exact one. The first release is
+   0.1.0, the `MARKETING_VERSION` in the project, unless `version` says
+   otherwise; the App Store shows that number.
+
+Apple's review is done by people on real iPhones. If they reject a build, the
+reason is in App Store Connect → Eavesy → Distribution, and by email to the
+account holder.
+
+### What the smoke test covers, and what it can't
+
+`mobile/scripts/smoke.sh` builds the app and runs `EavesyUITests` on a
+simulator (it makes one named "Eavesy smoke" the first time). The test starts
+a small HTTP server that answers the account's routes from memory
+(`DemoAccount.swift`) and launches a debug build pointed at it. It checks that
+the library fills from the change feed, a recording's page shows its summary
+and transcript, a question gets an answer, the to-do list opens, a note is
+saved and reaches the account, and settings shows the account with the ways
+to sign out and to delete it. It also runs on every pull request that touches
+`mobile/`.
+
+A simulator has no microphone hardware, no camera, no lock screen and no real
+background limits, and the test runs a debug build against a stand-in server.
+So these are **not** covered, and a fault in them would first be seen by App
+Review or by a user:
+
+- recording from the microphone, and recording with the screen locked;
+- the camera;
+- uploads finishing after iOS has suspended or closed the app;
+- the share extension reading the sign-in from the shared Keychain;
+- sign-in itself (the browser pairing), and the real server's answers.
+
+`EavesyKit`'s tests cover the sync logic behind several of these. When a
+change touches one of them, say so in the pull request: it is the part nobody
+will have seen working.
+
+### Screenshots and the listing
+
+`mobile/scripts/smoke.sh <folder>` writes the App Store screenshots: the demo
+account's library, a meeting, Ask, To do and a note, at the 6.9-inch size.
+The name, subtitle, description, keywords, URLs and categories are text files
+in `mobile/store/metadata/en-US`; the age rating answers are
+`mobile/store/age_rating.json`; what App Review is told is
+`mobile/store/review_notes.txt`. Edit them in a pull request; the next release
+sends them. `mobile/scripts/store.sh listing <version>` sends them without a
+release.
+
+Two things in App Store Connect have no API and are set by hand, once, and
+again only if they change: **App Privacy** (what data the app collects) and
+**Pricing and Availability**.
+
+### By hand, from a Mac
 
 ```bash
 mobile/scripts/release.sh check
@@ -199,7 +269,8 @@ mobile/scripts/release.sh upload
 signs that archive for distribution and uploads the build to App Store
 Connect. `ipa` does the same but leaves the `.ipa` in `mobile/build/export`
 instead of uploading it. The build number is the UTC time unless
-`BUILD_NUMBER` is set; the version is `MARKETING_VERSION` in the project.
+`BUILD_NUMBER` is set; the version is `VERSION`, or `MARKETING_VERSION` in the
+project.
 
 The archive is built unsigned and signed only at export. Signing the archive
 itself would make Xcode create a development profile, which Apple refuses
@@ -207,27 +278,45 @@ until the team has a registered device; distribution signing has no such
 need. The script gives the unsigned app a local ad-hoc signature first so the
 export can read its entitlements (the App Group).
 
-The team is read from `APPLE_TEAM_ID`, or from the first signing identity in
+The team is read from `APPLE_TEAM_ID`, or from the distribution identities in
 the keychain. The team ID is not kept in the project file. Xcode signs in to
 Apple as the account under Xcode → Settings → Accounts, or with an App Store
 Connect API key when `APPLE_API_KEY` (key ID) and `APPLE_API_ISSUER` are set;
 the `.p8` is looked for in `~/.appstoreconnect/private_keys/`, or at
 `APPLE_API_KEY_PATH`.
 
-### Once, at Apple
+### One-time setup
 
 1. **The app record.** App Store Connect → Apps → "+" → New App, platform iOS,
-   bundle ID `com.eavesy.mobile`. Apple has no API for this step. Until it
-   exists an upload stops with "Error Downloading App Information"; `ipa`
-   works without it.
+   bundle ID `com.eavesy.mobile`. Apple has no API for this step. (Done.)
 2. **The identifiers and certificate.** `com.eavesy.mobile`,
    `com.eavesy.mobile.share`, the App Group `group.com.eavesy.mobile`, an
    Apple Distribution certificate and the App Store profiles. Xcode makes
    them on the first export (`-allowProvisioningUpdates`, which the script
-   passes).
-3. **Testers.** After the first build is processed, add it to a group under
-   TestFlight. External testers need Apple's beta review; internal ones don't.
+   passes). (Done.)
+3. **An App Store Connect API key** with the Admin role (Users and Access →
+   Integrations → Team Keys). Admin, because signing in the cloud needs it; a
+   Developer key can neither sign nor submit.
+4. **The `ios-release` environment** in the repository's settings, limited to
+   `main`, with the secrets below. It has no required reviewers, so anyone who
+   can run workflows on `main` can release; add reviewers there if that ever
+   stops being only the owner.
+
+   | Secret | What it is |
+   | --- | --- |
+   | `APPLE_TEAM_ID` | the 10-character team ID |
+   | `APPLE_API_KEY` | the key's ID |
+   | `APPLE_API_ISSUER` | the issuer ID shown above the keys |
+   | `APPLE_API_PRIVATE_KEY` | the contents of the `.p8` file |
+   | `REVIEW_FIRST_NAME`, `REVIEW_LAST_NAME`, `REVIEW_PHONE`, `REVIEW_EMAIL` | who App Review contacts |
+   | `REVIEW_DEMO_USER`, `REVIEW_DEMO_PASSWORD` | the account App Review signs in with |
+
+5. **The review account.** An Eavesy account with an email and a password
+   that App Review can sign in with at eavesy.com, holding a few meetings,
+   notes and pictures. Sign-in codes sent by email won't do: the reviewer
+   can't read that inbox.
+6. **App Privacy and pricing** in App Store Connect, as above.
 
 The app declares that it uses no encryption beyond what iOS provides
-(`ITSAppUsesNonExemptEncryption` is false), so TestFlight doesn't ask about
-export compliance for each build.
+(`ITSAppUsesNonExemptEncryption` is false), so neither TestFlight nor App
+Review asks about export compliance for each build.

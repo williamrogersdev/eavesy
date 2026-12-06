@@ -1,0 +1,33 @@
+# What `scripts/store.sh` hands to fastlane deliver. The texts are in
+# store/metadata (the script passes the paths); who App Review may call and the account it signs in with
+# come from the environment, never from the repository.
+app_identifier "com.eavesy.mobile"
+platform "ios"
+skip_binary_upload true
+overwrite_screenshots true
+force true # no HTML preview to confirm: nobody is at the keyboard
+precheck_include_in_app_purchases false
+automatic_release true
+
+submission_information({
+  add_id_info_uses_idfa: false,
+  export_compliance_uses_encryption: false,
+  content_rights_contains_third_party_content: false,
+})
+
+review = {
+  first_name: ENV["REVIEW_FIRST_NAME"],
+  last_name: ENV["REVIEW_LAST_NAME"],
+  phone_number: ENV["REVIEW_PHONE"],
+  email_address: ENV["REVIEW_EMAIL"],
+  demo_user: ENV["REVIEW_DEMO_USER"],
+  demo_password: ENV["REVIEW_DEMO_PASSWORD"],
+  notes: (ENV["REVIEW_NOTES_FILE"] && File.exist?(ENV["REVIEW_NOTES_FILE"])) ? File.read(ENV["REVIEW_NOTES_FILE"]) : nil,
+}.reject { |_, value| value.to_s.empty? }
+# Apple takes the review details whole or not at all, so they go only with a
+# contact. store.sh refuses a run that sets some of them and not the rest.
+if review[:phone_number]
+  app_review_information(review)
+else
+  UI.important("No review contact set: the App Review details at Apple are left as they are.")
+end
