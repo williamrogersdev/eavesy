@@ -197,6 +197,8 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
 
 type Notice =
   | { kind: 'error'; text: string }
+  /** `keys`: the binding it is about, so saving those keys doesn't clear it. */
+  | { kind: 'info'; text: string; keys: string }
   | { kind: 'conflict'; accelerator: string; conflict: HotkeyConflict }
   | { kind: 'taken'; accelerator: string; by: HotkeyAction };
 
@@ -229,7 +231,7 @@ export function ShortcutRow({
   const [noticeFor, setNoticeFor] = useState(value);
   if (noticeFor !== value) {
     setNoticeFor(value);
-    setNotice(null);
+    if (!(notice?.kind === 'info' && notice.keys === value)) setNotice(null);
   }
   const rowRef = useRef<HTMLDivElement>(null);
   const fnArmedRef = useRef(shortcuts.fnArmed);
@@ -263,19 +265,19 @@ export function ShortcutRow({
   /** Turns off the macOS shortcut on `accelerator`, then saves it as this action's. */
   const takeFromMacos = useCallback(async (accelerator: string) => {
     setBusy(true);
+    let next: Notice | null;
     try {
       const released = await releaseSystemShortcut(action, accelerator);
-      setNotice(released && !released.appliedNow
-        ? { kind: 'error', text: `macOS’s ${released.name} shortcut is off. Eavesy gets ${keysText(accelerator)} after you next log in.` }
-        : null);
-      await reload();
+      next = released && !released.appliedNow
+        ? { kind: 'info', keys: accelerator, text: `macOS’s ${released.name} shortcut is off. Eavesy gets ${keysText(accelerator)} after you next log in.` }
+        : null;
       changed();
     } catch (error) {
-      setNotice({ kind: 'error', text: errMsg(error, 'Couldn’t turn off the macOS shortcut.') });
-      await reload().catch(() => {});
-    } finally {
-      setBusy(false);
+      next = { kind: 'error', text: errMsg(error, 'Couldn’t turn off the macOS shortcut.') };
     }
+    await reload().catch(() => {});
+    setNotice(next);
+    setBusy(false);
   }, [action, reload, changed]);
 
   const propose = useCallback(async (accelerator: string) => {
@@ -471,6 +473,13 @@ export function ShortcutRow({
           {allowFn && !shortcuts.fnArmed && desktop ? (
             <button type="button" className="ev-link" onClick={() => captureRef.current(FN)}>Use fn</button>
           ) : null}
+        </div>
+      ) : null}
+
+      {notice?.kind === 'info' ? (
+        <div className="ev-kb-inline-bar" data-tone="warn" role="status">
+          <span>{notice.text}</span>
+          <button type="button" className="ev-link" onClick={() => setNotice(null)}>Dismiss</button>
         </div>
       ) : null}
 
