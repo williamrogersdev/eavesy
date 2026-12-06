@@ -19,8 +19,9 @@ Recap the recording the user means: $ARGUMENTS
 2. Read it with `get` and `include_transcript: false`. The summary and the
    user's own notes are the source.
 3. Go to the transcript only for something the summary leaves out or the
-   user asks to have quoted: `search_transcripts` with the recording's title
-   in the query, like `in "Design review": rollout date`.
+   user asks to have quoted: `search_transcripts`, with the query starting
+   `recording titled` and the exact title in double quotes, like
+   `recording titled "Design review" rollout date`.
 4. Write the recap:
    - One line: title, date, length, and who spoke if the summary says.
    - **Decisions**, each in one sentence.

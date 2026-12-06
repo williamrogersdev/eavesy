@@ -15,6 +15,7 @@ import {
   updateWebhookEndpoint,
 } from '../../../web/src/server/webhooks';
 import { UserFacingError } from './errors';
+import { ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
 
 export interface ApiEnv {
   DB: D1Database;
@@ -90,9 +91,21 @@ function itemFilters(query: URLSearchParams): Record<string, unknown> {
     const value = query.get(name);
     if (value !== null) args[name] = value;
   }
-  const limit = query.get('limit');
-  if (limit !== null) args.limit = Number(limit);
+  // These routes have always cut a limit above the cap down to it, so they still do.
+  const limit = parseLimit(query);
+  if (limit !== undefined) args.limit = Math.min(limit, ITEMS_LIMIT_MAX);
   return args;
+}
+
+/** The `limit` query parameter: a whole number from 1 up, and no more than `max` when one is given. */
+function parseLimit(query: URLSearchParams, max?: number): number | undefined {
+  const raw = query.get('limit');
+  if (raw === null) return undefined;
+  const value = /^\d+$/.test(raw) ? Number(raw) : 0;
+  if (value < 1 || (max !== undefined && value > max)) {
+    throw new UserFacingError(max === undefined ? 'limit must be a whole number, 1 or more' : `limit must be a whole number from 1 to ${max}`);
+  }
+  return value;
 }
 
 /** As rename's own limit. */
@@ -178,6 +191,7 @@ export const API_ROUTES: ApiRoute[] = [
     scope: 'read',
     handle: async ({ ctx, query }) => {
       const param = (name: string) => query.get(name) ?? undefined;
+      const limit = parseLimit(query, ACTION_ITEMS_MAX);
       const result = (await ctx.call('get_action_items', {
         status: param('status'),
         owner: param('owner'),
@@ -185,7 +199,7 @@ export const API_ROUTES: ApiRoute[] = [
         meeting_id: param('meeting_id'),
         since: param('since'),
         // The API has always returned every item it found, up to the cap.
-        limit: query.get('limit') === null ? 200 : Number(query.get('limit')),
+        limit: limit ?? ACTION_ITEMS_MAX,
       })) as { items: unknown[]; truncated: boolean };
       return { action_items: result.items, truncated: result.truncated };
     },
