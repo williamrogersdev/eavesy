@@ -60,3 +60,4 @@ __pycache__/
 *.pyc
 .eavesy-render/
 xcuserdata/
+mobile/build/
