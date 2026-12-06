@@ -319,7 +319,7 @@ or feature switch: a purpose is limited only by the quotas in
 | Purpose | Model | Path | Guarded by |
 |---|---|---|---|
 | Speech to text: recordings from the Mac, browser and phone, uploads at `/app/import`, dictations | `@cf/openai/whisper-large-v3-turbo` | `AI` binding | `segment`, `transcribe`, `process` daily quotas; per-IP and server-wide `transcribe`/`process` budgets |
-| Speaker labels on one-track recordings that have a single audio file (imports, browser recordings) | `@cf/deepgram/nova-3` with `diarize` | `AI` binding | once per recording, inside the final summary job; a failure leaves the transcript unlabelled |
+| Speaker labels on one-track recordings that have a single audio file (imports, browser recordings) | `@cf/deepgram/nova-3` with `diarize` | `AI` binding | no quota of its own: one call per recording, from the final summary job or, for a browser recording, from its transcription job, each already behind the quotas above; a failure leaves the transcript unlabelled |
 | Transcript repair (spelling from the personal dictionary) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | runs inside transcription; a failure keeps the words as spoken |
 | Rolling notes, final summary, cleaned transcript for agents | Claude (rolling: Haiku; final: the user's summary model) | Anthropic | one per recording; `regenerate` quota for re-runs |
 | Search and library vectors | `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions) | `AI` binding | `search` quota for queries; `library-reindex` for backfills |

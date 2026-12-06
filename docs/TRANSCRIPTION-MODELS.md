@@ -30,7 +30,7 @@ speakers. The words stay Whisper's.
 It needs one file that covers the whole recording, because a voice only keeps
 its number within one file. So it covers:
 
-- uploads at `/app/import` (the original file, up to 60 minutes);
+- uploads at `/app/import` (the original file, up to 100 MiB);
 - browser recordings;
 - any one-track recording that is a single segment.
 

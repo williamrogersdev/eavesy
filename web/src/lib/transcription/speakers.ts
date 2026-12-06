@@ -28,7 +28,7 @@ export function spokenWords(result: unknown): SpokenWord[] {
 /**
  * Which speaker said each transcript line: the voice that talks for most of
  * the line's time, or the nearest voice when none overlaps it. Speakers are
- * numbered in the order they first speak (`speaker_0`, `speaker_1`, ...), the
+ * numbered by the first line each one is given (`speaker_0`, `speaker_1`, ...), the
  * ids a notetaker bot's transcript already uses. Empty when fewer than two
  * voices were heard: one voice is a voice note and stays unlabelled.
  */

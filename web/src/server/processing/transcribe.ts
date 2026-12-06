@@ -53,6 +53,9 @@ export function crossesRollingNotesBoundary(segment: { offsetMs: number; duratio
   return Math.floor(end / ROLLING_NOTES_EVERY_MS) > Math.floor(segment.offsetMs / ROLLING_NOTES_EVERY_MS);
 }
 
+/** The id of one line of a browser recording's transcript. */
+const webLineId = (meetingId: string, index: number, startMs: number) => `web_${meetingId}_${index}_${startMs}`;
+
 export async function handleProcessRecording(meetingId: string, db: Db, env: ProcessingEnv) {
   const meeting = (await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1))[0];
   if (!meeting) return;
@@ -82,7 +85,7 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
 
   const repaired = await repairTranscriptSegments(transcription.segments, { dictionary: entries, ai: repairAi(env) });
   await runBatched(db, repaired.map((segment, index) => {
-    const id = `web_${meetingId}_${index}_${segment.startMs}`;
+    const id = webLineId(meetingId, index, segment.startMs);
     return db
       .insert(transcriptSegments)
       .values({
@@ -120,7 +123,7 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
   const speakers = new Map((await labelSpeakers(db, env, meeting, stored)).map((line) => [line.id, line.speakerId]));
   const fullText = repaired
     .map((segment, index) => {
-      const speaker = speakers.get(`web_${meetingId}_${index}_${segment.startMs}`) ?? segment.speakerId;
+      const speaker = speakers.get(webLineId(meetingId, index, segment.startMs)) ?? segment.speakerId;
       return `${speaker ? `${speakerName(speaker, null)}: ` : ''}${segment.text}`;
     })
     .join('\n');
