@@ -306,6 +306,37 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
   no single file: `?parts=1` lists the minutes and `?part=N` streams one.
 - `GET /api/search` also accepts device tokens (a paired device can already read the whole library through `/api/assistant/library`); the website's session works as before.
 
+## AI models
+
+One path per purpose. Workers AI calls go through each Worker's own `AI`
+binding, on the account the Worker is deployed to; the model ids and purposes
+live in `web/src/lib/ai/workers-ai.ts`. Claude calls go through
+`web/src/lib/ai/client.ts` with the server's `ANTHROPIC_API_KEY`, or the
+user's own key when they saved one. There is no second account, budget ledger
+or feature switch: a purpose is limited only by the quotas in
+`web/src/server/rate-limit-store.ts` ([fair-use limits](../web/src/content/docs/fair-use-limits.mdx)).
+
+| Purpose | Model | Path | Guarded by |
+|---|---|---|---|
+| Speech to text: recordings from the Mac, browser and phone, uploads at `/app/import`, dictations | `@cf/openai/whisper-large-v3-turbo` | `AI` binding | `segment`, `transcribe`, `process` daily quotas; per-IP and server-wide `transcribe`/`process` budgets |
+| Transcript repair (spelling from the personal dictionary) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | runs inside transcription; a failure keeps the words as spoken |
+| Rolling notes, final summary, cleaned transcript for agents | Claude (rolling: Haiku; final: the user's summary model) | Anthropic | one per recording; `regenerate` quota for re-runs |
+| Search and library vectors | `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions) | `AI` binding | `search` quota for queries; `library-reindex` for backfills |
+| Answers across recordings: `/app/memory`, `POST /api/library/ask`, MCP `ask_library` | draft `@cf/qwen/qwen3-30b-a3b-fp8`, audit `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | `chat` quota, given back when no answer is written |
+| Translation | `@cf/qwen/qwen3-30b-a3b-fp8` | `AI` binding | `translate` quota; per-IP and server-wide `translation` budget |
+| Assistant chat, briefs, dictation polish, reply and prompt suggestions, screenshots | Claude, or the provider the user picked | Anthropic / the user's provider | `chat`, `regenerate` and the spend budgets |
+
+An upload at `/app/import` is processed like any other recording: the browser
+cuts it into four-minute mono WAV segments, each is transcribed by the same
+queue job as a recorded segment, and the same summary, embedding and
+cleaned-transcript jobs follow. Two things differ, both on purpose: an import
+has no calendar context or rolling notes (it is already over), and its
+transcript and summary writes recheck that the import was not cancelled
+(`web/src/server/processing/import-guard.ts`).
+
+The tables `ai_credit_budgets` and `ai_credit_usage` are the record of a
+Workers AI credits trial that ran in autumn 2026. Nothing reads or writes them.
+
 ## Search and MCP
 
 Completed meetings are embedded with Workers AI using 1024 dimensions and

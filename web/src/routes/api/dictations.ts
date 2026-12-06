@@ -1,6 +1,6 @@
 import * as dictionary from '@/db/repo/dictionary';
 import { repairTranscript, repairAi } from '@/lib/ai/repair-transcript';
-import type { CreditEnv } from '@/lib/ai/credit-runner';
+import type { WorkersAiEnv } from '@/lib/ai/workers-ai';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
@@ -85,7 +85,7 @@ export const Route = createFileRoute('/api/dictations')({
         try {
           if (templatePrompt) cleaned = await applyTemplate(transcription.text, templatePrompt);
           else {
-            cleaned = (await repairTranscript(transcription.text, { clean: true, dictionary: entries, ai: repairAi(getCloudflareContext<CreditEnv>().env) })).text;
+            cleaned = (await repairTranscript(transcription.text, { clean: true, dictionary: entries, ai: repairAi(getCloudflareContext<WorkersAiEnv>().env) })).text;
           }
         } catch (err) {
           console.warn('[dictation] cleanup failed', err);

@@ -1,6 +1,6 @@
 import * as dictionary from '@/db/repo/dictionary';
 import { repairTranscript, repairAi } from '@/lib/ai/repair-transcript';
-import type { CreditEnv } from '@/lib/ai/credit-runner';
+import type { WorkersAiEnv } from '@/lib/ai/workers-ai';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import { createFileRoute } from '@tanstack/react-router';
 import { getDb } from '@/db/client';
@@ -86,7 +86,7 @@ export const Route = createFileRoute('/api/transcribe')({
             voiceNote,
             heardOnDevice,
           });
-          const repaired = await repairTranscript(result.text, { dictionary: entries, clean: voiceNote, ai: repairAi(getCloudflareContext<CreditEnv>().env) });
+          const repaired = await repairTranscript(result.text, { dictionary: entries, clean: voiceNote, ai: repairAi(getCloudflareContext<WorkersAiEnv>().env) });
           return Response.json({
             text: repaired.text,
             rawText: result.text,

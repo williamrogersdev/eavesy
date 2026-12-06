@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { resolveIngestActor } from '@/server/device-auth';
 import { getCloudflareContext } from '@/server/cloudflare-context';
-import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
+import { aiRunner } from '@/lib/ai/workers-ai';
 import { guardSpend, guardUserQuota } from '@/server/rate-limit';
 import { translationRequest } from '@/server/translation';
 
@@ -14,6 +14,6 @@ export const Route = createFileRoute('/api/translation')({ server: { handlers: {
     if (quota) return quota;
     const limited = await guardSpend(request, 'translation', { perMin: 20, perDay: 5000 });
     if (limited) return limited;
-    return translationRequest(request, createAiRunner(getCloudflareContext().env as unknown as CreditEnv, 'translation'));
+    return translationRequest(request, aiRunner(getCloudflareContext().env, 'translation'));
   },
 } } });

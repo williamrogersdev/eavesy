@@ -1,5 +1,5 @@
 /** Contextual ASR repair. Keep raw speech separately; never learn from model guesses. */
-import { createAiRunner, type CreditEnv } from './credit-runner';
+import { aiRunner, REPAIR_MODEL, type WorkersAiEnv } from './workers-ai';
 import type { LearnedCorrection } from '@/lib/dictionary/learning';
 import type { WorkersAiRunner } from './embed';
 import { anthropic, MODELS } from './client';
@@ -80,7 +80,7 @@ export function applyTranscriptEdits(raw: string, response: string, dictionary: 
   return result;
 }
 
-export const REPAIR_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+export { REPAIR_MODEL };
 
 async function complete(text: string, clean: boolean, dictionary: LearnedCorrection[], ai?: WorkersAiRunner): Promise<string> {
   const system = SYSTEM + (clean ? '\nAlso remove spoken fillers and fix capitalization with local edits.' : '')
@@ -170,7 +170,7 @@ export async function repairTranscriptSegments<T extends { text: string }>(
   });
 }
 
-/** Construct the provider lazily so absent bindings or budget gates retain raw speech. */
-export function repairAi(env: CreditEnv): WorkersAiRunner {
-  return { run: async (model, input) => createAiRunner(env, 'transcript-repair').run(model, input) };
+/** Built lazily, so a missing binding keeps the words as spoken instead of failing the transcript. */
+export function repairAi(env: WorkersAiEnv): WorkersAiRunner {
+  return { run: async (model, input) => aiRunner(env, 'transcript-repair').run(model, input) };
 }

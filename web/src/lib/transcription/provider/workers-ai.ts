@@ -6,7 +6,7 @@ import { whisperLanguage } from '@/lib/transcription/language';
 import { fixBuiltInTerms, whisperPrompt } from '@/lib/transcription/vocabulary';
 import { isRecord } from '@/lib/json';
 
-const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
+import { TRANSCRIPTION_MODEL as WHISPER_MODEL } from '@/lib/ai/workers-ai';
 
 export class WorkersAiSegmentTranscriber implements SegmentTranscriber {
   constructor(private readonly ai: WorkersAiRunner) {}

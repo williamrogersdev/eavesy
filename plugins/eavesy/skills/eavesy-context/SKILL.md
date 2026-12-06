@@ -61,7 +61,7 @@ already pasted the brief.
 4. For tasks, `get_action_items` (`status`: `open`, `completed` or `all`;
    optional `owner`, `project`, `meeting_id`, `since`).
 5. `ask_library` answers a question across many recordings with sources. It
-   is slower and counts against the user's daily AI quota, so use it when
+   is slower and counts against the user's daily chat limit, so use it when
    `search` and `get` on one or two recordings won't do.
 
 Say which item you used (title and date) so the user can check it.

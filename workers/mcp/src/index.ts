@@ -1,5 +1,6 @@
-import { createAiRunner, creditsActive, type CreditEnv } from '../../../web/src/lib/ai/credit-runner';
+import { aiRunner } from '../../../web/src/lib/ai/workers-ai';
 import { librarySearch, askLibrary, NARROWED_WARNING } from '../../../web/src/server/library-memory';
+import { LibraryVerificationError } from '../../../web/src/lib/ai/library-answer';
 import { searchItems, type SearchHit, type SearchResult } from '../../../web/src/server/search/library';
 import { validTimeZone, type RecordingType } from '../../../web/src/server/search/query';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
@@ -64,7 +65,7 @@ import { openApiDocument } from './openapi';
 import type { QueueMessage } from '../../../web/src/server/queue';
 import { emitWebhookEvent, webhookItem } from '../../../web/src/server/webhooks';
 
-interface Env extends CreditEnv {
+interface Env {
   DB: D1Database;
   AI: Ai;
   VECTORIZE: VectorizeIndex;
@@ -840,7 +841,7 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       'Ask a question that needs several recordings read together, and get an answer made of claims, each with exact quotes and ' +
       'the recording and time they come from. It abstains when the recordings don\'t support an answer. An Eavesy model writes the ' +
-      'answer, so it is slower than search and each call counts against the user\'s daily AI answer quota: prefer search and get ' +
+      'answer, so it is slower than search and each call counts against the user\'s daily chat quota: prefer search and get ' +
       'when one recording will do.',
     inputSchema: {
       type: 'object',
@@ -1139,7 +1140,7 @@ const SERVER_INSTRUCTIONS =
   'transcript, dictations, notes, and screenshots. Use it when the user refers to something said, decided or noted that is not in this conversation.\n' +
   'Find, then read: search (by topic) or recent (by time) return items with an id; get reads one. A recording\'s summary usually ' +
   'answers the question, so read the transcript only for exact wording. search_transcripts finds quoted passages with timestamps, ' +
-  'ask_library answers across many recordings and costs the user AI quota, and get_action_items lists tasks.\n' +
+  'ask_library answers across many recordings and counts against the user\'s daily chat quota, and get_action_items lists tasks.\n' +
   '"Meeting" means any recording. Dates are ISO 8601 in UTC. Say which item you used (title and date) so the user can check it.\n' +
   'Change the library (save_note, update_action_item, set_project, rename, send_to_my_devices) only when the user asked; those ' +
   'need write access, which get_account_info reports. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
@@ -1487,23 +1488,22 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const field = name === 'ask_library' ? 'question' : 'query';
       const question = stringArg(args[field]);
       if (question.length < 3 || question.length > 1000) throw new UserFacingError(`${field} must be text of 3 to 1000 characters`);
-      const noAnswers = () =>
-        new UserFacingError('Answers across recordings are not available for this Eavesy account right now. Use search_transcripts for the passages, or search and get, and answer from those.');
-      if (name === 'ask_library' && !creditsActive(env)) throw noAnswers();
-      // Finding passages runs on the account's own model binding, as search does, so it
-      // works whether or not paid answers are on. Only writing an answer spends credits.
-      const embedAi = createAiRunner(env, 'mcp-search');
+      const embedAi = aiRunner(env, 'search-embedding');
       if (name === 'ask_library') {
-        // Built before the quota is taken, so a misconfigured credit account costs the user nothing.
-        // A credit account that is switched on but set up wrongly is the same thing to the person asking.
-        let ai: ReturnType<typeof createAiRunner>;
-        try {
-          ai = createAiRunner(env, 'mcp-library');
-        } catch (error) {
-          console.error('[mcp] ask_library: credits are on but not usable', error instanceof Error ? error.message : String(error));
-          throw noAnswers();
-        }
-        return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, { ai, embedAi, vectorize: env.VECTORIZE }));
+        // Counts against the daily chat quota; withQuota gives the use back when no answer is written.
+        return withQuota<unknown>(env, userId, 'chat', async () => {
+          try {
+            return await askLibrary(db, userId, question, { ai: aiRunner(env, 'library-answer'), embedAi, vectorize: env.VECTORIZE });
+          } catch (error) {
+            if (error instanceof UserFacingError) throw error;
+            reportError('MCP ask_library could not write an answer', error, { mcp_tool: name });
+            throw new UserFacingError(
+              error instanceof LibraryVerificationError
+                ? 'Eavesy wrote an answer but could not confirm it against the recordings, so it was withheld. This call was not counted against the daily quota. Ask again, or use search_transcripts for the passages and answer from those.'
+                : 'Eavesy could not write an answer just now because its answer model did not respond. This call was not counted against the daily quota. Use search_transcripts for the passages (or search and get) and answer from those, or try ask_library again in a minute.',
+            );
+          }
+        });
       }
       const { sources, narrowed } = await withQuota(env, userId, 'search', () => librarySearch(db, userId, question, { embedAi, vectorize: env.VECTORIZE }));
       if (name === 'search_library') return sources;
@@ -1948,7 +1948,7 @@ function excerptOf(text: string | null | undefined): string | null {
 /** The query matched by meaning across recordings and dictations. Counts against the search quota. */
 async function semanticMatches(env: Env, userId: string, query: string, topK: number): Promise<VectorMatch[]> {
   const result = await withQuota(env, userId, 'search', async () => {
-    const queryVector = (await embedTexts(createAiRunner(env, 'mcp-search'), [query]))[0];
+    const queryVector = (await embedTexts(aiRunner(env, 'search-embedding'), [query]))[0];
     return env.VECTORIZE.query(queryVector, { topK, filter: { userId }, returnMetadata: 'all' });
   });
   return result.matches.flatMap((match) => {

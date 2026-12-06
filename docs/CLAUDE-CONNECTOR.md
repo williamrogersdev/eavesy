@@ -44,6 +44,12 @@ always had: `recording_type` (`meeting` or `voice_note`) and, on `search`,
 `timezone`. Their results add `summary`, `recording_type`, `matched_in`,
 `understood`, `total` and `by_day`. All of it is additive.
 
+`ask_library` writes its answer with Workers AI on Eavesy's own account
+(`docs/ARCHITECTURE.md`, "AI models") and counts against the user's daily chat
+quota. When the day's quota is spent, or the model does not respond, it fails
+with a message that says so and points at `search_transcripts`, which needs no
+answer model and keeps working; a failed call is not counted.
+
 Still answering but unlisted: `search_library` (now `search_transcripts`),
 `search_meetings`, `get_meeting`, `recent_meetings`, `search_dictations`.
 
@@ -115,11 +121,7 @@ was refused: connect that way again after any change to the OAuth code.
       and the two notes in `notes.md`, written so that search and action
       items have something to find. To rebuild it, run
       `python3 scripts/sample-library/make.py` on a Mac and record or upload
-      the WAV files as that user. `/app/import` does not work for this while
-      the AI credits pilot is expired but still switched on (imports fail
-      with "could not be transcribed"; see
-      `docs/pilots/workers-ai-credit-pilot.md`, "After the pilot"), so the
-      samples were sent through the recorder's upload route instead. All of
+      the WAV files as that user, or upload them at `/app/import`. All of
       them carry the day they were loaded, so a question about "last week"
       has nothing older to find.
 - [ ] **Check the firewall**: Anthropic's connector docs
