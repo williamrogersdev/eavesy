@@ -11,6 +11,8 @@ import { EMBEDDING_MODEL, type WorkersAiRunner } from './embed';
 export const WORKERS_AI_MODELS = {
   /** Speech to text, for every recording, import and dictation. */
   transcription: '@cf/openai/whisper-large-v3-turbo',
+  /** Who spoke when on a one-track recording (speaker labels only; the words stay Whisper's). */
+  speakers: '@cf/deepgram/nova-3',
   /** Search and library vectors. Changing it means re-embedding the whole index. */
   embedding: EMBEDDING_MODEL,
   /**
@@ -24,6 +26,7 @@ export const WORKERS_AI_MODELS = {
 } as const;
 
 export const TRANSCRIPTION_MODEL = WORKERS_AI_MODELS.transcription;
+export const SPEAKER_MODEL = WORKERS_AI_MODELS.speakers;
 export const LIBRARY_MODEL = WORKERS_AI_MODELS.text;
 export const LIBRARY_AUDIT_MODEL = WORKERS_AI_MODELS.audit;
 export const REPAIR_MODEL = WORKERS_AI_MODELS.audit;
@@ -59,6 +62,7 @@ export function replyCutShort(result: unknown): boolean {
 /** What a call is for. It only labels the log line for a failed call. */
 export const AI_PURPOSES = [
   'transcription',
+  'speaker-labels',
   'transcript-repair',
   'library-embedding',
   'search-embedding',
