@@ -40,9 +40,10 @@ device's zone).
 ### Meeting or voice note
 
 Most recordings in a library are short voice notes, so "meetings" has to mean
-something narrower than "any recording". A recording is a **meeting** when it
-has two sides (`transcript_kind = 'conversation'`), is tied to a calendar event,
-came from the meeting bot, or runs 5 minutes or longer. Anything else is a
+something narrower than "any recording". A recording is a **meeting** when the
+device recorded it as one (`kind = 'meeting'`), it has two sides
+(`transcript_kind = 'conversation'`), is tied to a calendar event, came from
+the meeting bot, or runs 5 minutes or longer. Anything else is a
 **voice note**. The length rule is there because an in-person meeting is
 recorded as one speaker. The rule lives in `recordingTypeIs` / `recordingTypeOf`
 in `library.ts`.
@@ -52,7 +53,7 @@ searched and the note says so.
 
 ## The index
 
-Words are matched with SQLite FTS5 in D1 (`web/drizzle/0065_search_index.sql`).
+Words are matched with SQLite FTS5 in D1 (`web/drizzle/0066_search_index.sql`).
 
 - `search_docs` holds one row for each recording, dictation and capture: its
   title, the people on it, its summary, the user's notes and its text.
@@ -111,7 +112,7 @@ dropped; `search_docs` keeps the rows:
 
 ```sql
 DROP TABLE search_fts;
--- export, then run the CREATE VIRTUAL TABLE statement from 0065_search_index.sql and:
+-- export, then run the CREATE VIRTUAL TABLE statement from 0066_search_index.sql and:
 INSERT INTO search_fts (search_fts) VALUES ('rebuild');
 ```
 

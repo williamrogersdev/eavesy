@@ -1430,6 +1430,9 @@ describe('MCP search reads the time, the kind and the person from the question',
     expect(modelCalls).toBe(0);
     // recent with the filter set gives the same.
     expect(idsOf(await call(token, 'recent', { recording_type: 'meeting', since: new Date(LAST_WEEK).toISOString(), until: new Date(THIS_WEEK - 1).toISOString() }))).toEqual(['m_roadmap']);
+    // A short recording the device started as a meeting is one.
+    await testEnv.DB.prepare(`UPDATE meetings SET kind = 'meeting' WHERE id = 'm_note_a'`).run();
+    expect(idsOf(await call(token, 'search', { query: 'meetings last week' }))).toEqual(['m_roadmap', 'm_note_a']);
   });
 
   it('list a busy week’s voice recordings by the longest, count them by day, and say so', async () => {

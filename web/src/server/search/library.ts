@@ -1,7 +1,7 @@
 /**
  * The one search every surface calls: the hosted MCP server and REST API, the web app's search page,
  * the in-app assistant (and the iPhone's Ask), and transcript search. It reads the query
- * (`query.ts`), ranks word matches from the FTS5 index (`drizzle/0065_search_index.sql`) by BM25,
+ * (`query.ts`), ranks word matches from the FTS5 index (`drizzle/0066_search_index.sql`) by BM25,
  * fuses them with matches by meaning from Vectorize when the caller offers them, and returns each
  * hit with its summary and the passage that matched. See `docs/SEARCH.md`.
  */
@@ -114,15 +114,15 @@ export interface SearchResult {
   note?: string;
 }
 
-/** SQL for "this row of `meetings` is a meeting" (or, negated, a voice note). */
+/** SQL for "this row of `meetings` is a meeting" (or, negated, a voice note). Never NULL, so the negation holds. */
 function recordingTypeIs(type: RecordingType): SQL {
-  const isMeeting = sql`(${meetings.transcriptKind} = 'conversation' OR ${meetings.calendarEventId} IS NOT NULL OR ${meetings.source} = 'bot' OR coalesce(${meetings.durationSec}, 0) >= ${MEETING_MIN_SECONDS})`;
+  const isMeeting = sql`(coalesce(${meetings.kind}, '') = 'meeting' OR coalesce(${meetings.transcriptKind}, '') = 'conversation' OR ${meetings.calendarEventId} IS NOT NULL OR ${meetings.source} = 'bot' OR coalesce(${meetings.durationSec}, 0) >= ${MEETING_MIN_SECONDS})`;
   return type === 'meeting' ? isMeeting : sql`NOT ${isMeeting}`;
 }
 
 /** The same rule in code, for labelling a row. */
-export function recordingTypeOf(row: { transcriptKind: string | null; calendarEventId: string | null; source: string; durationSec: number | null }): RecordingType {
-  return row.transcriptKind === 'conversation' || row.calendarEventId !== null || row.source === 'bot' || (row.durationSec ?? 0) >= MEETING_MIN_SECONDS
+export function recordingTypeOf(row: { kind: string | null; transcriptKind: string | null; calendarEventId: string | null; source: string; durationSec: number | null }): RecordingType {
+  return row.kind === 'meeting' || row.transcriptKind === 'conversation' || row.calendarEventId !== null || row.source === 'bot' || (row.durationSec ?? 0) >= MEETING_MIN_SECONDS
     ? 'meeting'
     : 'voice_note';
 }
@@ -194,7 +194,7 @@ function bestSnippet(candidates: [where: string, snippet: string | null | undefi
 const MEETING_COLUMNS = sql`
   ${meetings.id} AS id, ${meetings.userId} AS user_id, ${meetings.title} AS title, ${meetings.startedAt} AS started_at,
   ${meetings.durationSec} AS duration_sec, ${meetings.folderId} AS folder_id, ${meetings.status} AS status,
-  ${meetings.source} AS source, ${meetings.transcriptKind} AS transcript_kind, ${meetings.calendarEventId} AS calendar_event_id,
+  ${meetings.source} AS source, ${meetings.kind} AS meeting_kind, ${meetings.transcriptKind} AS transcript_kind, ${meetings.calendarEventId} AS calendar_event_id,
   substr(coalesce(nullif(trim(${meetings.summaryOverrideMd}), ''), (SELECT tldr FROM summaries WHERE summaries.meeting_id = ${meetings.id}), nullif(${meetings.description}, '')), 1, ${SUMMARY_CHARS * 2}) AS summary`;
 
 interface MeetingRow {
@@ -208,6 +208,7 @@ interface MeetingRow {
   source: string;
   transcript_kind: string | null;
   calendar_event_id: string | null;
+  meeting_kind: string | null;
   summary: string | null;
   // Search only.
   score?: number;
@@ -241,7 +242,7 @@ function meetingHit(row: MeetingRow, viewerId: string): SearchHit {
     durationSec: row.duration_sec,
     folderId: row.folder_id,
     status: row.status,
-    recordingType: recordingTypeOf({ transcriptKind: row.transcript_kind, calendarEventId: row.calendar_event_id, source: row.source, durationSec: row.duration_sec }),
+    recordingType: recordingTypeOf({ kind: row.meeting_kind, transcriptKind: row.transcript_kind, calendarEventId: row.calendar_event_id, source: row.source, durationSec: row.duration_sec }),
     summary,
     excerpt: excerpt ?? clip(row.opening, EXCERPT_CHARS),
     matchedIn,
