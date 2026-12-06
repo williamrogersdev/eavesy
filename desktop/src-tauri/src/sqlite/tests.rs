@@ -247,3 +247,86 @@ fn file_edit_columns_are_added_to_an_older_queue() {
     assert_eq!(edit_state(&conn, "file-edit:x:notes"), (0, 0, 0));
     assert!(next_file_edit_on(&conn, 0).unwrap().is_some(), "an older failed edit is tried again");
 }
+
+fn state_row(conn: &Connection, path: &std::path::Path) {
+    conn.execute(
+        "INSERT INTO filesystem_state (file_path, meeting_id, file_role, last_observed_hash) VALUES (?1, 'm', 'summary', 'h')",
+        [path.to_string_lossy()],
+    )
+    .unwrap();
+}
+
+fn state_count(conn: &Connection) -> i64 {
+    conn.query_row("SELECT count(*) FROM filesystem_state", [], |row| row.get(0)).unwrap()
+}
+
+fn temp_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("eavesy-prune-{name}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn prune_removes_rows_for_deleted_folders_only() {
+    let mut conn = db();
+    let root = temp_root("normal");
+    let other = temp_root("other");
+    let live = root.join("live");
+    std::fs::create_dir_all(&live).unwrap();
+    state_row(&conn, &live.join("summary.md")); // folder present: kept
+    for i in 0..1200 {
+        state_row(&conn, &root.join(format!("gone-{i}")).join("summary.md"));
+    }
+    state_row(&conn, &other.join("gone").join("summary.md")); // other root: untouched
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 1200);
+    assert_eq!(state_count(&conn), 2);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(other);
+}
+
+#[test]
+fn prune_does_nothing_when_root_is_missing() {
+    let mut conn = db();
+    let root = std::env::temp_dir().join(format!("eavesy-prune-missing-{}", uuid::Uuid::new_v4()));
+    state_row(&conn, &root.join("a").join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 0);
+    assert_eq!(state_count(&conn), 1);
+}
+
+#[test]
+fn prune_does_nothing_when_root_is_empty_like_an_unmounted_volume() {
+    let mut conn = db();
+    let root = temp_root("empty");
+    state_row(&conn, &root.join("a").join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &root).unwrap(), 0);
+    assert_eq!(state_count(&conn), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_does_nothing_when_root_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut conn = db();
+    let root = temp_root("locked");
+    std::fs::create_dir_all(root.join("x")).unwrap();
+    state_row(&conn, &root.join("a").join("summary.md"));
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = prune_missing_file_state_in(&mut conn, &root);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.unwrap(), 0);
+    assert_eq!(state_count(&conn), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn prune_does_nothing_when_root_is_a_file() {
+    let mut conn = db();
+    let root = temp_root("file");
+    let file = root.join("not-a-dir");
+    std::fs::write(&file, "x").unwrap();
+    state_row(&conn, &file.join("a").join("summary.md"));
+    assert_eq!(prune_missing_file_state_in(&mut conn, &file).unwrap(), 0);
+    assert_eq!(state_count(&conn), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
