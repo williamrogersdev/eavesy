@@ -1,4 +1,5 @@
 import { guardedImportWrite } from './import-guard';
+import { labelSpeakers } from './speakers';
 import { and, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import {
   activityLog,
@@ -199,6 +200,8 @@ export async function handleSummarize(
   const claimedAt = mode.final ? await claimFinalSummary(db, meetingId) : undefined;
   if (claimedAt === null) return;
   try {
+    // Under the claim, so the recording is listened to for its speakers once.
+    if (mode.final) segments = await labelSpeakers(db, env, meeting, segments);
     await writeSummary(db, env, meeting, mode, { segments, prior, meetingMs, partial });
   } finally {
     // A no-op once the completion update has cleared it.
