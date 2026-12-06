@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createFakeEnv } from '@/server/testing/fake-env';
-import { BINDING_PURPOSES, CREDIT_PURPOSES, createAiRunner, isCreditPurpose, LIBRARY_MODEL, reservation } from './credit-runner';
+import { BINDING_PURPOSES, CREDIT_PURPOSES, createAiRunner, creditsActive, isCreditPurpose, LIBRARY_MODEL, reservation } from './credit-runner';
 import { encodeWav } from '../imports/wav';
 const MODEL = '@cf/qwen/qwen3-embedding-0.6b';
 function setup(budget = '1') {
@@ -11,6 +11,16 @@ function setup(budget = '1') {
   return { ...t, env, calls, transport };
 }
 describe('credit routing and accounting', () => {
+  test('credits are active only when on, not paused, and before a valid stop date', () => {
+    const { env } = setup();
+    const now = Date.parse('2026-12-01T00:00:00Z');
+    expect(creditsActive(env, now)).toBe(true);
+    expect(creditsActive({ ...env, AI_CREDITS_ENABLED: 'false' }, now)).toBe(false);
+    expect(creditsActive({ ...env, AI_CREDITS_PAUSED: 'true' }, now)).toBe(false);
+    expect(creditsActive({ ...env, AI_CREDITS_STOP_AT: '2026-11-30T00:00:00Z' }, now)).toBe(false);
+    expect(creditsActive({ ...env, AI_CREDITS_STOP_AT: undefined }, now)).toBe(false);
+    expect(creditsActive({ ...env, AI_CREDITS_STOP_AT: 'soon' }, now)).toBe(false);
+  });
   test('disabled mode uses existing binding and wrong-account mode fails before fetch', async () => {
     const t = setup();
     expect(createAiRunner({ ...t.env, AI_CREDITS_ENABLED: 'false' }, 'import-summary', t.transport)).toBe(t.env.AI);

@@ -1,4 +1,4 @@
-import { createAiRunner, creditsConfigured, type CreditEnv } from '../../../web/src/lib/ai/credit-runner';
+import { createAiRunner, creditsActive, type CreditEnv } from '../../../web/src/lib/ai/credit-runner';
 import { librarySources, askLibrary } from '../../../web/src/server/library-memory';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 import { and, desc, eq, gte, inArray, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
@@ -1448,12 +1448,25 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const field = name === 'ask_library' ? 'question' : 'query';
       const question = stringArg(args[field]);
       if (question.length < 3 || question.length > 1000) throw new UserFacingError(`${field} must be text of 3 to 1000 characters`);
-      if (name === 'ask_library' && !creditsConfigured(env)) {
-        throw new UserFacingError('Answers across recordings are not turned on for this Eavesy account. Use search_transcripts for the passages, or search and get, and answer from those.');
+      const noAnswers = () =>
+        new UserFacingError('Answers across recordings are not available for this Eavesy account right now. Use search_transcripts for the passages, or search and get, and answer from those.');
+      if (name === 'ask_library' && !creditsActive(env)) throw noAnswers();
+      // Finding passages runs on the account's own model binding, as search does, so it
+      // works whether or not paid answers are on. Only writing an answer spends credits.
+      const embedAi = createAiRunner(env, 'mcp-search');
+      if (name === 'ask_library') {
+        // Built before the quota is taken, so a misconfigured credit account costs the user nothing.
+        // A credit account that is switched on but set up wrongly is the same thing to the person asking.
+        let ai: ReturnType<typeof createAiRunner>;
+        try {
+          ai = createAiRunner(env, 'mcp-library');
+        } catch (error) {
+          console.error('[mcp] ask_library: credits are on but not usable', error instanceof Error ? error.message : String(error));
+          throw noAnswers();
+        }
+        return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, { ai, embedAi, vectorize: env.VECTORIZE }));
       }
-      const opts = { ai: createAiRunner(env, 'mcp-library'), vectorize: env.VECTORIZE };
-      if (name === 'ask_library') return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, opts));
-      const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, opts));
+      const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, { embedAi, vectorize: env.VECTORIZE }));
       if (name === 'search_library') return sources;
       return {
         passages: sources.map((source) => ({
