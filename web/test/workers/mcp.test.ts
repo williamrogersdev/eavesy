@@ -1123,8 +1123,8 @@ describe('MCP feedback from agents', () => {
     expect((await call(token, { ...report, kind: 'rant' })).error).toContain('kind must be one of');
     expect((await call(token, { ...report, explanation: ' ' })).error).toContain('explanation is required');
     expect((await call(token, { ...report, explanation: 'x'.repeat(1_001) })).error).toContain('at most 1000');
-    expect((await call(token, { ...report, item_id: 'cap_note' })).error).toContain('either prompt or item_id');
-    expect((await call(token, { kind: 'typo', explanation: 'x' })).error).toContain('either prompt or item_id');
+    expect((await call(token, { ...report, item_id: 'cap_note' })).error).toContain('exactly one of prompt');
+    expect((await call(token, { kind: 'typo', explanation: 'x' })).error).toContain('exactly one of prompt');
     expect((await call(token, { kind: 'typo', item_id: 'cap_note', explanation: 'x', suggested_rewrite: 'y'.repeat(1_001) })).error).toContain('at most 1000');
     expect(await stored()).toEqual([]);
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM rate_limits WHERE key LIKE 'mcp-feedback:%'`).first('n')).toBe(0);
