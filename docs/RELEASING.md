@@ -177,3 +177,53 @@ Run the workflow manually from `main` (Actions → macOS release → Run
 workflow). It exercises every signing and notarization secret and publishes
 nothing. Download the `eavesy-macos-X.Y.Z` artifact and open the DMG. When
 that's green, push the first tag.
+
+## iPhone app
+
+The iPhone app (`mobile/`) goes to TestFlight from a Mac with
+`mobile/scripts/release.sh`. There is no CI job for it yet: the Mac app's
+certificate (Developer ID) can't sign an iPhone app, so CI would need its own
+distribution certificate and profiles first.
+
+```bash
+mobile/scripts/release.sh check
+```
+
+archives the Release build without signing. It needs no Apple account and
+prints the app's size.
+
+```bash
+mobile/scripts/release.sh upload
+```
+
+archives with Xcode's automatic signing and uploads the build to App Store
+Connect. `ipa` does the same but leaves the `.ipa` in `mobile/build/export`
+instead of uploading it. The build number is the UTC time unless
+`BUILD_NUMBER` is set; the version is `MARKETING_VERSION` in the project.
+
+The team is read from `APPLE_TEAM_ID`, or from the first signing identity in
+the keychain. The team ID is not kept in the project file. Xcode signs in to
+Apple as the account under Xcode → Settings → Accounts, or with an App Store
+Connect API key when `APPLE_API_KEY` (key ID) and `APPLE_API_ISSUER` are set;
+the `.p8` is looked for in `~/.appstoreconnect/private_keys/`, or at
+`APPLE_API_KEY_PATH`.
+
+### Once, at Apple
+
+1. **A registered device.** Automatic signing makes a development profile
+   before it archives, and a profile needs at least one device in the team.
+   Plug an iPhone into the Mac and run the app from Xcode once, or add the
+   phone's UDID at developer.apple.com → Certificates, Identifiers & Profiles
+   → Devices. Until then the archive stops with "Your team has no devices".
+2. **The identifiers.** `com.eavesy.mobile`, `com.eavesy.mobile.share` and the
+   App Group `group.com.eavesy.mobile`. Xcode registers them on the first
+   signed build when it is allowed to (`-allowProvisioningUpdates`, which the
+   script passes).
+3. **The app record.** App Store Connect → Apps → "+" → New App, platform iOS,
+   bundle ID `com.eavesy.mobile`. An upload is refused until it exists.
+4. **Testers.** After the first build is processed, add it to a group under
+   TestFlight. External testers need Apple's beta review; internal ones don't.
+
+The app declares that it uses no encryption beyond what iOS provides
+(`ITSAppUsesNonExemptEncryption` is false), so TestFlight doesn't ask about
+export compliance for each build.

@@ -371,7 +371,7 @@ Each step is its own PR and leaves the app shippable.
 7. **Push and presence.** APNs spike, then registration, silent sync pushes,
    the "ready" notification, background refresh, the recording Live Activity
    and widgets.
-8. **Release.** Signing team, CI archive, TestFlight.
+8. **Release.** `mobile/scripts/release.sh` archives and uploads to TestFlight from a Mac (`docs/RELEASING.md`). Still to do: a CI job.
 
 Steps 1, 2 and 4 are what "tap and start, never lose it, quick" depends on.
 Step 3 is what makes it worth opening. Steps 5 to 7 can be reordered freely.
