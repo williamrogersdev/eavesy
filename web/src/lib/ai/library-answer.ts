@@ -70,7 +70,8 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
     const result = await ai.run(stage === 'draft' ? model : LIBRARY_AUDIT_MODEL, {
       // No reasoning for the draft: it made answers too slow to wait for. A draft may miss a
       // detail that way; the audit reads the same excerpts and restores what it can.
-      max_tokens: stage === 'draft' ? 8192 : 3072, temperature: 0, ...(stage === 'draft' ? NO_THINKING : {}), response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
+      // Room for the longest answer the schema allows (12 claims), for the draft and the audit alike.
+      max_tokens: 8192, temperature: 0, ...(stage === 'draft' ? NO_THINKING : {}), response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
         type: 'object', additionalProperties: false,
         properties: {
           claims: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, properties: {
