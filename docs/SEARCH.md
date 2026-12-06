@@ -159,7 +159,9 @@ gets the opening lines of that range's longest recordings, with no model call.
 When the index names no recording for the words (a part of a word, or a script
 the tokenizer splits differently), lines are read from the 300 newest
 recordings in range instead, so the cost does not grow with the library. When
-older ones were left out, the result is marked as truncated.
+older ones were left out, the result is marked as truncated and says so, also
+when nothing was found: `search_transcripts` adds a note and `ask_library` a
+warning, so "no passages" is not read as "not in the library".
 
 ## The iPhone app
 

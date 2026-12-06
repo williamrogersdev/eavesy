@@ -1,5 +1,5 @@
 import { createAiRunner, creditsConfigured, type CreditEnv } from '../../../web/src/lib/ai/credit-runner';
-import { librarySources, askLibrary } from '../../../web/src/server/library-memory';
+import { librarySearch, askLibrary, NARROWED_WARNING } from '../../../web/src/server/library-memory';
 import { searchItems, type SearchHit, type SearchResult } from '../../../web/src/server/search/library';
 import { validTimeZone, type RecordingType } from '../../../web/src/server/search/query';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
@@ -824,7 +824,7 @@ const TOOL_DEFS: ToolDef[] = [
       'Find the passages in the user\'s recordings where something was said, with who-said-when detail: each passage has the ' +
       'recording\'s meeting_id and title, start and end times, and the words spoken. Use it for exact quotes or to locate the ' +
       'moment a topic came up; use search to find whole items. To look inside one recording only, start the query with the words ' +
-      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. ' +
+      'recording titled and its exact title in double quotes, like: recording titled "Design review" rollout date. Returns {passages, truncated}; truncated means more matched than fit, so narrow the query. A note says when only the newest recordings were read, so no passages is not proof nothing was said. ' +
       'Counts against the user\'s daily search quota.',
     inputSchema: {
       type: 'object',
@@ -1492,7 +1492,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       }
       const opts = { ai: createAiRunner(env, 'mcp-library'), vectorize: env.VECTORIZE };
       if (name === 'ask_library') return withQuota<unknown>(env, userId, 'chat', () => askLibrary(db, userId, question, opts));
-      const sources = await withQuota(env, userId, 'search', () => librarySources(db, userId, question, opts));
+      const { sources, narrowed } = await withQuota(env, userId, 'search', () => librarySearch(db, userId, question, opts));
       if (name === 'search_library') return sources;
       return {
         passages: sources.map((source) => ({
@@ -1503,7 +1503,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           text: source.text,
           url: `${meetingUrl(source.meetingId)}?t=${Math.floor(source.startMs / 1000)}`,
         })),
-        truncated: sources.some((source) => source.contextTruncated === true),
+        truncated: narrowed || sources.some((source) => source.contextTruncated === true),
+        ...(narrowed ? { note: NARROWED_WARNING } : {}),
       };
     }
     case 'search': {

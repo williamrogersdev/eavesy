@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import { createFakeEnv } from '@/server/testing/fake-env';
-import { librarySources, askLibrary } from './library-memory';
+import { librarySources, librarySearch, askLibrary, NARROWED_WARNING } from './library-memory';
 import { validateLibraryAnswer } from '@/lib/ai/library-answer';
 function setup() {
   const t = createFakeEnv();
@@ -66,6 +66,13 @@ describe('library evidence boundaries', () => {
     const sources = await librarySources(t.db, 'u1', 'laun');
     expect(sources.map(s => s.meetingId)).toEqual(['n0']);
     expect(sources[0].contextTruncated).toBe(true);
+    // Nothing in the newest 300 is said as such, not as "the library does not have it".
+    t.sqlite.run("DELETE FROM transcript_segments WHERE id='sn0'");
+    expect(await librarySearch(t.db, 'u1', 'laun')).toEqual({ sources: [], narrowed: true });
+    let calls = 0;
+    const answer = await askLibrary(t.db, 'u1', 'laun', { ai: { async run() { calls++; throw new Error('unexpected'); } } });
+    expect(answer).toMatchObject({ abstained: true, warnings: [NARROWED_WARNING] });
+    expect(calls).toBe(0);
   });
   test('no matching sources abstains without inference', async () => {
     const t = setup(); let calls = 0;

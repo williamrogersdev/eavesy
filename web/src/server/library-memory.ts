@@ -42,7 +42,19 @@ function folded(column: SQLWrapper, query: string): SQL {
   return expression;
 }
 const fields = { id: transcriptSegments.id, meetingId: meetings.id, title: meetings.title, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text };
-export async function librarySources(db: AppDb, userId: string, question: string, opts: { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string } = {}): Promise<LibrarySource[]> {
+type LibrarySearchOptions = { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string };
+/** Said when only the newest recordings were read, so "nothing found" is not read as "not in the library". */
+export const NARROWED_WARNING = `Only the ${FALLBACK_RECORDINGS} newest recordings in range were searched. Older recordings may hold more.`;
+/** The passages for a question. `narrowed` is set when older recordings were left unread, also when nothing was found. */
+export async function librarySearch(db: AppDb, userId: string, question: string, opts: LibrarySearchOptions = {}): Promise<{ sources: LibrarySource[]; narrowed: boolean }> {
+  const state = { narrowed: false };
+  const sources = await findSources(db, userId, question, opts, state);
+  return { sources, narrowed: state.narrowed };
+}
+export async function librarySources(db: AppDb, userId: string, question: string, opts: LibrarySearchOptions = {}): Promise<LibrarySource[]> {
+  return (await librarySearch(db, userId, question, opts)).sources;
+}
+async function findSources(db: AppDb, userId: string, question: string, opts: LibrarySearchOptions, state: { narrowed: boolean }): Promise<LibrarySource[]> {
   const complete = and(eq(meetings.userId, userId), isNull(meetings.deletedAt), eq(meetings.status, 'complete'));
   let owner = complete;
   const title = requestedRecordingTitle(question);
@@ -114,6 +126,7 @@ export async function librarySources(db: AppDb, userId: string, question: string
   const ids = new Set(diverse.map(row => row.id));
   const sources = boundedSources([...diverse, ...rows.filter(row => !ids.has(row.id))], 48);
   // Older recordings were not read: the answer must not claim the whole library lacks it.
+  state.narrowed = narrowed;
   if (narrowed && sources.length) sources[0] = { ...sources[0], contextTruncated: true };
   return sources;
 }
@@ -136,9 +149,10 @@ function boundedSources(rows: LibrarySource[], limit: number): LibrarySource[] {
 }
 
 export async function askLibrary(db: AppDb, userId: string, question: string, opts: { ai: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> }): Promise<LibraryAnswer> {
-  const sources = await librarySources(db, userId, question, opts);
+  const { sources, narrowed } = await librarySearch(db, userId, question, opts);
   const answer = await answerLibrary(opts.ai, question, sources);
-  if (!answer.claims.length) return answer;
+  // Nothing found in the newest recordings is not "the library does not have it".
+  if (!answer.claims.length) return narrowed ? { ...answer, warnings: [...(answer.warnings ?? []), NARROWED_WARNING] } : answer;
   // Sources can be edited or deleted while inference runs. Reject the entire
   // answer if any cited source changed, instead of displaying stale evidence.
   const ids = [...new Set(answer.claims.flatMap(c => c.citations.map(s => s.id)))];
