@@ -469,8 +469,11 @@ Will: Bump it.
       // has no working AI binding, so the model call throws.)
       await testEnv.DB.prepare('UPDATE rate_limits SET count = 5').run();
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error?.message).toContain('problem on its side');
+      // With only words that carry no meaning there is nothing to fall back on, so the call fails.
+      expect((await tool(token, 'search_transcripts', { query: 'what about that' })).error?.message).toContain('problem on its side');
       expect(await testEnv.DB.prepare('SELECT count FROM rate_limits').first()).toEqual({ count: 5 });
+      // With real words, the passages still come back by word match when the model is down.
+      expect((await tool(token, 'search_transcripts', { query: 'cask fix' })).error).toBeUndefined();
     } finally {
       await testEnv.DB.prepare('DELETE FROM rate_limits').run();
     }
@@ -482,7 +485,7 @@ Will: Bump it.
     expect((await raw(token, [1, 2])).error?.code).toBe(-32600);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // The test Worker has no working AI binding, so the model call inside throws.
-    const failed = await raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_transcripts', arguments: { query: 'cask fix' } } });
+    const failed = await raw(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_transcripts', arguments: { query: 'what about that' } } });
     expect(failed.result?.isError).toBe(true);
     expect(failed.result?.content?.[0]?.text).toMatch(/^Eavesy could not finish search_transcripts because of a problem on its side/);
     expect(failed.result?.content?.[0]?.text).not.toMatch(/AI|run is not|TypeError/);
