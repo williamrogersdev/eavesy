@@ -88,6 +88,22 @@ public struct EavesyAPI: Sendable {
     /// keeps one capture per `clientId`.
     /// `mode` says what an image is: `photo` or `screenshot`.
     public func uploadCapture(clientId: UUID, file: URL, contentType: String, title: String, capturedAt: Date, mode: String? = nil) async throws -> String {
+        let (data, _) = try await raw("POST", "/api/devices/captures", headers: Self.captureHeaders(clientId: clientId, contentType: contentType, title: title, capturedAt: capturedAt, mode: mode), body: .file(file))
+        return try decode(Created.self, data).id
+    }
+
+    /// The same upload as a request to hand to a background session, for a
+    /// process that won't wait for the answer (the share extension).
+    public func captureUploadRequest(clientId: UUID, contentType: String, title: String, capturedAt: Date, mode: String? = nil) throws -> URLRequest {
+        try request("POST", "/api/devices/captures", headers: Self.captureHeaders(clientId: clientId, contentType: contentType, title: title, capturedAt: capturedAt, mode: mode))
+    }
+
+    /// The id the server gave a capture, from its answer to the upload.
+    public static func createdId(_ data: Data) -> String? {
+        (try? JSONDecoder().decode(Created.self, from: data))?.id
+    }
+
+    private static func captureHeaders(clientId: UUID, contentType: String, title: String, capturedAt: Date, mode: String?) -> [String: String] {
         var headers = [
             "content-type": contentType,
             "x-client-capture-id": clientId.uuidString.lowercased(),
@@ -95,8 +111,7 @@ public struct EavesyAPI: Sendable {
             "x-captured-at": String(Int(capturedAt.timeIntervalSince1970 * 1000)),
         ]
         if let mode { headers["x-capture-mode"] = mode }
-        let (data, _) = try await raw("POST", "/api/devices/captures", headers: headers, body: .file(file))
-        return try decode(Created.self, data).id
+        return headers
     }
 
     public func captures(limit: Int = 100) async throws -> [RemoteCapture] {
@@ -239,8 +254,7 @@ public struct EavesyAPI: Sendable {
         }
     }
 
-    @discardableResult
-    private func raw(_ method: String, _ path: String, headers: [String: String] = [:], body: HTTPBody = .none, authed: Bool = true) async throws -> (Data, HTTPURLResponse) {
+    private func request(_ method: String, _ path: String, headers: [String: String] = [:], authed: Bool = true) throws -> URLRequest {
         guard let url = URL(string: path, relativeTo: base) else { throw APIError.network("bad path \(path)") }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -250,6 +264,12 @@ public struct EavesyAPI: Sendable {
             guard let token = token() else { throw APIError.unauthorized }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
         }
+        return request
+    }
+
+    @discardableResult
+    private func raw(_ method: String, _ path: String, headers: [String: String] = [:], body: HTTPBody = .none, authed: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        let request = try request(method, path, headers: headers, authed: authed)
         let data: Data
         let response: HTTPURLResponse
         do {

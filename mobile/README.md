@@ -18,13 +18,39 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
 
 - **Sign-in** is the Mac app's browser pairing (`docs/ARCHITECTURE.md` →
   Authentication) with `platform: "ios"`. The device token lives in the
-  Keychain. Signed out, captures stay on the phone and go up after sign-in.
-- **Outbox.** Each capture is a folder under Application Support/Outbox with
-  an `item.json` and its files, written atomically before any upload.
+  Keychain, in the access group named after the App Group
+  (`group.com.eavesy.mobile`), so the share extension can sign uploads too;
+  it is readable after first unlock, so uploads work with the screen locked.
+  It is never written to the App Group's files or defaults. Signed out,
+  captures stay on the phone and go up after sign-in.
+- **Outbox.** Each capture is a folder under `Outbox/` in the App Group
+  container with an `item.json` and its files, written atomically before any
+  upload. The app and the share extension both write it: each change to an
+  item is made to the copy on disk under a per-item file lock, so neither
+  process overwrites the other's fields, and the extension posts a Darwin
+  notification that makes a running app read the outbox again.
   `SyncEngine` sends them oldest first; every step is idempotent (the item's
   UUID is the server's `clientSessionId` / `x-client-capture-id`). Network
   errors back off from 2 s to 5 minutes; a 4xx other than 408/425/429 marks
   the item failed and keeps it on the phone.
+- **Uploads that finish by themselves.** Files (notes, pictures, recording
+  segments) go up through a background `URLSession`
+  (`BackgroundTransport`, session `com.eavesy.mobile.uploads`): iOS carries
+  them after the app is suspended or closed and relaunches the app in the
+  background to hear the result. A result that arrives with nobody waiting
+  is written into the outbox (`SyncEngine.record`: the capture's server id, a
+  segment marked sent), and the engine takes the next steps (thumbnail,
+  words, finalize) while the app is awake. At launch the session's running
+  uploads are adopted first, so a retry waits for the transfer already under
+  way instead of sending the bytes again. Small JSON calls stay on the
+  ordinary session. Everything stays idempotent, so an upload whose result
+  was lost is just sent again and the server keeps one copy.
+- **Moving from earlier builds.** On first launch the outbox moves from the
+  app's Application Support into the App Group (`OutboxMigration`: copy into
+  a staging folder, rename into place, then remove the old copy; a failure
+  leaves the old copy and is retried next launch), and the token moves from
+  the app's own Keychain group to the shared one (`Credentials.migrate`: the
+  old item is deleted only once the new one reads back).
 - **Recording.** `Recorder` writes mono AAC segments of about a minute (cut at
   the first quiet moment after 60 s, 90 s at most) and uploads sealed
   segments while it is still recording, through `/api/sessions` exactly as
@@ -62,13 +88,22 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
   starting within 30 minutes; the library shows it with a Record button. That
   recording is sent with `kind: "meeting"` and the event's title, so the
   account links it to the event and its attendees.
-- **Screenshots.** iOS doesn't let an app capture other apps' screens. The
-  Screenshot button opens your recent screenshots to pick from, and the share
-  extension takes one straight from the screenshot preview. Shared items wait
-  in the app group's inbox until the app next opens.
+- **Screenshots and sharing.** iOS doesn't let an app capture other apps'
+  screens. The Screenshot button opens your recent screenshots to pick from,
+  and the share extension takes one straight from the screenshot preview.
+  The extension saves into the shared outbox (copying files, or sizing them
+  from disk with `ImageEncoder`, so it stays well under the extension memory
+  limit) and starts the uploads in a background session of its own
+  (`com.eavesy.mobile.uploads.share.<uuid>`: two processes can't hold one
+  session). Uploads that finish after the sheet has closed wake the app,
+  which records them. Not signed in, the items wait for the app.
 - **Fast ways in.** Home Screen quick actions, App Intents (Action button,
   Control Center, Shortcuts, Siri), and `eavesy://note|photo|screenshot`
   links. A link never starts a recording: any page or app can open one.
+  **Save to Eavesy** is an App Intent that takes an image or text and saves
+  and uploads it without opening the app, so a shortcut of "Take Screenshot"
+  then "Save to Eavesy" (on the Action button or Back Tap) keeps a
+  screenshot in one press.
 
 ## Build and run
 
@@ -89,15 +124,24 @@ Against a local server (`EAVESY_LOCAL_TEST=1 bun run dev -- --port 4173` in
 mode has no Clerk for the in-app browser to sign in with, so pair with curl
 (`/api/devices/pair/start`, approve with the `eavesy_local_test=1` cookie,
 `/api/devices/pair/status`) and pass the token as `-deviceToken <token>`.
-Both arguments are read by debug builds only. Build without
-`CODE_SIGNING_ALLOWED=NO` for this: an unsigned build can't write to the
-Keychain, so the token wouldn't be kept.
+Both arguments are read by debug builds only; a debug build that iOS
+relaunches in the background (to finish uploads) gets no arguments and keeps
+to the server its token came from. Build without `CODE_SIGNING_ALLOWED=NO` for
+this: an unsigned build can't write to the Keychain, so the token wouldn't be
+kept. Without a signing team, sign to run locally:
+
+```bash
+xcodebuild -project mobile/Eavesy.xcodeproj -scheme Eavesy -sdk iphonesimulator CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+```
+
+In the simulator, items with no Keychain group land in the App Group's
+group, so there the app's "own" token slot and the shared one are the same
+item; on a phone the own slot is `TEAMID.com.eavesy.mobile`.
 
 ## Not built yet
 
 What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md).
 
 - App Store / TestFlight release (signing team, CI archive).
-- The share extension uploading by itself, without opening the app.
 - Editing or deleting synced items, audio playback, search, the Drop inbox.
 - Live captions while recording; Android.
