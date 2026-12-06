@@ -36,6 +36,8 @@ export async function listRecordingChanges(db: AppDb, args: Args): Promise<FeedI
       deletedAt: meetings.deletedAt,
       deviceId: meetings.deviceId,
       origin: meetings.source,
+      recordingKind: meetings.kind,
+      calendarEventId: meetings.calendarEventId,
       deviceName: devices.name,
     })
     .from(meetings)
@@ -74,6 +76,7 @@ export async function listRecordingChanges(db: AppDb, args: Args): Promise<FeedI
     deviceName: row.deviceName,
     thisDevice: !!args.deviceId && row.deviceId === args.deviceId,
     source: row.origin ?? null,
+    meeting: row.recordingKind === 'meeting' || row.calendarEventId !== null || row.origin === 'bot',
   }));
 }
 
@@ -132,5 +135,6 @@ export async function listCaptureChanges(db: AppDb, args: Args): Promise<FeedIte
     deviceName: row.deviceName,
     thisDevice: !!args.deviceId && row.deviceId === args.deviceId,
     source: row.origin ?? null,
+    meeting: false,
   }));
 }

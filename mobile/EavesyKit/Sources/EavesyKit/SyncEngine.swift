@@ -15,6 +15,7 @@ public actor SyncEngine {
     private let readText: @Sendable (URL) -> String?
     private var running = false
     private var again = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
         store: OutboxStore,
@@ -37,7 +38,11 @@ public actor SyncEngine {
             return .idle
         }
         running = true
-        defer { running = false }
+        defer {
+            running = false
+            idleWaiters.forEach { $0.resume() }
+            idleWaiters = []
+        }
         repeat {
             again = false
             // Oldest first, so things arrive in the order they were captured.
@@ -53,6 +58,13 @@ public actor SyncEngine {
             }
         } while again
         return .idle
+    }
+
+    /// Returns once no pass is running: what a background wake waits for
+    /// before telling iOS it is done.
+    public func idle() async {
+        guard running else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
     }
 
     /// When the next retry or transcript check is due, if any. A recording still

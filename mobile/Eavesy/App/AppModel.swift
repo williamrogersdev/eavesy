@@ -65,7 +65,7 @@ final class AppModel {
     let base: URL
     let api: EavesyAPI
     private let engine: SyncEngine
-    private let credentials = Credentials()
+    private let credentials: Credentials
     private let tokenBox: TokenBox
     private let deviceId: UUID
     private let libraryURL: URL
@@ -74,7 +74,23 @@ final class AppModel {
     /// The account's library on this phone, opened after the first screen is up.
     private(set) var library: LibraryStore?
     private var librarySync: LibrarySync?
+    /// Sends edits and deletes made here; they wait in the library until the account has them.
+    private var writer: LibraryWriter?
+    private var writeWake: Task<Void, Never>?
     private static let pageSize = 50
+
+    /// A delete that can still be taken back.
+    struct Deleted: Equatable {
+        let id: String
+        let title: String
+        /// Set for something still in this phone's outbox.
+        let local: UUID?
+    }
+    /// The last delete, while Undo is offered for it.
+    private(set) var deleted: Deleted?
+    /// Outbox items deleted but still within their undo window.
+    private var hiddenLocal: Set<UUID> = []
+    private var undoTimer: Task<Void, Never>?
 
     private(set) var items: [OutboxItem] = []
     /// What was kept on this phone has been read from disk. Until then the
@@ -96,7 +112,7 @@ final class AppModel {
 
     // Recording
     private var recorder: Recorder?
-    private let pendingRevoke = Credentials(account: "pending-revoke")
+    private let pendingRevoke: Credentials
     private var revoking = false
     private var revokeFailures = 0
     private var revokeRetryAt = Date.distantPast
@@ -125,15 +141,18 @@ final class AppModel {
     private let path = NWPathMonitor()
 
     init() {
+        let uploads = Uploads.shared
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        // The outbox is this phone's copy of what it captured; never start without it.
-        // Its files are read after the first screen is up: see `boot`.
-        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true), loadNow: false)
+        // The outbox lives in the App Group, where the share extension writes too.
+        // Its files are read after the first screen is up: see `Uploads.boot`.
+        store = uploads.store
         libraryURL = support.appendingPathComponent("library.sqlite")
         media = MediaCache(root: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Media", isDirectory: true))
         // The list an earlier build kept whole in one file.
         let oldCache = support.appendingPathComponent("library.json")
-        base = Self.apiBase()
+        base = uploads.base
+        credentials = uploads.credentials
+        pendingRevoke = uploads.pendingRevoke
 
         let defaults = UserDefaults.standard
         if let saved = defaults.string(forKey: "deviceId").flatMap(UUID.init(uuidString:)) {
@@ -143,16 +162,10 @@ final class AppModel {
             defaults.set(deviceId.uuidString, forKey: "deviceId")
         }
 
-        #if DEBUG
-        // Local development has no Clerk to sign in with: `-deviceToken <token>` signs a debug build in.
-        if let injected = UserDefaults.standard.string(forKey: "deviceToken") { credentials.save(token: injected, for: base) }
-        #endif
-        let box = TokenBox(credentials.token(for: base))
-        tokenBox = box
-        let api = EavesyAPI(base: base) { box.value }
-        self.api = api
-        engine = SyncEngine(store: store, api: api)
-        signedIn = box.value != nil
+        tokenBox = uploads.tokenBox
+        api = uploads.api
+        engine = uploads.engine
+        signedIn = tokenBox.value != nil
 
         store.observe { [weak self] in
             Task { @MainActor in
@@ -167,38 +180,37 @@ final class AppModel {
                 await self?.boot?.value
                 self?.revokePending()
                 self?.sync()
+                self?.scheduleWrites()
             }
         }
         path.start(queue: .global(qos: .utility))
         QuickActions.shared.attach { [weak self] in self?.run($0) }
+        // A background upload finished, or the share extension saved something.
+        uploads.onChange = { [weak self] in self?.sync() }
 
         // The first screen is drawn with nothing loaded. Reading the outbox and
         // the cached list happens off the main thread, and the list fills in.
         if signedIn, let saved = defaults.data(forKey: "account") { account = try? JSONDecoder().decode(Account.self, from: saved) }
-        boot = Task { [weak self, store, libraryURL] in
+        boot = Task { [weak self, libraryURL] in
+            // The outbox moved into the App Group and read (`Uploads`).
+            await uploads.boot.value
             let library = await Task.detached(priority: .userInitiated) { () -> LibraryStore? in
-                store.load()
                 try? FileManager.default.removeItem(at: oldCache)
                 return try? LibraryStore(url: libraryURL)
             }.value
             guard let self else { return }
             self.items = store.items
             self.library = library
-            if let library { self.librarySync = LibrarySync(library: library, outbox: store, api: self.api, media: self.media) }
+            if let library {
+                self.librarySync = LibrarySync(library: library, outbox: store, api: self.api, media: self.media)
+                self.writer = LibraryWriter(library: library, outbox: store, api: self.api, media: self.media)
+            }
             // Signed out before this finished: what the file holds belongs to no one now.
             if !self.signedIn { library?.clear() }
             self.reload()
             self.loaded = true
             Launch.libraryReady()
         }
-    }
-
-    /// eavesy.com, or the server a debug build was pointed at (`-apiBase http://localhost:4173`).
-    private static func apiBase() -> URL {
-        #if DEBUG
-        if let override = UserDefaults.standard.string(forKey: "apiBase"), let url = URL(string: override) { return url }
-        #endif
-        return URL(string: "https://eavesy.com")!
     }
 
     // MARK: Library
@@ -214,7 +226,9 @@ final class AppModel {
             .map(LibraryEntry.remote)
         // Below the last loaded row the list isn't known yet; older outbox items wait for their page.
         let floor = hasMore ? remote.last?.date : nil
-        rows += items.filter { item in matches(item) && (floor.map { item.createdAt >= $0 } ?? true) }.map(LibraryEntry.local)
+        rows += items.filter { item in
+            !hiddenLocal.contains(item.id) && matches(item) && (floor.map { item.createdAt >= $0 } ?? true)
+        }.map(LibraryEntry.local)
         return rows.sorted { $0.date > $1.date }
     }
 
@@ -228,7 +242,7 @@ final class AppModel {
         _ = revision
         guard id.hasPrefix("local-") else { return library?.item(id).map(LibraryEntry.remote) }
         let uuid = String(id.dropFirst("local-".count))
-        if let item = items.first(where: { $0.id.uuidString == uuid }) { return .local(item) }
+        if let item = items.first(where: { $0.id.uuidString == uuid }), !hiddenLocal.contains(item.id) { return .local(item) }
         // It has left the outbox for the account while its page was open.
         return library?.item(clientId: uuid).map(LibraryEntry.remote)
     }
@@ -273,7 +287,7 @@ final class AppModel {
 
     private func matches(_ item: OutboxItem) -> Bool {
         let kind: LibraryFilter = switch item.kind {
-        case .recording: item.durationMs > 20 * 60 * 1_000 ? .meetings : .voice
+        case .recording: item.meeting == true ? .meetings : .voice
         case .note: .notes
         case .photo, .screenshot: .pictures
         }
@@ -304,9 +318,139 @@ final class AppModel {
         reload()
     }
 
+    // MARK: Edit and delete
+
+    /// Whether `entry` can be deleted from here: not a recording still being made or written down.
+    func canDelete(_ entry: LibraryEntry) -> Bool {
+        guard case .local(let item) = entry else { return signedIn }
+        return item.state != .recording && item.state != .processing
+    }
+
+    /// Hides `entry` at once and deletes it everywhere after a few seconds,
+    /// unless Undo is tapped first. Every other device drops it through the feed.
+    func delete(_ entry: LibraryEntry) {
+        guard canDelete(entry) else { return }
+        // A new delete ends the last one's undo: it goes now.
+        commitLocalDelete()
+        switch entry {
+        case .remote(let row):
+            guard let writer else { return }
+            writer.delete(row)
+            deleted = Deleted(id: row.id, title: row.title, local: nil)
+            reload()
+            scheduleWrites()
+        case .local(let item):
+            hiddenLocal.insert(item.id)
+            deleted = Deleted(id: "local-\(item.id.uuidString)", title: item.title, local: item.id)
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        undoTimer?.cancel()
+        undoTimer = Task {
+            try? await Task.sleep(for: .seconds(LibraryWriter.undoWindow))
+            guard !Task.isCancelled else { return }
+            commitLocalDelete()
+            deleted = nil
+        }
+    }
+
+    func undoDelete() {
+        guard let deleted else { return }
+        undoTimer?.cancel()
+        self.deleted = nil
+        if let local = deleted.local {
+            hiddenLocal.remove(local)
+        } else if writer?.undoDelete(deleted.id) == false {
+            notice = "That was already deleted."
+        }
+        reload()
+    }
+
+    /// An outbox item past its undo window leaves the phone. One the account
+    /// already has goes from the account too.
+    private func commitLocalDelete() {
+        guard let local = deleted?.local, hiddenLocal.contains(local) else { return }
+        hiddenLocal.remove(local)
+        guard let item = store.item(local) else { return }
+        store.remove(local)
+        guard signedIn, let remoteId = item.remoteId else { return }
+        if item.kind == .recording && !item.finalized {
+            // Half sent: the account's copy is still being made, which a cancel removes.
+            Task { [api] in try? await api.cancelSession(meetingId: remoteId) }
+        } else {
+            library?.queueDelete("\(item.kind == .recording ? "session" : "capture"):\(remoteId)", due: Date())
+            scheduleWrites()
+        }
+    }
+
+    /// Whether `entry`'s text can be changed here: a note this phone can send back.
+    func canEdit(_ entry: LibraryEntry) -> Bool {
+        switch entry {
+        case .local(let item): item.kind == .note && item.state != .failed && (item.remoteId == nil || library?.item(clientId: item.id.uuidString) != nil)
+        // Once its text is on this phone: the editor starts from it.
+        case .remote(let row): row.kind == .note && row.clientId != nil && row.body != nil && signedIn
+        }
+    }
+
+    /// Saves a note's new text. On this phone it shows at once; the account gets
+    /// it unless the note changed elsewhere first, and then both texts are kept.
+    func saveEdit(_ entry: LibraryEntry, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        switch entry {
+        case .remote(let row):
+            writer?.edit(row, text: trimmed)
+        case .local(let item):
+            if item.remoteId == nil {
+                // Not sent yet: the outbox copy is what goes up.
+                do {
+                    try Data(trimmed.utf8).write(to: store.folder(for: item.id).appendingPathComponent(item.file ?? "note.md"), options: .atomic)
+                    try store.update(item.id) {
+                        $0.text = trimmed
+                        $0.title = OutboxStore.noteTitle(trimmed)
+                    }
+                } catch {
+                    notice = "Couldn't save that: this iPhone is out of space."
+                }
+                return
+            }
+            guard let row = library?.item(clientId: item.id.uuidString) else { return }
+            writer?.edit(row, text: trimmed)
+            _ = try? store.update(item.id) { $0.text = trimmed; $0.title = OutboxStore.noteTitle(trimmed) }
+        }
+        reload()
+        scheduleWrites()
+    }
+
+    /// Sends the edits and deletes that are due, then sleeps until the next one.
+    func scheduleWrites() {
+        guard signedIn, let writer else { return }
+        writeWake?.cancel()
+        writeWake = Task {
+            do {
+                let outcomes = try await writer.flush()
+                for outcome in outcomes {
+                    switch outcome {
+                    case .keptBoth(let title):
+                        notice = "\u{201C}\(title)\u{201D} changed on another device before your edit arrived. Both are kept: your edit is a new note."
+                    case .refused(let title, let message):
+                        notice = "Couldn't change \u{201C}\(title)\u{201D}: \(message)"
+                    }
+                }
+                if !outcomes.isEmpty { sync() }
+            } catch {
+                return tokenRejected()
+            }
+            reload()
+            guard let next = writer.nextDue(), !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(max(next.timeIntervalSinceNow, 0) + 0.2))
+            if !Task.isCancelled { scheduleWrites() }
+        }
+    }
+
     /// Keeps a note's text once it has been read, so it opens and searches offline.
     func remember(text: String, for item: LibraryRow) {
         library?.setBody(text, for: item.id)
+        revision += 1
     }
 
     // MARK: Capture
@@ -460,50 +604,41 @@ final class AppModel {
         }
     }
 
-    /// Things shared into Eavesy from other apps wait in the app group's inbox.
+    /// Things an earlier share extension left in the app group's inbox. The
+    /// extension now writes into the outbox itself; this empties what an
+    /// older build left behind.
     func importShared() {
         guard let inbox = SharedInbox.url,
               let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey]) else { return }
         guard !files.isEmpty, !importing else { return }
         importing = true
+        let store = store
         Task {
             defer { importing = false }
             for file in files {
                 let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
                 // Read, and for a picture sized, off the main thread.
-                let shared = await Task.detached(priority: .userInitiated) { () -> Shared? in
-                    guard let data = try? Data(contentsOf: file) else { return nil }
-                    if file.pathExtension == "txt" { return .note(String(decoding: data, as: UTF8.self)) }
-                    // A PNG from the share sheet is almost always a screenshot, kept as it is.
-                    if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
-                    guard ImageEncoder.isImage(data) else { return .unreadable }
-                    // Any other picture goes through the encoder: a GIF or WebP stays as it is,
-                    // the rest is sized and made a JPEG. One that couldn't be made this time
-                    // (nil) stays in the inbox.
-                    return ImageEncoder.photo(from: data).map { .image($0, .photo) }
-                }.value
-                do {
-                    switch shared {
-                    case .note(let text): try store.addNote(text, at: date)
-                    case .image(let data, let kind): try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind, at: date)
-                    // Not a picture and never will be: nothing to keep.
-                    case .unreadable: break
-                    // Couldn't be read or sized just now: left in the inbox for the next launch.
-                    case nil: continue
+                let done = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    do {
+                        if file.pathExtension == "txt" {
+                            guard let data = try? Data(contentsOf: file) else { return false }
+                            try SharedCapture.keepText(String(decoding: data, as: UTF8.self), in: store, at: date)
+                        } else {
+                            try SharedCapture.keepImage(file: file, in: store, at: date)
+                        }
+                        return true
+                    } catch SharedCapture.Failure.notAnImage {
+                        // Not a picture and never will be: nothing to keep.
+                        return true
+                    } catch {
+                        // Couldn't be read or sized just now: left in the inbox for the next launch.
+                        return false
                     }
-                    try FileManager.default.removeItem(at: file)
-                } catch {
-                    // Left in the inbox for the next launch.
-                }
+                }.value
+                if done { try? FileManager.default.removeItem(at: file) }
             }
             sync()
         }
-    }
-
-    private enum Shared: Sendable {
-        case note(String)
-        case image(Data, OutboxItem.Kind)
-        case unreadable
     }
 
     // MARK: Sync
@@ -547,6 +682,7 @@ final class AppModel {
             revokePending()
             importShared()
             sync()
+            scheduleWrites()
             listenLive()
             await refresh()
         }
@@ -697,6 +833,9 @@ final class AppModel {
 
     private func forgetAccount() {
         wake?.cancel()
+        writeWake?.cancel()
+        undoTimer?.cancel()
+        deleted = nil
         live?.cancel()
         live = nil
         credentials.clear()
@@ -715,7 +854,7 @@ final class AppModel {
 /// The short while iOS allows after the app leaves the screen. Ended once,
 /// whether the upload finished or iOS called time.
 @MainActor
-private final class BackgroundTask {
+final class BackgroundTask {
     var id = UIBackgroundTaskIdentifier.invalid
 
     func end() {

@@ -53,6 +53,12 @@ export interface FeedItem {
   thisDevice: boolean;
   /** Where it was made: the row's own `source` (desktop, web, ios, bot, ...). */
   source: string | null;
+  /**
+   * A recording made as a meeting: started as one on a device, linked to a
+   * calendar event, or taken by the meeting bot. False for a voice note and
+   * for every capture.
+   */
+  meeting: boolean;
 }
 
 const TYPE_ORDER: Record<ChangeType, number> = { capture: 0, session: 1 };
