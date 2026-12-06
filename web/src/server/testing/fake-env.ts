@@ -5,6 +5,12 @@ import type { ProcessingEnv, ProcessingMessage } from '@/server/processing-worke
 
 const MIGRATIONS = join(import.meta.dir, '../../../drizzle');
 
+// Rows the last statement changed, without rows changed by triggers, as D1
+// reports it. Bun's own run().changes counted trigger rows in some versions.
+function changesOf(sqlite: Database) {
+  return (sqlite.query('SELECT changes() AS changes').get() as { changes: number }).changes;
+}
+
 export function fakeD1(sqlite: Database) {
   const statement = (query: string, params: unknown[] = []) => ({
     bind: (...next: unknown[]) => statement(query, next),
@@ -14,21 +20,19 @@ export function fakeD1(sqlite: Database) {
     runSync() {
       if (/\bRETURNING\b/i.test(query)) {
         const results = sqlite.query(query).all(...(params as never[]));
-        const meta = sqlite.query('SELECT changes() AS changes').get() as { changes: number };
-        return { results, success: true, meta };
+        return { results, success: true, meta: { changes: changesOf(sqlite) } };
       }
-      const result = sqlite.query(query).run(...(params as never[]));
-      return { results: [], success: true, meta: { changes: result.changes } };
+      sqlite.query(query).run(...(params as never[]));
+      return { results: [], success: true, meta: { changes: changesOf(sqlite) } };
     },
     async run() {
       // D1 batch returns rows for mutations with RETURNING, too.
       if (/\bRETURNING\b/i.test(query)) {
         const results = sqlite.query(query).all(...(params as never[]));
-        const meta = sqlite.query('SELECT changes() AS changes').get() as { changes: number };
-        return { results, success: true, meta };
+        return { results, success: true, meta: { changes: changesOf(sqlite) } };
       }
-      const result = sqlite.query(query).run(...(params as never[]));
-      return { results: [], success: true, meta: { changes: result.changes } };
+      sqlite.query(query).run(...(params as never[]));
+      return { results: [], success: true, meta: { changes: changesOf(sqlite) } };
     },
     async first(column?: string) {
       const row = sqlite.query(query).get(...(params as never[])) as Record<string, unknown> | null;
