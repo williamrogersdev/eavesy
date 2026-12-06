@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { evaluateCalculation } from './calculator';
-import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from './fuzzy';
+import { EAVESY_ACTIONS } from './eavesy-actions';
+import { fuzzyMatch, looksLikeQuestion, parseQuickUrl, queryAffinityBonus } from './fuzzy';
 
 describe('evaluateCalculation', () => {
   test('evaluates arithmetic, operator precedence, unary powers, and function args', () => {
@@ -65,5 +66,37 @@ describe('fuzzyMatch & ranking helpers', () => {
     expect(parseQuickUrl('slack')).toBeNull();
     expect(parseQuickUrl('report.pdf')).toBeNull();
     expect(parseQuickUrl('notes.txt')).toBeNull();
+  });
+});
+
+describe('the one search box', () => {
+  test('a question or a sentence goes to Ask Eavesy first; a few words search', () => {
+    expect(looksLikeQuestion('what did Sam say about pricing')).toBe(true);
+    expect(looksLikeQuestion('what did sam say')).toBe(true);
+    expect(looksLikeQuestion('pricing?')).toBe(true);
+    expect(looksLikeQuestion('what sam said')).toBe(false);
+    expect(looksLikeQuestion('screenshots')).toBe(false);
+    expect(looksLikeQuestion('record meeting')).toBe(false);
+  });
+
+  const rank = (q: string) =>
+    Object.entries(EAVESY_ACTIONS)
+      .map(([id, a]) => ({ id, hit: fuzzyMatch(q, a.title, `${a.subtitle} ${a.keywords}`) }))
+      .filter((r) => r.hit)
+      .sort((a, b) => b.hit!.score - a.hit!.score)
+      .map((r) => r.id);
+
+  test('"screenshots" puts Your screenshots first, with Take screenshot found too', () => {
+    expect(rank('screenshots')[0]).toBe('cmd:screenshot-history');
+    expect(rank('screenshots')).toContain('cmd:screenshot');
+  });
+
+  test('"screenshot" puts Take screenshot first', () => {
+    expect(rank('screenshot')[0]).toBe('cmd:screenshot');
+    expect(rank('screenshot')).toContain('cmd:screenshot-history');
+  });
+
+  test('each capture action is found by its own name', () => {
+    for (const [id, a] of Object.entries(EAVESY_ACTIONS)) expect(rank(a.title.toLowerCase())[0]).toBe(id);
   });
 });
