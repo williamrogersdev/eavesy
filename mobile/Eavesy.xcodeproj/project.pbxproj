@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		EA0000000000000000000012 /* EavesyKit in Frameworks */ = {isa = PBXBuildFile; productRef = EA0000000000000000000017 /* EavesyKit */; };
 		EA0000000000000000000013 /* EavesyShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EA0000000000000000000005 /* EavesyShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EA0000000000000000000030 /* EavesyKit in Frameworks */ = {isa = PBXBuildFile; productRef = EA0000000000000000000031 /* EavesyKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +71,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EA0000000000000000000030 /* EavesyKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -150,6 +152,9 @@
 				EA0000000000000000000007 /* EavesyShare */,
 			);
 			name = EavesyShare;
+			packageProductDependencies = (
+				EA0000000000000000000031 /* EavesyKit */,
+			);
 			productName = EavesyShare;
 			productReference = EA0000000000000000000005 /* EavesyShare.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -392,6 +397,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		EA0000000000000000000017 /* EavesyKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = EavesyKit;
+		};
+		EA0000000000000000000031 /* EavesyKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = EavesyKit;
 		};

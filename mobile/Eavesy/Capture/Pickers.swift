@@ -36,18 +36,6 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-enum ImageBytes {
-    /// The media type the server files these bytes under.
-    static func contentType(_ data: Data) -> String {
-        let head = [UInt8](data.prefix(12))
-        if head.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
-        if head.starts(with: [0x47, 0x49, 0x46]) { return "image/gif" }
-        if head.count == 12, head[4...7].elementsEqual([0x66, 0x74, 0x79, 0x70]) { return "image/heic" }
-        if head.count == 12, head[8...11].elementsEqual([0x57, 0x45, 0x42, 0x50]) { return "image/webp" }
-        return "image/jpeg"
-    }
-}
-
 extension CGImagePropertyOrientation {
     /// UIKit and EXIF number the eight orientations differently.
     init(_ orientation: UIImage.Orientation) {

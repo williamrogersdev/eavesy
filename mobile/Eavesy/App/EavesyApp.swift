@@ -30,7 +30,19 @@ struct EavesyApp: App {
 }
 
 /// Home Screen quick actions (long-press the icon) arrive through the scene.
+/// Finished background uploads arrive here, sometimes with no scene at all.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Reopens the background upload session at once, so transfers that
+        // finished while the app was closed are recorded before anything is sent again.
+        _ = Uploads.shared
+        return true
+    }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Uploads.shared.handleEvents(for: identifier, completion: completionHandler)
+    }
+
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let item = options.shortcutItem { SceneDelegate.run(item) }
         let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
