@@ -8,7 +8,6 @@ import * as teamsRepo from '@/db/repo/teams';
 import {
   captures,
   dictations,
-  embeddings,
   meetingAttachments,
   meetings,
   summaries,
@@ -20,6 +19,7 @@ import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
 import { embedTexts, type WorkersAiRunner } from '@/lib/ai/embed';
 import { parseSpeakerNames, speakerName } from '@/lib/transcription/two-track';
 import { consumeRateLimit, userQuotaPolicy } from '@/server/rate-limit-store';
+import { searchItems, type SemanticMatch } from '@/server/search/library';
 
 export const LIBRARY_KINDS = ['meeting', 'dictation', 'note', 'image', 'video', 'audio'] as const;
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
@@ -126,10 +126,6 @@ export function tokenizeQuery(query: string): string[] {
 
 export function escapeLike(term: string): string {
   return term.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
-}
-
-function likePattern(term: string): string {
-  return `%${escapeLike(term)}%`;
 }
 
 export function parseTimeRange(since?: string, until?: string): { sinceMs?: number; untilMs?: number } {
@@ -300,22 +296,10 @@ function projectById(projects: ProjectScope['projects'], folderId: string | null
   return projects.find((p) => p.id === folderId)?.name ?? null;
 }
 
-function matchingSnippet(text: string | null | undefined, terms: readonly string[], max = 320): string | null {
-  if (!text) return null;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  for (const term of terms) {
-    const idx = lower.indexOf(term);
-    if (idx >= 0) {
-      const start = Math.max(0, idx - 80);
-      const end = Math.min(trimmed.length, idx + max - 80);
-      return `${start > 0 ? '…' : ''}${trimmed.slice(start, end).replace(/\s+/g, ' ').trim()}${end < trimmed.length ? '…' : ''}`;
-    }
-  }
-  return clipText(trimmed, max);
-}
-
+/**
+ * The assistant's search: the shared library search (`@/server/search/library`), so a time, a kind
+ * or a person named in the query is read the same way here as in the MCP server and the search page.
+ */
 export async function searchLibrary(
   db: AppDb,
   env: AssistantLibraryEnv,
@@ -333,433 +317,71 @@ export async function searchLibrary(
     };
   }
 
-  const kinds = new Set<LibraryKind>(input.kinds ?? LIBRARY_KINDS);
-  const terms = tokenizeQuery(input.query);
-  const phrase = input.query.trim().toLowerCase();
-  const limit = input.limit;
-
-  type Candidate = {
-    key: string;
-    id: string;
-    kind: LibraryKind;
-    title: string;
-    startedAt: number;
-    durationSec: number | null;
-    status?: string;
-    project: string | null;
-    recordedBy?: string;
-    summaryTldr?: string | null;
-    excerpt: string | null;
-    matchedIn: Set<string>;
-    lexicalScore: number;
-    semanticScore: number;
+  const semantic = async (text: string, topK: number): Promise<{ matches: SemanticMatch[]; note?: string }> => {
+    if (!env.VECTORIZE || !env.AI) return { matches: [] };
+    try {
+      const quotaOk = opts.skipQuotaCheck || !env.DB || (await consumeRateLimit(env.DB, userQuotaPolicy('search', userId))).allowed;
+      if (!quotaOk) return { matches: [] };
+      const [queryVector] = await embedTexts(createAiRunner(env as CreditEnv, 'search-embedding'), [text]);
+      const found = await env.VECTORIZE.query(queryVector, { topK, filter: { userId }, returnMetadata: 'all' });
+      return {
+        matches: (found.matches ?? []).flatMap((m) => {
+          const md = m.metadata as { sourceType?: unknown; sourceId?: unknown } | undefined;
+          return typeof md?.sourceType === 'string' && typeof md.sourceId === 'string'
+            ? [{ sourceType: md.sourceType, sourceId: md.sourceId, vectorId: String(m.id), score: m.score }]
+            : [];
+        }),
+      };
+    } catch {
+      return { matches: [], note: 'Semantic search unavailable; showing text matches.' };
+    }
   };
 
-  const candidates = new Map<string, Candidate>();
-  const ensureCandidate = (entry: Omit<Candidate, 'matchedIn' | 'lexicalScore' | 'semanticScore'>): Candidate => {
-    const existing = candidates.get(entry.key);
-    if (existing) return existing;
-    const created: Candidate = { ...entry, matchedIn: new Set(), lexicalScore: 0, semanticScore: 0 };
-    candidates.set(entry.key, created);
-    return created;
-  };
-
-  const wantMeetings = kinds.has('meeting');
-  const wantDictations = kinds.has('dictation') && !scope.project;
-  const captureKinds = CAPTURE_KINDS.filter((k) => kinds.has(k));
-
-  const meetingWhere = visibleMeetingScope(userId, {
+  const result = await searchItems(db, {
+    userId,
+    query: input.query,
+    kinds: input.kinds,
+    since: sinceMs,
+    until: untilMs,
+    folderId: scope.project?.id,
+    limit: input.limit,
     includeTeam: input.include_team,
-    sinceMs,
-    untilMs,
-    projectId: scope.project?.id,
+    semantic,
   });
 
-  // 1. Lexical meeting search across title, description, overrides, summaries, notes, and transcript segments.
-  if (wantMeetings && terms.length > 0) {
-    const searchableMeetingCol = sql`lower(
-      coalesce(${meetings.title}, '') || ' ' ||
-      coalesce(${meetings.description}, '') || ' ' ||
-      coalesce(${meetings.summaryOverrideMd}, '') || ' ' ||
-      coalesce(${meetings.transcriptOverrideMd}, '') || ' ' ||
-      coalesce(${summaries.tldr}, '') || ' ' ||
-      coalesce(${summaries.decisionsJson}, '') || ' ' ||
-      coalesce(${summaries.actionItemsJson}, '') || ' ' ||
-      coalesce(${summaries.topicsJson}, '') || ' ' ||
-      coalesce(${summaries.mentionsJson}, '') || ' ' ||
-      CASE WHEN ${meetings.userId} = ${userId} THEN coalesce(${userNotes.contentMd}, '') ELSE '' END
-    )`;
-    const termFilters = terms.map((term) => sql`${searchableMeetingCol} LIKE ${likePattern(term)} ESCAPE '\\'`);
-    const segFilters = terms.map((term) => sql`lower(${transcriptSegments.text}) LIKE ${likePattern(term)} ESCAPE '\\'`);
+  // Who recorded a teammate's item.
+  const otherOwners = [...new Set(result.hits.map((hit) => hit.ownerId).filter((id) => id !== userId))];
+  const owners = otherOwners.length
+    ? await db.select({ id: users.id, name: users.displayName, email: users.email }).from(users).where(inArray(users.id, otherOwners))
+    : [];
+  const ownerById = new Map(owners.map((owner) => [owner.id, owner]));
 
-    const [directMeetings, segmentHits] = await Promise.all([
-      db
-        .select({
-          id: meetings.id,
-          userId: meetings.userId,
-          title: meetings.title,
-          description: meetings.description,
-          startedAt: meetings.startedAt,
-          durationSec: meetings.durationSec,
-          status: meetings.status,
-          folderId: meetings.folderId,
-          summaryOverrideMd: meetings.summaryOverrideMd,
-          transcriptOverrideMd: meetings.transcriptOverrideMd,
-          tldr: summaries.tldr,
-          decisionsJson: summaries.decisionsJson,
-          topicsJson: summaries.topicsJson,
-          notesMd: sql<string | null>`CASE WHEN ${meetings.userId} = ${userId} THEN ${userNotes.contentMd} ELSE NULL END`,
-          ownerName: users.displayName,
-          ownerEmail: users.email,
-        })
-        .from(meetings)
-        .leftJoin(summaries, eq(summaries.meetingId, meetings.id))
-        .leftJoin(userNotes, eq(userNotes.meetingId, meetings.id))
-        .leftJoin(users, eq(users.id, meetings.userId))
-        .where(and(meetingWhere, or(...termFilters)))
-        .orderBy(desc(meetings.startedAt))
-        .limit(40),
-      db
-        .select({
-          meetingId: transcriptSegments.meetingId,
-          text: transcriptSegments.text,
-        })
-        .from(transcriptSegments)
-        .innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
-        .where(and(meetingWhere, or(...segFilters)))
-        .orderBy(desc(meetings.startedAt), transcriptSegments.startMs)
-        .limit(120),
-    ]);
-
-    const segMap = new Map<string, string[]>();
-    for (const seg of segmentHits) {
-      const list = segMap.get(seg.meetingId) ?? [];
-      if (list.length < 4) list.push(seg.text);
-      segMap.set(seg.meetingId, list);
-    }
-
-    const missingSegMeetingIds = [...segMap.keys()].filter((id) => !directMeetings.some((m) => m.id === id));
-    const extraMeetings = missingSegMeetingIds.length
-      ? await db
-          .select({
-            id: meetings.id,
-            userId: meetings.userId,
-            title: meetings.title,
-            description: meetings.description,
-            startedAt: meetings.startedAt,
-            durationSec: meetings.durationSec,
-            status: meetings.status,
-            folderId: meetings.folderId,
-            summaryOverrideMd: meetings.summaryOverrideMd,
-            transcriptOverrideMd: meetings.transcriptOverrideMd,
-            tldr: summaries.tldr,
-            decisionsJson: summaries.decisionsJson,
-            topicsJson: summaries.topicsJson,
-            notesMd: sql<string | null>`CASE WHEN ${meetings.userId} = ${userId} THEN ${userNotes.contentMd} ELSE NULL END`,
-            ownerName: users.displayName,
-            ownerEmail: users.email,
-          })
-          .from(meetings)
-          .leftJoin(summaries, eq(summaries.meetingId, meetings.id))
-          .leftJoin(userNotes, eq(userNotes.meetingId, meetings.id))
-          .leftJoin(users, eq(users.id, meetings.userId))
-          .where(and(meetingWhere, inArray(meetings.id, missingSegMeetingIds)))
-      : [];
-
-    for (const row of [...directMeetings, ...extraMeetings]) {
-      const titleLower = row.title.toLowerCase();
-      const summaryText = [row.summaryOverrideMd, row.tldr, row.decisionsJson, row.topicsJson, row.description].filter(Boolean).join(' ');
-      const summaryLower = summaryText.toLowerCase();
-      const notesLower = (row.notesMd ?? '').toLowerCase();
-      const segTexts = (segMap.get(row.id) ?? []).join(' ');
-      const transcriptLower = `${row.transcriptOverrideMd ?? ''} ${segTexts}`.toLowerCase();
-
-      let score = 0;
-      const cand = ensureCandidate({
-        key: `meeting:${row.id}`,
-        id: row.id,
-        kind: 'meeting',
-        title: row.title,
-        startedAt: row.startedAt,
-        durationSec: row.durationSec,
-        status: row.status,
-        project: projectById(scope.projects, row.folderId),
-        recordedBy: ownerLabel(row.userId, userId, row.ownerName, row.ownerEmail),
-        summaryTldr: clipText(row.summaryOverrideMd ?? row.tldr ?? row.description, 320),
-        excerpt: null,
-      });
-
-      for (const term of terms) {
-        if (titleLower.includes(term)) {
-          score += 3;
-          cand.matchedIn.add('title');
-        }
-        if (summaryLower.includes(term)) {
-          score += 2;
-          cand.matchedIn.add('summary');
-        }
-        if (notesLower.includes(term)) {
-          score += 2;
-          cand.matchedIn.add('notes');
-        }
-        if (transcriptLower.includes(term)) {
-          score += 1.5;
-          cand.matchedIn.add('transcript');
-        }
-      }
-      if (phrase.length >= 3) {
-        if (titleLower.includes(phrase)) score += 3;
-        if (summaryLower.includes(phrase)) score += 2;
-        if (transcriptLower.includes(phrase)) score += 1.5;
-      }
-      cand.lexicalScore = Math.max(cand.lexicalScore, score);
-      cand.excerpt =
-        matchingSnippet(segTexts, terms) ??
-        matchingSnippet(row.notesMd, terms) ??
-        matchingSnippet(row.summaryOverrideMd ?? row.tldr ?? row.description, terms) ??
-        cand.summaryTldr ?? null;
-    }
-  }
-
-  // 2. Semantic search via Vectorize (gracefully optional).
-  let semanticNote: string | undefined;
-  if ((wantMeetings || wantDictations) && env.VECTORIZE && env.AI) {
-    try {
-      const quotaOk =
-        opts.skipQuotaCheck ||
-        !env.DB ||
-        (await consumeRateLimit(env.DB, userQuotaPolicy('search', userId))).allowed;
-      if (quotaOk) {
-        const [queryVector] = await embedTexts(createAiRunner(env as CreditEnv, 'search-embedding'), [input.query]);
-        const matches = await env.VECTORIZE.query(queryVector, {
-          topK: Math.min(limit * 3, 30),
-          filter: { userId },
-          returnMetadata: 'all',
-        });
-        const semMeetings = new Map<string, { score: number; vectorId: string }>();
-        const semDictations = new Map<string, { score: number; vectorId: string }>();
-        const vectorIds: string[] = [];
-        for (const m of matches.matches ?? []) {
-          const md = m.metadata as { sourceType?: unknown; sourceId?: unknown } | undefined;
-          if (md?.sourceType === 'meeting' && typeof md.sourceId === 'string' && wantMeetings) {
-            vectorIds.push(String(m.id));
-            const prev = semMeetings.get(md.sourceId);
-            if (!prev || m.score > prev.score) semMeetings.set(md.sourceId, { score: m.score, vectorId: String(m.id) });
-          } else if (md?.sourceType === 'dictation' && typeof md.sourceId === 'string' && wantDictations) {
-            vectorIds.push(String(m.id));
-            const prev = semDictations.get(md.sourceId);
-            if (!prev || m.score > prev.score) semDictations.set(md.sourceId, { score: m.score, vectorId: String(m.id) });
-          }
-        }
-        const [excerpts, mRows, dRows] = await Promise.all([
-          vectorIds.length
-            ? db
-                .select({ id: embeddings.id, contentExcerpt: embeddings.contentExcerpt })
-                .from(embeddings)
-                .where(and(eq(embeddings.userId, userId), inArray(embeddings.id, vectorIds)))
-            : Promise.resolve([]),
-          semMeetings.size
-            ? db
-                .select({
-                  id: meetings.id,
-                  userId: meetings.userId,
-                  title: meetings.title,
-                  description: meetings.description,
-                  startedAt: meetings.startedAt,
-                  durationSec: meetings.durationSec,
-                  status: meetings.status,
-                  folderId: meetings.folderId,
-                  summaryOverrideMd: meetings.summaryOverrideMd,
-                  tldr: summaries.tldr,
-                  ownerName: users.displayName,
-                  ownerEmail: users.email,
-                })
-                .from(meetings)
-                .leftJoin(summaries, eq(summaries.meetingId, meetings.id))
-                .leftJoin(users, eq(users.id, meetings.userId))
-                .where(and(meetingWhere, inArray(meetings.id, [...semMeetings.keys()])))
-            : Promise.resolve([]),
-          semDictations.size
-            ? db
-                .select()
-                .from(dictations)
-                .where(
-                  and(
-                    eq(dictations.userId, userId),
-                    isNull(dictations.deletedAt),
-                    inArray(dictations.id, [...semDictations.keys()]),
-                    sinceMs !== undefined ? gte(dictations.createdAt, sinceMs) : undefined,
-                    untilMs !== undefined ? lte(dictations.createdAt, untilMs) : undefined,
-                  ),
-                )
-            : Promise.resolve([]),
-        ]);
-        const excerptMap = new Map(excerpts.map((e) => [e.id, e.contentExcerpt]));
-        for (const row of mRows) {
-          const hit = semMeetings.get(row.id);
-          if (!hit) continue;
-          const cand = ensureCandidate({
-            key: `meeting:${row.id}`,
-            id: row.id,
-            kind: 'meeting',
-            title: row.title,
-            startedAt: row.startedAt,
-            durationSec: row.durationSec,
-            status: row.status,
-            project: projectById(scope.projects, row.folderId),
-            recordedBy: ownerLabel(row.userId, userId, row.ownerName, row.ownerEmail),
-            summaryTldr: clipText(row.summaryOverrideMd ?? row.tldr ?? row.description, 320),
-            excerpt: null,
-          });
-          cand.semanticScore = Math.max(cand.semanticScore, hit.score);
-          cand.matchedIn.add('semantic');
-          if (!cand.excerpt) cand.excerpt = excerptMap.get(hit.vectorId) ?? cand.summaryTldr ?? null;
-        }
-        for (const row of dRows) {
-          const hit = semDictations.get(row.id);
-          if (!hit) continue;
-          const cand = ensureCandidate({
-            key: `dictation:${row.id}`,
-            id: row.id,
-            kind: 'dictation',
-            title: row.title,
-            startedAt: row.createdAt,
-            durationSec: row.durationSec,
-            project: null,
-            excerpt: excerptMap.get(hit.vectorId) ?? clipText(row.cleanedText ?? row.transcript, 320),
-          });
-          cand.semanticScore = Math.max(cand.semanticScore, hit.score);
-          cand.matchedIn.add('semantic');
-        }
-      }
-    } catch {
-      semanticNote = 'Semantic search unavailable; showing text matches.';
-    }
-  }
-
-  // 3. Dictations lexical search.
-  if (wantDictations && terms.length > 0) {
-    const dictCol = sql`lower(coalesce(${dictations.title}, '') || ' ' || coalesce(${dictations.cleanedText}, '') || ' ' || coalesce(${dictations.transcript}, ''))`;
-    const dictRows = await db
-      .select()
-      .from(dictations)
-      .where(
-        and(
-          eq(dictations.userId, userId),
-          isNull(dictations.deletedAt),
-          sinceMs !== undefined ? gte(dictations.createdAt, sinceMs) : undefined,
-          untilMs !== undefined ? lte(dictations.createdAt, untilMs) : undefined,
-          or(...terms.map((term) => sql`${dictCol} LIKE ${likePattern(term)} ESCAPE '\\'`)),
-        ),
-      )
-      .orderBy(desc(dictations.createdAt))
-      .limit(25);
-    for (const row of dictRows) {
-      const text = `${row.title} ${row.cleanedText ?? ''} ${row.transcript}`.toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (text.includes(term)) score += 1.5;
-      }
-      const cand = ensureCandidate({
-        key: `dictation:${row.id}`,
-        id: row.id,
-        kind: 'dictation',
-        title: row.title,
-        startedAt: row.createdAt,
-        durationSec: row.durationSec,
-        project: null,
-        excerpt: matchingSnippet(row.cleanedText ?? row.transcript, terms),
-      });
-      cand.lexicalScore = Math.max(cand.lexicalScore, score);
-      cand.matchedIn.add('dictation');
-    }
-  }
-
-  // 4. Captures (notes, images/screenshots, audio, video) lexical search.
-  if (captureKinds.length > 0 && terms.length > 0) {
-    const capCol = sql`lower(coalesce(${captures.title}, '') || ' ' || coalesce(${captures.transcript}, ''))`;
-    const capRows = await db
-      .select({
-        id: captures.id,
-        kind: captures.kind,
-        title: captures.title,
-        durationSec: captures.durationSec,
-        folderId: captures.folderId,
-        createdAt: captures.createdAt,
-        transcript: captures.transcript,
-      })
-      .from(captures)
-      .where(
-        and(
-          eq(captures.userId, userId),
-          isNull(captures.deletedAt),
-          inArray(captures.kind, captureKinds),
-          scope.project ? eq(captures.folderId, scope.project.id) : undefined,
-          sinceMs !== undefined ? gte(captures.createdAt, sinceMs) : undefined,
-          untilMs !== undefined ? lte(captures.createdAt, untilMs) : undefined,
-          or(...terms.map((term) => sql`${capCol} LIKE ${likePattern(term)} ESCAPE '\\'`)),
-        ),
-      )
-      .orderBy(desc(captures.createdAt))
-      .limit(25);
-    for (const row of capRows) {
-      const text = `${row.title} ${row.transcript ?? ''}`.toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (text.includes(term)) score += 1.5;
-      }
-      const cand = ensureCandidate({
-        key: `capture:${row.id}`,
-        id: row.id,
-        kind: row.kind,
-        title: row.title,
-        startedAt: row.createdAt,
-        durationSec: row.durationSec,
-        project: projectById(scope.projects, row.folderId),
-        excerpt: matchingSnippet(row.transcript, terms),
-      });
-      cand.lexicalScore = Math.max(cand.lexicalScore, score);
-      cand.matchedIn.add('capture');
-    }
-  }
-
-  // 5. Fuse lexical & semantic ranks via Reciprocal Rank Fusion (RRF).
-  const all = [...candidates.values()];
-  const lexOrder = all
-    .filter((c) => c.lexicalScore > 0)
-    .sort((a, b) => b.lexicalScore - a.lexicalScore || b.startedAt - a.startedAt);
-  const semOrder = all
-    .filter((c) => c.semanticScore > 0)
-    .sort((a, b) => b.semanticScore - a.semanticScore || b.startedAt - a.startedAt);
-  const lexRank = new Map(lexOrder.map((c, idx) => [c.key, idx + 1]));
-  const semRank = new Map(semOrder.map((c, idx) => [c.key, idx + 1]));
-
-  const rrfScore = (c: Candidate) => {
-    const lr = lexRank.get(c.key);
-    const sr = semRank.get(c.key);
-    return (lr ? 1 / (20 + lr) : 0) + (sr ? 1 / (20 + sr) : 0);
-  };
-
-  all.sort((a, b) => rrfScore(b) - rrfScore(a) || b.startedAt - a.startedAt);
-  const items = all.slice(0, limit).map((c) => ({
-    id: c.id,
-    kind: c.kind,
-    title: c.title,
-    started_at: iso(c.startedAt),
-    duration_sec: c.durationSec,
-    ...(c.status ? { status: c.status } : {}),
-    project: c.project,
-    ...(c.recordedBy ? { recorded_by: c.recordedBy } : {}),
-    ...(c.summaryTldr ? { summary_tldr: c.summaryTldr } : {}),
-    excerpt: c.excerpt,
-    matched_in: [...c.matchedIn],
-  }));
+  const items = result.hits.map((hit) => {
+    const owner = ownerById.get(hit.ownerId);
+    const recordedBy = ownerLabel(hit.ownerId, userId, owner?.name ?? null, owner?.email ?? null);
+    return {
+      id: hit.id,
+      kind: hit.kind,
+      title: hit.title,
+      started_at: iso(hit.at),
+      duration_sec: hit.durationSec,
+      ...(hit.status ? { status: hit.status } : {}),
+      ...(hit.recordingType ? { recording_type: hit.recordingType } : {}),
+      project: projectById(scope.projects, hit.folderId),
+      ...(recordedBy ? { recorded_by: recordedBy } : {}),
+      ...(hit.summary && hit.summary !== hit.excerpt ? { summary_tldr: hit.summary } : {}),
+      excerpt: hit.excerpt,
+      matched_in: hit.matchedIn.map((where) => (where === 'meaning' ? 'semantic' : where)),
+    };
+  });
 
   return {
     about: DATA_WARNING,
     items,
-    total_found: all.length,
-    ...(semanticNote ? { note: semanticNote } : {}),
+    total_found: result.total,
+    ...(Object.keys(result.understood).length ? { understood: result.understood } : {}),
+    ...(result.byDay ? { by_day: result.byDay } : {}),
+    ...(result.note ? { note: result.note } : {}),
   };
 }
 

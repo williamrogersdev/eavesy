@@ -27,6 +27,7 @@ them when adding a tool; `web/test/workers/mcp.test.ts` checks most of them.
 | No result is unbounded. Lists take `limit`; `get` pages long text (`offset`, `max_chars`, 40,000 characters by default) and says where the next page starts. | Claude Code cuts a result off at 25,000 tokens, and a two-hour transcript is several times that. |
 | Result text is compact JSON. Tools with a fixed shape also declare `outputSchema` and return `structuredContent`. | Indentation costs tokens. |
 | Search degrades, it doesn't fail: when search by meaning is over quota or down, word matches come back with a `note`. | An agent with some results can carry on. |
+| `search` takes the user's own words. The server reads the time, the kind and the person out of the query and says how it read them in `understood`; a result carries the recording's summary. See [SEARCH.md](SEARCH.md). | "Meetings last week" used to match the words "meetings" and "week". A model should not have to turn a question into filters, or call `get` on ten items to see what they are. |
 | Nothing deletes library data, and every write is behind the `write` scope the user grants on the consent page. | |
 | A message with no `id` gets 202. A GET that asks for an event stream gets 405. Responses carry CORS headers and `OPTIONS` answers without a token. | The Streamable HTTP rules. A 200 on the GET makes clients wait for a stream that never comes. |
 
@@ -37,6 +38,11 @@ Listed (17): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
 `ask_human`, `report_feedback`, `sign_out`, and with write access
 `send_to_my_devices`, `save_note`, `update_action_item`, `set_project`,
 `rename`.
+
+`search` and `recent` take two optional arguments beyond the filters they
+always had: `recording_type` (`meeting` or `voice_note`) and, on `search`,
+`timezone`. Their results add `summary`, `recording_type`, `matched_in`,
+`understood`, `total` and `by_day`. All of it is additive.
 
 Still answering but unlisted: `search_library` (now `search_transcripts`),
 `search_meetings`, `get_meeting`, `recent_meetings`, `search_dictations`.

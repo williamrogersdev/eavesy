@@ -26,8 +26,21 @@ const ITEM_FILTERS = [
   { name: 'project', in: 'query', description: 'Only items filed under this project, by name. Leaves dictations out.', schema: { type: 'string' } },
   { name: 'since', in: 'query', description: 'From this ISO 8601 date or time on. Times without an offset are UTC.', schema: { type: 'string', example: '2026-10-01' } },
   { name: 'until', in: 'query', description: 'Up to this ISO 8601 date or time. A bare date includes that whole UTC day.', schema: { type: 'string' } },
+  {
+    name: 'recording_type',
+    in: 'query',
+    description: 'Only recordings of this type: `meeting` (a conversation, a calendar meeting, or 5 minutes and longer) or `voice_note` (a short recording of one person).',
+    schema: { type: 'string', enum: ['meeting', 'voice_note'] },
+  },
   { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },
 ];
+
+const SEARCH_TIMEZONE = {
+  name: 'timezone',
+  in: 'query',
+  description: 'An IANA time zone, like America/Los_Angeles, for time words in `q` such as "yesterday". UTC when left out.',
+  schema: { type: 'string' },
+};
 
 const COMMON_ERRORS = {
   '400': error('The request is not valid. `error.message` says why.'),
@@ -94,9 +107,12 @@ export function openApiDocument(origin: string) {
           operationId: 'searchItems',
           summary: 'Search the library',
           description:
-            'Matches titles and text, including text read from screenshots. Recordings and dictations also match by meaning, ' +
-            'and a search that includes them counts against the daily search limit (1,000).',
-          parameters: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 1000 } }, ...ITEM_FILTERS],
+            'Matches titles, summaries, your notes and text, including what was said and text read from screenshots, best match first. ' +
+            'A time ("last week", "in November"), a kind ("meetings", "voice recordings", "screenshots") and a person ("with Sam") ' +
+            'are read from `q`; `understood` in the answer says how. A query with only a time or a kind lists those items. ' +
+            'The filters below set the same things exactly and win over `q`. Recordings and dictations also match by meaning when ' +
+            'few words match, and such a search counts against the daily search limit (1,000).',
+          parameters: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 1000 } }, ...ITEM_FILTERS, SEARCH_TIMEZONE],
           responses: { '200': json(ref('ItemList')), ...COMMON_ERRORS },
         },
       },
@@ -418,11 +434,43 @@ export function openApiDocument(origin: string) {
             created_at: { type: 'string', format: 'date-time', description: 'When it was recorded or captured.' },
             duration_sec: { type: ['number', 'null'] },
             url: { type: ['string', 'null'], description: 'Where to open it in Eavesy.' },
-            score: { type: 'number', description: 'Search only: 1 for a word match, lower for a match by meaning.' },
+            summary: { type: 'string', description: 'A recording’s summary, when it says more than the excerpt.' },
+            recording_type: { type: 'string', enum: ['meeting', 'voice_note'], description: 'For a recording: a meeting, or a short voice note.' },
+            score: { type: 'number', description: 'Search only: 0 to 1, higher is a better match.' },
+            matched_in: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Search only: where the words were found (title, people, summary, notes, transcript, text, app) or meaning.',
+            },
           },
           required: ['id', 'kind', 'title', 'excerpt', 'project', 'created_at', 'duration_sec', 'url'],
         },
-        ItemList: { type: 'object', properties: { items: { type: 'array', items: ref('Item') } }, required: ['items'] },
+        ItemList: {
+          type: 'object',
+          properties: {
+            items: { type: 'array', items: ref('Item') },
+            understood: {
+              type: 'object',
+              description: 'Search only: how `q` was read. `words` are what was looked for; the rest was taken from it as filters.',
+              properties: {
+                words: { type: 'string' },
+                people: { type: 'array', items: { type: 'string' } },
+                since: { type: 'string', format: 'date-time' },
+                until: { type: 'string', format: 'date-time' },
+                kinds: { type: 'array', items: { type: 'string', enum: ITEM_KINDS } },
+                recording_type: { type: 'string', enum: ['meeting', 'voice_note'] },
+              },
+            },
+            total: { type: 'integer', description: 'How many items are in range when listing; how many matched, at least, when words were looked for.' },
+            by_day: {
+              type: 'array',
+              description: 'When a time range holds more items than were returned: how many each day.',
+              items: { type: 'object', properties: { date: { type: 'string', format: 'date' }, count: { type: 'integer' } }, required: ['date', 'count'] },
+            },
+            note: { type: 'string', description: 'Set when the results are narrower or wider than asked, with the reason.' },
+          },
+          required: ['items'],
+        },
         ItemDetail: {
           type: 'object',
           description: 'An item in full. The fields beyond `id`, `kind` and `title` depend on the kind.',

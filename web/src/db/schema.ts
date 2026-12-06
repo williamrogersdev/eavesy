@@ -893,6 +893,41 @@ export const embeddings = sqliteTable(
   ],
 );
 
+/**
+ * One row per searchable item (a recording, a dictation, a capture) with its text gathered into the
+ * columns search weighs differently. Kept by SQL triggers (`drizzle/0065_search_index.sql`), never
+ * written from code, and mirrored into the FTS5 table `search_fts`. See `docs/SEARCH.md`.
+ */
+export const searchDocs = sqliteTable(
+  'search_docs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    source: text('source', { enum: ['meeting', 'dictation', 'capture'] }).notNull(),
+    itemId: text('item_id').notNull(),
+    userId: text('user_id').notNull(),
+    title: text('title').notNull().default(''),
+    /** Speaker names, people the summary mentions, and who was invited. */
+    people: text('people').notNull().default(''),
+    /** The summary: description, TL;DR, decisions, action items, topics. A capture's app, window and note. */
+    summary: text('summary').notNull().default(''),
+    /** What the user wrote about it themselves. */
+    notes: text('notes').notNull().default(''),
+    /** What was said, or the text of the note or picture. */
+    body: text('body').notNull().default(''),
+  },
+  (t) => [uniqueIndex('search_docs_item_uq').on(t.source, t.itemId)],
+);
+
+/**
+ * Asks for one item's search row to be rebuilt: inserting `(source, item_id)` runs the trigger that
+ * rebuilds it and removes the request. The triggers on the source tables insert here, so each kind of
+ * row is built in one place. Always empty at rest.
+ */
+export const searchRefresh = sqliteTable('search_refresh', {
+  source: text('source', { enum: ['meeting', 'dictation', 'capture'] }).notNull(),
+  itemId: text('item_id').notNull(),
+});
+
 export const productMetricsDaily = sqliteTable('product_metrics_daily', {
   date: text('date').primaryKey(),
   signups: integer('signups').notNull().default(0),

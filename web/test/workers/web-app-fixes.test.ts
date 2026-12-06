@@ -215,8 +215,12 @@ describe('search', () => {
     const pctItems = ((await pct.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id);
     expect(pctItems).toEqual(['meet_pct']);
 
-    const underscore = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('Budget_')}`);
-    expect(((await underscore.json()) as { items: unknown[] }).items).toEqual([]);
+    // Nothing typed is a wildcard or an operator: these are words like any other, and no title has them.
+    for (const q of ['Bud%', 'B_dget', 'Bud*', 'title:zzz OR approved"']) {
+      const wild = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent(q)}`);
+      expect(wild.status).toBe(200);
+      expect(((await wild.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id), q).toEqual(q.includes('approved') ? ['meet_pct'] : []);
+    }
 
     for (const limit of ['-1', '0', 'abc']) {
       const response = await call(SearchRoute, 'GET', `/api/search?q=Budget&limit=${limit}`);
@@ -239,7 +243,7 @@ describe('search', () => {
     expect(decRes.status).toBe(200);
     expect(((await decRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id)).toContain('meet_decision');
 
-    // Hybrid RRF: a top semantic-only match outranks a lower-ranked lexical-only match instead of being shut out by raw score offsets.
+    // Hybrid ranking: a strong match by meaning comes before recordings that only share a word with the question.
     await insertMeeting({ id: 'meet_sem_top', userId: USER, status: 'complete' });
     await testEnv.DB.prepare("UPDATE meetings SET title = 'Architecture Brainstorm', started_at = ? WHERE id = 'meet_sem_top'").bind(Date.now() - 10_000).run();
     await insertMeeting({ id: 'meet_lex_strong', userId: USER, status: 'complete' });
@@ -260,7 +264,7 @@ describe('search', () => {
         }),
       },
     };
-    const hybridRes = await call(SearchRoute, 'GET', '/api/search?q=latency&limit=2');
+    const hybridRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('how slow is the latency at the tail')}&limit=2`);
     expect(hybridRes.status).toBe(200);
     const hybridIds = ((await hybridRes.json()) as { items: { meeting: { id: string } }[] }).items.map((i) => i.meeting.id);
     expect(hybridIds).toContain('meet_lex_strong');

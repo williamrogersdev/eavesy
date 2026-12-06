@@ -1,9 +1,13 @@
-import { and, desc, eq, inArray, isNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { VectorizeIndex } from '@cloudflare/workers-types';
 import type { AppDb } from '@/db/client';
 import { meetings, transcriptSegments } from '@/db/schema';
 import { embedTexts, type WorkersAiRunner } from '@/lib/ai/embed';
 import { answerLibrary, type LibraryAnswer, type LibrarySource } from '@/lib/ai/library-answer';
+import { candidateMeetingIds } from '@/server/search/library';
+import { parseSearchQuery } from '@/server/search/query';
+/** How many recordings passages are read from: the best word matches, plus the ones close in meaning. */
+const CANDIDATE_RECORDINGS = 40;
 const STOP = new Set(['the', 'and', 'for', 'was', 'are', 'did', 'how', 'why', 'who', 'can', 'our', 'your', 'across', 'recording', 'recordings', 'titled', 'what', 'when', 'where', 'which', 'with', 'this', 'that', 'have', 'were', 'does', 'about', 'from', 'they', 'their', 'there', 'would', 'could', 'should', 'meeting', 'meetings']);
 export function requestedRecordingTitle(question: string): string | undefined {
   return /\brecording\s+titled\s+["“]([^"”]+)["”]/iu.exec(question)?.[1].trim();
@@ -36,8 +40,9 @@ function folded(column: SQLWrapper, query: string): SQL {
   return expression;
 }
 const fields = { id: transcriptSegments.id, meetingId: meetings.id, title: meetings.title, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, text: transcriptSegments.text };
-export async function librarySources(db: AppDb, userId: string, question: string, opts: { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'> } = {}): Promise<LibrarySource[]> {
-  const owner = and(eq(meetings.userId, userId), isNull(meetings.deletedAt), eq(meetings.status, 'complete'));
+export async function librarySources(db: AppDb, userId: string, question: string, opts: { ai?: WorkersAiRunner; vectorize?: Pick<VectorizeIndex, 'query'>; now?: number; timeZone?: string } = {}): Promise<LibrarySource[]> {
+  const complete = and(eq(meetings.userId, userId), isNull(meetings.deletedAt), eq(meetings.status, 'complete'));
+  let owner = complete;
   const title = requestedRecordingTitle(question);
   if (title) {
     // Explicit source scope is authoritative: never answer from a different
@@ -50,22 +55,43 @@ export async function librarySources(db: AppDb, userId: string, question: string
       .orderBy(desc(score), desc(meetings.startedAt), transcriptSegments.startMs).limit(257);
     return boundedSources(rows, 256);
   }
-  const terms = queryTerms(question);
+  // "What did we say about pricing last week": the time is a range to look in, not words to look for.
+  const parsed = parseSearchQuery(question, { now: opts.now, timeZone: opts.timeZone });
+  const ranged = parsed.since !== undefined || parsed.until !== undefined;
+  if (ranged) {
+    owner = and(complete, parsed.since === undefined ? undefined : gte(meetings.startedAt, parsed.since), parsed.until === undefined ? undefined : lte(meetings.startedAt, parsed.until));
+  }
+  const wanted = new Set([...parsed.terms, ...parsed.phrases.flatMap(phrase => phrase.split(' ')), ...parsed.people.flatMap(name => name.split(' '))]);
+  const terms = ranged ? queryTerms(question).filter(term => wanted.has(term)) : queryTerms(question);
   const semantic: string[] = [];
   if (opts.ai && opts.vectorize) {
     const [vector] = await embedTexts(opts.ai, [question]);
     const matches = await opts.vectorize.query(vector, { topK: 30, filter: { userId, sourceType: 'meeting' }, returnMetadata: 'all' });
     for (const match of matches.matches) if (typeof match.metadata?.sourceId === 'string') semantic.push(match.metadata.sourceId);
   }
-  if (!terms.length && !semantic.length) return [];
+  if (!terms.length && !semantic.length) {
+    if (!ranged) return [];
+    // Only a time was named: how the longest recordings of that range begin.
+    const rows = await db.select(fields).from(transcriptSegments).innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
+      .where(and(owner, sql`${meetings.id} IN (SELECT id FROM meetings WHERE ${owner} ORDER BY coalesce(duration_sec, 0) DESC, started_at DESC LIMIT 8)`))
+      .orderBy(desc(meetings.startedAt), transcriptSegments.startMs).limit(240);
+    const perRecording = new Map<string, number>();
+    return boundedSources(rows.filter(row => { const n = perRecording.get(row.meetingId) ?? 0; perRecording.set(row.meetingId, n + 1); return n < 6; }), 48);
+  }
   const hits = terms.map(term => sql`instr(${folded(transcriptSegments.text, term)}, ${term}) > 0`);
   const lexical = hits.length ? sql`(${sql.join(hits.map(hit => sql`CASE WHEN ${hit} THEN 1 ELSE 0 END`), sql` + `)})` : sql`0`;
   const semanticHit = sql`${meetings.id} IN (SELECT value FROM json_each(${JSON.stringify(semantic)}))`;
   const semanticScore = semantic.length ? sql`CASE WHEN ${semanticHit} THEN 1 ELSE 0 END` : sql`0`;
+  // The search index names the recordings the words are in, so only their lines are read. With no
+  // candidate (a word the index splits differently) every line is read, as before the index.
+  const candidates = terms.length ? await candidateMeetingIds(db, userId, parsed, CANDIDATE_RECORDINGS, { since: parsed.since, until: parsed.until }) : [];
+  const within = candidates.length
+    ? sql`${meetings.id} IN (SELECT value FROM json_each(${JSON.stringify([...new Set([...candidates, ...semantic])])}))`
+    : undefined;
   // Rank in SQL BEFORE limiting, so older relevant evidence cannot be crowded
   // out by recent segments matching common words. Hydrate only current rows.
   const rows = await db.select(fields).from(transcriptSegments).innerJoin(meetings, eq(meetings.id, transcriptSegments.meetingId))
-    .where(and(owner, or(...hits, ...(semantic.length ? [semanticHit] : []))))
+    .where(and(owner, within, or(...hits, ...(semantic.length ? [semanticHit] : []))))
     .orderBy(desc(sql`${lexical} * 3 + ${semanticScore}`), desc(meetings.startedAt), transcriptSegments.startMs).limit(240);
   // Diverse recordings first, then fill unused space with additional context.
   const counts = new Map<string, number>();
