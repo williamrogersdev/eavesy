@@ -1,0 +1,68 @@
+#!/bin/bash
+# Sends the App Store listing to App Store Connect, and the build to App Review.
+#
+#   store.sh listing <version>           texts, age rating and screenshots
+#   store.sh submit <version> <build>    the same, then submits that build for
+#                                        review; it is released when approved
+#
+# The texts are in mobile/store. SCREENSHOTS is a folder of .png files from
+# scripts/smoke.sh; without it the screenshots at Apple are left alone.
+# Needs fastlane (brew install fastlane) and an App Store Connect API key with
+# the App Manager or Admin role:
+#
+#   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH   as for release.sh
+#
+# What App Review needs to reach a person and to sign in (docs/RELEASING.md):
+#
+#   REVIEW_FIRST_NAME, REVIEW_LAST_NAME, REVIEW_PHONE, REVIEW_EMAIL
+#   REVIEW_DEMO_USER, REVIEW_DEMO_PASSWORD
+set -euo pipefail
+
+mode="${1:-}"
+version="${2:-}"
+build="${3:-}"
+case "$mode" in
+  listing) [ -n "$version" ] ;;
+  submit) [ -n "$version" ] && [ -n "$build" ] ;;
+  *) false ;;
+esac || { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+command -v fastlane >/dev/null 2>&1 || { echo "fastlane is not installed: brew install fastlane" >&2; exit 1; }
+[ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] || { echo "Set APPLE_API_KEY and APPLE_API_ISSUER." >&2; exit 1; }
+key_path="${APPLE_API_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8}"
+[ -f "$key_path" ] || { echo "No API key file at $key_path" >&2; exit 1; }
+if [ "$mode" = submit ]; then
+  for name in REVIEW_FIRST_NAME REVIEW_LAST_NAME REVIEW_PHONE REVIEW_EMAIL REVIEW_DEMO_USER REVIEW_DEMO_PASSWORD; do
+    [ -n "${!name:-}" ] || { echo "Set $name: App Review can't be asked without it." >&2; exit 1; }
+  done
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# fastlane reads the key from a JSON file; it lives only for this run.
+ruby -rjson -e 'File.write(ARGV[0], JSON.generate(key_id: ARGV[1], issuer_id: ARGV[2], key: File.read(ARGV[3]), in_house: false))' \
+  "$work/key.json" "$APPLE_API_KEY" "$APPLE_API_ISSUER" "$key_path"
+chmod 600 "$work/key.json"
+
+args=(--api_key_path "$work/key.json" --app_version "$version")
+if [ -n "${SCREENSHOTS:-}" ]; then
+  ls "$SCREENSHOTS"/*.png >/dev/null 2>&1 || { echo "No .png files in $SCREENSHOTS" >&2; exit 1; }
+  # deliver wants a folder per language.
+  mkdir -p "$work/screenshots/en-US"
+  cp "$SCREENSHOTS"/*.png "$work/screenshots/en-US/"
+  args+=(--screenshots_path "$work/screenshots")
+else
+  args+=(--skip_screenshots true)
+fi
+if [ "$mode" = submit ]; then
+  args+=(--build_number "$build" --submit_for_review true --run_precheck_before_submit true)
+fi
+
+cd "$root"
+FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1 fastlane deliver "${args[@]}"
+if [ "$mode" = submit ]; then
+  echo "Submitted Eavesy $version ($build) for review. It is released when Apple approves it."
+else
+  echo "Updated the App Store listing for Eavesy $version."
+fi

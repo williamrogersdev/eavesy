@@ -20,6 +20,13 @@
 			remoteGlobalIDString = EA000000000000000000000A;
 			remoteInfo = EavesyShare;
 		};
+		EA0000000000000000000040 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA0000000000000000000009;
+			remoteInfo = Eavesy;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -43,6 +50,7 @@
 		EA0000000000000000000022 /* EavesyShare-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "EavesyShare-Info.plist"; sourceTree = "<group>"; };
 		EA0000000000000000000023 /* Eavesy.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Eavesy.entitlements; sourceTree = "<group>"; };
 		EA0000000000000000000024 /* EavesyShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EavesyShare.entitlements; sourceTree = "<group>"; };
+		EA0000000000000000000041 /* EavesyUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EavesyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -54,6 +62,11 @@
 		EA0000000000000000000007 /* EavesyShare */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = EavesyShare;
+			sourceTree = "<group>";
+		};
+		EA0000000000000000000042 /* EavesyUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = EavesyUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +88,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EA0000000000000000000044 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -84,6 +104,7 @@
 				EA0000000000000000000006 /* Eavesy */,
 				EA0000000000000000000007 /* EavesyShare */,
 				EA0000000000000000000008 /* Config */,
+				EA0000000000000000000042 /* EavesyUITests */,
 				EA0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -104,6 +125,7 @@
 			children = (
 				EA0000000000000000000004 /* Eavesy.app */,
 				EA0000000000000000000005 /* EavesyShare.appex */,
+				EA0000000000000000000041 /* EavesyUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -159,6 +181,27 @@
 			productReference = EA0000000000000000000005 /* EavesyShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		EA0000000000000000000046 /* EavesyUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA0000000000000000000048 /* Build configuration list for PBXNativeTarget "EavesyUITests" */;
+			buildPhases = (
+				EA0000000000000000000043 /* Sources */,
+				EA0000000000000000000044 /* Frameworks */,
+				EA0000000000000000000045 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EA0000000000000000000047 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				EA0000000000000000000042 /* EavesyUITests */,
+			);
+			name = EavesyUITests;
+			productName = EavesyUITests;
+			productReference = EA0000000000000000000041 /* EavesyUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -168,6 +211,11 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2600;
 				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					EA0000000000000000000046 = {
+						TestTargetID = EA0000000000000000000009;
+					};
+				};
 			};
 			buildConfigurationList = EA0000000000000000000018 /* Build configuration list for PBXProject "Eavesy" */;
 			developmentRegion = en;
@@ -188,6 +236,7 @@
 			targets = (
 				EA0000000000000000000009 /* Eavesy */,
 				EA000000000000000000000A /* EavesyShare */,
+				EA0000000000000000000046 /* EavesyUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -201,6 +250,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		EA0000000000000000000011 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA0000000000000000000045 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -224,6 +280,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EA0000000000000000000043 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -231,6 +294,11 @@
 			isa = PBXTargetDependency;
 			target = EA000000000000000000000A /* EavesyShare */;
 			targetProxy = EA0000000000000000000014 /* PBXContainerItemProxy */;
+		};
+		EA0000000000000000000047 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA0000000000000000000009 /* Eavesy */;
+			targetProxy = EA0000000000000000000040 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -246,7 +314,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				MARKETING_VERSION = 0.1.0;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
@@ -269,7 +337,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				MARKETING_VERSION = 0.1.0;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -296,7 +364,6 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 			};
 			name = Debug;
@@ -319,7 +386,6 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 			};
 			name = Release;
@@ -356,6 +422,30 @@
 			};
 			name = Release;
 		};
+		EA0000000000000000000049 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eavesy.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Eavesy;
+			};
+			name = Debug;
+		};
+		EA000000000000000000004A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eavesy.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Eavesy;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -382,6 +472,15 @@
 			buildConfigurations = (
 				EA000000000000000000001F /* Debug */,
 				EA0000000000000000000020 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA0000000000000000000048 /* Build configuration list for PBXNativeTarget "EavesyUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA0000000000000000000049 /* Debug */,
+				EA000000000000000000004A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

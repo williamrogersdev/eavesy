@@ -1,0 +1,146 @@
+name: Release iPhone app
+
+# Tests the iPhone app on a simulator, uploads the build to App Store Connect
+# and submits it to App Review, with nobody trying it on a phone. A release is
+# the tag mobile-vX.Y.Z this pushes once the build is uploaded. Setup and what
+# the simulator cannot show: docs/RELEASING.md, "iPhone app".
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump from the last mobile-v tag
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact version instead (X.Y.Z, optional)
+        type: string
+        required: false
+      submit:
+        description: Submit to App Review (off = TestFlight only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mobile
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, upload, submit
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: ios-release
+    permissions:
+      contents: write # pushes the release tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Choose the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXACT: ${{ inputs.version }}
+        run: |
+          last="$(git tag --list 'mobile-v*' --sort=-v:refname | head -1 | sed 's/^mobile-v//')"
+          if [[ -n "$EXACT" ]]; then
+            next="$EXACT"
+          elif [[ -z "$last" ]]; then
+            # The first release is the version in the project.
+            next="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = ([0-9.]+);/\1/p' mobile/Eavesy.xcodeproj/project.pbxproj | head -1)"
+          else
+            IFS=. read -r major minor patch <<<"$last"
+            case "$BUMP" in
+              major) next="$((major + 1)).0.0" ;;
+              minor) next="$major.$((minor + 1)).0" ;;
+              *) next="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          [[ "$next" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$next' is not a version (X.Y.Z)"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/mobile-v$next" >/dev/null; then
+            echo "::error::mobile-v$next already exists"; exit 1
+          fi
+          echo "version=$next" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Sync core tests
+        working-directory: mobile/EavesyKit
+        run: swift test
+
+      # The stand-in for trying the build on a phone. It also takes the
+      # App Store screenshots.
+      - name: Smoke test on a simulator
+        run: OUT="$RUNNER_TEMP/smoke" mobile/scripts/smoke.sh "$RUNNER_TEMP/screenshots"
+
+      - name: Keep the smoke test result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test
+          path: |
+            ${{ runner.temp }}/smoke/smoke.xcresult
+            ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
+      - name: Write the API key
+        env:
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          [[ -n "$API_KEY_ID" && -n "$API_PRIVATE_KEY" ]] || { echo "::error::The ios-release environment has no APPLE_API_KEY / APPLE_API_PRIVATE_KEY"; exit 1; }
+          path="$RUNNER_TEMP/AuthKey_$API_KEY_ID.p8"
+          printf '%s' "$API_PRIVATE_KEY" > "$path"
+          chmod 600 "$path"
+          echo "APPLE_API_KEY_PATH=$path" >> "$GITHUB_ENV"
+
+      - name: Archive, sign and upload
+        id: upload
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          OUT="$RUNNER_TEMP/release" mobile/scripts/release.sh upload
+          echo "build=$(sed -n 2p "$RUNNER_TEMP/release/released.txt")" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Tag the release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag "mobile-v$VERSION"
+          git push origin "mobile-v$VERSION"
+
+      - name: Update the listing and submit to App Review
+        if: inputs.submit
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          REVIEW_FIRST_NAME: ${{ secrets.REVIEW_FIRST_NAME }}
+          REVIEW_LAST_NAME: ${{ secrets.REVIEW_LAST_NAME }}
+          REVIEW_PHONE: ${{ secrets.REVIEW_PHONE }}
+          REVIEW_EMAIL: ${{ secrets.REVIEW_EMAIL }}
+          REVIEW_DEMO_USER: ${{ secrets.REVIEW_DEMO_USER }}
+          REVIEW_DEMO_PASSWORD: ${{ secrets.REVIEW_DEMO_PASSWORD }}
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.upload.outputs.build }}
+        run: |
+          # Apple takes a few minutes to process an upload before it can be submitted.
+          for attempt in $(seq 1 12); do
+            mobile/scripts/store.sh submit "$VERSION" "$BUILD" && exit 0
+            echo "Attempt $attempt failed; the build may still be processing. Waiting 5 minutes."
+            sleep 300
+          done
+          echo "::error::Could not submit build $BUILD for review"
+          exit 1
+
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

@@ -1,0 +1,11 @@
+Signing in: tap the person icon (top right), then "Sign in at eavesy.com". A browser page opens inside the app. Sign in there with the demo account, then press Connect on the page that follows. The app is then signed in and the page closes.
+
+The demo account already holds meetings, notes and pictures, so the library, a meeting's summary and transcript, Ask and To do can all be tried at once.
+
+Recording: tap Record, speak for a few seconds, tap Stop. The recording is uploaded and its transcript and summary appear on its page within about a minute. Recording continues with the screen locked, which is why the app declares the audio background mode.
+
+Without signing in, recordings, notes and pictures are kept on the iPhone only.
+
+Deleting an account: person icon, then "Delete account", which opens the account's data settings at eavesy.com where the account and its data are deleted.
+
+Transcripts, summaries and answers are produced by AI services (Cloudflare Workers AI and Anthropic) after content is sent to the user's Eavesy account. The app says so on its sign-in panel before anything is sent, and the privacy policy names the providers.

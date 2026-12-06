@@ -179,6 +179,8 @@ struct SettingsView: View {
                     .background(Ev.well, in: RoundedRectangle(cornerRadius: Ev.rCtl, style: .continuous))
                     .buttonStyle(.plain)
                 }
+
+                legal
             }
             .padding(.horizontal, Ev.gutter)
             .padding(.top, 14)
@@ -228,8 +230,28 @@ struct SettingsView: View {
                     model.beginSignIn()
                 }
                 .buttonStyle(CoatButtonStyle())
+                // Said before anything leaves the phone: App Review asks for it, and so would anyone.
+                Text("Once you sign in, what you save is sent to your Eavesy account, where AI services from Cloudflare and Anthropic write the transcripts, summaries and answers.")
+                    .font(.footnote)
+                    .foregroundStyle(Ev.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// The policies, and where an account is deleted: the site does that, after asking for the email.
+    private var legal: some View {
+        HStack(spacing: 18) {
+            Link("Privacy", destination: model.base.appendingPathComponent("privacy"))
+            Link("Terms", destination: model.base.appendingPathComponent("terms"))
+            if model.signedIn, let delete = URL(string: "/app/settings#data", relativeTo: model.base) {
+                Spacer(minLength: 0)
+                Link("Delete account", destination: delete)
+            }
+        }
+        .font(.footnote)
+        .tint(Ev.ink2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var rule: some View {
