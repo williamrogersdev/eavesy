@@ -9,7 +9,7 @@ struct DetailView: View {
     let detail: Detail
 
     var body: some View {
-        let entry = model.library.first { $0.id == detail.entryId }
+        let entry = model.entry(detail.entryId)
         ScrollView {
             if let entry {
                 let look = EntryLook(entry, signedIn: model.signedIn, store: model.store)
@@ -61,20 +61,19 @@ struct DetailView: View {
                 NoteText(text: Self.body(of: item.text ?? "", titled: item.title))
             case .photo, .screenshot:
                 if let image = look.image { Picture(source: image) }
+                WordsInPicture(words: item.text)
             case .recording:
                 if let meetingId = item.remoteId, item.finalized { RecordingBody(meetingId: meetingId) }
             }
-        case .session(let session):
-            RecordingBody(meetingId: session.id)
-        case .capture(let capture):
-            if capture.kind == "note" {
-                RemoteNote(id: capture.id, title: capture.title)
-            } else {
-                Picture(source: .remote(capture.id))
-                if let words = capture.transcript, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SectionLabel("Words in this picture")
-                    NoteText(text: words)
-                }
+        case .remote(let item):
+            switch item.kind {
+            case .recording:
+                RecordingBody(meetingId: item.remoteId)
+            case .note:
+                RemoteNote(item: item)
+            case .photo, .screenshot:
+                Picture(source: .remote(item.remoteId))
+                WordsInPicture(words: item.preview)
             }
         }
     }
@@ -193,7 +192,7 @@ private struct Picture: View {
         }
         .task(id: source) {
             do {
-                image = try await Pictures.load(source, api: model.api)
+                image = try await Pictures.load(source, api: model.api, media: model.media)
                 failed = image == nil
             } catch {
                 model.loadFailed(error)
@@ -221,7 +220,15 @@ private struct RecordingBody: View {
     var body: some View {
         Group {
             if let result {
-                if let summary = result.summary { SummaryFolder(summary: summary) }
+                if let summary = result.summary { SummaryFolder(summary: summary, rewritten: result.summaryOverrideMd) }
+                if !result.transcript.isEmpty { AskAbout(meetingId: meetingId, title: result.title ?? "Recording") }
+                if let notes = result.notesMd?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                    SectionLabel("Your notes")
+                    NoteText(text: notes)
+                }
+                if result.speakers.count > 1 {
+                    Text(result.speakers.joined(separator: ", ")).font(Ev.small).foregroundStyle(Ev.ink3)
+                }
                 if result.transcript.isEmpty {
                     HStack(spacing: 10) {
                         Mascot(pose: result.isFinal ? .confused : .thinking, size: 28)
@@ -258,15 +265,16 @@ private struct RecordingBody: View {
 }
 
 /// The summary, filed in a manila folder: the overview first, then what was
-/// decided and what is left to do.
+/// decided, who does what, what to follow up and what is still open.
 private struct SummaryFolder: View {
     let summary: SessionResult.Summary
+    /// The summary as the user rewrote it elsewhere: shown in place of the overview.
+    var rewritten: String?
 
     var body: some View {
-        let decisions = Self.items(summary.decisionsJson)
-        let actions = Self.items(summary.actionItemsJson)
-        let overview = summary.tldr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !overview.isEmpty || !decisions.isEmpty || !actions.isEmpty {
+        let own = rewritten?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let overview = own.isEmpty ? summary.overview : own
+        if !overview.isEmpty || !summary.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Summary")
                     .font(Ev.small)
@@ -278,8 +286,10 @@ private struct SummaryFolder: View {
                     if !overview.isEmpty {
                         Text(overview).font(Ev.reading).lineSpacing(4).foregroundStyle(Ev.ink).textSelection(.enabled)
                     }
-                    list("Decided", decisions, symbol: "checkmark")
-                    list("To do", actions, symbol: "circle")
+                    list("Decided", summary.decisions, symbol: "checkmark")
+                    list("To do", summary.actionItems.map(Self.line), symbol: "circle")
+                    list("Follow up", summary.followUps, symbol: "arrow.turn.down.right")
+                    list("Still open", summary.openQuestions, symbol: "questionmark")
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -296,26 +306,44 @@ private struct SummaryFolder: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).font(Ev.small).foregroundStyle(Ev.manilaInk)
-                ForEach(items, id: \.self) { item in
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
-                        Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(Ev.manilaInk)
-                        Text(item).font(.subheadline).foregroundStyle(Ev.ink).fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(Ev.manilaInk).frame(width: 14)
+                        Text(item).font(.subheadline).foregroundStyle(Ev.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
         }
     }
 
-    /// The server stores these as JSON lists of `{ text, owner? }`.
-    private static func items(_ json: String?) -> [String] {
-        guard let data = json?.data(using: .utf8), let list = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
-        return list.compactMap { entry in
-            if let text = entry as? String { return text }
-            guard let fields = entry as? [String: Any], let text = fields["text"] as? String ?? fields["title"] as? String else { return nil }
-            if let owner = fields["owner"] as? String, !owner.isEmpty { return "\(text) (\(owner))" }
-            return text
+    /// "Send the quote (Sam, by Friday)".
+    private static func line(_ item: SessionResult.ActionItem) -> String {
+        let who = [item.owner, item.due.map { "by \($0)" }].compactMap { $0 }.joined(separator: ", ")
+        return who.isEmpty ? item.text : "\(item.text) (\(who))"
+    }
+}
+
+/// Opens a conversation about this one recording.
+private struct AskAbout: View {
+    @Environment(AppModel.self) private var model
+    let meetingId: String
+    let title: String
+
+    var body: some View {
+        Button {
+            model.asking = .recording(id: meetingId, title: title)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles").font(.system(size: 15, weight: .semibold)).foregroundStyle(Ev.meeting)
+                Text("Ask about this").font(Ev.ui).foregroundStyle(Ev.ink)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Ev.ink3)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 48)
+            .background(Ev.well, in: RoundedRectangle(cornerRadius: Ev.rPanel, style: .continuous))
         }
-        .filter { !$0.isEmpty }
+        .buttonStyle(.plain)
     }
 }
 
@@ -349,27 +377,43 @@ private struct Transcript: View {
     }
 }
 
-/// A note another device saved, fetched when opened.
+/// What was read in a picture, when it has any words.
+private struct WordsInPicture: View {
+    let words: String?
+
+    var body: some View {
+        if let words, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            SectionLabel("Words in this picture")
+            NoteText(text: words)
+        }
+    }
+}
+
+/// A note in the account. Shown from this phone's copy when it has one, and
+/// read from the account when it doesn't or the note has changed.
 private struct RemoteNote: View {
     @Environment(AppModel.self) private var model
-    let id: String
-    let title: String
+    let item: LibraryRow
     @State private var text: String?
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let text {
-                NoteText(text: DetailView.body(of: text, titled: title))
+            if let text = text ?? item.body {
+                NoteText(text: DetailView.body(of: text, titled: item.title))
             } else if failed {
                 Unavailable()
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
             }
         }
-        .task(id: id) {
+        // Again when the note changes on another device while this page is open.
+        .task(id: "\(item.id)-\(item.updatedAt)") {
+            guard item.body == nil else { return }
             do {
-                text = String(decoding: try await model.api.captureContent(id: id), as: UTF8.self)
+                let fetched = String(decoding: try await model.api.captureContent(id: item.remoteId), as: UTF8.self)
+                text = fetched
+                model.remember(text: fetched, for: item)
             } catch {
                 model.loadFailed(error)
                 failed = true

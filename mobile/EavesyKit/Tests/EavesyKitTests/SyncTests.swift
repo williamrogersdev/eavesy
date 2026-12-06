@@ -28,6 +28,21 @@ final class FakeServer: HTTPTransport, @unchecked Sendable {
     }
 }
 
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on: Bool
+    init(_ on: Bool) { self.on = on }
+    func set(_ value: Bool) { lock.withLock { on = value } }
+    var value: Bool { lock.withLock { on } }
+}
+
 final class SyncTests: XCTestCase {
     private var root: URL!
     private var store: OutboxStore!
@@ -44,10 +59,80 @@ final class SyncTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func engine(token: String? = "eavesy_device_test") -> SyncEngine {
+    private func engine(token: String? = "eavesy_device_test", readText: @escaping @Sendable (URL) -> String? = { _ in nil }) -> SyncEngine {
         let api = EavesyAPI(base: URL(string: "https://eavesy.test")!, transport: server) { token }
         let clock = self.clock
-        return SyncEngine(store: store, api: api) { clock }
+        return SyncEngine(store: store, api: api, readText: readText) { clock }
+    }
+
+    func testWordsReadInAPictureGoToTheAccountOnce() async throws {
+        let item = try store.addImage(Data("png".utf8), contentType: "image/png", kind: .screenshot, at: clock)
+        server.respond = { call in call.path == "/api/devices/captures" ? (200, #"{"id":"cap_1"}"#) : (200, "{}") }
+        let reads = Counter()
+        let sync = engine { _ in reads.add(); return "Invoice 4471\nDue Friday" }
+
+        _ = await sync.drain()
+        let words = server.calls.filter { $0.path == "/api/devices/captures/cap_1/text" }
+        XCTAssertEqual(words.map(\.method), ["PUT"])
+        XCTAssertEqual(words.first?.headers["content-type"], "text/plain")
+        XCTAssertEqual(words.first.map { String(decoding: $0.body, as: UTF8.self) }, "Invoice 4471\nDue Friday")
+        let saved = try XCTUnwrap(store.item(item.id))
+        XCTAssertEqual(saved.text, "Invoice 4471\nDue Friday")
+        XCTAssertEqual(saved.textUploaded, true)
+        XCTAssertEqual(saved.state, .synced)
+
+        // Nothing is owed after that.
+        _ = await sync.drain()
+        XCTAssertEqual(server.calls.filter { $0.path.hasSuffix("/text") }.count, 1)
+        XCTAssertEqual(reads.value, 1)
+    }
+
+    func testAPictureIsNotReadOrUploadedAgainWhenOnlyItsWordsFailed() async throws {
+        let item = try store.addImage(Data("png".utf8), contentType: "image/png", kind: .photo, at: clock)
+        let down = Flag(true)
+        server.respond = { call in
+            if call.path == "/api/devices/captures" { return (200, #"{"id":"cap_2"}"#) }
+            if call.path.hasSuffix("/text"), down.value { return (0, "") }
+            return (200, "{}")
+        }
+        let reads = Counter()
+        _ = await engine { _ in reads.add(); return "Whiteboard" }.drain()
+        XCTAssertEqual(store.item(item.id)?.state, .pending)
+        XCTAssertEqual(store.item(item.id)?.text, "Whiteboard")
+
+        down.set(false)
+        clock = clock.addingTimeInterval(3_600)
+        _ = await engine { _ in reads.add(); return "Whiteboard" }.drain()
+        XCTAssertEqual(store.item(item.id)?.state, .synced)
+        XCTAssertEqual(server.calls.filter { $0.method == "POST" && $0.path == "/api/devices/captures" }.count, 1)
+        XCTAssertEqual(reads.value, 1)
+    }
+
+    func testAPictureWithNoWordsOrAServerWithoutTheRouteStillSyncs() async throws {
+        let blank = try store.addImage(Data("png".utf8), contentType: "image/png", kind: .photo, at: clock)
+        server.respond = { call in
+            if call.path == "/api/devices/captures" { return (200, #"{"id":"cap_3"}"#) }
+            return call.path.hasSuffix("/text") ? (404, "{}") : (200, "{}")
+        }
+        _ = await engine { _ in "" }.drain()
+        XCTAssertEqual(store.item(blank.id)?.state, .synced)
+        XCTAssertTrue(server.calls.allSatisfy { !$0.path.hasSuffix("/text") })
+
+        let worded = try store.addImage(Data("png".utf8), contentType: "image/png", kind: .photo, at: clock)
+        _ = await engine { _ in "Hello" }.drain()
+        XCTAssertEqual(store.item(worded.id)?.state, .synced)
+        XCTAssertEqual(store.item(worded.id)?.textUploaded, true)
+    }
+
+    func testTextReaderTidiesAndClips() {
+        XCTAssertEqual(TextReader.tidy(["  Agenda ", "", "1. Pricing"]), "Agenda\n1. Pricing")
+        let long = (0..<200).map { "line \($0) é" }.joined(separator: "\n")
+        let cut = TextReader.clipped(long, maxBytes: 100)
+        XCTAssertLessThanOrEqual(cut.utf8.count, 100)
+        XCTAssertTrue(long.hasPrefix(cut))
+        XCTAssertFalse(cut.hasSuffix("\n"))
+        XCTAssertLessThanOrEqual(TextReader.clipped(String(repeating: "é", count: 500), maxBytes: 101).utf8.count, 101)
+        XCTAssertEqual(TextReader.clipped("short"), "short")
     }
 
     private func recording(segments: Int) throws -> OutboxItem {

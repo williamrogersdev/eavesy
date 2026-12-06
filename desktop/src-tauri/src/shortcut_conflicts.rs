@@ -158,37 +158,93 @@ fn system_match(mods: Modifiers, key: Code) -> Option<String> {
     Some(system_name(&id).into())
 }
 
+/// A macOS shortcut Eavesy turned off: what macOS calls it, whether the
+/// change applies now (else at the next login), and how to turn it back on.
+#[derive(Debug)]
+pub struct Released {
+    pub name: String,
+    pub applied_now: bool,
+    release: Release,
+}
+
 /// Turns off the macOS keyboard shortcut on `accelerator` (like Spotlight's
 /// ⌘Space), the same as unticking it in System Settings → Keyboard
-/// Shortcuts, so an Eavesy shortcut gets the keys. Returns its name.
+/// Shortcuts, so an Eavesy shortcut gets the keys.
 #[cfg(target_os = "macos")]
-pub fn release_system(accelerator: &str) -> Result<String, String> {
-    use std::process::Command;
+pub fn release_system(accelerator: &str) -> Result<Released, String> {
     let Ok(Some(Keys::Plain { mods, key })) = keys(accelerator) else { return Err("Only a shortcut with ⌘, ⌃ or ⌥ can be one of macOS's.".into()) };
     let code = keycode(key).ok_or("macOS doesn't use that key for a shortcut.")?;
     let value = symbolic_hotkeys().ok_or("Couldn't read macOS's keyboard shortcuts.")?;
     let release = plan_release(&value, code, flags(mods))?;
-    let written = Command::new("/usr/bin/defaults")
-        .args(["write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", &release.id, &release.entry])
-        .status()
-        .map_err(|error| error.to_string())?;
-    if !written.success() { return Err("Couldn't change macOS's keyboard shortcuts.".into()); }
-    // Applies the change now instead of at the next login. Without it the
-    // change is saved and takes effect when you next log in.
-    let activate = std::path::Path::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings");
-    let applied = activate.exists() && Command::new(activate).arg("-u").status().is_ok_and(|status| status.success());
-    if !applied { crate::telemetry::capture("hotkeys.release_system", "activateSettings unavailable; applies at next login"); }
-    Ok(system_name(&release.id).into())
+    write_symbolic(&release.id, &release.entry).map_err(|()| "Couldn't change macOS's keyboard shortcuts.".to_string())?;
+    Ok(Released { name: system_name(&release.id).into(), applied_now: activate_settings("hotkeys.release_system"), release })
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn release_system(_: &str) -> Result<String, String> { Err("Only macOS has these shortcuts.".into()) }
+pub fn release_system(_: &str) -> Result<Released, String> { Err("Only macOS has these shortcuts.".into()) }
 
-/// Which macOS shortcut to turn off, and the entry to write in its place.
+/// How turning a released macOS shortcut back on went.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Restored {
+    Now,
+    /// Written back on, but macOS picks it up at the next login.
+    AtLogin,
+    Failed,
+}
+
+/// Turns a released macOS shortcut back on, as it was.
+#[cfg(target_os = "macos")]
+pub fn restore_system(released: &Released) -> Restored {
+    let written = write_symbolic(&released.release.id, &released.release.restore).is_ok();
+    restored(written, || activate_settings("hotkeys.restore_system"))
+}
+
+/// Where macOS's shortcut stands after putting it back: off if the write
+/// failed, else on now if macOS reloaded its shortcuts (`activate`, only run
+/// after a write), else on after the next login.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn restored(written: bool, activate: impl FnOnce() -> bool) -> Restored {
+    if !written { Restored::Failed } else if activate() { Restored::Now } else { Restored::AtLogin }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn restore_system(_: &Released) -> Restored { Restored::Failed }
+
+/// What to say when Eavesy couldn't take the keys after turning off macOS's
+/// `name` shortcut: `why`, then how putting macOS's shortcut back went.
+pub fn rollback_message(why: &str, name: &str, restored: Restored) -> String {
+    match restored {
+        Restored::Now => format!("{why} macOS's {name} shortcut is back on."),
+        Restored::AtLogin => format!("{why} macOS's {name} shortcut is back on after you next log in."),
+        Restored::Failed => format!("{why} macOS's {name} shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts."),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn write_symbolic(id: &str, entry: &str) -> Result<(), ()> {
+    let written = std::process::Command::new("/usr/bin/defaults")
+        .args(["write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add", id, entry])
+        .status();
+    if written.is_ok_and(|status| status.success()) { Ok(()) } else { Err(()) }
+}
+
+/// Applies a change to macOS's shortcuts now instead of at the next login.
+/// Returns whether it could; `event` names the change for telemetry.
+#[cfg(target_os = "macos")]
+fn activate_settings(event: &'static str) -> bool {
+    let activate = std::path::Path::new("/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings");
+    let applied = activate.exists() && std::process::Command::new(activate).arg("-u").status().is_ok_and(|status| status.success());
+    if !applied { crate::telemetry::capture(event, "activateSettings unavailable; applies at next login"); }
+    applied
+}
+
+/// Which macOS shortcut to turn off, the entry to write in its place, and
+/// the entry that turns it back on as it was.
 #[derive(Debug, PartialEq)]
 struct Release {
     id: String,
     entry: String,
+    restore: String,
 }
 
 /// The enabled macOS shortcut on `code` + `mods`, written back turned off with
@@ -201,13 +257,13 @@ fn plan_release(value: &serde_json::Value, code: u64, mods: u64) -> Result<Relea
     let params: Vec<u64> = params.iter().map(serde_json::Value::as_u64).collect::<Option<_>>().ok_or("Couldn't read that macOS shortcut.")?;
     if params.len() != 3 { return Err("Couldn't read that macOS shortcut.".into()); }
     let kind = entry.get("type").and_then(|kind| kind.as_str()).unwrap_or("standard");
-    if !kind.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("Couldn't read that macOS shortcut.".into()); }
-    Ok(Release { entry: disabled_entry(&params, kind), id })
+    if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("Couldn't read that macOS shortcut.".into()); }
+    Ok(Release { entry: symbolic_entry(false, &params, kind), restore: symbolic_entry(true, &params, kind), id })
 }
 
-fn disabled_entry(params: &[u64], kind: &str) -> String {
+fn symbolic_entry(enabled: bool, params: &[u64], kind: &str) -> String {
     let values: String = params.iter().map(|value| format!("<integer>{value}</integer>")).collect();
-    format!("<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array>{values}</array><key>type</key><string>{kind}</string></dict></dict>")
+    format!("<dict><key>enabled</key><{enabled}/><key>value</key><dict><key>parameters</key><array>{values}</array><key>type</key><string>{kind}</string></dict></dict>")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -383,6 +439,21 @@ mod tests {
     use crate::settings::DEFAULT_ASSISTANT_HOTKEY;
 
     #[test]
+    fn a_failed_take_says_where_macos_shortcut_stands() {
+        let why = "⌥⇧4 is taken.";
+        assert_eq!(rollback_message(why, "Spotlight", Restored::Now), "⌥⇧4 is taken. macOS's Spotlight shortcut is back on.");
+        assert_eq!(rollback_message(why, "Spotlight", Restored::AtLogin), "⌥⇧4 is taken. macOS's Spotlight shortcut is back on after you next log in.");
+        assert_eq!(rollback_message(why, "Spotlight", Restored::Failed), "⌥⇧4 is taken. macOS's Spotlight shortcut is still off: turn it back on in System Settings → Keyboard → Keyboard Shortcuts.");
+    }
+
+    #[test]
+    fn putting_macos_shortcut_back_reports_write_and_reload_results() {
+        assert_eq!(restored(true, || true), Restored::Now);
+        assert_eq!(restored(true, || false), Restored::AtLogin);
+        assert_eq!(restored(false, || panic!("no reload after a failed write")), Restored::Failed);
+    }
+
+    #[test]
     fn a_released_system_shortcut_is_written_off_with_its_keys_kept() {
         let prefs = serde_json::json!({"AppleSymbolicHotKeys":{
             "60":{"enabled":true,"value":{"parameters":[32,49,262144],"type":"standard"}},
@@ -392,7 +463,21 @@ mod tests {
         assert_eq!(plan_release(&prefs, 49, 1 << 20), Ok(Release {
             id: "64".into(),
             entry: "<dict><key>enabled</key><false/><key>value</key><dict><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array><key>type</key><string>standard</string></dict></dict>".into(),
+            restore: "<dict><key>enabled</key><true/><key>value</key><dict><key>parameters</key><array><integer>32</integer><integer>49</integer><integer>1048576</integer></array><key>type</key><string>standard</string></dict></dict>".into(),
         }));
+        // Its type is kept; one that can't be written back as it was is refused.
+        let with_type = |kind: &str| serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"parameters":[32,49,1048576],"type":kind}}}});
+        let special = plan_release(&with_type("special"), 49, 1 << 20).unwrap();
+        assert!(special.entry.contains("<false/>") && special.entry.contains("<string>special</string>"));
+        assert!(special.restore.contains("<true/>") && special.restore.contains("<string>special</string>"), "the way back keeps it too");
+        for bad in ["", "a<b", "x\"y"] {
+            assert!(plan_release(&with_type(bad), 49, 1 << 20).is_err(), "type {bad:?}");
+        }
+        // Only the usual three parameters are copied.
+        for params in [serde_json::json!([32, 49]), serde_json::json!([32, 49, 1048576, 0])] {
+            let odd = serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"parameters":params.clone(),"type":"standard"}}}});
+            assert!(plan_release(&odd, 49, 1 << 20).is_err(), "{params}");
+        }
         assert!(plan_release(&prefs, 49, (1 << 20) | (1 << 19)).is_err(), "Finder search is already off");
         // An entry it can't copy whole is left alone, never written back short.
         let short = serde_json::json!({"AppleSymbolicHotKeys":{"64":{"enabled":true,"value":{"parameters":[32,"x",1048576]}}}});

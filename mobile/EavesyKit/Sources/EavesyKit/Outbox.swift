@@ -42,13 +42,22 @@ public struct OutboxItem: Codable, Identifiable, Sendable, Equatable {
     /// The note or image file, inside the item's folder.
     public var file: String?
     public var contentType: String?
-    /// A note's text, or what the cloud wrote about a recording.
+    /// A note's text, the words read in a picture, or what the cloud wrote about a recording.
     public var text: String?
     public var segments: [Segment] = []
     public var durationMs = 0
     /// The meeting or capture id once the server has it.
     public var remoteId: String?
     public var finalized = false
+    /// An image's small picture has been given to the account. Optional so
+    /// items saved by an earlier build still load.
+    public var thumbUploaded: Bool?
+    /// The words read in an image (kept in `text`) have been given to the
+    /// account. Optional for the same reason.
+    public var textUploaded: Bool?
+    /// A recording of a meeting: the account links it to the calendar event it
+    /// falls in and names it after that. Optional for the same reason.
+    public var meeting: Bool?
     public var attempts = 0
     public var nextAttemptAt: Date?
     public var lastError: String?
@@ -73,17 +82,34 @@ public final class OutboxStore: @unchecked Sendable {
     private var cache: [UUID: OutboxItem] = [:]
     private var observers: [@Sendable () -> Void] = []
 
-    public init(root: URL) throws {
+    /// `loadNow: false` leaves reading what is already on disk to `load()`, so
+    /// an app can draw its first screen before touching the outbox.
+    public init(root: URL, loadNow: Bool = true) throws {
         self.root = root
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if loadNow { load() }
+    }
+
+    /// Reads the items on disk that this store doesn't hold yet. Safe to call
+    /// off the main thread and more than once: anything saved since the store
+    /// was made (a recording that has just started, say) is left as it is.
+    public func load() {
         let decoder = JSONDecoder()
+        var found: [OutboxItem] = []
         for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("item.json")),
                   var item = try? decoder.decode(OutboxItem.self, from: data) else { continue }
             // The app died while recording: what reached disk is the recording.
             if item.state == .recording { item.state = .pending }
-            cache[item.id] = item
+            found.append(item)
         }
+        lock.withLock {
+            // Not one saved since (it is newer than the disk), nor one removed while this was reading.
+            for item in found where cache[item.id] == nil && FileManager.default.fileExists(atPath: folder(for: item.id).path) {
+                cache[item.id] = item
+            }
+        }
+        notify()
     }
 
     public func folder(for id: UUID) -> URL {
@@ -127,8 +153,11 @@ public final class OutboxStore: @unchecked Sendable {
     }
 
     public func remove(_ id: UUID) {
-        lock.withLock { _ = cache.removeValue(forKey: id) }
-        try? FileManager.default.removeItem(at: folder(for: id))
+        // The folder goes under the lock too, so `load` never finds it without its cache entry.
+        lock.withLock {
+            cache.removeValue(forKey: id)
+            try? FileManager.default.removeItem(at: folder(for: id))
+        }
         notify()
     }
 

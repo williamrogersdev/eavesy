@@ -536,7 +536,7 @@ pub fn toggle(app: &AppHandle, view: View) {
         if is_visible(&handle) {
             let _ = handle.emit_to(LABEL, "clipboard:shortcut", view);
         } else {
-            show_on_main(&handle, view);
+            show_on_main(&handle, view, true);
         }
     });
 }
@@ -544,7 +544,7 @@ pub fn toggle(app: &AppHandle, view: View) {
 /// Opens the panel on `view`, whether or not it is already open.
 pub fn open(app: &AppHandle, view: View) {
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || show_on_main(&handle, view));
+    let _ = app.run_on_main_thread(move || show_on_main(&handle, view, false));
 }
 
 /// Where the panel goes: centred on the screen the pointer is on, a little
@@ -569,13 +569,42 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = window.set_position(tauri::LogicalPosition::new(x, y));
 }
 
-fn show_on_main(app: &AppHandle, view: View) {
-    let Some(window) = app.get_webview_window(LABEL) else { return };
-    let was_visible = is_visible(app);
+/// An open asked for before the panel's page was listening, and the app
+/// the paste goes to, read when the shortcut was pressed.
+#[derive(Debug)]
+struct Request { view: View, target: Option<String> }
+
+impl PartialEq for Request {
+    fn eq(&self, other: &Self) -> bool { self.view == other.view }
+}
+
+static GATE: crate::lazy_panel::Gate<Request> = crate::lazy_panel::Gate::new();
+
+/// `toggle`: a shortcut press, which cancels the same open still waiting.
+fn show_on_main(app: &AppHandle, view: View, toggle: bool) {
+    use crate::lazy_panel::Open;
+    let window = app.get_webview_window(LABEL);
     // The app the paste will go to: the one in front now, never Eavesy.
     let target = crate::app_menu::frontmost().and_then(|(_, name)| name);
-    if !was_visible { place(app, &window); }
-    imp::show(app, &window);
+    match GATE.open(Request { view, target }, window.is_some(), toggle, std::time::Instant::now()) {
+        Open::Show(request) => present(app, &window.expect("built"), request),
+        Open::Build => {
+            // Built on first use: a hidden panel's web view is its own
+            // process, tens of MB, kept for a panel most sessions never open.
+            if let Err(error) = install(app) {
+                GATE.failed();
+                if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
+                crate::telemetry::capture("clipboard.install", &error);
+            }
+        }
+        Open::Wait | Open::Cancelled => {}
+    }
+}
+
+fn present(app: &AppHandle, window: &tauri::WebviewWindow, Request { view, target }: Request) {
+    let was_visible = is_visible(app);
+    if !was_visible { place(app, window); }
+    imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "clipboard:opened", serde_json::json!({ "view": view, "target": target, "fresh": !was_visible }));
 }
@@ -583,6 +612,7 @@ fn show_on_main(app: &AppHandle, view: View) {
 /// Closes the panel and hands the keyboard back to the app it opened over,
 /// unless Eavesy's own panel is what took it.
 fn hide_on_main(app: &AppHandle) {
+    GATE.dismissed();
     if !is_visible(app) { return; }
     imp::hide(app);
     if !crate::panel::is_visible(app) {
@@ -594,9 +624,19 @@ pub fn is_visible(app: &AppHandle) -> bool {
     imp::is_visible(app)
 }
 
-/// Builds the panel, hidden, so the first press of the shortcut opens it at
-/// once instead of waiting for a web view to start.
-pub fn install(app: &AppHandle) -> Result<(), String> {
+/// The panel's page is listening: an open that built it can show it now,
+/// with nothing blank on screen and no `clipboard:opened` lost.
+#[tauri::command]
+pub fn clipboard_ready(app: AppHandle) {
+    let Some(request) = GATE.ready(std::time::Instant::now()) else { return };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(LABEL) { present(&handle, &window, request); }
+    });
+}
+
+/// Builds the panel, hidden. Done on first use, not at launch.
+fn install(app: &AppHandle) -> Result<(), String> {
     let window = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("clipboard.html".into()))
         .title("Eavesy Clipboard")
         .inner_size(SIZE.0, SIZE.1)

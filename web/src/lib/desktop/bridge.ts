@@ -1233,11 +1233,15 @@ export async function onFnChord(cb: (accelerator: string) => void): Promise<Unli
 /**
  * Turns off the macOS keyboard shortcut on `accelerator` (default: `action`'s
  * saved keys), like Spotlight's ⌘Space, then gives `action` those keys.
- * Resolves to the macOS shortcut's name; rejects with a sentence to show.
+ * Resolves to what macOS calls that shortcut (`name`) and whether the change
+ * applies now (`appliedNow`; false means after the next login), or null
+ * outside the desktop app. Rejects with a sentence to show that describes the
+ * failure; when Eavesy couldn't take the keys after macOS's shortcut was
+ * turned off, it also says whether that shortcut was put back.
  */
-export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<string | null> {
+export async function releaseSystemShortcut(action: HotkeyAction, accelerator?: string): Promise<{ name: string; appliedNow: boolean } | null> {
   if (!isDesktop()) return null;
-  return invoke<string>('release_system_shortcut', { action, accelerator });
+  return invoke<{ name: string; appliedNow: boolean }>('release_system_shortcut', { action, accelerator });
 }
 
 export async function openKeyboardSettings(inputMonitoring = false): Promise<void> {

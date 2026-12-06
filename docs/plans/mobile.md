@@ -9,18 +9,29 @@ what exists today, the architecture doc wins.
 
 ## What the app is for
 
-A companion to the Mac app. You open it, or don't even open it, and capture one
-of four things:
+Eavesy on the phone, not a recorder beside it. It does three things:
 
-- a **voice note**
+**Captures.** You open it, or don't even open it, and keep one of:
+
+- a **recording**: a meeting you are in, or a voice note to yourself
 - a **typed note**
 - a **picture**
 - a **screenshot**
 
-Each one is saved on the phone at once, goes to your account when there is a
-network, and shows up on your Macs and at eavesy.com. What you saved elsewhere
-shows up on the phone. AI features (search, ask, summaries) run on what is in
-the account.
+**Understands.** A recording comes back as more than a transcript: who spoke,
+what it was about, what was decided, who does what by when, what to follow up
+and what is still open. A recording made during a meeting in your calendar is
+filed under that meeting, with who was invited, wherever it was recorded: this
+phone, a Mac, or the notetaker that joined the call.
+
+**Answers.** Ask Eavesy a question and it reads everything in your account
+(meetings, voice notes, notes, pictures, from every device) and answers from
+it, saying which recording or note each fact came from. Ask from the library,
+or from inside one recording about that recording.
+
+Each capture is saved on the phone at once, goes to your account when there is
+a network, and shows up on your Macs and at eavesy.com. What you saved
+elsewhere shows up on the phone.
 
 Three rules decide every trade-off below:
 
@@ -172,7 +183,7 @@ file on disk, which is what background sessions need.
 
 | Kind | Today | Proposed |
 |---|---|---|
-| Picture | JPEG 0.85, camera size | HEIC, long edge at most 3,072 px. About 1 MB. The server already accepts `image/heic`. |
+| Picture | JPEG 0.85, camera size | JPEG 0.8, long edge at most 3,072 px. About 1 MB. Not HEIC: nothing on the server converts it, and only Safari can show it. A HEIC picked from Photos is converted too. |
 | Screenshot | Whatever was shared | Kept as PNG, untouched. Text has to stay sharp. |
 | Voice | AAC 64 kbps, 48 kHz mono | AAC 32 kbps, 24 kHz mono. Half the bytes; Whisper resamples to 16 kHz anyway. Check transcript quality on a few real recordings before switching. |
 | Note | Markdown file | Unchanged. |
@@ -221,11 +232,15 @@ voice note is ready", sent when the summary lands, opening straight to it.
 Everything else is silent. Before building, confirm with a short spike that a
 Worker can reach `api.push.apple.com` (APNs requires HTTP/2).
 
-**Thumbnails (new).** `GET /api/devices/captures/{id}?w=320` returns a small
-image, made once at upload time or on first request and stored in R2 beside
-the original. List rows use it; the original loads only in the detail view.
-For a capture made on this phone, the thumbnail is cut locally at save time
-and never downloaded.
+**Thumbnails (new).** The device that makes an image capture also makes a
+small JPEG of it (800 px on the long edge, under 256 KB) and gives it to the
+account with `PUT /api/devices/captures/{id}/thumb`. Other devices read it
+with `GET /api/devices/captures/{id}?thumb=1`. The server does no image work:
+there is no resizing binding in `web/`, and the phone already has the pixels.
+A capture with no thumbnail (an older one, or one from a device that doesn't
+send them yet) answers 404, and the phone makes one from the original, once,
+and keeps it. List rows use the thumbnail; the original loads only in the
+detail view. For a capture made on this phone, nothing is downloaded at all.
 
 **Edits and conflicts.** Pictures, screenshots and recordings never change
 after capture, so they cannot conflict. Notes can be edited on any device
@@ -280,8 +295,10 @@ budget.
 |---|---|---|
 | Transcript, title, summary of a voice note | Existing pipeline (`/api/sessions`, processing queue). Already works. | None |
 | Search | Local FTS5 answers as you type; server semantic search (`/api/search`) merges in when online | Accept device tokens on `/api/search` |
-| Ask your library | `/api/assistant/library` already accepts device tokens. One input at the top of the library; answers stream in and cite items you can tap. | None expected; confirm its response shape |
-| Ask about one item | `/api/meetings/{id}/chat` already accepts device tokens | Same for captures, later |
+| Ask Eavesy | `POST /api/assistant/turn` with `features: ["phone"]`. The server runs the library tools itself (search, list, read a recording, action items, projects) and returns the answer; the phone sends only the conversation and its clock. An Ask button in the title bar, and typing a question into search offers to ask it. | A `phone` feature: the library tools only, and a prompt about the phone rather than the Mac |
+| Ask about one recording | `/api/meetings/{id}/chat`, from the recording's page. Answered from its transcript and summary. | None |
+| Meeting summary | `/api/sessions/{id}/result` already returns the overview, decisions, action items (owner, due), follow-ups and open questions. The phone shows all of them, the user's own notes, and who spoke. | None |
+| The meeting you are in | `GET /api/calendar-events` gives the meeting under way and the next one. The library offers it with one Record button from 30 minutes before; the recording is sent with `kind: "meeting"`, so the server links it to the event and briefs the summary with the title and attendees. | None |
 | Text in pictures and screenshots | Vision text recognition on the phone at save time (a system framework, no download). The text feeds local search at once and is sent to the account so the Mac and site can search it too. | A small route to store it in `captures.transcript`, which exists and is unused for images |
 | Live captions while recording | On-device speech recognition. Later, and only if it holds the launch and battery budgets. | None |
 
@@ -309,7 +326,7 @@ All in `web/`, all additive, all behind the existing device-token auth
 |---|---|
 | `GET /api/devices/changes` (unified feed with deletions) | Medium |
 | Deletes bump `updated_at`; device-token `DELETE /api/devices/captures/{id}` | Small |
-| Thumbnails: `?w=` on `GET /api/devices/captures/{id}` | Small |
+| Thumbnails: `PUT /api/devices/captures/{id}/thumb` and `?thumb=1` on the `GET` | Small |
 | `x-if-updated-at` on note `PUT`, answering 409 | Small |
 | Device tokens on `/api/search` | Small |
 | Store recognized text for an image capture | Small |
@@ -322,26 +339,34 @@ Migrations only add columns, tables and enum values.
 
 Each step is its own PR and leaves the app shippable.
 
-1. **Make what exists fast.** Launch work off the main thread, signposts and
-   MetricKit for launch and save times, a CI step that reports the thinned app
-   size. HEIC resize for pictures. Voice bitrate after a quality check.
+1. **Make what exists fast.** Launch work off the main thread, signposts for
+   launch and save times, a CI step that reports the app size. Pictures sized
+   before upload. Voice bitrate after a quality check.
 2. **Feed and database.** `GET /api/devices/changes`, `library.sqlite`, paged
    list, deletions, thumbnails. Outbox pruning. This removes the 100-item
    ceiling.
-3. **Uploads that finish by themselves.** App Group storage, shared Keychain,
+3. **Ask and meetings.** Ask Eavesy over the whole account and about one
+   recording, the full meeting summary, the calendar's current meeting with
+   one-tap Record. Moved up: this is what makes the phone Eavesy rather than a
+   recorder.
+4. **Uploads that finish by themselves.** App Group storage, shared Keychain,
    background `URLSession`, share extension uploading alone, the
    content-carrying intent and the one-press screenshot shortcut.
-4. **Edit, delete, play.** Note editing with the conflict rule, deleting,
-   audio playback in the detail view.
-5. **Search and ask.** Local FTS, `/api/search` for devices, the ask input,
-   on-device text recognition for images.
-6. **Push and presence.** APNs spike, then registration, silent sync pushes,
+5. **Edit, delete, play.** Note editing with the conflict rule, deleting
+   (a finished recording needs a device-token delete on the server), audio
+   playback in the detail view.
+6. **Deeper understanding.** On-device text recognition for pictures (built:
+   `TextReader`, sent with `PUT /api/devices/captures/{id}/text`), server
+   semantic search merged into local search, answers that link to the items
+   they cite, action items across meetings as their own view (built: `TodoView`,
+   read-only), asking by voice.
+7. **Push and presence.** APNs spike, then registration, silent sync pushes,
    the "ready" notification, background refresh, the recording Live Activity
    and widgets.
-7. **Release.** Signing team, CI archive, TestFlight.
+8. **Release.** Signing team, CI archive, TestFlight.
 
-Steps 1 to 3 are what "tap and start, never lose it, quick" depends on. Steps
-4 to 6 can be reordered freely.
+Steps 1, 2 and 4 are what "tap and start, never lose it, quick" depends on.
+Step 3 is what makes it worth opening. Steps 5 to 7 can be reordered freely.
 
 ## Open questions
 

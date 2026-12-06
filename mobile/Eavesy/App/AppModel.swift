@@ -30,25 +30,23 @@ final class QuickActions {
     }
 }
 
-/// A row in the library: something on this phone, or something from the account.
+/// A row in the library: something still in this phone's outbox, or
+/// something in the account.
 enum LibraryEntry: Identifiable {
     case local(OutboxItem)
-    case session(RemoteSession)
-    case capture(RemoteCapture)
+    case remote(LibraryRow)
 
     var id: String {
         switch self {
         case .local(let item): "local-\(item.id.uuidString)"
-        case .session(let session): "session-\(session.id)"
-        case .capture(let capture): "capture-\(capture.id)"
+        case .remote(let item): item.id
         }
     }
 
     var date: Date {
         switch self {
         case .local(let item): item.createdAt
-        case .session(let session): Date(timeIntervalSince1970: session.startedAt / 1_000)
-        case .capture(let capture): Date(timeIntervalSince1970: capture.createdAt / 1_000)
+        case .remote(let item): item.date
         }
     }
 }
@@ -70,11 +68,28 @@ final class AppModel {
     private let credentials = Credentials()
     private let tokenBox: TokenBox
     private let deviceId: UUID
-    private let cacheURL: URL
+    private let libraryURL: URL
+    /// Thumbnails and originals already fetched. Safe to lose.
+    let media: MediaCache
+    /// The account's library on this phone, opened after the first screen is up.
+    private(set) var library: LibraryStore?
+    private var librarySync: LibrarySync?
+    private static let pageSize = 50
 
     private(set) var items: [OutboxItem] = []
-    private(set) var remoteSessions: [RemoteSession] = []
-    private(set) var remoteCaptures: [RemoteCapture] = []
+    /// What was kept on this phone has been read from disk. Until then the
+    /// list is not empty, only not yet known.
+    private(set) var loaded = false
+    private var boot: Task<Void, Never>?
+    /// The rows of the account's library that are loaded: the newest page,
+    /// and each page scrolled to since.
+    private(set) var remote: [LibraryRow] = []
+    private(set) var hasMore = false
+    private(set) var remoteCount = 0
+    private(set) var filter = LibraryFilter.all
+    private(set) var query = ""
+    /// Goes up whenever the library changed, so a page showing one item reads it again.
+    private(set) var revision = 0
     private(set) var signedIn = false
     private(set) var account: Account?
     var signIn = SignIn.idle
@@ -86,9 +101,17 @@ final class AppModel {
     private var revokeFailures = 0
     private var revokeRetryAt = Date.distantPast
     private var startingRecording = false
+    private var importing = false
     private(set) var recordingSince: Date?
     private(set) var level = 0.0
     var isRecording: Bool { recorder != nil }
+
+    /// The meeting under way or about to start, from the account's calendars.
+    private(set) var calendar: CalendarNow?
+    /// What the user's meetings left open, a group per meeting.
+    private(set) var todo: [TodoGroup] = []
+    /// The conversation with Eavesy that is open, if one is.
+    var asking: AskScope?
 
     // What the capture screen should present next.
     var composingNote = false
@@ -104,8 +127,12 @@ final class AppModel {
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // The outbox is this phone's copy of what it captured; never start without it.
-        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true))
-        cacheURL = support.appendingPathComponent("library.json")
+        // Its files are read after the first screen is up: see `boot`.
+        store = try! OutboxStore(root: support.appendingPathComponent("Outbox", isDirectory: true), loadNow: false)
+        libraryURL = support.appendingPathComponent("library.sqlite")
+        media = MediaCache(root: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Media", isDirectory: true))
+        // The list an earlier build kept whole in one file.
+        let oldCache = support.appendingPathComponent("library.json")
         base = Self.apiBase()
 
         let defaults = UserDefaults.standard
@@ -126,21 +153,44 @@ final class AppModel {
         self.api = api
         engine = SyncEngine(store: store, api: api)
         signedIn = box.value != nil
-        items = store.items
-        loadCache()
 
         store.observe { [weak self] in
-            Task { @MainActor in self?.items = self?.store.items ?? [] }
+            Task { @MainActor in
+                self?.items = self?.store.items ?? []
+                self?.readWords()
+            }
         }
         path.pathUpdateHandler = { [weak self] update in
             guard update.status == .satisfied else { return }
             Task { @MainActor in
+                // Not before the outbox has been read: there would be nothing to send.
+                await self?.boot?.value
                 self?.revokePending()
                 self?.sync()
             }
         }
         path.start(queue: .global(qos: .utility))
         QuickActions.shared.attach { [weak self] in self?.run($0) }
+
+        // The first screen is drawn with nothing loaded. Reading the outbox and
+        // the cached list happens off the main thread, and the list fills in.
+        if signedIn, let saved = defaults.data(forKey: "account") { account = try? JSONDecoder().decode(Account.self, from: saved) }
+        boot = Task { [weak self, store, libraryURL] in
+            let library = await Task.detached(priority: .userInitiated) { () -> LibraryStore? in
+                store.load()
+                try? FileManager.default.removeItem(at: oldCache)
+                return try? LibraryStore(url: libraryURL)
+            }.value
+            guard let self else { return }
+            self.items = store.items
+            self.library = library
+            if let library { self.librarySync = LibrarySync(library: library, outbox: store, api: self.api, media: self.media) }
+            // Signed out before this finished: what the file holds belongs to no one now.
+            if !self.signedIn { library?.clear() }
+            self.reload()
+            self.loaded = true
+            Launch.libraryReady()
+        }
     }
 
     /// eavesy.com, or the server a debug build was pointed at (`-apiBase http://localhost:4173`).
@@ -153,52 +203,110 @@ final class AppModel {
 
     // MARK: Library
 
-    /// Everything, newest first: this phone's captures, then the account's
-    /// items that aren't already shown as one of them.
-    var library: [LibraryEntry] {
-        let localCaptureIds = Set(items.map { $0.id.uuidString.lowercased() })
+    /// What the list shows, newest first: the loaded rows of the account's
+    /// library, and what is still in this phone's outbox.
+    var entries: [LibraryEntry] {
+        // Something the account has and the outbox still holds is shown once, as the outbox's.
+        let localIds = Set(items.map { $0.id.uuidString.lowercased() })
         let localRemoteIds = Set(items.compactMap(\.remoteId))
-        var entries = items.map(LibraryEntry.local)
-        entries += remoteSessions.filter { !localRemoteIds.contains($0.id) }.map(LibraryEntry.session)
-        entries += remoteCaptures
-            .filter { !localRemoteIds.contains($0.id) && !localCaptureIds.contains($0.clientCaptureId?.lowercased() ?? "") }
-            .map(LibraryEntry.capture)
-        return entries.sorted { $0.date > $1.date }
+        var rows = remote
+            .filter { !localRemoteIds.contains($0.remoteId) && !localIds.contains($0.clientId ?? "") }
+            .map(LibraryEntry.remote)
+        // Below the last loaded row the list isn't known yet; older outbox items wait for their page.
+        let floor = hasMore ? remote.last?.date : nil
+        rows += items.filter { item in matches(item) && (floor.map { item.createdAt >= $0 } ?? true) }.map(LibraryEntry.local)
+        return rows.sorted { $0.date > $1.date }
     }
+
+    /// Nothing kept anywhere: the first-run page, not "no matches".
+    var isEmpty: Bool { items.isEmpty && remoteCount == 0 }
 
     var waitingToSync: Int { items.filter { $0.state == .pending }.count }
 
+    /// One entry by its row id, for the page that shows it.
+    func entry(_ id: String) -> LibraryEntry? {
+        _ = revision
+        guard id.hasPrefix("local-") else { return library?.item(id).map(LibraryEntry.remote) }
+        let uuid = String(id.dropFirst("local-".count))
+        if let item = items.first(where: { $0.id.uuidString == uuid }) { return .local(item) }
+        // It has left the outbox for the account while its page was open.
+        return library?.item(clientId: uuid).map(LibraryEntry.remote)
+    }
+
+    /// Narrows the list to a kind, to what matches some words, or both.
+    func show(_ filter: LibraryFilter, matching query: String) {
+        guard filter != self.filter || query != self.query else { return }
+        self.filter = filter
+        self.query = query
+        remote = []
+        reload()
+    }
+
+    /// Reads the next page when the list is scrolled to its end.
+    func loadMore() {
+        guard hasMore, let library, let last = remote.last else { return }
+        let page = library.page(filter, after: last, limit: Self.pageSize)
+        remote += page
+        hasMore = page.count == Self.pageSize
+    }
+
+    /// Reads the loaded rows again after something changed, keeping as many as were loaded.
+    private var readingWords = false
+    private var wordsTried: Set<UUID> = []
+
+    private func reload() {
+        guard let library, signedIn else {
+            (remote, hasMore, remoteCount) = ([], false, 0)
+            return
+        }
+        if query.isEmpty {
+            let limit = max(Self.pageSize, remote.count)
+            remote = library.page(filter, limit: limit)
+            hasMore = remote.count == limit
+        } else {
+            remote = library.search(query, filter: filter, limit: 100)
+            hasMore = false
+        }
+        remoteCount = library.count
+        revision += 1
+    }
+
+    private func matches(_ item: OutboxItem) -> Bool {
+        let kind: LibraryFilter = switch item.kind {
+        case .recording: item.durationMs > 20 * 60 * 1_000 ? .meetings : .voice
+        case .note: .notes
+        case .photo, .screenshot: .pictures
+        }
+        guard filter == .all || filter == kind else { return false }
+        return query.isEmpty || [item.title, item.text ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    /// Brings in what changed in the account since the last time.
     func refresh() async {
-        guard signedIn else { return }
+        await boot?.value
+        guard signedIn, let librarySync else { return }
         do {
-            async let sessions = api.sessions()
-            async let captures = api.captures()
-            (remoteSessions, remoteCaptures) = try await (sessions, captures)
-            saveCache()
-            if account == nil { account = try? await api.account() }
+            // The calendar is a nicety: its failure never hides the library.
+            async let meetings = try? api.calendar()
+            async let open = try? api.todo()
+            try await librarySync.pull()
+            calendar = await meetings ?? calendar
+            todo = await open.map(Todo.groups) ?? todo
+            if account == nil, let account = try? await api.account() {
+                self.account = account
+                UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: "account")
+            }
         } catch APIError.unauthorized {
             tokenRejected()
         } catch {
-            // Offline: the cached list stays on screen.
+            // Offline: what the phone already has stays on screen.
         }
+        reload()
     }
 
-    private struct Cache: Codable {
-        var sessions: [RemoteSession]
-        var captures: [RemoteCapture]
-        var account: Account?
-    }
-
-    private func loadCache() {
-        guard signedIn, let data = try? Data(contentsOf: cacheURL), let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
-        remoteSessions = cache.sessions
-        remoteCaptures = cache.captures
-        account = cache.account
-    }
-
-    private func saveCache() {
-        let cache = Cache(sessions: remoteSessions, captures: remoteCaptures, account: account)
-        try? JSONEncoder().encode(cache).write(to: cacheURL, options: .atomic)
+    /// Keeps a note's text once it has been read, so it opens and searches offline.
+    func remember(text: String, for item: LibraryRow) {
+        library?.setBody(text, for: item.id)
     }
 
     // MARK: Capture
@@ -212,7 +320,9 @@ final class AppModel {
         }
     }
 
-    func startRecording() async {
+    /// `meeting`: record this calendar meeting, so the account files the
+    /// recording under it with who was invited.
+    func startRecording(for meeting: CalendarEvent? = nil) async {
         // Claimed before the first await, so two quick taps start one recording.
         guard recorder == nil, !startingRecording else { return }
         startingRecording = true
@@ -222,7 +332,7 @@ final class AppModel {
             return
         }
         do {
-            let recorder = try Recorder(store: store)
+            let recorder = try Recorder(store: store, meeting: meeting?.title)
             recorder.onLevel = { [weak self] in self?.level = $0 }
             recorder.onSegment = { [weak self] in self?.sync() }
             recorder.onInterrupted = { [weak self] in self?.stopRecording() }
@@ -265,8 +375,40 @@ final class AppModel {
         keep { try store.addNote(trimmed) }
     }
 
+    /// Keeps image bytes as picked. A picture is first sized for the account
+    /// (`ImageEncoder`); a screenshot is kept exactly as it is.
+    /// The sizing takes a moment off the main thread, so the outbox write
+    /// follows the tap by a few tens of milliseconds rather than blocking it.
     func saveImage(_ data: Data, kind: OutboxItem.Kind) {
-        keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+        guard kind == .photo else {
+            keep { try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind) }
+            return
+        }
+        Task {
+            // Never the bytes as they came: an unconverted HEIC is a picture most browsers can't show.
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: data) }).value else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: ImageBytes.contentType(bytes), kind: .photo) }
+        }
+    }
+
+    /// Keeps a frame from the camera.
+    func savePhoto(_ image: UIImage) {
+        guard let frame = image.cgImage else {
+            // No bitmap behind it (rare): go through its bytes, which are sized the same way.
+            if let data = image.jpegData(compressionQuality: 1) { saveImage(data, kind: .photo) } else { notice = "Couldn't save that picture." }
+            return
+        }
+        let orientation = CGImagePropertyOrientation(image.imageOrientation).rawValue
+        Task {
+            guard let bytes = await Task.detached(priority: .userInitiated, operation: { ImageEncoder.photo(from: frame, orientation: orientation) }).value else {
+                notice = "Couldn't save that picture."
+                return
+            }
+            keep { try store.addImage(bytes, contentType: "image/jpeg", kind: .photo) }
+        }
     }
 
     func discard(_ item: OutboxItem) {
@@ -283,9 +425,34 @@ final class AppModel {
         sync()
     }
 
+    /// Reads the words in pictures that haven't been read yet, one at a time
+    /// and off the main thread, so they search on this phone whether or not it
+    /// is signed in. One that was already in the account goes up again with its words.
+    private func readWords() {
+        guard !readingWords,
+              let item = items.first(where: { ($0.kind == .photo || $0.kind == .screenshot) && $0.text == nil && !wordsTried.contains($0.id) }),
+              let file = store.fileURL(item) else { return }
+        readingWords = true
+        wordsTried.insert(item.id)
+        let store = store
+        Task {
+            let words = await Task.detached(priority: .utility) { TextReader.read(file) ?? "" }.value
+            readingWords = false
+            let saved = try? store.update(item.id) {
+                guard $0.text == nil else { return }
+                $0.text = words
+                if !words.isEmpty, $0.state == .synced, $0.textUploaded != true { $0.state = .pending }
+            }
+            if saved?.state == .pending { sync() }
+            // Saving tells the observer, which comes back here for the next one;
+            // when nothing was saved, ask for it directly.
+            if saved == nil { readWords() }
+        }
+    }
+
     private func keep(_ save: () throws -> OutboxItem) {
         do {
-            _ = try save()
+            _ = try Launch.signposter.withIntervalSignpost("save capture") { try save() }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             sync()
         } catch {
@@ -297,23 +464,46 @@ final class AppModel {
     func importShared() {
         guard let inbox = SharedInbox.url,
               let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey]) else { return }
-        for file in files {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            do {
-                if file.pathExtension == "txt" {
-                    try store.addNote(String(decoding: data, as: UTF8.self), at: date)
-                } else {
-                    let type = ImageBytes.contentType(data)
-                    // A PNG from the share sheet is almost always a screenshot.
-                    try store.addImage(data, contentType: type, kind: type == "image/png" ? .screenshot : .photo, at: date)
+        guard !files.isEmpty, !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            for file in files {
+                let date = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+                // Read, and for a picture sized, off the main thread.
+                let shared = await Task.detached(priority: .userInitiated) { () -> Shared? in
+                    guard let data = try? Data(contentsOf: file) else { return nil }
+                    if file.pathExtension == "txt" { return .note(String(decoding: data, as: UTF8.self)) }
+                    // A PNG from the share sheet is almost always a screenshot, kept as it is.
+                    if ImageBytes.contentType(data) == "image/png" { return .image(data, .screenshot) }
+                    guard ImageEncoder.isImage(data) else { return .unreadable }
+                    // Any other picture goes through the encoder: a GIF or WebP stays as it is,
+                    // the rest is sized and made a JPEG. One that couldn't be made this time
+                    // (nil) stays in the inbox.
+                    return ImageEncoder.photo(from: data).map { .image($0, .photo) }
+                }.value
+                do {
+                    switch shared {
+                    case .note(let text): try store.addNote(text, at: date)
+                    case .image(let data, let kind): try store.addImage(data, contentType: ImageBytes.contentType(data), kind: kind, at: date)
+                    // Not a picture and never will be: nothing to keep.
+                    case .unreadable: break
+                    // Couldn't be read or sized just now: left in the inbox for the next launch.
+                    case nil: continue
+                    }
+                    try FileManager.default.removeItem(at: file)
+                } catch {
+                    // Left in the inbox for the next launch.
                 }
-                try FileManager.default.removeItem(at: file)
-            } catch {
-                // Left in the inbox for the next launch.
             }
+            sync()
         }
-        sync()
+    }
+
+    private enum Shared: Sendable {
+        case note(String)
+        case image(Data, OutboxItem.Kind)
+        case unreadable
     }
 
     // MARK: Sync
@@ -351,11 +541,15 @@ final class AppModel {
     }
 
     func becameActive() {
-        revokePending()
-        importShared()
-        sync()
-        Task { await refresh() }
-        listenLive()
+        Task {
+            // Not before the outbox has been read: there would be nothing to send.
+            await boot?.value
+            revokePending()
+            importShared()
+            sync()
+            listenLive()
+            await refresh()
+        }
     }
 
     /// Hears at once when another device saves something, and refreshes.
@@ -509,9 +703,12 @@ final class AppModel {
         tokenBox.value = nil
         signedIn = false
         account = nil
-        remoteSessions = []
-        remoteCaptures = []
-        try? FileManager.default.removeItem(at: cacheURL)
+        calendar = nil
+        todo = []
+        UserDefaults.standard.removeObject(forKey: "account")
+        library?.clear()
+        media.clear()
+        reload()
     }
 }
 

@@ -46,10 +46,12 @@ final class Recorder: @unchecked Sendable {
     private var writeFailed = false
     private var interruption: NSObjectProtocol?
 
-    init(store: OutboxStore) throws {
+    /// `meeting`: a calendar meeting being recorded, named after it.
+    init(store: OutboxStore, meeting: String? = nil) throws {
         self.store = store
-        var item = OutboxItem(kind: .recording, title: "Voice note", state: .recording)
+        var item = OutboxItem(kind: .recording, title: meeting ?? "Voice note", state: .recording)
         item.createdAt = startedAt
+        if meeting != nil { item.meeting = true }
         id = item.id
         try store.save(item)
     }

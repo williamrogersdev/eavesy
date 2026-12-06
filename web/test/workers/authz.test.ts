@@ -262,6 +262,25 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       unauthenticated: SIGNED_IN,
       crossUser: { call: { path: `/api/devices/captures/${CAPTURE}`, params: { id: CAPTURE } }, status: 404 },
     },
+    DELETE: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/devices/captures/${CAPTURE}`, params: { id: CAPTURE } }, status: 404 },
+    },
+  },
+  '/api/devices/captures/$id/text': {
+    PUT: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/devices/captures/${CAPTURE}/text`, params: { id: CAPTURE }, body: new TextEncoder().encode('Read from the picture'), headers: { 'content-type': 'text/plain' } }, status: 404 },
+    },
+  },
+  '/api/devices/captures/$id/thumb': {
+    PUT: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/devices/captures/${CAPTURE}/thumb`, params: { id: CAPTURE }, body: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), headers: { 'content-type': 'image/jpeg' } }, status: 404 },
+    },
+  },
+  '/api/devices/changes': {
+    GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/devices/changes' }, excludes: [CAPTURE, MEETING] } },
   },
   '/api/devices/captures/context': {
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'uploads a screen context capture owned by the calling device’s user' },

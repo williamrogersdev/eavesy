@@ -1068,22 +1068,40 @@ pub fn check_all_hotkeys(app: AppHandle) -> crate::shortcut_conflicts::SavedConf
     crate::shortcut_conflicts::check_saved(&hotkeys::Bindings::of(&settings))
 }
 
+/// What the Settings row says after "Turn off in macOS".
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleasedShortcut {
+    /// What macOS calls the shortcut it turned off, like "Spotlight".
+    name: String,
+    /// False when the change takes effect at the next login instead of now.
+    applied_now: bool,
+}
+
 /// Turns off the macOS shortcut on `accelerator` (like Spotlight's ⌘Space),
 /// then gives `action` those keys, so Eavesy gets them. `accelerator`
-/// defaults to `action`'s saved shortcut. Returns what macOS called the
-/// shortcut it turned off; fails when Eavesy then can't take the keys, so the
-/// UI never reports success with neither shortcut working.
+/// defaults to `action`'s saved shortcut. When Eavesy then can't take the
+/// keys, macOS's shortcut is turned back on and the error says so, so nobody
+/// is left with neither shortcut working.
 #[tauri::command(async)]
-pub fn release_system_shortcut(app: AppHandle, action: String, accelerator: Option<String>) -> Result<String, String> {
+pub fn release_system_shortcut(app: AppHandle, action: String, accelerator: Option<String>) -> Result<ReleasedShortcut, String> {
     let action = Action::parse(&action).map_err(|_| format!("Unknown shortcut '{action}'."))?;
     let accelerator = accelerator.unwrap_or_else(|| hotkeys::Bindings::of(&settings::load(&app)).get(action).to_string());
     // Checked first, so macOS's shortcut is never turned off for keys Eavesy can't use.
     hotkeys::plan(&hotkeys::Bindings::of(&settings::load(&app)), action, &accelerator, false).map_err(|error| error.describe(action, &accelerator))?;
-    let name = crate::shortcut_conflicts::release_system(&accelerator)?;
+    let released = crate::shortcut_conflicts::release_system(&accelerator)?;
     let saved = hotkeys::set_hotkey(&app, action, &accelerator, false);
+    // Restored before telling listeners, so they only ever see the final state.
+    let result = match saved {
+        Err(error) => {
+            let restored = crate::shortcut_conflicts::restore_system(&released);
+            Err(crate::shortcut_conflicts::rollback_message(&error.describe(action, &accelerator), &released.name, restored))
+        }
+        Ok(_) => Ok(()),
+    };
     hotkeys_changed(&app);
-    saved.map_err(|error| format!("macOS's {name} shortcut is off, but {}", error.describe(action, &accelerator)))?;
-    Ok(name)
+    result?;
+    Ok(ReleasedShortcut { name: released.name, applied_now: released.applied_now })
 }
 
 #[tauri::command]

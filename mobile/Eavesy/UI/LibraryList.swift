@@ -12,16 +12,13 @@ struct Detail: Hashable {
 /// a page rather than in boxes of their own.
 struct LibraryList: View {
     @Environment(AppModel.self) private var model
-    let filter: EvKind?
-    let query: String
 
     var body: some View {
-        let all = model.library
-        let looks = all.map { ($0, EntryLook($0, signedIn: model.signedIn, store: model.store)) }
-        let shown = looks.filter { _, look in
-            (filter == nil || look.kind == filter) && (query.isEmpty || look.matches(query))
-        }
-        if all.isEmpty {
+        let shown = model.entries.map { ($0, EntryLook($0, signedIn: model.signedIn, store: model.store)) }
+        if !model.loaded && shown.isEmpty {
+            // Not read from disk yet: say nothing rather than "it's quiet in here".
+            Color.clear.frame(height: 1)
+        } else if model.isEmpty {
             VStack(spacing: 14) {
                 Mascot(size: 72)
                 SpeechBubble(text: "It's quiet in here. Tap Record and talk, or jot something down.")
@@ -29,7 +26,7 @@ struct LibraryList: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 72)
         } else if shown.isEmpty {
-            Text(query.isEmpty ? "Nothing here yet." : "No captures match \u{201C}\(query)\u{201D}.")
+            Text(model.query.isEmpty ? "Nothing here yet." : "No captures match \u{201C}\(model.query)\u{201D}.")
                 .font(Ev.ui)
                 .foregroundStyle(Ev.ink3)
                 .frame(maxWidth: .infinity)
@@ -51,6 +48,10 @@ struct LibraryList: View {
                         }
                         .buttonStyle(RowButtonStyle())
                     }
+                }
+                // Reaching the end of what is loaded reads the next page.
+                if model.hasMore {
+                    Color.clear.frame(height: 1).onAppear { model.loadMore() }
                 }
             }
         }
@@ -181,9 +182,11 @@ struct EntryLook {
             case .photo:
                 (kind, kindLabel, symbol) = (.screen, "Picture", "camera")
                 image = store.fileURL(item).map(ImageSource.file)
+                preview = item.text.flatMap(Self.oneLine)
             case .screenshot:
                 (kind, kindLabel, symbol) = (.screen, "Screenshot", "camera.viewfinder")
                 image = store.fileURL(item).map(ImageSource.file)
+                preview = item.text.flatMap(Self.oneLine)
             }
             switch item.state {
             case .recording:
@@ -199,27 +202,24 @@ struct EntryLook {
             case .synced:
                 status = nil
             }
-        case .session(let session):
-            title = session.title ?? "Recording"
-            let meeting = session.source == "bot" || (session.durationSec ?? 0) > 20 * 60
-            (kind, kindLabel, symbol) = meeting ? (.meeting, "Meeting", "person.2") : (.voice, "Voice note", "waveform")
-            if let length = session.durationSec.flatMap(Self.length) { bits.append(length) }
-            if session.thisDevice != true, let device = session.deviceName { bits.append(device) }
-        case .capture(let capture):
-            title = capture.title
-            if capture.kind == "note" {
+        case .remote(let item):
+            title = item.title
+            switch item.kind {
+            case .recording:
+                (kind, kindLabel, symbol) = item.isMeeting ? (.meeting, "Meeting", "person.2") : (.voice, "Voice note", "waveform")
+                if let length = item.durationSec.flatMap(Self.length) { bits.append(length) }
+                preview = item.preview.flatMap(Self.oneLine)
+            case .note:
                 (kind, kindLabel, symbol) = (.note, "Note", "note.text")
-            } else {
-                (kind, kindLabel, symbol) = (.screen, capture.kind == "screenshot" ? "Screenshot" : "Picture", "photo")
-                image = .remote(capture.id)
-                preview = capture.transcript.flatMap(Self.oneLine)
+                text = item.body
+                preview = item.body.flatMap(Self.afterFirstLine)
+            case .photo, .screenshot:
+                (kind, kindLabel, symbol) = (.screen, item.kind == .photo ? "Picture" : "Screenshot", item.kind == .photo ? "camera" : "camera.viewfinder")
+                image = .thumb(item.remoteId)
+                preview = item.preview.flatMap(Self.oneLine)
             }
-            if let device = capture.deviceName { bits.append(device) }
+            if !item.thisDevice, let device = item.deviceName { bits.append(device) }
         }
-    }
-
-    func matches(_ query: String) -> Bool {
-        [title, kindLabel, preview ?? "", text ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private static func length(_ seconds: Double) -> String? {
@@ -240,20 +240,25 @@ struct EntryLook {
     }
 }
 
-/// Where a picture comes from: a file on this phone, or a capture in the account.
+/// Where a picture comes from: a file on this phone, or a capture in the
+/// account, as the small one for a row or the whole thing.
 enum ImageSource: Hashable {
     case file(URL)
+    case thumb(String)
     case remote(String)
 
     var key: String {
         switch self {
         case .file(let url): url.path
+        case .thumb(let id): "thumb-\(id)"
         case .remote(let id): "remote-\(id)"
         }
     }
 }
 
-/// Row pictures, decoded small and kept while the app is open.
+/// Pictures decoded to the size they are shown at. A capture's small picture
+/// is kept on disk once fetched, so a list scrolls without the network; the
+/// original is fetched only when its page is opened, and kept too.
 enum Pictures {
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
@@ -266,28 +271,49 @@ enum Pictures {
     }
 
     /// Throws only what the server said, so a rejected token can sign the phone out.
-    static func load(_ source: ImageSource, api: EavesyAPI) async throws -> UIImage? {
+    static func load(_ source: ImageSource, api: EavesyAPI, media: MediaCache) async throws -> UIImage? {
         if let hit = cached(source) { return hit }
         let image: UIImage?
         switch source {
         case .file(let url):
-            image = await Task.detached { shrink(CGImageSourceCreateWithURL(url as CFURL, nil)) }.value
+            image = await decode(file: url, edge: 1_100)
+        case .thumb(let id):
+            let file = media.thumbURL("capture:\(id)")
+            if !media.has(file) {
+                do {
+                    media.write(try await api.captureThumb(id: id), to: file)
+                } catch APIError.http(404, _) {
+                    // The account has no small one (an older capture, or another device's):
+                    // make it from the original, once.
+                    let original = try await self.original(id, api: api, media: media)
+                    let made = await Task.detached { ImageEncoder.thumbnail(of: original, maxPixel: 800, quality: 0.6) }.value
+                    if let made { media.write(made, to: file) }
+                }
+            }
+            image = await decode(file: file, edge: 1_100)
         case .remote(let id):
-            let data = try await api.captureContent(id: id)
-            image = await Task.detached { shrink(CGImageSourceCreateWithData(data as CFData, nil)) }.value
+            image = await decode(file: try await original(id, api: api, media: media), edge: 2_400)
         }
         if let image { cache.setObject(image, forKey: source.key as NSString) }
         return image
     }
 
-    private static func shrink(_ source: CGImageSource?) -> UIImage? {
-        guard let source else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1_100,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(UIImage.init(cgImage:))
+    private static func original(_ id: String, api: EavesyAPI, media: MediaCache) async throws -> URL {
+        let file = media.originalURL("capture:\(id)")
+        if !media.has(file) { media.write(try await api.captureContent(id: id), to: file) }
+        return file
+    }
+
+    private static func decode(file: URL, edge: Int) async -> UIImage? {
+        await Task.detached {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: edge,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(UIImage.init(cgImage:))
+        }.value
     }
 }
 
@@ -314,7 +340,7 @@ struct Thumbnail: View {
                 .padding(.top, 4)
                 .task(id: source) {
                     do {
-                        image = try await Pictures.load(source, api: model.api)
+                        image = try await Pictures.load(source, api: model.api, media: model.media)
                     } catch {
                         model.loadFailed(error)
                     }

@@ -53,6 +53,7 @@ mod projects;
 mod recovery;
 mod screen_context;
 mod screenshot_watcher;
+mod lazy_panel;
 mod sessions;
 mod settings;
 mod settings_window;
@@ -207,6 +208,7 @@ pub fn run() {
             sessions::toggle_overview,
             sessions::close_overview,
             sessions::fit_overview,
+            sessions::overview_ready,
             commands::set_dictation_in_panel,
             commands::ack_dictation_text,
             audio::start_screen_capture,
@@ -247,6 +249,7 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::show_clipboard,
             clipboard::hide_clipboard,
+            clipboard::clipboard_ready,
             clipboard::set_clipboard_history,
             spotlight::spotlight_snapshot,
             spotlight::spotlight_refresh_apps,
@@ -444,18 +447,12 @@ pub fn run() {
                 }
             }
             screenshot_watcher::start(&handle);
-            if let Err(e) = clipboard::install(&handle) {
-                telemetry::capture("clipboard.install", &e);
-            }
             clipboard::start(&handle);
             if let Err(e) = spotlight::install(&handle) {
                 telemetry::capture("spotlight.install", &e);
             }
             spotlight::warm_cache(handle.clone());
             local_mcp::spawn(handle.clone());
-            if let Err(e) = sessions::install(&handle) {
-                telemetry::capture("sessions.install", &e);
-            }
             sessions::start(&handle);
             walkthrough::recover(&handle);
             // A spare capture engine, so the first dictation does not wait for one.

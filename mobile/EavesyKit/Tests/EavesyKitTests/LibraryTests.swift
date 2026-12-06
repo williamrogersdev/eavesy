@@ -1,0 +1,151 @@
+import XCTest
+@testable import EavesyKit
+
+final class LibraryTests: XCTestCase {
+    private var url: URL!
+    private var library: LibraryStore!
+
+    override func setUpWithError() throws {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("eavesy-\(UUID().uuidString)/library.sqlite")
+        library = try LibraryStore(url: url)
+    }
+
+    override func tearDown() {
+        library = nil
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func change(_ type: String = "capture", _ id: String, kind: String = "note", title: String? = "A note", at created: Double = 1_000,
+                        updated: Double? = nil, deleted: Double? = nil, preview: String? = nil, duration: Double? = nil,
+                        source: String? = nil, clientId: String? = nil) -> LibraryChange {
+        LibraryChange(type: type, id: id, clientId: clientId, kind: kind, title: title, preview: preview, contentType: nil, bytes: nil,
+                      durationSec: duration, createdAt: created, updatedAt: updated ?? created, deletedAt: deleted, hasThumb: nil,
+                      deviceName: nil, thisDevice: nil, source: source)
+    }
+
+    func testAPageOfTheFeedIsStoredWithItsCursor() throws {
+        XCTAssertNil(library.cursor)
+        try library.apply([change("capture", "a"), change("session", "a", kind: "recording", title: "Standup")], cursor: "c1")
+        XCTAssertEqual(library.cursor, "c1")
+        XCTAssertEqual(library.count, 2)
+        XCTAssertEqual(library.item("session:a")?.kind, .recording)
+        XCTAssertEqual(library.item("capture:a")?.kind, .note)
+    }
+
+    func testAChangeReplacesWhatWasThereAndADeleteRemovesIt() throws {
+        try library.apply([change("capture", "a", title: "First", at: 1_000)], cursor: "c1")
+        try library.apply([change("capture", "a", title: "Second", at: 1_000, updated: 2_000)], cursor: "c2")
+        XCTAssertEqual(library.item("capture:a")?.title, "Second")
+        XCTAssertEqual(library.count, 1)
+
+        let removed = try library.apply([change("capture", "a", at: 1_000, updated: 3_000, deleted: 3_000)], cursor: "c3")
+        XCTAssertEqual(removed, ["capture:a"])
+        XCTAssertNil(library.item("capture:a"))
+        XCTAssertEqual(library.search("second"), [])
+    }
+
+    func testADeleteForSomethingNeverSeenIsHarmless() throws {
+        try library.apply([change("capture", "ghost", deleted: 5)], cursor: "c1")
+        XCTAssertEqual(library.count, 0)
+        XCTAssertEqual(library.cursor, "c1")
+    }
+
+    func testPagesComeNewestFirstAndContinueAfterTheLastRow() throws {
+        // Three made in the same millisecond: the page boundary must not skip or repeat one.
+        let changes = (0..<7).map { change("capture", "n\($0)", title: "Note \($0)", at: $0 < 3 ? 5_000 : Double(1_000 + $0)) }
+        try library.apply(changes, cursor: "c")
+        var seen: [String] = []
+        var last: LibraryRow?
+        while true {
+            let page = library.page(after: last, limit: 2)
+            if page.isEmpty { break }
+            seen += page.map(\.remoteId)
+            last = page.last
+        }
+        XCTAssertEqual(seen.count, 7)
+        XCTAssertEqual(Set(seen).count, 7)
+        XCTAssertEqual(Array(seen.suffix(4)), ["n6", "n5", "n4", "n3"])
+    }
+
+    func testFiltersSplitVoiceNotesFromMeetings() throws {
+        try library.apply([
+            change("session", "short", kind: "recording", duration: 40),
+            change("session", "long", kind: "recording", duration: 3_600),
+            change("session", "bot", kind: "recording", duration: 60, source: "bot"),
+            change("capture", "note"),
+            change("capture", "shot", kind: "screenshot"),
+            change("capture", "old", kind: "image"),
+            change("capture", "pic", kind: "photo"),
+        ], cursor: "c")
+        XCTAssertEqual(library.page(.voice).map(\.remoteId), ["short"])
+        XCTAssertEqual(Set(library.page(.meetings).map(\.remoteId)), ["long", "bot"])
+        XCTAssertEqual(library.page(.notes).map(\.remoteId), ["note"])
+        XCTAssertEqual(Set(library.page(.pictures).map(\.remoteId)), ["shot", "old", "pic"])
+        XCTAssertTrue(library.item("session:long")?.isMeeting == true)
+        XCTAssertEqual(library.item("capture:old")?.kind, .screenshot)
+    }
+
+    func testSearchFindsTitlesPreviewsAndNoteTextAndMatchesWhileTyping() throws {
+        try library.apply([
+            change("capture", "a", title: "Groceries"),
+            change("session", "b", kind: "recording", title: "Standup", preview: "We agreed to ship the pricing page on Friday"),
+            change("capture", "c", kind: "screenshot", title: "Screenshot", preview: "Boarding pass LHR to SFO"),
+        ], cursor: "c")
+        library.setBody("Groceries\noat milk, café filters", for: "capture:a")
+
+        XCTAssertEqual(library.search("pricing").map(\.remoteId), ["b"])
+        XCTAssertEqual(library.search("pric").map(\.remoteId), ["b"])
+        XCTAssertEqual(library.search("boarding sfo").map(\.remoteId), ["c"])
+        XCTAssertEqual(library.search("cafe").map(\.remoteId), ["a"])
+        XCTAssertEqual(library.search("oat", filter: .pictures), [])
+        XCTAssertEqual(library.search("  "), [])
+        // Punctuation in what is typed is not search syntax.
+        XCTAssertEqual(library.search("\"pricing\" OR (").map(\.remoteId), [])
+        XCTAssertEqual(library.search("pricing-page").map(\.remoteId), ["b"])
+    }
+
+    func testANotesTextIsKeptUntilTheNoteChanges() throws {
+        try library.apply([change("capture", "a", at: 1_000)], cursor: "c1")
+        library.setBody("the text", for: "capture:a")
+        try library.apply([change("capture", "a", at: 1_000)], cursor: "c2")
+        XCTAssertEqual(library.item("capture:a")?.body, "the text")
+        try library.apply([change("capture", "a", at: 1_000, updated: 2_000)], cursor: "c3")
+        XCTAssertNil(library.item("capture:a")?.body)
+    }
+
+    func testItKnowsWhichOfThisPhonesCapturesTheAccountHas() throws {
+        try library.apply([change("capture", "a", clientId: "AAAA-1"), change("session", "b", kind: "recording", clientId: "bbbb-2")], cursor: "c")
+        XCTAssertEqual(library.known(clientIds: ["aaaa-1", "BBBB-2", "cccc-3"]), ["aaaa-1", "bbbb-2"])
+        XCTAssertEqual(library.known(clientIds: []), [])
+    }
+
+    func testItSurvivesReopeningAndClearing() throws {
+        try library.apply([change("capture", "a")], cursor: "c1")
+        library = nil
+        library = try LibraryStore(url: url)
+        XCTAssertEqual(library.count, 1)
+        XCTAssertEqual(library.cursor, "c1")
+        library.clear()
+        XCTAssertEqual(library.count, 0)
+        XCTAssertNil(library.cursor)
+    }
+
+    func testAFileItCannotReadIsStartedAgain() throws {
+        library = nil
+        try Data("this is not a database, not even a little".utf8).write(to: url)
+        try? FileManager.default.removeItem(atPath: url.path + "-wal")
+        library = try LibraryStore(url: url)
+        XCTAssertEqual(library.count, 0)
+    }
+
+    func testAFeedPageDecodes() throws {
+        let json = """
+        {"items":[{"type":"session","id":"m1","clientId":null,"kind":"recording","title":"Standup","preview":null,"contentType":null,
+        "bytes":null,"durationSec":61.5,"createdAt":1700000000000,"updatedAt":1700000001000,"deletedAt":null,"hasThumb":false,
+        "deviceName":"MacBook","thisDevice":false,"source":"desktop"}],"cursor":"abc","more":true}
+        """
+        let page = try JSONDecoder().decode(ChangePage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.items.first?.key, "session:m1")
+        XCTAssertTrue(page.more)
+    }
+}

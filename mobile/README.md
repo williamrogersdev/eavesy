@@ -1,13 +1,14 @@
 # Eavesy for iPhone
 
-Open it and capture: a voice note, a typed note, a picture or a screenshot.
-Everything is written to the phone first and then synced to your account, so
-it shows up on your Mac and at eavesy.com, and what you saved there shows up
-here.
+Open it and capture: a meeting or a voice note, a typed note, a picture or a
+screenshot. Everything is written to the phone first and then synced to your
+account, so it shows up on your Mac and at eavesy.com, and what you saved
+there shows up here. Recordings come back with a summary (decisions, who does
+what, follow-ups, open questions), and you can ask Eavesy about any of it.
 
 | Path | What it is |
 |---|---|
-| `EavesyKit/` | Swift package: API client, offline outbox, sync engine. No UIKit, so `swift test` runs on a Mac. |
+| `EavesyKit/` | Swift package: API client, offline outbox, library database, sync. No UIKit, so `swift test` runs on a Mac. |
 | `Eavesy/` | The SwiftUI app: library, capture dock, recorder, shortcuts. |
 | `EavesyShare/` | Share extension ("Save to Eavesy" in the share sheet). |
 | `Config/` | Info.plists and entitlements. |
@@ -30,9 +31,37 @@ here.
   the Mac does, then finalizes with `?archive=none`. It keeps recording with
   the screen locked (`UIBackgroundModes: audio`).
 - **Notes and images** go to `/api/devices/captures`.
-- **Library.** `/api/sessions?all=1` and `/api/devices/captures?all=1`, merged
-  with the outbox, cached for offline, refreshed on launch, on pull, and when
-  the live socket (`/api/devices/live`) says another device saved something.
+- **Library.** The account's items live in a SQLite file on the phone
+  (`LibraryStore`), kept current by one change feed,
+  `GET /api/devices/changes`, which returns what changed since a cursor,
+  deletions included (`LibrarySync`). The list reads a page of 50 at a time
+  and search runs on the phone (FTS5). The feed is read on launch, on pull,
+  after an upload, and when the live socket (`/api/devices/live`) says another
+  device saved something. Once the feed returns something this phone
+  captured, its outbox folder goes: the outbox only holds unfinished work.
+- **Pictures in the list** are small JPEGs. The phone makes one for each
+  image it captures and gives it to the account
+  (`PUT /api/devices/captures/{id}/thumb`); other devices' come from
+  `?thumb=1`. Thumbnails and fetched originals are kept in Caches
+  (`MediaCache`), originals up to 500 MB.
+- **Words in pictures.** `TextReader` reads the text in each photo and
+  screenshot on the phone (Vision, nothing downloaded). The words are kept
+  with the picture, so it searches here whether or not the phone is signed in,
+  and `SyncEngine` sends them once to `PUT /api/devices/captures/{id}/text` so
+  the Mac, the site and Ask Eavesy can use them too.
+- **Ask Eavesy** (`AskView`). The Ask button in the title bar, or a question typed
+  into search. The conversation goes to `POST /api/assistant/turn` with
+  `features: ["phone"]`; the server searches the account's library itself and
+  returns the answer. From a recording's page the question goes to
+  `/api/meetings/{id}/chat` and is answered from that recording alone.
+- **To do** (`TodoView`). What the user's meetings left open, a group per
+  meeting, read with `POST /api/assistant/library` (`action_items`, open) on
+  each refresh. A row on the first page says how many; a meeting's name opens
+  its page. Read-only for now.
+- **Meetings.** `GET /api/calendar-events` gives the meeting under way or
+  starting within 30 minutes; the library shows it with a Record button. That
+  recording is sent with `kind: "meeting"` and the event's title, so the
+  account links it to the event and its attendees.
 - **Screenshots.** iOS doesn't let an app capture other apps' screens. The
   Screenshot button opens your recent screenshots to pick from, and the share
   extension takes one straight from the screenshot preview. Shared items wait
@@ -60,7 +89,9 @@ Against a local server (`EAVESY_LOCAL_TEST=1 bun run dev -- --port 4173` in
 mode has no Clerk for the in-app browser to sign in with, so pair with curl
 (`/api/devices/pair/start`, approve with the `eavesy_local_test=1` cookie,
 `/api/devices/pair/status`) and pass the token as `-deviceToken <token>`.
-Both arguments are read by debug builds only.
+Both arguments are read by debug builds only. Build without
+`CODE_SIGNING_ALLOWED=NO` for this: an unsigned build can't write to the
+Keychain, so the token wouldn't be kept.
 
 ## Not built yet
 

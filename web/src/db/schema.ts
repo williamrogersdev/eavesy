@@ -404,9 +404,9 @@ export const captures = sqliteTable(
       .references(() => users.id),
     kind: text('kind', { enum: ['image', 'video', 'audio', 'note'] }).notNull(),
     captureMode: text('capture_mode', {
-      enum: ['screenshot', 'webcam', 'screen', 'audio', 'note', 'context_snapshot'],
+      enum: ['screenshot', 'photo', 'webcam', 'screen', 'audio', 'note', 'context_snapshot'],
     }).notNull(),
-    source: text('source', { enum: ['web', 'desktop', 'extension'] })
+    source: text('source', { enum: ['web', 'desktop', 'extension', 'ios'] })
       .notNull()
       .default('web'),
     title: text('title').notNull(),
@@ -436,6 +436,8 @@ export const captures = sqliteTable(
     // duplicate it and other Macs file it under the same id) and the device it came from.
     clientCaptureId: text('client_capture_id'),
     deviceId: text('device_id'),
+    // A small JPEG the uploading device cut itself, kept next to the original in R2.
+    thumbR2Key: text('thumb_r2_key'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     deletedAt: integer('deleted_at'),

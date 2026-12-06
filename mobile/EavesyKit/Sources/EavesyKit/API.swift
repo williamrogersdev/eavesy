@@ -86,13 +86,15 @@ public struct EavesyAPI: Sendable {
 
     /// Stores a note (`text/markdown`) or an image. Safe to repeat: the server
     /// keeps one capture per `clientId`.
-    public func uploadCapture(clientId: UUID, file: URL, contentType: String, title: String, capturedAt: Date) async throws -> String {
-        let headers = [
+    /// `mode` says what an image is: `photo` or `screenshot`.
+    public func uploadCapture(clientId: UUID, file: URL, contentType: String, title: String, capturedAt: Date, mode: String? = nil) async throws -> String {
+        var headers = [
             "content-type": contentType,
             "x-client-capture-id": clientId.uuidString.lowercased(),
             "x-title": title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "",
             "x-captured-at": String(Int(capturedAt.timeIntervalSince1970 * 1000)),
         ]
+        if let mode { headers["x-capture-mode"] = mode }
         let (data, _) = try await raw("POST", "/api/devices/captures", headers: headers, body: .file(file))
         return try decode(Created.self, data).id
     }
@@ -103,19 +105,50 @@ public struct EavesyAPI: Sendable {
     }
 
     public func captureContent(id: String) async throws -> Data {
-        let path = "/api/devices/captures/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "_-"))) ?? id)
-        return try await raw("GET", path).0
+        try await raw("GET", Self.capturePath(id)).0
+    }
+
+    /// The small picture for a list row. 404 when the account has none for it.
+    public func captureThumb(id: String) async throws -> Data {
+        try await raw("GET", Self.capturePath(id) + "?thumb=1").0
+    }
+
+    /// Gives the account a small JPEG of an image capture, for other devices' lists.
+    public func uploadThumb(id: String, jpeg: Data) async throws {
+        _ = try await raw("PUT", Self.capturePath(id) + "/thumb", headers: ["content-type": "image/jpeg"], body: .data(jpeg))
+    }
+
+    /// Gives the account the words this phone read in an image, so every device can search them.
+    public func uploadText(id: String, text: String) async throws {
+        _ = try await raw("PUT", Self.capturePath(id) + "/text", headers: ["content-type": "text/plain"], body: .data(Data(text.utf8)))
+    }
+
+    private static func capturePath(_ id: String) -> String {
+        "/api/devices/captures/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "_-"))) ?? id)
+    }
+
+    // MARK: Changes
+
+    /// One page of everything that changed in the account since `cursor`
+    /// (nil: since the beginning), oldest change first, deletions included.
+    public func changes(cursor: String?, limit: Int = 200) async throws -> ChangePage {
+        var parts = URLComponents()
+        parts.path = "/api/devices/changes"
+        parts.queryItems = [.init(name: "limit", value: String(limit))] + (cursor.map { [.init(name: "cursor", value: $0)] } ?? [])
+        return try await json("GET", parts.string ?? parts.path)
     }
 
     // MARK: Recordings
 
     /// Creates the cloud recording for `clientSessionId`, or finds the one already made for it.
-    public func createSession(clientSessionId: UUID, title: String?, startedAt: Date) async throws -> String {
+    /// `meeting`: link it to the calendar event it falls in, which also names it.
+    public func createSession(clientSessionId: UUID, title: String?, startedAt: Date, meeting: Bool = false) async throws -> String {
         var body: [String: Any] = [
             "clientSessionId": clientSessionId.uuidString.lowercased(),
             "startedAt": Int(startedAt.timeIntervalSince1970 * 1000),
         ]
         if let title, !title.isEmpty { body["title"] = title }
+        if meeting { body["kind"] = "meeting" }
         let created: SessionCreated = try await json("POST", "/api/sessions", json: body)
         return created.meetingId
     }
@@ -146,6 +179,32 @@ public struct EavesyAPI: Sendable {
     public func sessions(limit: Int = 100) async throws -> [RemoteSession] {
         let list: Items<RemoteSession> = try await json("GET", "/api/sessions?all=1&limit=\(limit)")
         return list.items
+    }
+
+    // MARK: Meetings and asking
+
+    public func calendar() async throws -> CalendarNow {
+        try await json("GET", "/api/calendar-events")
+    }
+
+    /// Eavesy's answer to the last question in `thread`, read from everything in the account.
+    public func ask(_ thread: [AskMessage], now: Date = Date(), timeZone: TimeZone = .current) async throws -> String {
+        let reply: TurnReply = try await json("POST", "/api/assistant/turn", json: Ask.turnBody(thread, now: now, timeZone: timeZone))
+        let text = reply.content.compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw APIError.decoding("empty answer") }
+        return text
+    }
+
+    /// The same, about one recording: answered from its transcript and summary.
+    public func ask(aboutRecording id: String, _ thread: [AskMessage]) async throws -> String {
+        let answer: MeetingReply = try await json("POST", "/api/meetings/\(id)/chat", json: Ask.meetingBody(thread))
+        return answer.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What the user's meetings left still to do, newest meeting first.
+    public func todo(limit: Int = 50) async throws -> [TodoItem] {
+        let answer: LibraryAnswer<Items<TodoItem>> = try await json("POST", "/api/assistant/library", json: Todo.body(limit: limit))
+        return answer.data.items
     }
 
     // MARK: Live
@@ -213,5 +272,11 @@ private struct ErrorBody: Decodable { let error: String? }
 private struct Created: Decodable { let id: String }
 private struct SessionCreated: Decodable { let meetingId: String }
 private struct PairingStatus: Decodable { let status: String; let token: String? }
+private struct MeetingReply: Decodable { let reply: String }
+private struct TurnReply: Decodable {
+    struct Block: Decodable { let type: String; let text: String? }
+    let content: [Block]
+}
+private struct LibraryAnswer<T: Decodable>: Decodable { let data: T }
 private struct LiveTicket: Decodable { let userId: String; let ticket: String }
 private struct Items<T: Decodable>: Decodable { let items: [T] }
