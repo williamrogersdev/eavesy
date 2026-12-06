@@ -53,9 +53,20 @@ export async function librarySources(db: AppDb, userId: string, question: string
   const terms = queryTerms(question);
   const semantic: string[] = [];
   if (opts.ai && opts.vectorize) {
-    const [vector] = await embedTexts(opts.ai, [question]);
-    const matches = await opts.vectorize.query(vector, { topK: 30, filter: { userId, sourceType: 'meeting' }, returnMetadata: 'all' });
-    for (const match of matches.matches) if (typeof match.metadata?.sourceId === 'string') semantic.push(match.metadata.sourceId);
+    try {
+      const [vector] = await embedTexts(opts.ai, [question]);
+      // Filter on `userId` alone: it is the only metadata the index is built on
+      // (docs/DEPLOY.md), and Vectorize refuses a filter on anything else. The
+      // kind is checked here instead.
+      const matches = await opts.vectorize.query(vector, { topK: 30, filter: { userId }, returnMetadata: 'all' });
+      for (const match of matches.matches) {
+        if (match.metadata?.sourceType === 'meeting' && typeof match.metadata.sourceId === 'string') semantic.push(match.metadata.sourceId);
+      }
+    } catch (error) {
+      // Without search by meaning the words can still find passages; with no words there is nothing to fall back on.
+      if (!terms.length) throw error;
+      console.error('Library search by meaning failed; using word matches', error);
+    }
   }
   if (!terms.length && !semantic.length) return [];
   const hits = terms.map(term => sql`instr(${folded(transcriptSegments.text, term)}, ${term}) > 0`);

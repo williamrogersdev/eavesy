@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { Loader2 } from 'lucide-react';
+import { ArrowLeftRight, Check, Loader2, ShieldCheck } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
 import { fetchWithSessionRefresh } from '@/lib/auth-fetch';
@@ -31,9 +32,46 @@ export const Route = createFileRoute('/connect/mcp')({
 
 interface ConsentRequest {
   clientName: string;
-  redirectHost: string;
+  /** The site that published the app's own details, when it did. */
+  clientHost?: string;
+  returnsTo: { kind: 'web' | 'local' | 'app'; label: string };
   canWrite: boolean;
 }
+
+function returnsToText(returnsTo: ConsentRequest['returnsTo']): string {
+  if (returnsTo.kind === 'local') return 'the app on this computer';
+  if (returnsTo.kind === 'app') return `the ${returnsTo.label} app`;
+  return returnsTo.label;
+}
+
+function Permission({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-3 px-4 py-3">
+      <Check className="mt-0.5 h-4 w-4 shrink-0 text-ev-leaf" strokeWidth={2.5} aria-hidden />
+      <span>
+        <span className="block text-sm font-medium text-ev-ink">{title}</span>
+        <span className="mt-0.5 block text-[13px] leading-snug text-ev-ink-2">{children}</span>
+      </span>
+    </li>
+  );
+}
+
+/** The app that is asking, as a tile with its first letter: we have no logo we could trust. */
+function AppTile({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden
+      className="grid h-14 w-14 place-items-center rounded-2xl border border-ev-line bg-ev-raised font-round text-2xl font-extrabold text-ev-ink shadow-[var(--ev-e-1)]"
+    >
+      {(Array.from(name.trim())[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
+const PRIMARY_BUTTON =
+  'inline-flex h-11 items-center justify-center gap-2 rounded-[var(--ev-r-pop)] bg-ev-coat px-4 text-sm font-semibold text-ev-paper hover:bg-ev-coat-hover disabled:opacity-60';
+const SECONDARY_BUTTON =
+  'inline-flex h-11 items-center justify-center rounded-[var(--ev-r-pop)] border border-ev-line-strong px-4 text-sm font-semibold text-ev-ink hover:bg-[var(--ev-hover)] disabled:opacity-60';
 
 function ConnectMcpPage() {
   const params = Route.useSearch();
@@ -82,10 +120,13 @@ function ConnectMcpPage() {
           return;
         }
         if (!isRecord(value)) throw new Error('Something went wrong. Please try again.');
-        if (!ok) throw new Error(`This app can't connect: ${optionalString(value.error) ?? 'the request is invalid'}.`);
+        if (!ok) throw new Error('Its request wasn’t one Eavesy can accept, so nothing was shared with it.');
+        const returnsTo = isRecord(value.returnsTo) ? value.returnsTo : {};
+        const kind = returnsTo.kind === 'local' || returnsTo.kind === 'app' ? returnsTo.kind : 'web';
         setRequest({
           clientName: optionalString(value.clientName) ?? 'An app',
-          redirectHost: optionalString(value.redirectHost) ?? '',
+          clientHost: optionalString(value.clientHost),
+          returnsTo: { kind, label: optionalString(returnsTo.label) ?? '' },
           canWrite: Array.isArray(value.scopes) && value.scopes.includes('write'),
         });
       })
@@ -112,7 +153,9 @@ function ConnectMcpPage() {
       }
       const value: unknown = await response.json().catch(() => null);
       const redirectTo = isRecord(value) ? optionalString(value.redirectTo) : undefined;
-      if (!redirectTo) throw new Error('Something went wrong. Please try again.');
+      if (!redirectTo) {
+        throw new Error(response.status === 400 ? 'This request is no longer valid. Go back to the app and start connecting again.' : 'Something went wrong. Please try again.');
+      }
       window.location.assign(redirectTo);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Something went wrong. Please try again.');
@@ -124,83 +167,157 @@ function ConnectMcpPage() {
     void signOut({ redirectUrl: signInRedirectHref(returnTo) });
   };
 
+  const heading = authError
+    ? 'Couldn’t check your sign-in'
+    : request
+      ? null
+      : error
+        ? 'This app can’t connect'
+        : 'Connecting to Eavesy';
+
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-ev-well px-4">
-      <div className="w-full max-w-sm rounded-[var(--ev-r-panel)] border border-ev-line bg-ev-paper p-8 text-center shadow-[var(--ev-e-2)]">
-        <BrandMark size={40} className="mx-auto" />
-        {authError ? (
-          <>
-            <h1 className="mt-5 text-lg font-semibold">Couldn&apos;t verify your sign-in</h1>
-            <p role="alert" className="mt-2 text-sm text-ev-warn-ink">{authError}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-full bg-ev-brand font-round text-sm font-bold text-ev-on-brand shadow-[var(--ev-e-2)] hover:bg-ev-brand-hover"
-            >
-              Reload page
-            </button>
-          </>
-        ) : (
-          <>
-            <h1 className="mt-5 text-lg font-semibold">
-              {request ? `Connect ${request.clientName} to Eavesy?` : 'Connect an AI assistant'}
-            </h1>
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-ev-well px-4 py-10">
+      <div className="w-full max-w-[440px]">
+        <div className="rounded-[20px] border border-ev-line bg-ev-paper px-6 py-8 shadow-[var(--ev-e-2)] sm:px-9 sm:py-10">
+          <div className="flex items-center justify-center gap-3">
             {request ? (
               <>
-                <p className="mt-2 text-sm text-ev-ink-2">
-                  It will be able to search and read your meetings, dictations and action items, and send you
-                  messages on your Mac if you turn that on in the Eavesy app.
-                </p>
-                {request.redirectHost ? (
-                  <p className="mt-2 text-xs text-ev-ink-2">
-                    You’ll be sent back to <span className="font-round">{request.redirectHost}</span>
-                  </p>
-                ) : null}
-                {request.canWrite ? (
-                  <label className="mt-4 flex items-start gap-2 rounded-[var(--ev-r-pop)] bg-ev-well p-3 text-left text-xs">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={allowWrite}
-                      onChange={(event) => setAllowWrite(event.target.checked)}
-                    />
-                    <span>Also let it write, such as sending text to your devices.</span>
-                  </label>
-                ) : null}
+                <AppTile name={request.clientName} />
+                <ArrowLeftRight className="h-4 w-4 text-ev-ink-3" aria-hidden />
               </>
             ) : null}
-            {email ? (
-              <p className="mt-5 text-sm">
-                Signed in as <span className="font-medium">{email}</span>
-              </p>
-            ) : null}
-            {error ? <p role="alert" className="mt-4 text-sm text-ev-warn-ink">{error}</p> : null}
+            <span className="grid h-14 w-14 place-items-center rounded-2xl border border-ev-line bg-ev-raised shadow-[var(--ev-e-1)]">
+              <BrandMark size={34} />
+            </span>
+          </div>
+
+          <h1 className="mt-6 text-balance text-center text-[22px] font-semibold leading-tight tracking-tight text-ev-ink">
             {request ? (
-              <div className="mt-5 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void decide('deny')}
-                  disabled={busy}
-                  className="inline-flex h-10 flex-1 items-center justify-center rounded-[var(--ev-r-pop)] border border-ev-line text-sm font-medium hover:bg-[var(--ev-hover)] disabled:opacity-60"
-                >
-                  Cancel
+              <>
+                {request.clientName} wants to access your Eavesy account
+              </>
+            ) : (
+              heading
+            )}
+          </h1>
+
+          {authError ? (
+            <>
+              <p role="alert" className="mt-3 text-center text-sm text-ev-warn-ink">{authError}</p>
+              <button type="button" onClick={() => window.location.reload()} className={`${PRIMARY_BUTTON} mt-6 w-full`}>
+                Reload page
+              </button>
+            </>
+          ) : (
+            <>
+              {email ? (
+                <p className="mx-auto mt-3 flex w-fit max-w-full items-center gap-2 rounded-full border border-ev-line px-3 py-1 text-[13px] text-ev-ink-2">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ev-coat-soft text-[11px] font-bold uppercase text-ev-ink">
+                    {email[0]}
+                  </span>
+                  <span className="truncate">{email}</span>
+                </p>
+              ) : null}
+
+              {request ? (
+                <>
+                  <p className="mt-7 text-[13px] font-medium text-ev-ink-2">This will allow {request.clientName} to:</p>
+                  <ul className="mt-2 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
+                    <Permission title="Search and read your library">
+                      Meetings, dictations, notes and captures, with their transcripts and summaries.
+                    </Permission>
+                    <Permission title="Read your action items and projects">
+                      What was agreed in your meetings, and how your recordings are filed.
+                    </Permission>
+                    <Permission title="Message you on your Mac">
+                      Only if you have turned on agent messages in the Eavesy app.
+                    </Permission>
+                  </ul>
+
+                  {request.canWrite ? (
+                    <div className="mt-3 flex items-start justify-between gap-4 rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised px-4 py-3">
+                      <span id="allow-write-label">
+                        <span className="block text-sm font-medium text-ev-ink">Allow it to make changes</span>
+                        <span className="mt-0.5 block text-[13px] leading-snug text-ev-ink-2">
+                          Save notes, tick off action items, rename and file recordings, and send text to your devices.
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={allowWrite}
+                        aria-labelledby="allow-write-label"
+                        onClick={() => setAllowWrite((value) => !value)}
+                        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors ${allowWrite ? 'bg-ev-leaf' : 'bg-ev-line-strong'}`}
+                      >
+                        <span
+                          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${allowWrite ? 'translate-x-5' : ''}`}
+                        />
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : !error ? (
+                <p className="mt-4 flex items-center justify-center gap-2 text-sm text-ev-ink-2">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking the request
+                </p>
+              ) : null}
+
+              {error ? <p role="alert" className={`mt-4 text-sm text-ev-warn-ink ${request ? '' : 'text-center'}`}>{error}</p> : null}
+              {error && !request ? (
+                <p className="mt-2 text-center text-sm text-ev-ink-2">Go back to the app and start connecting again.</p>
+              ) : null}
+
+              {request ? (
+                <>
+                  <div className="mt-6 grid grid-cols-2 gap-3">
+                    <button type="button" onClick={() => void decide('deny')} disabled={busy} className={SECONDARY_BUTTON}>
+                      Cancel
+                    </button>
+                    <button type="button" onClick={() => void decide('approve')} disabled={busy} className={PRIMARY_BUTTON}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
+                      Allow access
+                    </button>
+                  </div>
+                  <p className="mt-4 text-center text-xs leading-relaxed text-ev-ink-2">
+                    You will be sent back to <span className="font-medium text-ev-ink">{returnsToText(request.returnsTo)}</span>.
+                    {request.clientHost ? (
+                      <>
+                        {' '}
+                        This app’s details are published at <span className="font-medium text-ev-ink">{request.clientHost}</span>.
+                      </>
+                    ) : null}
+                  </p>
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        <div className="mt-5 space-y-2 px-2 text-center text-xs text-ev-ink-2">
+          {request ? (
+            <p className="flex items-center justify-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>
+                Remove access at any time in{' '}
+                <a href="/app/integrations" className="underline underline-offset-2 hover:text-ev-ink">Integrations</a>.
+              </span>
+            </p>
+          ) : null}
+          <p>
+            {authError ? null : (
+              <>
+                <button type="button" onClick={switchAccount} className="underline underline-offset-2 hover:text-ev-ink">
+                  Use a different account
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void decide('approve')}
-                  disabled={busy}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-ev-brand font-round text-sm font-bold text-ev-on-brand shadow-[var(--ev-e-2)] hover:bg-ev-brand-hover disabled:opacity-60"
-                >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Allow
-                </button>
-              </div>
-            ) : null}
-            <button type="button" onClick={switchAccount} className="mt-3 text-xs text-ev-ink-2 hover:text-ev-ink">
-              Use a different account
-            </button>
-          </>
-        )}
+                <span aria-hidden> · </span>
+              </>
+            )}
+            <a href="/privacy" className="hover:text-ev-ink">Privacy</a>
+            <span aria-hidden> · </span>
+            <a href="/terms" className="hover:text-ev-ink">Terms</a>
+          </p>
+        </div>
       </div>
     </main>
   );

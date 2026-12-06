@@ -127,7 +127,7 @@ test('ranked queries stay under D1 binding limits with 30 semantic matches and 1
   const db=drizzle(limited,{schema});
   const sources=await librarySources(db,'u1','éléphant москва istanbul pricing invoices shipping timing syncing clipping highlighting filling missing refining writing inviting linking',{
     ai:{async run(){return {data:[Array(1024).fill(0)]};}},
-    vectorize:{async query(){return {count:30,matches:Array.from({length:30},(_,i)=>({id:`v${i}`,score:1,metadata:{sourceId:i===0?'m1':`other${i}`}}))};}},
+    vectorize:{async query(){return {count:30,matches:Array.from({length:30},(_,i)=>({id:`v${i}`,score:1,metadata:{sourceType:'meeting',sourceId:i===0?'m1':`other${i}`}}))};}},
   });
   expect(sources.some(s=>s.meetingId==='m1')).toBe(true);
   expect(mostBindings).toBeLessThanOrEqual(100);
@@ -137,4 +137,27 @@ test('an explicit title containing a non-I combining dot remains reachable', asy
   const t=setup();
   t.sqlite.run("UPDATE meetings SET title=? WHERE id='m1'",['O\u0307mega notes']);
   expect((await librarySources(t.db,'u1','In the recording titled "O\u0307mega notes", what was agreed?')).map(s=>s.meetingId)).toEqual(['m1']);
+});
+
+test('search by meaning filters the index on the user alone, and keeps only recordings', async () => {
+  const filters: unknown[] = [];
+  const { db } = setup();
+  await librarySources(db, 'u1', 'pricing', {
+    ai: { async run() { return { data: [Array(1024).fill(0)] }; } },
+    vectorize: {
+      async query(_vector, options) {
+        filters.push(options?.filter);
+        return { count: 1, matches: [{ id: 'd', score: 1, metadata: { sourceType: 'dictation', sourceId: 'dict1' } }] };
+      },
+    },
+  });
+  // `userId` is the only indexed metadata; any other key makes Vectorize refuse the query.
+  expect(filters).toEqual([{ userId: 'u1' }]);
+});
+
+test('falls back to the words when search by meaning fails, and fails when there are none', async () => {
+  const { db } = setup();
+  const broken = { ai: { async run() { return { data: [Array(1024).fill(0)] }; } }, vectorize: { async query(): Promise<never> { throw new Error('index down'); } } };
+  expect((await librarySources(db, 'u1', 'launch Friday', broken)).map((source) => source.meetingId)).toEqual(['m1']);
+  await expect(librarySources(db, 'u1', 'what about that', broken)).rejects.toThrow('index down');
 });

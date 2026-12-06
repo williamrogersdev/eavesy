@@ -6,6 +6,7 @@ import {
   approveAuthorization,
   authorizationParams,
   denyAuthorization,
+  isLoopbackHost,
   validateAuthorization,
 } from '@/server/mcp-oauth';
 import { MCP_SCOPES } from '@/server/mcp-scopes';
@@ -45,7 +46,8 @@ export const Route = createFileRoute('/api/oauth/authorize')({
         if (!validated.ok) return Response.json({ error: validated.error.error_description ?? validated.error.error }, { status: 400 });
         return Response.json({
           clientName: validated.clientName,
-          redirectHost: redirectLabel(validated.redirectUri),
+          ...(validated.clientHost ? { clientHost: validated.clientHost } : {}),
+          returnsTo: returnTarget(validated.redirectUri),
           scopes: validated.scopes,
         });
       },
@@ -81,8 +83,15 @@ export const Route = createFileRoute('/api/oauth/authorize')({
   },
 });
 
-/** What the consent screen shows for where the user is sent: a host, or an app's scheme. */
-function redirectLabel(uri: string): string {
+/**
+ * Where the user goes after they answer, for the consent screen: a website, an
+ * app on this computer (a loopback address means nothing to most people), or
+ * an app opened by its own link scheme.
+ */
+function returnTarget(uri: string): { kind: 'web' | 'local' | 'app'; label: string } {
   const url = new URL(uri);
-  return url.protocol === 'https:' || url.protocol === 'http:' ? url.host : `${url.protocol}//`;
+  const web = url.protocol === 'https:' || url.protocol === 'http:';
+  if (web && isLoopbackHost(url.hostname)) return { kind: 'local', label: url.host };
+  if (web) return { kind: 'web', label: url.host };
+  return { kind: 'app', label: url.protocol.slice(0, -1) };
 }
