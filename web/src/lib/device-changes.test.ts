@@ -29,6 +29,7 @@ function item(type: ChangeType, id: string, updatedAt: number): FeedItem {
     deviceName: null,
     thisDevice: false,
     source: null,
+    meeting: false,
   };
 }
 

@@ -165,6 +165,8 @@ export const meetings = sqliteTable(
     audioDurationSec: integer('audio_duration_sec'),
     audioFormat: text('audio_format', { enum: ['m4a', 'opus', 'wav', 'mp3', 'webm'] }),
     calendarEventId: text('calendar_event_id'),
+    /** `meeting` when the device recorded it as a meeting (the Mac's Meeting button, the phone's Record for a calendar event). Null: a voice note, or unknown. */
+    kind: text('kind', { enum: ['meeting'] }),
     folderId: text('folder_id'),
     status: text('status', {
       enum: ['recording', 'queued', 'uploading', 'processing', 'complete', 'failed'],
