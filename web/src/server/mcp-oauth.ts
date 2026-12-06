@@ -54,6 +54,7 @@ export async function pkceChallenge(verifier: string): Promise<string> {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+export const isLoopbackHost = (hostname: string): boolean => LOOPBACK_HOSTS.has(hostname);
 const BLOCKED_SCHEMES = new Set(['javascript:', 'data:', 'file:', 'vbscript:', 'blob:', 'about:', 'ftp:', 'ws:', 'wss:']);
 
 /**
@@ -199,10 +200,29 @@ async function fetchClientDocument(clientId: string): Promise<{ name: string; re
       redirect: 'error',
       signal: AbortSignal.timeout(CLIENT_DOCUMENT_TIMEOUT_MS),
     });
-    if (response.status !== 200) return null;
-    const text = await response.text();
-    if (text.length > CLIENT_DOCUMENT_MAX_BYTES) return null;
-    const doc: unknown = JSON.parse(text);
+    if (response.status !== 200 || !response.body) return null;
+    if (Number(response.headers.get('content-length') ?? 0) > CLIENT_DOCUMENT_MAX_BYTES) return null;
+    // Stop reading at the cap, so a host can't make us buffer whatever it likes.
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > CLIENT_DOCUMENT_MAX_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const doc: unknown = JSON.parse(new TextDecoder().decode(bytes));
     if (typeof doc !== 'object' || doc === null) return null;
     const record = doc as Record<string, unknown>;
     // The document must name itself, or any page that returns JSON could pass for a client.
@@ -219,24 +239,54 @@ async function fetchClientDocument(clientId: string): Promise<{ name: string; re
   }
 }
 
+/** Documents that just failed to load, per isolate, so a bad `client_id` isn't fetched on every request. */
+const failedDocuments = new Map<string, number>();
+const FAILED_DOCUMENT_RETRY_MS = 5 * 60 * 1_000;
+const FAILED_DOCUMENTS_MAX = 500;
+/** How long a copy that can't be refreshed is still trusted. */
+const CLIENT_DOCUMENT_MAX_STALE_MS = 7 * 24 * 60 * 60 * 1_000;
+
 /**
  * The client behind a `client_id`: a registered one, or one that publishes its
- * own metadata document. A document is kept for a day, and a copy that can't
- * be refreshed is still used, so a client's outage doesn't sign its users out.
+ * own metadata document. A document is kept for a day. A copy that can't be
+ * refreshed is used for up to a week, so a client's outage doesn't sign its
+ * users out, and a failed fetch isn't tried again for five minutes.
+ *
+ * Only the authorization request passes `fetchDocument`: that is where a
+ * client first shows up, and a code can only be exchanged by a client that
+ * was stored then.
  */
-export async function resolveClient(db: Db, clientId: string, now = Date.now()): Promise<ClientRow | undefined> {
+export async function resolveClient(
+  db: Db,
+  clientId: string,
+  options: { fetchDocument?: boolean; now?: number } = {},
+): Promise<ClientRow | undefined> {
   if (!clientId) return undefined;
+  const now = options.now ?? Date.now();
   const stored = (await db.select().from(schema.oauthClients).where(eq(schema.oauthClients.id, clientId)).limit(1))[0];
   if (!isClientDocumentUrl(clientId)) return stored;
-  if (stored && now - stored.createdAt < CLIENT_DOCUMENT_TTL_MS) return stored;
+  const age = stored ? now - stored.createdAt : Infinity;
+  if (stored && age < CLIENT_DOCUMENT_TTL_MS) return stored;
+  const usable = stored && age < CLIENT_DOCUMENT_MAX_STALE_MS ? stored : undefined;
+  if (!options.fetchDocument || now - (failedDocuments.get(clientId) ?? -Infinity) < FAILED_DOCUMENT_RETRY_MS) return usable;
   const doc = await fetchClientDocument(clientId);
-  if (!doc) return stored;
+  if (!doc) {
+    if (failedDocuments.size >= FAILED_DOCUMENTS_MAX) failedDocuments.clear();
+    failedDocuments.set(clientId, now);
+    return usable;
+  }
+  failedDocuments.delete(clientId);
   const row = { id: clientId, name: doc.name, redirectUrisJson: JSON.stringify(doc.redirectUris), createdAt: now };
   await db
     .insert(schema.oauthClients)
     .values(row)
     .onConflictDoUpdate({ target: schema.oauthClients.id, set: { name: row.name, redirectUrisJson: row.redirectUrisJson, createdAt: now } });
   return row;
+}
+
+/** For tests: forget which documents failed to load. */
+export function forgetFailedClientDocuments(): void {
+  failedDocuments.clear();
 }
 
 // --- Authorization request -------------------------------------------------
@@ -274,7 +324,7 @@ export function authorizationParams(search: URLSearchParams): AuthorizationParam
 }
 
 export async function validateAuthorization(db: Db, params: AuthorizationParams): Promise<ValidatedAuthorization> {
-  const client = await resolveClient(db, params.client_id ?? '');
+  const client = await resolveClient(db, params.client_id ?? '', { fetchDocument: true });
   if (!client) return { ok: false, redirect: false, error: oauthError('invalid_client', 'unknown client_id') };
 
   const registered = parseStringArray(client.redirectUrisJson);
@@ -407,7 +457,7 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   if (redirectUri !== null && redirectUri !== row.redirectUri) return oauthError('invalid_grant', 'redirect_uri does not match');
   if ((await pkceChallenge(verifier)) !== row.codeChallenge) return oauthError('invalid_grant', 'PKCE verification failed');
 
-  const client = await resolveClient(db, clientId, now);
+  const client = await resolveClient(db, clientId, { now });
   if (!client) return oauthError('invalid_client');
 
   const scopes = parseMcpScopes(row.scopesJson);

@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import { Route as AuthorizeRoute } from '../../src/routes/api/oauth/authorize';
 import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
-import { pkceChallenge } from '../../src/server/mcp-oauth';
+import { forgetFailedClientDocuments, pkceChallenge } from '../../src/server/mcp-oauth';
 
 interface TestEnv {
   DB: D1Database;
@@ -292,7 +292,10 @@ describe('MCP OAuth client metadata documents', () => {
   const doc = (over: Record<string, unknown> = {}) => ({ client_id: CLIENT, client_name: 'Claude', redirect_uris: [REDIRECT], ...over });
   const serve = (body: unknown, status = 200) =>
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(body), { status }));
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    forgetFailedClientDocuments();
+  });
 
   it('says so in the server metadata', async () => {
     const metadata = (await (await mcp('/.well-known/oauth-authorization-server')).json()) as Record<string, unknown>;
@@ -322,14 +325,24 @@ describe('MCP OAuth client metadata documents', () => {
       serve(bad);
       expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
       vi.restoreAllMocks();
+      forgetFailedClientDocuments();
     }
-    serve(doc(), 404);
+    serve({ ...doc(), padding: 'x'.repeat(20_000) });
     expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
+    vi.restoreAllMocks();
+    forgetFailedClientDocuments();
+    const missing = serve(doc(), 404);
+    expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
+    // A document that just failed is not fetched again straight away.
+    expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
+    expect(missing).toHaveBeenCalledTimes(1);
+    const stored = await testEnv.DB.prepare('SELECT COUNT(*) AS n FROM oauth_clients WHERE id = ?').bind(CLIENT).first<{ n: number }>();
+    expect(stored?.n).toBe(0);
   });
 
   it('never fetches an address that is not a public https page with a path', async () => {
     const fetched = serve(doc());
-    for (const id of ['https://claude.ai', 'https://localhost/client.json', 'https://10.0.0.1/client.json', 'https://[::1]/client.json', 'http://claude.ai/client.json', 'https://claude.ai/a/../client.json', 'https://printer.local/client.json']) {
+    for (const id of ['https://claude.ai', 'https://localhost/client.json', 'https://10.0.0.1/client.json', 'https://[::1]/client.json', 'http://claude.ai/client.json', 'https://claude.ai/a/../client.json', 'https://printer.local/client.json', 'https://db.internal/client.json']) {
       expect((await mcp(`/authorize?${await authorizeQuery(id)}`)).status).toBe(400);
     }
     expect(fetched).not.toHaveBeenCalled();
@@ -338,10 +351,14 @@ describe('MCP OAuth client metadata documents', () => {
   it('keeps using the copy it has when the document can’t be fetched again', async () => {
     serve(doc());
     await mcp(`/authorize?${await authorizeQuery(CLIENT)}`, { redirect: 'manual' });
-    await testEnv.DB.prepare('UPDATE oauth_clients SET created_at = 0 WHERE id = ?').bind(CLIENT).run();
+    await testEnv.DB.prepare('UPDATE oauth_clients SET created_at = ? WHERE id = ?').bind(Date.now() - 2 * 86_400_000, CLIENT).run();
     vi.restoreAllMocks();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('down'));
     expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`, { redirect: 'manual' })).status).toBe(302);
+    // But not for ever: a copy more than a week old is no longer trusted.
+    await testEnv.DB.prepare('UPDATE oauth_clients SET created_at = ? WHERE id = ?').bind(Date.now() - 8 * 86_400_000, CLIENT).run();
+    forgetFailedClientDocuments();
+    expect((await mcp(`/authorize?${await authorizeQuery(CLIENT)}`)).status).toBe(400);
   });
 });
 

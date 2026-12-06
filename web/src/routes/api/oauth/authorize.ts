@@ -6,6 +6,7 @@ import {
   approveAuthorization,
   authorizationParams,
   denyAuthorization,
+  isLoopbackHost,
   validateAuthorization,
 } from '@/server/mcp-oauth';
 import { MCP_SCOPES } from '@/server/mcp-scopes';
@@ -82,8 +83,6 @@ export const Route = createFileRoute('/api/oauth/authorize')({
   },
 });
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-
 /**
  * Where the user goes after they answer, for the consent screen: a website, an
  * app on this computer (a loopback address means nothing to most people), or
@@ -91,7 +90,8 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  */
 function returnTarget(uri: string): { kind: 'web' | 'local' | 'app'; label: string } {
   const url = new URL(uri);
-  if (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname)) return { kind: 'local', label: url.host };
-  if (url.protocol === 'https:' || url.protocol === 'http:') return { kind: 'web', label: url.host };
+  const web = url.protocol === 'https:' || url.protocol === 'http:';
+  if (web && isLoopbackHost(url.hostname)) return { kind: 'local', label: url.host };
+  if (web) return { kind: 'web', label: url.host };
   return { kind: 'app', label: url.protocol.slice(0, -1) };
 }
