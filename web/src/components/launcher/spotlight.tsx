@@ -15,6 +15,7 @@ import {
   FileText,
   FileVideo,
   Folder,
+  FolderDown,
   FolderOpen,
   Globe,
   History,
@@ -584,6 +585,13 @@ export function Spotlight() {
         kindLabel: 'Command',
         icon: <Camera className="h-4 w-4 text-[var(--ev-screen)]" />,
         run: runEavesy('cmd:screenshot-history', () => showClipboard('screenshots')),
+      },
+      {
+        id: 'cmd:downloads',
+        ...EAVESY_ACTIONS['cmd:downloads'],
+        kindLabel: 'Command',
+        icon: <FolderDown className="h-4 w-4 text-[var(--ev-ink-2)]" />,
+        run: runEavesy('cmd:downloads', () => showClipboard('downloads')),
       },
       {
         id: 'cmd:record-meeting',

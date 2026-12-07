@@ -77,6 +77,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // panel when pressed again, and a menu's would fire as well while it is open.
     let clipboard_item = MenuItem::with_id(app, "clipboard", "Clipboard History", true, None::<&str>)?;
     let screenshots_item = MenuItem::with_id(app, "screenshots", "Screenshot History", true, None::<&str>)?;
+    let downloads_item = MenuItem::with_id(app, "downloads", "Downloads", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let dictionary_item = MenuItem::with_id(app, "dictionary", "Add to Dictionary…", true, None::<&str>)?;
     let machine_item = MenuItem::with_id(app, "this_mac", "Clean Up This Mac…", true, None::<&str>)?;
@@ -98,6 +99,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &separator()?,
             &clipboard_item,
             &screenshots_item,
+            &downloads_item,
             &separator()?,
             &dictionary_item,
             &machine_item,
@@ -176,6 +178,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "show_control" => crate::hud::set_hidden_on_main(app, false),
             "clipboard" => crate::clipboard::open(app, crate::clipboard::View::Clipboard),
             "screenshots" => crate::clipboard::open(app, crate::clipboard::View::Screenshots),
+            "downloads" => crate::clipboard::open(app, crate::clipboard::View::Downloads),
             "settings" => { let _ = crate::commands::show_settings(app.clone()); },
             "dictionary" => { let _ = crate::settings_window::show_section(app, "dictionary"); },
             "this_mac" => { let _ = crate::settings_window::show_section(app, "machine"); },

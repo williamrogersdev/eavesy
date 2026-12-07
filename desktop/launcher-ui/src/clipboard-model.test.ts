@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dayLabel, facts, groupByDay, keep, pasteLabel, size, step, type ClipDetail } from './clipboard-model';
+import { dayLabel, downloadFacts, downloadKindLabel, facts, groupByDay, keep, nextView, pasteLabel, size, step, type ClipDetail, type DownloadDetail } from './clipboard-model';
 
 const NOON = new Date(2026, 10, 12, 12, 0).getTime();
 const HOUR = 3_600_000;
@@ -76,4 +76,33 @@ test('sizes and the paste button read plainly', () => {
   expect(size(3 * 1024 * 1024)).toBe('3.0 MB');
   expect(pasteLabel('Claude')).toBe('Paste to Claude');
   expect(pasteLabel(null)).toBe('Paste');
+});
+
+test('tab cycles cleanly across clipboard, screenshots, and downloads', () => {
+  expect(nextView('clipboard')).toBe('screenshots');
+  expect(nextView('screenshots')).toBe('downloads');
+  expect(nextView('downloads')).toBe('clipboard');
+  expect(nextView('clipboard', true)).toBe('downloads');
+  expect(nextView('downloads', true)).toBe('screenshots');
+});
+
+test('download facts describe kind, when it arrived, and file size', () => {
+  expect(downloadKindLabel('pdf', 'pdf')).toBe('PDF document');
+  expect(downloadKindLabel('image', 'png')).toBe('PNG image');
+  expect(downloadKindLabel('folder', '')).toBe('Folder');
+  const pdf: DownloadDetail = {
+    path: '/Users/a/Downloads/Q3.pdf',
+    name: 'Q3.pdf',
+    kind: 'pdf',
+    ext: 'pdf',
+    bytes: 2_500_000,
+    addedMs: NOON - HOUR,
+    isDir: false,
+    image: null,
+    text: null,
+    truncated: false,
+  };
+  expect(downloadFacts(pdf, NOON).map(([label]) => label)).toEqual(['Kind', 'Added', 'Size']);
+  expect(downloadFacts(pdf, NOON)[0][1]).toBe('PDF document');
+  expect(downloadFacts({ ...pdf, kind: 'folder', ext: '', isDir: true, bytes: 0 }, NOON).map(([label]) => label)).toEqual(['Kind', 'Added']);
 });

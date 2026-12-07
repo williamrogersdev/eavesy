@@ -21,6 +21,8 @@ pub const DEFAULT_CONTROL_HOTKEY: &str = "Alt+Shift+H";
 pub const DEFAULT_CLIPBOARD_HOTKEY: &str = "Alt+Shift+V";
 /// Screenshot history: S, beside it.
 pub const DEFAULT_SCREENSHOTS_HOTKEY: &str = "Alt+Shift+S";
+/// Recent downloads: D, beside clipboard and screenshots.
+pub const DEFAULT_DOWNLOADS_HOTKEY: &str = "Alt+Shift+D";
 /// Fill field: F, in the same ⌥⇧ family.
 pub const DEFAULT_FILL_HOTKEY: &str = "Alt+Shift+F";
 /// Quick note inside the floating command bar: N, in the same ⌥⇧ family.
@@ -103,6 +105,8 @@ pub struct Settings {
     pub clipboard_hotkey: String,
     #[serde(default = "default_screenshots_hotkey")]
     pub screenshots_hotkey: String,
+    #[serde(default = "default_downloads_hotkey")]
+    pub downloads_hotkey: String,
     #[serde(default = "default_fill_hotkey")]
     pub fill_hotkey: String,
     #[serde(default = "default_note_hotkey")]
@@ -385,6 +389,10 @@ fn default_screenshots_hotkey() -> String {
     DEFAULT_SCREENSHOTS_HOTKEY.to_string()
 }
 
+fn default_downloads_hotkey() -> String {
+    DEFAULT_DOWNLOADS_HOTKEY.to_string()
+}
+
 fn default_fill_hotkey() -> String {
     DEFAULT_FILL_HOTKEY.to_string()
 }
@@ -432,6 +440,7 @@ impl Default for Settings {
             control_hotkey: DEFAULT_CONTROL_HOTKEY.to_string(),
             clipboard_hotkey: DEFAULT_CLIPBOARD_HOTKEY.to_string(),
             screenshots_hotkey: DEFAULT_SCREENSHOTS_HOTKEY.to_string(),
+            downloads_hotkey: DEFAULT_DOWNLOADS_HOTKEY.to_string(),
             fill_hotkey: DEFAULT_FILL_HOTKEY.to_string(),
             note_hotkey: DEFAULT_NOTE_HOTKEY.to_string(),
             overview_hotkey: DEFAULT_OVERVIEW_HOTKEY.to_string(),
@@ -1059,7 +1068,10 @@ mod tests {
         let before: Settings = serde_json::from_str(r#"{"toggle_hotkey":"a","dictation_hotkey":"b"}"#).unwrap();
         assert_eq!(before.assistant_hotkey, DEFAULT_ASSISTANT_HOTKEY);
         assert_eq!(before.screen_hotkey, DEFAULT_SCREEN_HOTKEY, "settings saved before the shortcut existed get it");
-        assert_eq!((before.clipboard_hotkey.as_str(), before.screenshots_hotkey.as_str()), (DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY));
+        assert_eq!(
+            (before.clipboard_hotkey.as_str(), before.screenshots_hotkey.as_str(), before.downloads_hotkey.as_str()),
+            (DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_DOWNLOADS_HOTKEY)
+        );
         assert_eq!(before.fill_hotkey, DEFAULT_FILL_HOTKEY);
         assert!(before.clipboard_history(), "kept unless turned off");
         assert_eq!(before.assistant_hotkey_settled, None);
