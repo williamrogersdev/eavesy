@@ -130,11 +130,12 @@ fn system_time_ms(time: std::time::SystemTime) -> Option<i64> {
     i64::try_from(dur.as_millis()).ok()
 }
 
-/// When the file landed in Downloads: macOS's `ATTR_CMN_ADDEDTIME` ("Date Added"
-/// in Finder) combined with modified time. `ATTR_CMN_ADDEDTIME` wins when a
-/// downloaded or unzipped file carries an older server timestamp, while
-/// `modified()` provides sub-second resolution (APFS stores added time in whole
-/// seconds) and keeps newly edited files at the top.
+/// When the file landed in Downloads: the later of macOS's `ATTR_CMN_ADDEDTIME`
+/// ("Date Added" in Finder) and `modified()`. Taking `max(added, modified)`
+/// keeps newly downloaded or unzipped files with old server mtimes at the top
+/// (Date Added wins), gives sub-second precision for files created within the
+/// same second (APFS stores Date Added in whole seconds), and bumps a file when
+/// edited after download (modified wins).
 fn added_ms(path: &Path, meta: &std::fs::Metadata) -> i64 {
     let modified = meta
         .modified()
@@ -224,14 +225,14 @@ fn macos_added_ms(path: &Path) -> Option<i64> {
     None
 }
 
-fn matches_query(row: &DownloadRow, query: &str) -> bool {
+fn matches_query(name: &str, kind: &str, ext: &str, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
     let needle = query.to_ascii_lowercase();
-    row.name.to_ascii_lowercase().contains(&needle)
-        || row.kind.contains(&needle)
-        || (!row.ext.is_empty() && row.ext.contains(&needle))
+    name.to_ascii_lowercase().contains(&needle)
+        || kind.contains(&needle)
+        || (!ext.is_empty() && ext.contains(&needle))
 }
 
 pub fn list_in(root: &Path, query: &str) -> Result<DownloadsListing, String> {
@@ -249,6 +250,7 @@ pub fn list_in_limited(root: &Path, query: &str, limit: usize) -> Result<Downloa
         }
         Err(error) => return Err(format!("Couldn't read your Downloads folder: {error}")),
     };
+    let canonical_root = root.canonicalize().ok();
     let query = query.trim();
     let mut rows = Vec::new();
     for entry in entries.flatten() {
@@ -257,24 +259,33 @@ pub fn list_in_limited(root: &Path, query: &str, limit: usize) -> Result<Downloa
             continue;
         }
         let path = entry.path();
+        // Skip symlinks pointing outside Downloads so we never list entries that
+        // `resolve_in` would later refuse to preview, copy, or drag.
+        if entry.file_type().is_ok_and(|ft| ft.is_symlink()) {
+            let Some(ref root_canon) = canonical_root else { continue };
+            let Ok(target_canon) = path.canonicalize() else { continue };
+            if !target_canon.starts_with(root_canon) || target_canon == *root_canon {
+                continue;
+            }
+        }
         // Skip broken symlinks cleanly rather than failing the whole folder.
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let is_dir = meta.is_dir();
         let ext = extension_of(&path);
-        let kind = classify(&ext, is_dir).to_string();
+        let kind = classify(&ext, is_dir);
+        if !matches_query(&name, kind, &ext, query) {
+            continue;
+        }
         let bytes = if is_dir { 0 } else { meta.len() };
-        let row = DownloadRow {
+        rows.push(DownloadRow {
             path: path.to_string_lossy().into_owned(),
             name,
-            kind,
+            kind: kind.to_string(),
             ext,
             bytes,
             added_ms: added_ms(&path, &meta),
             is_dir,
-        };
-        if matches_query(&row, query) {
-            rows.push(row);
-        }
+        });
     }
     rows.sort_by(|a, b| b.added_ms.cmp(&a.added_ms).then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
     let total = rows.len();
@@ -434,12 +445,56 @@ mod tests {
     fn long_text_preview_truncates_cleanly_on_utf8_boundary() {
         let dir = temp_downloads();
         let long = dir.join("big.txt");
-        // Multi-byte emoji repeated past TEXT_PREVIEW_LIMIT.
-        let content = "🎉".repeat(TEXT_PREVIEW_LIMIT / 2);
+        // 1-byte prefix + 4-byte emoji forces byte TEXT_PREVIEW_LIMIT (32768)
+        // to land inside the 8192nd emoji (at byte 3 of 4).
+        let content = format!("a{}", "🎉".repeat(TEXT_PREVIEW_LIMIT / 2));
         std::fs::write(&long, &content).unwrap();
         let detail = detail_in(&dir, &long).unwrap();
         assert!(detail.truncated);
-        assert!(detail.text.as_deref().unwrap().len() <= TEXT_PREVIEW_LIMIT);
+        let preview = detail.text.as_deref().unwrap();
+        assert!(preview.starts_with("a🎉"));
+        assert_eq!(preview.len(), TEXT_PREVIEW_LIMIT - 3, "partial trailing 4-byte emoji is trimmed cleanly");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_escaping_downloads_are_omitted_from_the_listing() {
+        let dir = temp_downloads();
+        let outside = std::env::temp_dir().join(format!("eavesy-escape-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&outside, "outside").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("escape.txt")).unwrap();
+        std::fs::write(dir.join("inside.txt"), "inside").unwrap();
+
+        let listing = list_in(&dir, "").unwrap();
+        let names: Vec<&str> = listing.items.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["inside.txt"]);
+
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_date_added_wins_over_older_server_mtime() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = temp_downloads();
+        let path = dir.join("old-mtime.pdf");
+        std::fs::write(&path, b"%PDF-1.7").unwrap();
+        // Backdate mtime to 2020-01-01 while Date Added stays today.
+        let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        let old = libc::timeval { tv_sec: 1_577_836_800, tv_usec: 0 };
+        let times = [old, old];
+        assert_eq!(unsafe { libc::utimes(c_path.as_ptr(), times.as_ptr()) }, 0);
+
+        let meta = std::fs::metadata(&path).unwrap();
+        let mtime_ms = system_time_ms(meta.modified().unwrap()).unwrap();
+        assert_eq!(mtime_ms, 1_577_836_800_000);
+        let ts = added_ms(&path, &meta);
+        assert!(ts > 1_700_000_000_000, "ATTR_CMN_ADDEDTIME should beat backdated mtime, got {ts}");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

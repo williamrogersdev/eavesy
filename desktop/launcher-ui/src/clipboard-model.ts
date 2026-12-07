@@ -31,6 +31,7 @@ export interface DownloadDetail extends DownloadRow {
 
 export function nextView(current: View, reverse = false): View {
   const index = VIEW_ORDER.indexOf(current);
+  if (index < 0) return VIEW_ORDER[0];
   const offset = reverse ? VIEW_ORDER.length - 1 : 1;
   return VIEW_ORDER[(index + offset) % VIEW_ORDER.length];
 }

@@ -497,6 +497,7 @@ pub fn downloads_list(query: Option<String>) -> Result<crate::downloads::Downloa
 pub fn download_item(app: AppHandle, path: String) -> Result<crate::downloads::DownloadDetail, String> {
     let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
     let detail = crate::downloads::detail_in(&dir, Path::new(&path))?;
+    // Mirrors `clipboard_item`: only paths already canonicalized inside Downloads reach here.
     if let Some(image) = detail.image.as_ref() {
         app.asset_protocol_scope().allow_file(image).map_err(|e| e.to_string())?;
     }
@@ -509,8 +510,8 @@ pub fn download_item(app: AppHandle, path: String) -> Result<crate::downloads::D
 pub fn clipboard_use_download(app: AppHandle, path: String, paste: bool) -> Result<&'static str, String> {
     let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
     let canonical = crate::downloads::resolve_in(&dir, Path::new(&path))?;
-    crate::commands::cancel_clipboard_restore();
     on_main(&app, move |_| crate::visual::copy_file(&canonical))??;
+    crate::commands::cancel_clipboard_restore();
     Ok(deliver(&app, paste))
 }
 
@@ -812,7 +813,10 @@ mod imp {
         if content_view == nil {
             return Err("Panel view is unavailable.".into());
         }
-        let c_path = std::ffi::CString::new(path.to_string_lossy().as_bytes())
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| "That file path cannot be dragged.".to_string())?;
+        let c_path = std::ffi::CString::new(path_str.as_bytes())
             .map_err(|_| "That file path cannot be dragged.".to_string())?;
         let ns_path: id = msg_send![class!(NSString), stringWithUTF8String: c_path.as_ptr()];
         if ns_path == nil {
@@ -833,6 +837,11 @@ mod imp {
             false
         };
         if !is_mouse {
+            // Only fabricate a drag event when the primary mouse button is actually held.
+            let pressed: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+            if pressed & 1 == 0 {
+                return Err("Hold and drag a file to drop it into another app.".into());
+            }
             let screen_pt: NSPoint = msg_send![class!(NSEvent), mouseLocation];
             let screen_rect = NSRect::new(screen_pt, NSSize::new(0.0, 0.0));
             let win_rect: NSRect = msg_send![ns_window, convertRectFromScreen: screen_rect];
@@ -914,6 +923,8 @@ mod imp {
     }
 
     pub fn show(app: &AppHandle, _window: &WebviewWindow) {
+        // Recover if an earlier drag session ever exited without calling endedAtPoint.
+        DRAGGING.store(false, Ordering::SeqCst);
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
             panel.show();
             panel.make_key_window();
@@ -921,6 +932,7 @@ mod imp {
     }
 
     pub fn hide(app: &AppHandle) {
+        DRAGGING.store(false, Ordering::SeqCst);
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
             panel.order_out(None);
         }
