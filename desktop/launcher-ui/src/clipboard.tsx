@@ -1,11 +1,47 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CornerDownLeft, File as FileIcon, Image as ImageIcon, ImageOff, Link2, Search, Text } from 'lucide-react';
+import {
+  Archive,
+  CornerDownLeft,
+  File as FileIcon,
+  FileAudio,
+  FileCode,
+  FileText,
+  Film,
+  Folder,
+  Image as ImageIcon,
+  ImageOff,
+  Link2,
+  Package,
+  Search,
+  Text,
+} from 'lucide-react';
 import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
 import { captureMediaUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
 import { prettyAccel } from '@/lib/launcher/accel';
-import { clock, dayLabel, facts, groupByDay, keep, pasteLabel, step, when, type Clip, type ClipDetail, type ClipKind, type Shot, type View } from './clipboard-model';
+import {
+  clock,
+  dayLabel,
+  downloadFacts,
+  downloadKindLabel,
+  facts,
+  groupByDay,
+  keep,
+  nextView,
+  pasteLabel,
+  size,
+  step,
+  when,
+  type Clip,
+  type ClipDetail,
+  type ClipKind,
+  type DownloadDetail,
+  type DownloadKind,
+  type DownloadRow,
+  type Shot,
+  type View,
+} from './clipboard-model';
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
 
@@ -20,10 +56,38 @@ document.body.style.background = 'transparent';
 /** Screenshots across the grid; the arrow keys count in these. */
 const COLUMNS = 3;
 const SHOT_LIMIT = 90;
-const VIEWS: { value: View; label: string }[] = [{ value: 'clipboard', label: 'Clipboard' }, { value: 'screenshots', label: 'Screenshots' }];
+const DRAG_THRESHOLD_PX = 5;
+const VIEWS: { value: View; label: string }[] = [
+  { value: 'clipboard', label: 'Clipboard' },
+  { value: 'screenshots', label: 'Screenshots' },
+  { value: 'downloads', label: 'Downloads' },
+];
+const VIEW_LABEL: Record<View, string> = {
+  clipboard: 'Clipboard',
+  screenshots: 'Screenshots',
+  downloads: 'Downloads',
+};
 const KIND_ICON: Record<ClipKind, typeof Text> = { text: Text, link: Link2, image: ImageIcon, file: FileIcon };
+const DOWNLOAD_ICON: Record<DownloadKind, typeof FileIcon> = {
+  image: ImageIcon,
+  video: Film,
+  audio: FileAudio,
+  pdf: FileText,
+  archive: Archive,
+  document: FileText,
+  text: FileCode,
+  app: Package,
+  folder: Folder,
+  file: FileIcon,
+};
 
-const startView = (): View => new URLSearchParams(window.location.search).get('view') === 'screenshots' ? 'screenshots' : 'clipboard';
+const isView = (value: unknown): value is View =>
+  value === 'clipboard' || value === 'screenshots' || value === 'downloads';
+
+const startView = (): View => {
+  const param = new URLSearchParams(window.location.search).get('view');
+  return isView(param) ? param : 'clipboard';
+};
 
 /**
  * A screenshot's thumbnail. It loads once its tile scrolls into view, so a
@@ -54,15 +118,19 @@ function Thumb({ id, attempt }: { id: string; attempt: number }) {
   return <span ref={tile} className="ev-clip-wait" data-failed={failed || undefined} aria-hidden>{failed && <ImageOff size={18} strokeWidth={1.75} />}</span>;
 }
 
-/** The panel behind ⌥⇧V and ⌥⇧S (clipboard.rs): what you copied, and your screenshots. */
+/** The panel behind ⌥⇧V, ⌥⇧S and ⌥⇧D (clipboard.rs): what you copied, your screenshots, and your downloads. */
 function ClipboardPanel() {
   const [view, setView] = useState<View>(startView);
   const [query, setQuery] = useState('');
   const [clips, setClips] = useState<Clip[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
+  const [downloads, setDownloads] = useState<DownloadRow[]>([]);
+  const [downloadsError, setDownloadsError] = useState<string | null>(null);
   const [clipId, setClipId] = useState<number | null>(null);
   const [shotId, setShotId] = useState<string | null>(null);
+  const [downloadPath, setDownloadPath] = useState<string | null>(null);
   const [detail, setDetail] = useState<ClipDetail | null>(null);
+  const [downloadDetail, setDownloadDetail] = useState<DownloadDetail | null>(null);
   const [target, setTarget] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -70,14 +138,14 @@ function ClipboardPanel() {
   const [now, setNow] = useState(() => Date.now());
   // Counts the times the panel opened: thumbnails that failed try again.
   const [opens, setOpens] = useState(0);
-  const [keys, setKeys] = useState({ clipboard: '⌥⇧V', screenshots: '⌥⇧S' });
+  const [keys, setKeys] = useState({ clipboard: '⌥⇧V', screenshots: '⌥⇧S', downloads: '⌥⇧D' });
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const asked = useRef(0);
   // Set when the panel opens: the next load selects the newest item.
   const fresh = useRef(true);
-  const selection = useRef({ clipId, shotId, clips, shots });
-  selection.current = { clipId, shotId, clips, shots };
+  const selection = useRef({ clipId, shotId, downloadPath, clips, shots, downloads });
+  selection.current = { clipId, shotId, downloadPath, clips, shots, downloads };
 
   const load = useCallback((words: string) => {
     const turn = ++asked.current;
@@ -85,15 +153,22 @@ function ClipboardPanel() {
     void Promise.all([
       invoke('clipboard_list', { query: words }) as Promise<{ items: Clip[] } | null>,
       invoke('list_recordings', { offset: 0, limit: SHOT_LIMIT, query: words, filter: 'screens' }) as Promise<{ items: { id: string; title: string; started_at_ms: number }[] } | null>,
-    ]).then(([listing, history]) => {
+      (invoke('downloads_list', { query: words }) as Promise<{ items: DownloadRow[] } | null>)
+        .then((listing) => ({ ok: true as const, items: listing?.items ?? [] }))
+        .catch((error: unknown) => ({ ok: false as const, error: errMsg(error) })),
+    ]).then(([listing, history, dl]) => {
       if (turn !== asked.current) return;
       const before = selection.current;
       const nextClips = listing?.items ?? [];
       const nextShots = (history?.items ?? []).map((row) => ({ id: row.id, title: row.title, atMs: row.started_at_ms }));
+      const nextDownloads = dl.ok ? dl.items : [];
       setClips(nextClips);
       setShots(nextShots);
+      setDownloads(nextDownloads);
+      setDownloadsError(dl.ok ? null : dl.error);
       setClipId(top ? nextClips[0]?.id ?? null : keep(nextClips.map((clip) => clip.id), before.clipId, before.clips.findIndex((clip) => clip.id === before.clipId)) as number | null);
       setShotId(top ? nextShots[0]?.id ?? null : keep(nextShots.map((shot) => shot.id), before.shotId, before.shots.findIndex((shot) => shot.id === before.shotId)) as string | null);
+      setDownloadPath(top ? nextDownloads[0]?.path ?? null : keep(nextDownloads.map((item) => item.path), before.downloadPath, before.downloads.findIndex((item) => item.path === before.downloadPath)) as string | null);
       fresh.current = false;
       setLoaded(true);
       setNotice(null);
@@ -101,6 +176,9 @@ function ClipboardPanel() {
   }, []);
 
   useEffect(() => { load(query); }, [load, query]);
+  // Refresh Downloads when switching to it so files that just finished downloading appear immediately.
+  useEffect(() => { if (view === 'downloads' && loaded) load(query); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     input.current?.focus();
     void getSettings().then((settings) => {
@@ -109,13 +187,14 @@ function ClipboardPanel() {
       setKeys({
         clipboard: settings.clipboard_hotkey ? prettyAccel(settings.clipboard_hotkey) : '⌥⇧V',
         screenshots: settings.screenshots_hotkey ? prettyAccel(settings.screenshots_hotkey) : '⌥⇧S',
+        downloads: settings.downloads_hotkey ? prettyAccel(settings.downloads_hotkey) : '⌥⇧D',
       });
     }).catch(() => {});
   }, []);
 
   useEvent('clipboard:opened', (payload) => {
     const opened = payload as { view?: View; target?: string | null; fresh?: boolean } | null;
-    if (opened?.view) setView(opened.view);
+    if (isView(opened?.view)) setView(opened.view);
     setTarget(opened?.target ?? null);
     setNow(Date.now());
     void getSettings().then((settings) => {
@@ -124,6 +203,7 @@ function ClipboardPanel() {
       setKeys({
         clipboard: settings.clipboard_hotkey ? prettyAccel(settings.clipboard_hotkey) : '⌥⇧V',
         screenshots: settings.screenshots_hotkey ? prettyAccel(settings.screenshots_hotkey) : '⌥⇧S',
+        downloads: settings.downloads_hotkey ? prettyAccel(settings.downloads_hotkey) : '⌥⇧D',
       });
     }).catch(() => {});
     if (opened?.fresh) {
@@ -136,9 +216,9 @@ function ClipboardPanel() {
     input.current?.select();
   }, () => void invoke('clipboard_ready').catch(() => {}));
   // ↑ The panel is built on first use and shown once this listener is in.
-  // The shortcut again: its own view closes the panel, the other one switches to it.
+  // The shortcut again: its own view closes the panel, another view switches to it.
   useEvent('clipboard:shortcut', (payload) => {
-    if (payload === view) void invoke('hide_clipboard'); else if (payload === 'clipboard' || payload === 'screenshots') setView(payload);
+    if (payload === view) void invoke('hide_clipboard'); else if (isView(payload)) setView(payload);
   });
   useEvent('clipboard:changed', () => { setNow(Date.now()); load(query); });
   useEvent('recordings:updated', () => load(query));
@@ -154,19 +234,32 @@ function ClipboardPanel() {
   }, [clipId]);
 
   useEffect(() => {
-    body.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [clipId, shotId, view]);
+    if (view !== 'downloads' || downloadPath === null) { setDownloadDetail(null); return; }
+    let live = true;
+    void (invoke('download_item', { path: downloadPath }) as Promise<DownloadDetail | null>)
+      .then((item) => { if (live) setDownloadDetail(item ?? null); })
+      .catch(() => { if (live) setDownloadDetail(null); });
+    return () => { live = false; };
+  }, [downloadPath, view]);
 
-  const chosen = view === 'clipboard' ? clipId !== null : shotId !== null;
+  useEffect(() => {
+    body.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [clipId, shotId, downloadPath, view]);
+
+  const chosen = view === 'clipboard' ? clipId !== null : view === 'screenshots' ? shotId !== null : downloadPath !== null;
   // `id` is the item just double-clicked; without it, the selected one.
   const use = useCallback((paste: boolean, id?: number | string) => {
     const clip = typeof id === 'number' ? id : selection.current.clipId;
     const shot = typeof id === 'string' ? id : selection.current.shotId;
+    const download = typeof id === 'string' ? id : selection.current.downloadPath;
     const sent = view === 'clipboard'
       ? clip === null ? null : invoke('clipboard_use', { id: clip, paste })
-      : shot === null ? null : invoke('clipboard_use_capture', { id: shot, paste });
+      : view === 'screenshots'
+        ? shot === null ? null : invoke('clipboard_use_capture', { id: shot, paste })
+        : download === null ? null : invoke('clipboard_use_download', { path: download, paste });
     void sent?.catch((error) => setNotice(errMsg(error)));
   }, [view]);
+
   const remove = useCallback(() => {
     const { clipId: clip, clips: rows } = selection.current;
     if (view !== 'clipboard' || clip === null) return;
@@ -180,15 +273,43 @@ function ClipboardPanel() {
     void invoke('clipboard_delete', { id: clip }).then(() => load(query), (error) => { setClips(rows); setClipId(clip); setNotice(errMsg(error)); });
   }, [view, load, query]);
 
+  /**
+   * Starts a native OS file drag once the pointer moves past a tiny threshold,
+   * so clicking still selects and double-clicking still pastes while dragging
+   * drops the file directly into any app on this Mac.
+   */
+  const beginDrag = useCallback((event: React.MouseEvent, trigger: () => Promise<unknown>) => {
+    event.preventDefault();
+    if (event.button !== 0) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let fired = false;
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+    };
+    const onMove = (move: MouseEvent) => {
+      if (fired || (move.buttons & 1) === 0) return;
+      if (Math.hypot(move.clientX - startX, move.clientY - startY) < DRAG_THRESHOLD_PX) return;
+      fired = true;
+      cleanup();
+      void trigger().catch((error) => setNotice(errMsg(error)));
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       // After a click in the preview (to select some of it), typing goes back to the search field.
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && document.activeElement !== input.current) input.current?.focus();
-      const { clips: clipRows, shots: shotRows, clipId: clip, shotId: shot } = selection.current;
+      const { clips: clipRows, shots: shotRows, downloads: downloadRows, clipId: clip, shotId: shot, downloadPath: dl } = selection.current;
       if (event.key === 'Tab') {
         event.preventDefault();
-        setView((current) => current === 'clipboard' ? 'screenshots' : 'clipboard');
+        setView((current) => nextView(current, event.shiftKey));
       } else if (event.key === 'Escape') {
         event.preventDefault();
         if (query) setQuery(''); else void invoke('hide_clipboard');
@@ -213,6 +334,11 @@ function ClipboardPanel() {
           event.preventDefault();
           const next = step(clipRows.findIndex((row) => row.id === clip), event.key, clipRows.length, 1);
           if (next >= 0) setClipId(clipRows[next].id);
+        } else if (view === 'downloads') {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          const next = step(downloadRows.findIndex((row) => row.path === dl), event.key, downloadRows.length, 1);
+          if (next >= 0) setDownloadPath(downloadRows[next].path);
         } else {
           // Sideways moves the caret while there are words to move it through.
           if (query && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return;
@@ -228,8 +354,19 @@ function ClipboardPanel() {
 
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
-  const image = detail?.image ? tauri()?.core?.convertFileSrc?.(detail.image) ?? null : null;
+  const clipImage = detail?.image ? tauri()?.core?.convertFileSrc?.(detail.image) ?? null : null;
+  const downloadImage = downloadDetail?.image ? tauri()?.core?.convertFileSrc?.(downloadDetail.image) ?? null : null;
   const searching = query.trim().length > 0;
+  const searchPlaceholder = view === 'clipboard'
+    ? 'Search what you copied'
+    : view === 'screenshots'
+      ? 'Search screenshots'
+      : 'Search downloads';
+  const searchLabel = view === 'clipboard'
+    ? 'Search clipboard history'
+    : view === 'screenshots'
+      ? 'Search screenshots'
+      : 'Search downloads';
 
   return (
     <div className="ev ev-clip" onMouseDown={(event) => {
@@ -245,8 +382,8 @@ function ClipboardPanel() {
           className="ev-clip-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={view === 'clipboard' ? 'Search what you copied' : 'Search screenshots'}
-          aria-label={view === 'clipboard' ? 'Search clipboard history' : 'Search screenshots'}
+          placeholder={searchPlaceholder}
+          aria-label={searchLabel}
           spellCheck={false}
           autoComplete="off"
         />
@@ -268,6 +405,7 @@ function ClipboardPanel() {
                     <h2 className="ev-clip-day">{group.label}</h2>
                     {group.rows.map((clip) => {
                       const Icon = KIND_ICON[clip.kind] ?? Text;
+                      const draggable = clip.kind === 'file' || clip.kind === 'image';
                       return (
                         <button
                           key={clip.id}
@@ -275,8 +413,8 @@ function ClipboardPanel() {
                           role="option"
                           aria-selected={clip.id === clipId}
                           tabIndex={-1}
-                          className="ev-clip-row"
-                          onMouseDown={stay}
+                          className={`ev-clip-row${draggable ? ' ev-clip-draggable' : ''}`}
+                          onMouseDown={(event) => draggable ? beginDrag(event, () => invoke('clipboard_drag_clip', { id: clip.id })) : stay(event)}
                           onClick={() => setClipId(clip.id)}
                           onDoubleClick={() => { setClipId(clip.id); use(true, clip.id); }}
                         >
@@ -293,7 +431,7 @@ function ClipboardPanel() {
                   <>
                     <div className="ev-clip-content ev-clip-scroll" data-kind={detail.kind}>
                       {detail.kind === 'image'
-                        ? image ? <img src={image} alt="Copied image" draggable={false} /> : null
+                        ? clipImage ? <img src={clipImage} alt="Copied image" draggable={false} /> : null
                         : <pre>{detail.text}</pre>}
                     </div>
                     <dl className="ev-clip-facts">
@@ -306,41 +444,108 @@ function ClipboardPanel() {
               </section>
             </>
           )
-        ) : shots.length === 0 ? (
+        ) : view === 'screenshots' ? (
+          shots.length === 0 ? (
+            <Empty
+              title={!loaded ? '' : searching ? `No screenshot matches “${query.trim()}”` : 'No screenshots yet'}
+              hint={!loaded || searching ? '' : 'Screenshots you take on this Mac show up here.'}
+            />
+          ) : (
+            <div className="ev-clip-grid ev-clip-scroll" role="listbox" aria-label="Screenshots">
+              {shots.map((shot) => (
+                <button
+                  key={shot.id}
+                  type="button"
+                  role="option"
+                  aria-selected={shot.id === shotId}
+                  aria-label={`${shot.title}, ${when(shot.atMs, now)}`}
+                  tabIndex={-1}
+                  className="ev-clip-shot ev-clip-draggable"
+                  onMouseDown={(event) => beginDrag(event, () => invoke('clipboard_drag_capture', { id: shot.id }))}
+                  onClick={() => setShotId(shot.id)}
+                  onDoubleClick={() => { setShotId(shot.id); use(true, shot.id); }}
+                >
+                  <span className="ev-clip-thumb"><Thumb id={shot.id} attempt={opens} /></span>
+                  <span className="ev-clip-shot-when">{dayLabel(shot.atMs, now)} · {clock(shot.atMs)}</span>
+                </button>
+              ))}
+            </div>
+          )
+        ) : downloadsError ? (
+          <Empty title="Can’t read Downloads" hint={downloadsError} />
+        ) : downloads.length === 0 ? (
           <Empty
-            title={!loaded ? '' : searching ? `No screenshot matches “${query.trim()}”` : 'No screenshots yet'}
-            hint={!loaded || searching ? '' : 'Screenshots you take on this Mac show up here.'}
+            title={!loaded ? '' : searching ? `No download matches “${query.trim()}”` : 'Downloads is empty'}
+            hint={!loaded || searching ? '' : 'Files in your Downloads folder show up here, ready to paste or drag into any app.'}
           />
         ) : (
-          <div className="ev-clip-grid ev-clip-scroll" role="listbox" aria-label="Screenshots">
-            {shots.map((shot) => (
-              <button
-                key={shot.id}
-                type="button"
-                role="option"
-                aria-selected={shot.id === shotId}
-                aria-label={`${shot.title}, ${when(shot.atMs, now)}`}
-                tabIndex={-1}
-                className="ev-clip-shot"
-                onMouseDown={stay}
-                onClick={() => setShotId(shot.id)}
-                onDoubleClick={() => { setShotId(shot.id); use(true, shot.id); }}
-              >
-                <span className="ev-clip-thumb"><Thumb id={shot.id} attempt={opens} /></span>
-                <span className="ev-clip-shot-when">{dayLabel(shot.atMs, now)} · {clock(shot.atMs)}</span>
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="ev-clip-list ev-clip-scroll" role="listbox" aria-label="Downloads">
+              {groupByDay(downloads, (item) => item.addedMs, now).map((group) => (
+                <section key={group.label}>
+                  <h2 className="ev-clip-day">{group.label}</h2>
+                  {group.rows.map((item) => {
+                    const Icon = DOWNLOAD_ICON[item.kind] ?? FileIcon;
+                    return (
+                      <button
+                        key={item.path}
+                        type="button"
+                        role="option"
+                        aria-selected={item.path === downloadPath}
+                        tabIndex={-1}
+                        className="ev-clip-row ev-clip-draggable"
+                        title={`${item.name} — drag into any app, or press Return to paste`}
+                        onMouseDown={(event) => beginDrag(event, () => invoke('clipboard_drag_download', { path: item.path }))}
+                        onClick={() => setDownloadPath(item.path)}
+                        onDoubleClick={() => { setDownloadPath(item.path); use(true, item.path); }}
+                      >
+                        <Icon size={16} strokeWidth={1.75} aria-hidden />
+                        <span className="ev-clip-row-title">{item.name}</span>
+                        {!item.isDir && <span className="ev-clip-row-meta">{size(item.bytes)}</span>}
+                      </button>
+                    );
+                  })}
+                </section>
+              ))}
+            </div>
+            <section className="ev-clip-preview" aria-label="Preview">
+              {downloadDetail && downloadDetail.path === downloadPath && (
+                <>
+                  <div
+                    className={`ev-clip-content ev-clip-scroll${downloadDetail.text === null ? ' ev-clip-draggable' : ''}`}
+                    data-kind={downloadImage ? 'image' : downloadDetail.text !== null ? 'text' : 'file'}
+                    onMouseDown={downloadDetail.text === null
+                      ? (event) => beginDrag(event, () => invoke('clipboard_drag_download', { path: downloadDetail.path }))
+                      : undefined}
+                  >
+                    {downloadImage ? (
+                      <img src={downloadImage} alt={downloadDetail.name} draggable={false} />
+                    ) : downloadDetail.text !== null ? (
+                      <pre>{downloadDetail.text}{downloadDetail.truncated ? '\n…' : ''}</pre>
+                    ) : (
+                      <DownloadCard detail={downloadDetail} />
+                    )}
+                  </div>
+                  <dl className="ev-clip-facts">
+                    {downloadFacts(downloadDetail, now).map(([label, value]) => (
+                      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                    ))}
+                  </dl>
+                </>
+              )}
+            </section>
+          </>
         )}
       </div>
 
       <footer className="ev-clip-foot">
         {notice ? <span className="ev-clip-notice" role="alert">{notice}</span> : (
           <span className="ev-clip-hints">
-            <span><Kbd keys={view === 'clipboard' || searching ? ['↑', '↓'] : ['←', '↑', '↓', '→']} /> Move</span>
-            <span><Kbd keys={['tab']} /> {view === 'clipboard' ? 'Screenshots' : 'Clipboard'}</span>
-            <span><Kbd keys={view === 'clipboard' ? keys.clipboard : keys.screenshots} /> Open anytime</span>
+            <span><Kbd keys={view === 'screenshots' && !searching ? ['←', '↑', '↓', '→'] : ['↑', '↓']} /> Move</span>
+            <span><Kbd keys={['tab']} /> {VIEW_LABEL[nextView(view)]}</span>
+            <span><Kbd keys={keys[view]} /> Open anytime</span>
             {view === 'clipboard' && !searching && <span><Kbd keys="⌘⌫" /> Remove</span>}
+            {view !== 'clipboard' && <span>Drag to drop</span>}
           </span>
         )}
         <span className="ev-clip-actions">
@@ -350,6 +555,23 @@ function ClipboardPanel() {
           </button>
         </span>
       </footer>
+    </div>
+  );
+}
+
+function DownloadCard({ detail }: { detail: DownloadDetail }) {
+  const Icon = DOWNLOAD_ICON[detail.kind] ?? FileIcon;
+  return (
+    <div className="ev-clip-file-card">
+      <span className="ev-clip-file-badge" aria-hidden>
+        <Icon size={28} strokeWidth={1.6} />
+      </span>
+      <p className="ev-clip-file-name">{detail.name}</p>
+      <p className="ev-clip-file-meta">
+        {downloadKindLabel(detail.kind, detail.ext)}
+        {!detail.isDir ? ` · ${size(detail.bytes)}` : ''}
+      </p>
+      <p className="ev-clip-file-hint">Drag onto any app, or press Return to paste</p>
     </div>
   );
 }

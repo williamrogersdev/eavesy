@@ -1,8 +1,10 @@
 // What the clipboard panel (clipboard.tsx) works out without the app: day
 // headings, where the arrow keys go, and the words under a preview.
 
-export type View = 'clipboard' | 'screenshots';
+export type View = 'clipboard' | 'screenshots' | 'downloads';
+export const VIEW_ORDER: readonly View[] = ['clipboard', 'screenshots', 'downloads'];
 export type ClipKind = 'text' | 'link' | 'image' | 'file';
+export type DownloadKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'document' | 'text' | 'app' | 'folder' | 'file';
 
 export interface Clip { id: number; kind: ClipKind; title: string; lastMs: number }
 export interface ClipDetail {
@@ -12,6 +14,26 @@ export interface ClipDetail {
   image: string | null;
 }
 export interface Shot { id: string; title: string; atMs: number }
+export interface DownloadRow {
+  path: string;
+  name: string;
+  kind: DownloadKind;
+  ext: string;
+  bytes: number;
+  addedMs: number;
+  isDir: boolean;
+}
+export interface DownloadDetail extends DownloadRow {
+  image: string | null;
+  text: string | null;
+  truncated: boolean;
+}
+
+export function nextView(current: View, reverse = false): View {
+  const index = VIEW_ORDER.indexOf(current);
+  const offset = reverse ? VIEW_ORDER.length - 1 : 1;
+  return VIEW_ORDER[(index + offset) % VIEW_ORDER.length];
+}
 
 const DAY = 86_400_000;
 const startOfDay = (ms: number) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -87,6 +109,33 @@ export function facts(detail: ClipDetail, now: number): [string, string][] {
   rows.push(['Copied', detail.times > 1 ? `${when(detail.lastMs, now)} · ${detail.times} times` : when(detail.lastMs, now)]);
   if (detail.kind === 'image') rows.push(['Size', `${detail.width} × ${detail.height} · ${size(detail.bytes)}`]);
   else if (detail.kind !== 'file') rows.push(['Size', `${count(detail.chars, 'character')} · ${count(detail.words, 'word')}`]);
+  return rows;
+}
+
+/** Plain label for a downloaded file's kind. */
+export function downloadKindLabel(kind: DownloadKind, ext: string): string {
+  const upper = ext ? ext.toUpperCase() : '';
+  switch (kind) {
+    case 'folder': return 'Folder';
+    case 'app': return ext === 'pkg' ? 'Installer package' : 'Application';
+    case 'pdf': return 'PDF document';
+    case 'image': return upper ? `${upper} image` : 'Image';
+    case 'video': return upper ? `${upper} video` : 'Video';
+    case 'audio': return upper ? `${upper} audio` : 'Audio';
+    case 'archive': return upper ? `${upper} archive` : 'Archive';
+    case 'document': return upper ? `${upper} document` : 'Document';
+    case 'text': return upper ? `${upper} file` : 'Text file';
+    default: return upper ? `${upper} file` : 'File';
+  }
+}
+
+/** The facts under a download preview, as label and value. */
+export function downloadFacts(detail: DownloadDetail, now: number): [string, string][] {
+  const rows: [string, string][] = [
+    ['Kind', downloadKindLabel(detail.kind, detail.ext)],
+    ['Added', when(detail.addedMs, now)],
+  ];
+  if (!detail.isDir) rows.push(['Size', size(detail.bytes)]);
   return rows;
 }
 

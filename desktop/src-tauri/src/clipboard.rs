@@ -38,12 +38,13 @@ const TEXT_LIMIT: usize = 1 << 20;
 const IMAGE_LIMIT: usize = 32 << 20;
 const TITLE_CHARS: usize = 160;
 
-/// Which of the panel's two lists is showing.
+/// Which of the panel's three views is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
     Clipboard,
     Screenshots,
+    Downloads,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -486,6 +487,65 @@ pub async fn clipboard_use_capture(app: AppHandle, id: String, paste: bool) -> R
     tauri::async_runtime::spawn_blocking(move || deliver(&app, paste)).await.map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+pub fn downloads_list(query: Option<String>) -> Result<crate::downloads::DownloadsListing, String> {
+    let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
+    crate::downloads::list_in(&dir, query.as_deref().unwrap_or(""))
+}
+
+#[tauri::command(async)]
+pub fn download_item(app: AppHandle, path: String) -> Result<crate::downloads::DownloadDetail, String> {
+    let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
+    let detail = crate::downloads::detail_in(&dir, Path::new(&path))?;
+    if let Some(image) = detail.image.as_ref() {
+        app.asset_protocol_scope().allow_file(image).map_err(|e| e.to_string())?;
+    }
+    Ok(detail)
+}
+
+/// Copies a file from Downloads onto the clipboard and closes the panel; with
+/// `paste`, also presses ⌘V in the app you were in so the file drops right in.
+#[tauri::command(async)]
+pub fn clipboard_use_download(app: AppHandle, path: String, paste: bool) -> Result<&'static str, String> {
+    let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
+    let canonical = crate::downloads::resolve_in(&dir, Path::new(&path))?;
+    crate::commands::cancel_clipboard_restore();
+    on_main(&app, move |_| crate::visual::copy_file(&canonical))??;
+    Ok(deliver(&app, paste))
+}
+
+/// Starts a native OS file drag from the panel so the user can drop a download
+/// directly into any other app (Slack, Chrome, Claude, Finder, Mail…).
+#[tauri::command(async)]
+pub fn clipboard_drag_download(app: AppHandle, path: String) -> Result<(), String> {
+    let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
+    let canonical = crate::downloads::resolve_in(&dir, Path::new(&path))?;
+    on_main(&app, move |handle| imp::start_file_drag(handle, &canonical))?
+}
+
+/// Starts a native OS file drag for a screenshot from the panel.
+#[tauri::command(async)]
+pub fn clipboard_drag_capture(app: AppHandle, id: String) -> Result<(), String> {
+    let (canonical, _) = crate::visual::media_path(&app, &id)?;
+    on_main(&app, move |handle| imp::start_file_drag(handle, &canonical))?
+}
+
+/// Starts a native OS file drag for a copied file or image from clipboard history.
+#[tauri::command(async)]
+pub fn clipboard_drag_clip(app: AppHandle, id: i64) -> Result<(), String> {
+    let stored = with_db(&app, |conn, images| get(conn, images, id))?
+        .ok_or("That item is no longer in your clipboard history.")?;
+    let path = match stored.detail.kind.as_str() {
+        "file" => PathBuf::from(&stored.detail.text),
+        "image" => PathBuf::from(stored.detail.image.ok_or("That image is no longer saved.")?),
+        _ => return Err("Only files and images can be dragged out.".into()),
+    };
+    if !path.exists() {
+        return Err("That file has been moved or deleted.".into());
+    }
+    on_main(&app, move |handle| imp::start_file_drag(handle, &path))?
+}
+
 /// Closes the panel and, with `paste`, presses ⌘V in the app that gets the
 /// keyboard back. Never call on the main thread.
 fn deliver(app: &AppHandle, paste: bool) -> &'static str {
@@ -657,14 +717,175 @@ fn install(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use tauri::{AppHandle, WebviewWindow};
-    use tauri_nspanel::{cocoa::appkit::NSWindowCollectionBehavior, panel_delegate, ManagerExt, WebviewWindowExt};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, Once};
+    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tauri_nspanel::{
+        cocoa::{
+            appkit::NSWindowCollectionBehavior,
+            base::{id, nil},
+            foundation::{NSPoint, NSRect, NSSize},
+        },
+        objc::{
+            class,
+            declare::ClassDecl,
+            msg_send,
+            runtime::{Class, Object, Sel},
+            sel, sel_impl,
+        },
+        panel_delegate, ManagerExt, WebviewWindowExt,
+    };
     use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
 
     const NONACTIVATING_PANEL: i32 = 1 << 7;
     /// One above the capture control and the launcher (25, hud.rs and
     /// panel.rs), so the pill never covers it.
     const LEVEL: i32 = 26;
+    /// `NSDragOperationCopy | NSDragOperationGeneric`: lets browsers, chat apps
+    /// and editors accept drops while Finder copies instead of moving the file.
+    const DRAG_OPS: usize = 1 | 4;
+
+    static DRAGGING: AtomicBool = AtomicBool::new(false);
+    static DRAG_APP: Mutex<Option<AppHandle>> = Mutex::new(None);
+    static REGISTER_DRAG_SOURCE: Once = Once::new();
+
+    extern "C" fn drag_operation_mask(_this: &Object, _cmd: Sel, _session: id, _context: isize) -> usize {
+        DRAG_OPS
+    }
+
+    extern "C" fn drag_ended(this: &Object, _cmd: Sel, _session: id, _point: NSPoint, operation: usize) {
+        DRAGGING.store(false, Ordering::SeqCst);
+        let app = DRAG_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        unsafe {
+            let _: () = msg_send![this, release];
+        }
+        if operation != 0 {
+            if let Some(handle) = app {
+                let close = handle.clone();
+                let _ = handle.run_on_main_thread(move || super::hide_on_main(&close));
+            }
+        }
+    }
+
+    fn drag_source_class() -> Option<&'static Class> {
+        REGISTER_DRAG_SOURCE.call_once(|| {
+            let Some(superclass) = Class::get("NSObject") else { return };
+            if let Some(mut decl) = ClassDecl::new("EavesyFileDragSource", superclass) {
+                unsafe {
+                    decl.add_method(
+                        sel!(draggingSession:sourceOperationMaskForDraggingContext:),
+                        drag_operation_mask as extern "C" fn(&Object, Sel, id, isize) -> usize,
+                    );
+                    decl.add_method(
+                        sel!(draggingSession:endedAtPoint:operation:),
+                        drag_ended as extern "C" fn(&Object, Sel, id, NSPoint, usize),
+                    );
+                }
+                decl.register();
+            }
+        });
+        Class::get("EavesyFileDragSource")
+    }
+
+    pub fn start_file_drag(app: &AppHandle, path: &Path) -> Result<(), String> {
+        if DRAGGING.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        *DRAG_APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.clone());
+        let result = unsafe { start_file_drag_unsafe(app, path) };
+        if result.is_err() {
+            DRAGGING.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
+    unsafe fn start_file_drag_unsafe(app: &AppHandle, path: &Path) -> Result<(), String> {
+        let Some(window) = app.get_webview_window(super::LABEL) else {
+            return Err("Panel is not open.".into());
+        };
+        let ns_window = window.ns_window().map_err(|e| e.to_string())? as id;
+        if ns_window == nil {
+            return Err("Panel window is unavailable.".into());
+        }
+        let content_view: id = msg_send![ns_window, contentView];
+        if content_view == nil {
+            return Err("Panel view is unavailable.".into());
+        }
+        let c_path = std::ffi::CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| "That file path cannot be dragged.".to_string())?;
+        let ns_path: id = msg_send![class!(NSString), stringWithUTF8String: c_path.as_ptr()];
+        if ns_path == nil {
+            return Err("Could not prepare that file for dragging.".into());
+        }
+        let url: id = msg_send![class!(NSURL), fileURLWithPath: ns_path];
+        if url == nil {
+            return Err("Could not prepare that file URL for dragging.".into());
+        }
+
+        let ns_app: id = msg_send![class!(NSApplication), sharedApplication];
+        let mut event: id = msg_send![ns_app, currentEvent];
+        let is_mouse = if event != nil {
+            let kind: usize = msg_send![event, type];
+            // NSEventTypeLeftMouseDown (1) or NSEventTypeLeftMouseDragged (6).
+            kind == 1 || kind == 6
+        } else {
+            false
+        };
+        if !is_mouse {
+            let screen_pt: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+            let screen_rect = NSRect::new(screen_pt, NSSize::new(0.0, 0.0));
+            let win_rect: NSRect = msg_send![ns_window, convertRectFromScreen: screen_rect];
+            let win_num: isize = msg_send![ns_window, windowNumber];
+            let process_info: id = msg_send![class!(NSProcessInfo), processInfo];
+            let uptime: f64 = msg_send![process_info, systemUptime];
+            event = msg_send![
+                class!(NSEvent),
+                mouseEventWithType: 6usize
+                location: win_rect.origin
+                modifierFlags: 0usize
+                timestamp: uptime
+                windowNumber: win_num
+                context: nil
+                eventNumber: 0isize
+                clickCount: 1isize
+                pressure: 1.0f32
+            ];
+            if event == nil {
+                return Err("Could not start dragging right now.".into());
+            }
+        }
+
+        let item_alloc: id = msg_send![class!(NSDraggingItem), alloc];
+        let item: id = msg_send![item_alloc, initWithPasteboardWriter: url];
+        if item == nil {
+            return Err("Could not create dragging item.".into());
+        }
+        let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let icon: id = msg_send![ws, iconForFile: ns_path];
+        let size = NSSize::new(48.0, 48.0);
+        if icon != nil {
+            let _: () = msg_send![icon, setSize: size];
+        }
+        let loc_in_win: NSPoint = msg_send![event, locationInWindow];
+        let loc_in_view: NSPoint = msg_send![content_view, convertPoint: loc_in_win fromView: nil];
+        let frame = NSRect::new(NSPoint::new(loc_in_view.x - 24.0, loc_in_view.y - 24.0), size);
+        let _: () = msg_send![item, setDraggingFrame: frame contents: icon];
+
+        let items: id = msg_send![class!(NSArray), arrayWithObject: item];
+        let _: () = msg_send![item, release];
+
+        let Some(cls) = drag_source_class() else {
+            return Err("Drag source is unavailable.".into());
+        };
+        let source: id = msg_send![cls, new];
+        let session: id = msg_send![content_view, beginDraggingSessionWithItems: items event: event source: source];
+        if session == nil {
+            let _: () = msg_send![source, release];
+            return Err("Could not start dragging that file.".into());
+        }
+        Ok(())
+    }
 
     pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
         apply_vibrancy(window, NSVisualEffectMaterial::Popover, Some(NSVisualEffectState::Active), Some(16.0))
@@ -678,11 +899,11 @@ mod imp {
                 | NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenAuxiliary
                 | NSWindowCollectionBehavior::NSWindowCollectionBehaviorIgnoresCycle,
         );
-        // Like a menu: a click anywhere else closes it.
+        // Like a menu: a click anywhere else closes it (unless a file drag is in flight).
         let delegate = panel_delegate!(EavesyClipboardDelegate { window_did_resign_key });
         let handle = app.clone();
         delegate.set_listener(Box::new(move |name: String| {
-            if name == "window_did_resign_key" && !crate::panel::is_yielding() {
+            if name == "window_did_resign_key" && !crate::panel::is_yielding() && !DRAGGING.load(Ordering::SeqCst) {
                 let close = handle.clone();
                 let _ = handle.run_on_main_thread(move || super::hide_on_main(&close));
             }
@@ -712,9 +933,11 @@ mod imp {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
+    use std::path::Path;
     use tauri::{AppHandle, Manager, WebviewWindow};
 
     pub fn install(_app: &AppHandle, _window: &WebviewWindow) -> Result<(), String> { Ok(()) }
+    pub fn start_file_drag(_app: &AppHandle, _path: &Path) -> Result<(), String> { Err("Dragging files out is available on Mac.".into()) }
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
         let _ = window.show();
@@ -965,6 +1188,8 @@ mod tests {
     #[test]
     fn views_are_named_for_the_ui() {
         assert_eq!(serde_json::to_value(View::Screenshots).unwrap(), serde_json::json!("screenshots"));
+        assert_eq!(serde_json::to_value(View::Downloads).unwrap(), serde_json::json!("downloads"));
         assert_eq!(serde_json::from_str::<View>("\"clipboard\"").unwrap(), View::Clipboard);
+        assert_eq!(serde_json::from_str::<View>("\"downloads\"").unwrap(), View::Downloads);
     }
 }

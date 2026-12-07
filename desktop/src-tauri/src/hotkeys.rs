@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::panel;
-use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
+use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_DOWNLOADS_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
 
 pub const EVENT_LAUNCHER_OPENED: &str = "launcher:opened";
 /// Emitted when the screen-context shortcut captures the focused window.
@@ -37,6 +37,8 @@ pub enum Action {
     Clipboard,
     /// Open the screenshot history.
     Screenshots,
+    /// Open recent downloads.
+    Downloads,
     /// Paste the saved value the focused form field asks for.
     Fill,
     /// Focus the quick-note input in the floating bar.
@@ -54,7 +56,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 15] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext, Action::Screenshot, Action::Meeting, Action::VoiceNote];
+    pub const ALL: [Action; 16] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Downloads, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext, Action::Screenshot, Action::Meeting, Action::VoiceNote];
 
     pub fn parse(s: &str) -> Result<Self, HotkeyError> {
         match s {
@@ -66,6 +68,7 @@ impl Action {
             "control" => Ok(Action::Control),
             "clipboard" => Ok(Action::Clipboard),
             "screenshots" => Ok(Action::Screenshots),
+            "downloads" => Ok(Action::Downloads),
             "fill" => Ok(Action::Fill),
             "note" => Ok(Action::Note),
             "overview" => Ok(Action::Overview),
@@ -88,6 +91,7 @@ impl Action {
             Action::Control => "Show or hide Eavesy",
             Action::Clipboard => "Clipboard history",
             Action::Screenshots => "Screenshot history",
+            Action::Downloads => "Downloads",
             Action::Fill => "Fill field",
             Action::Note => "Quick note",
             Action::Overview => "Sessions overview",
@@ -109,6 +113,7 @@ impl Action {
             Action::Control => "control",
             Action::Clipboard => "clipboard",
             Action::Screenshots => "screenshots",
+            Action::Downloads => "downloads",
             Action::Fill => "fill",
             Action::Note => "note",
             Action::Overview => "overview",
@@ -121,7 +126,7 @@ impl Action {
 
     /// Pressed, not held: fn belongs to talking, so these never take it.
     fn press_only(self) -> bool {
-        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote)
+        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Downloads | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote)
     }
 
     /// What Settings says when one of those is given fn.
@@ -139,6 +144,7 @@ impl Action {
             Action::Control => DEFAULT_CONTROL_HOTKEY,
             Action::Clipboard => DEFAULT_CLIPBOARD_HOTKEY,
             Action::Screenshots => DEFAULT_SCREENSHOTS_HOTKEY,
+            Action::Downloads => DEFAULT_DOWNLOADS_HOTKEY,
             Action::Fill => DEFAULT_FILL_HOTKEY,
             Action::Note => DEFAULT_NOTE_HOTKEY,
             Action::Overview => DEFAULT_OVERVIEW_HOTKEY,
@@ -162,6 +168,7 @@ pub enum TakenBy {
     Control,
     Clipboard,
     Screenshots,
+    Downloads,
     Fill,
     Note,
     Overview,
@@ -184,6 +191,7 @@ impl From<Action> for TakenBy {
             Action::Control => TakenBy::Control,
             Action::Clipboard => TakenBy::Clipboard,
             Action::Screenshots => TakenBy::Screenshots,
+            Action::Downloads => TakenBy::Downloads,
             Action::Fill => TakenBy::Fill,
             Action::Note => TakenBy::Note,
             Action::Overview => TakenBy::Overview,
@@ -207,6 +215,7 @@ impl TakenBy {
             TakenBy::Control => Some(Action::Control),
             TakenBy::Clipboard => Some(Action::Clipboard),
             TakenBy::Screenshots => Some(Action::Screenshots),
+            TakenBy::Downloads => Some(Action::Downloads),
             TakenBy::Fill => Some(Action::Fill),
             TakenBy::Note => Some(Action::Note),
             TakenBy::Overview => Some(Action::Overview),
@@ -390,6 +399,7 @@ pub struct Bindings {
     pub control: String,
     pub clipboard: String,
     pub screenshots: String,
+    pub downloads: String,
     pub fill: String,
     pub note: String,
     pub overview: String,
@@ -410,6 +420,7 @@ impl Bindings {
             control: DEFAULT_CONTROL_HOTKEY.into(),
             clipboard: DEFAULT_CLIPBOARD_HOTKEY.into(),
             screenshots: DEFAULT_SCREENSHOTS_HOTKEY.into(),
+            downloads: DEFAULT_DOWNLOADS_HOTKEY.into(),
             fill: DEFAULT_FILL_HOTKEY.into(),
             note: DEFAULT_NOTE_HOTKEY.into(),
             overview: DEFAULT_OVERVIEW_HOTKEY.into(),
@@ -430,6 +441,7 @@ impl Bindings {
             control: settings.control_hotkey.clone(),
             clipboard: settings.clipboard_hotkey.clone(),
             screenshots: settings.screenshots_hotkey.clone(),
+            downloads: settings.downloads_hotkey.clone(),
             fill: settings.fill_hotkey.clone(),
             note: settings.note_hotkey.clone(),
             overview: settings.overview_hotkey.clone(),
@@ -450,6 +462,7 @@ impl Bindings {
             Action::Control => &self.control,
             Action::Clipboard => &self.clipboard,
             Action::Screenshots => &self.screenshots,
+            Action::Downloads => &self.downloads,
             Action::Fill => &self.fill,
             Action::Note => &self.note,
             Action::Overview => &self.overview,
@@ -470,6 +483,7 @@ impl Bindings {
             Action::Control => self.control = accelerator,
             Action::Clipboard => self.clipboard = accelerator,
             Action::Screenshots => self.screenshots = accelerator,
+            Action::Downloads => self.downloads = accelerator,
             Action::Fill => self.fill = accelerator,
             Action::Note => self.note = accelerator,
             Action::Overview => self.overview = accelerator,
@@ -582,6 +596,9 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
         }),
         Action::Screenshots => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed { crate::clipboard::toggle(app, crate::clipboard::View::Screenshots); }
+        }),
+        Action::Downloads => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed { crate::clipboard::toggle(app, crate::clipboard::View::Downloads); }
         }),
         Action::Fill => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed { crate::form_fill::fill(app); }
@@ -793,6 +810,7 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
         config.control_hotkey = next.control.clone();
         config.clipboard_hotkey = next.clipboard.clone();
         config.screenshots_hotkey = next.screenshots.clone();
+        config.downloads_hotkey = next.downloads.clone();
         config.fill_hotkey = next.fill.clone();
         config.note_hotkey = next.note.clone();
         config.overview_hotkey = next.overview.clone();
@@ -1033,8 +1051,8 @@ mod tests {
     #[test]
     fn the_clipboard_and_screenshot_panels_have_their_own_shortcuts() {
         let now = Bindings::defaults();
-        assert_eq!((now.clipboard.as_str(), now.screenshots.as_str()), ("Alt+Shift+V", "Alt+Shift+S"));
-        for action in [Action::Clipboard, Action::Screenshots, Action::Fill] {
+        assert_eq!((now.clipboard.as_str(), now.screenshots.as_str(), now.downloads.as_str()), ("Alt+Shift+V", "Alt+Shift+S", "Alt+Shift+D"));
+        for action in [Action::Clipboard, Action::Screenshots, Action::Downloads, Action::Fill] {
             assert_eq!(validate(action.default_accelerator()), Ok(()));
             assert_eq!(Action::parse(action.key()), Ok(action));
             assert_eq!(plan(&now, action, "Ctrl+Alt+V", false).map(|next| next.get(action).to_string()), Ok("Ctrl+Alt+V".into()));

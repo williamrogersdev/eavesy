@@ -1,5 +1,5 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, History, House, ImagePlus, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
@@ -360,6 +360,7 @@ function useHudSettings(recording: boolean): {
   hideShortcut: string;
   clipShortcut: string;
   shotsShortcut: string;
+  downloadsShortcut: string;
   noteShortcut: string;
   overviewShortcut: string;
   screenShortcut: string;
@@ -373,6 +374,7 @@ function useHudSettings(recording: boolean): {
   const [hideShortcut, setHideShortcut] = useState(() => tauri() ? '' : '⌥⇧H');
   const [clipShortcut, setClipShortcut] = useState(() => tauri() ? '' : '⌥⇧V');
   const [shotsShortcut, setShotsShortcut] = useState(() => tauri() ? '' : '⌥⇧S');
+  const [downloadsShortcut, setDownloadsShortcut] = useState(() => tauri() ? '' : '⌥⇧D');
   const [noteShortcut, setNoteShortcut] = useState(() => tauri() ? '' : '⌥⇧N');
   const [overviewShortcut, setOverviewShortcut] = useState(() => tauri() ? '' : '⌥⇧O');
   const [screenShortcut, setScreenShortcut] = useState(() => tauri() ? '' : '⌥⇧R');
@@ -398,6 +400,7 @@ function useHudSettings(recording: boolean): {
       control_hotkey?: string;
       clipboard_hotkey?: string;
       screenshots_hotkey?: string;
+      downloads_hotkey?: string;
       note_hotkey?: string;
       overview_hotkey?: string;
       screen_hotkey?: string;
@@ -409,6 +412,7 @@ function useHudSettings(recording: boolean): {
     setHideShortcut(raw.control_hotkey ? prettyAccel(raw.control_hotkey) : '');
     setClipShortcut(raw.clipboard_hotkey ? prettyAccel(raw.clipboard_hotkey) : '');
     setShotsShortcut(raw.screenshots_hotkey ? prettyAccel(raw.screenshots_hotkey) : '');
+    setDownloadsShortcut(raw.downloads_hotkey ? prettyAccel(raw.downloads_hotkey) : '');
     setNoteShortcut(raw.note_hotkey ? prettyAccel(raw.note_hotkey) : '');
     setOverviewShortcut(raw.overview_hotkey ? prettyAccel(raw.overview_hotkey) : '');
     setScreenShortcut(raw.screen_hotkey ? prettyAccel(raw.screen_hotkey) : '');
@@ -434,7 +438,7 @@ function useHudSettings(recording: boolean): {
   }, []);
   // Settings may have changed it since: each recording starts from what is saved.
   useEffect(() => { if (recording && tauri()) reloadShortcut(); }, [recording]);
-  return { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look, typeLive, setTypeLive };
+  return { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look, typeLive, setTypeLive };
 }
 
 interface SessionBadge {
@@ -550,7 +554,7 @@ function Hud() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
+  const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
   const sessionBadge = useSessionBadge();
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
@@ -2040,6 +2044,16 @@ function Hud() {
           className="ctl-btn ctl-icon"
         >
           <ClipboardList className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'downloads' }); }}
+          aria-label="Downloads"
+          title={`Downloads${downloadsShortcut ? ` (${downloadsShortcut})` : ''}`}
+          className="ctl-btn ctl-icon"
+        >
+          <FolderDown className="h-3.5 w-3.5" />
         </button>
 
         {close}

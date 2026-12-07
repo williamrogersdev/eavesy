@@ -36,6 +36,7 @@ mod stray_copies;
 mod cf;
 mod cmd;
 mod clipboard;
+mod downloads;
 mod cloud_pull;
 mod dictate;
 mod dictation;
@@ -243,6 +244,12 @@ pub fn run() {
             clipboard::clipboard_item,
             clipboard::clipboard_use,
             clipboard::clipboard_use_capture,
+            clipboard::downloads_list,
+            clipboard::download_item,
+            clipboard::clipboard_use_download,
+            clipboard::clipboard_drag_download,
+            clipboard::clipboard_drag_capture,
+            clipboard::clipboard_drag_clip,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
             clipboard::show_clipboard,

@@ -67,10 +67,11 @@ export function installDevMock(): void {
     recordings.push(...Array.from({ length: 10 }, (_, i) => ({ id: `shot-${i}`, title: 'Screenshot', started_at_ms: now - (2 + i * 7) * HOUR, duration_sec: 0, source: 'screenshot', status: 'complete', has_audio: false })));
   }
   const clips = params.has('empty') ? [] : sampleClips(now);
+  const downloads = params.has('empty') ? [] : sampleDownloads(now);
   let copiedText = '';
   const live = params.has('live');
   const settings = {
-    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', screenshot_hotkey: 'Alt+Shift+4', meeting_hotkey: 'Alt+Shift+M', voice_note_hotkey: 'Alt+Shift+A', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
+    toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', downloads_hotkey: 'Alt+Shift+D', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', screenshot_hotkey: 'Alt+Shift+4', meeting_hotkey: 'Alt+Shift+M', voice_note_hotkey: 'Alt+Shift+A', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
     recordings_root: '~/Eavesy/Recordings', launcher_position: 'bottom_center', live_captions: true, add_screenshots: true,
     hud_preview_lines: params.has('lines') ? Number(params.get('lines')) : undefined, hud_translucent: params.has('solid') ? false : undefined,
     hud_tint: undefined as string | undefined, hud_opacity: undefined as number | undefined, hud_compact: false, hud_hidden: false, hud_quiet: false,
@@ -166,6 +167,16 @@ export function installDevMock(): void {
     clipboard_clear: () => { clips.length = 0; },
     clipboard_use: ({ id, paste }: Record<string, unknown>) => { copiedText = clips.find((clip) => clip.id === id)?.text ?? ''; return paste ? 'pasted' : 'copied'; },
     clipboard_use_capture: ({ paste }: Record<string, unknown>) => paste ? 'pasted' : 'copied',
+    downloads_list: ({ query = '' }: Record<string, unknown>) => {
+      const needle = String(query).toLowerCase().trim();
+      const items = downloads.filter((item) => !needle || item.name.toLowerCase().includes(needle) || item.kind.includes(needle) || item.ext.includes(needle));
+      return { items: items.map(({ image: _i, text: _t, truncated: _c, ...row }) => row), total: items.length, folder: '/Users/you/Downloads' };
+    },
+    download_item: ({ path }: Record<string, unknown>) => downloads.find((item) => item.path === path) ?? null,
+    clipboard_use_download: ({ paste }: Record<string, unknown>) => paste ? 'pasted' : 'copied',
+    clipboard_drag_download: () => null,
+    clipboard_drag_capture: () => null,
+    clipboard_drag_clip: () => null,
     set_clipboard_history: ({ enabled }: Record<string, unknown>) => { settings.clipboard_history = Boolean(enabled); },
     sync_status: { signedOut: false },
     check_permissions: { mic: true, micAsked: true, screen: !params.has('perms-missing'), accessibility: true, speech: true, inputMonitoring: true, notifications: !params.has('perms-missing') },
@@ -298,10 +309,10 @@ function installSetupMock(results: Record<string, unknown>): void {
   });
 }
 
-type Bindings = { toggle_hotkey: string; dictation_hotkey: string; assistant_hotkey: string; screen_hotkey: string; control_hotkey: string; clipboard_hotkey: string; screenshots_hotkey: string; note_hotkey: string; overview_hotkey: string };
-type Action = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'note' | 'overview';
-const ACTIONS: Action[] = ['toggle', 'dictation', 'assistant', 'screen', 'control', 'clipboard', 'screenshots', 'note', 'overview'];
-const DEFAULTS: Record<Action, string> = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
+type Bindings = { toggle_hotkey: string; dictation_hotkey: string; assistant_hotkey: string; screen_hotkey: string; control_hotkey: string; clipboard_hotkey: string; screenshots_hotkey: string; downloads_hotkey: string; note_hotkey: string; overview_hotkey: string };
+type Action = 'toggle' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'downloads' | 'note' | 'overview';
+const ACTIONS: Action[] = ['toggle', 'dictation', 'assistant', 'screen', 'control', 'clipboard', 'screenshots', 'downloads', 'note', 'overview'];
+const DEFAULTS: Record<Action, string> = { toggle: 'Cmd+Shift+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', downloads: 'Alt+Shift+D', note: 'Alt+Shift+N', overview: 'Alt+Shift+O' };
 const COMMON: Record<string, string> = { C: 'Copy', V: 'Paste', X: 'Cut', A: 'Select All', Z: 'Undo', S: 'Save', Q: 'Quit', W: 'Close' };
 
 /** A rough stand-in for hotkeys.rs + shortcut_conflicts.rs, enough to see every Settings state. */
@@ -345,6 +356,7 @@ function mockHotkeys(settings: Bindings, fnReady: boolean): Record<string, (args
       settings.control_hotkey = DEFAULTS.control;
       settings.clipboard_hotkey = DEFAULTS.clipboard;
       settings.screenshots_hotkey = DEFAULTS.screenshots;
+      settings.downloads_hotkey = DEFAULTS.downloads;
       return Promise.resolve(null);
     },
     get_hotkey_defaults: () => Promise.resolve(DEFAULTS),
@@ -775,4 +787,14 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
       { at_ms: now - 7_200_000, requester: 'You', tool: 'assistant.mode', summary: 'Auto', decision: 'ran', outcome: 'for 60 min' },
     ],
   };
+}
+
+function sampleDownloads(now: number) {
+  const hour = 3_600_000;
+  return [
+    { path: '/Users/you/Downloads/Q4-Invoice.pdf', name: 'Q4-Invoice.pdf', kind: 'pdf', ext: 'pdf', bytes: 418_200, addedMs: now - 12 * 60_000, isDir: false, image: null, text: null, truncated: false },
+    { path: '/Users/you/Downloads/hero-mockup.png', name: 'hero-mockup.png', kind: 'image', ext: 'png', bytes: 1_240_000, addedMs: now - 2 * hour, isDir: false, image: '/mock/hero-mockup.png', text: null, truncated: false },
+    { path: '/Users/you/Downloads/release-notes.md', name: 'release-notes.md', kind: 'text', ext: 'md', bytes: 1_840, addedMs: now - 5 * hour, isDir: false, image: null, text: '# Desktop 0.17.1\n\n- Browse recent downloads from the panel\n- Drag files straight into any app', truncated: false },
+    { path: '/Users/you/Downloads/design-assets.zip', name: 'design-assets.zip', kind: 'archive', ext: 'zip', bytes: 18_400_000, addedMs: now - 26 * hour, isDir: false, image: null, text: null, truncated: false },
+  ];
 }
