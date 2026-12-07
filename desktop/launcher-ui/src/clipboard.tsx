@@ -355,7 +355,11 @@ function ClipboardPanel() {
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
   const clipImage = detail?.image ? tauri()?.core?.convertFileSrc?.(detail.image) ?? null : null;
-  const downloadImage = downloadDetail?.image ? tauri()?.core?.convertFileSrc?.(downloadDetail.image) ?? null : null;
+  const downloadImage = downloadDetail?.image
+    ? downloadDetail.image.startsWith('data:')
+      ? downloadDetail.image
+      : tauri()?.core?.convertFileSrc?.(downloadDetail.image) ?? null
+    : null;
   const searching = query.trim().length > 0;
   const searchPlaceholder = view === 'clipboard'
     ? 'Search what you copied'

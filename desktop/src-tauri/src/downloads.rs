@@ -10,12 +10,14 @@
 
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use serde::Serialize;
 
 /// The most rows one listing returns; search reaches the rest.
 const LIST_LIMIT: usize = 500;
-/// Largest image we preview directly through the asset protocol.
-const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
+/// Largest image we encode as an inline data URL preview (avoids granting
+/// permanent asset-protocol scope to files in Downloads).
+const IMAGE_PREVIEW_LIMIT: u64 = 8 * 1024 * 1024;
 /// Most UTF-8 bytes read for a text/code file preview.
 const TEXT_PREVIEW_LIMIT: usize = 32 * 1024;
 
@@ -49,7 +51,7 @@ pub struct DownloadDetail {
     pub bytes: u64,
     pub added_ms: i64,
     pub is_dir: bool,
-    /// Previewable image path, allowed on the asset protocol by the command.
+    /// Previewable image encoded as a `data:` URL (no asset-protocol scope needed).
     pub image: Option<String>,
     /// UTF-8 snippet for small text/code files.
     pub text: Option<String>,
@@ -111,8 +113,33 @@ pub fn classify(ext: &str, is_dir: bool) -> &'static str {
     }
 }
 
-fn is_previewable_image(ext: &str) -> bool {
-    matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "avif" | "heic" | "heif")
+fn image_mime(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        "heic" => Some("image/heic"),
+        "heif" => Some("image/heif"),
+        _ => None,
+    }
+}
+
+fn read_image_data_url(path: &Path, ext: &str, bytes: u64) -> Option<String> {
+    if bytes == 0 || bytes > IMAGE_PREVIEW_LIMIT {
+        return None;
+    }
+    let mime = image_mime(ext)?;
+    let raw = std::fs::read(path).ok()?;
+    if raw.len() as u64 > IMAGE_PREVIEW_LIMIT {
+        return None;
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&raw);
+    Some(format!("data:{mime};base64,{encoded}"))
 }
 
 fn is_previewable_text(ext: &str) -> bool {
@@ -144,11 +171,39 @@ fn added_ms(path: &Path, meta: &std::fs::Metadata) -> i64 {
         .or_else(|| meta.created().ok().and_then(system_time_ms))
         .unwrap_or(0);
     #[cfg(target_os = "macos")]
-    if let Some(added) = macos_added_ms(path) {
+    if let Some(added) = macos_added_ms_cached(path, meta, modified) {
         return added.max(modified);
     }
     let _ = path;
     modified
+}
+
+#[cfg(target_os = "macos")]
+fn macos_added_ms_cached(path: &Path, meta: &std::fs::Metadata, modified: i64) -> Option<i64> {
+    use std::collections::HashMap;
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::{Mutex, OnceLock};
+
+    const MAX_CACHE_ENTRIES: usize = 4096;
+    type AddedCache = HashMap<PathBuf, (u64, i64, Option<i64>)>;
+    static CACHE: OnceLock<Mutex<AddedCache>> = OnceLock::new();
+
+    let ino = meta.ino();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(&(cached_ino, cached_mod, cached_added)) =
+        cache.lock().unwrap_or_else(|e| e.into_inner()).get(path)
+    {
+        if cached_ino == ino && cached_mod == modified {
+            return cached_added;
+        }
+    }
+    let added = macos_added_ms(path);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= MAX_CACHE_ENTRIES {
+        guard.clear();
+    }
+    guard.insert(path.to_path_buf(), (ino, modified, added));
+    added
 }
 
 #[cfg(target_os = "macos")]
@@ -332,8 +387,9 @@ pub fn detail_in(root: &Path, path: &Path) -> Result<DownloadDetail, String> {
     let ext = extension_of(&canonical);
     let kind = classify(&ext, is_dir).to_string();
     let bytes = if is_dir { 0 } else { meta.len() };
-    let image = (!is_dir && is_previewable_image(&ext) && bytes <= IMAGE_PREVIEW_LIMIT)
-        .then(|| canonical.to_string_lossy().into_owned());
+    let image = (!is_dir)
+        .then(|| read_image_data_url(&canonical, &ext, bytes))
+        .flatten();
     let (text, truncated) = if !is_dir && is_previewable_text(&ext) {
         read_text_preview(&canonical).map_or((None, false), |(content, cut)| (Some(content), cut))
     } else {
@@ -431,7 +487,7 @@ mod tests {
 
         let img_detail = detail_in(&dir, &pic).unwrap();
         assert_eq!(img_detail.kind, "image");
-        assert!(img_detail.image.is_some());
+        assert!(img_detail.image.as_deref().is_some_and(|src| src.starts_with("data:image/png;base64,")));
         assert!(img_detail.text.is_none());
 
         assert!(resolve_in(&dir, &outside).is_err(), "paths outside Downloads must be rejected");

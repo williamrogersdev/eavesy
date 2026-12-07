@@ -494,14 +494,9 @@ pub fn downloads_list(query: Option<String>) -> Result<crate::downloads::Downloa
 }
 
 #[tauri::command(async)]
-pub fn download_item(app: AppHandle, path: String) -> Result<crate::downloads::DownloadDetail, String> {
+pub fn download_item(path: String) -> Result<crate::downloads::DownloadDetail, String> {
     let dir = crate::downloads::downloads_dir().ok_or("Your Downloads folder isn't available.")?;
-    let detail = crate::downloads::detail_in(&dir, Path::new(&path))?;
-    // Mirrors `clipboard_item`: only paths already canonicalized inside Downloads reach here.
-    if let Some(image) = detail.image.as_ref() {
-        app.asset_protocol_scope().allow_file(image).map_err(|e| e.to_string())?;
-    }
-    Ok(detail)
+    crate::downloads::detail_in(&dir, Path::new(&path))
 }
 
 /// Copies a file from Downloads onto the clipboard and closes the panel; with
@@ -719,7 +714,7 @@ fn install(app: &AppHandle) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 mod imp {
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Mutex, Once};
     use tauri::{AppHandle, Manager, WebviewWindow};
     use tauri_nspanel::{
@@ -747,16 +742,38 @@ mod imp {
     /// and editors accept drops while Finder copies instead of moving the file.
     const DRAG_OPS: usize = 1 | 4;
 
-    static DRAGGING: AtomicBool = AtomicBool::new(false);
+    /// Non-zero while an `NSDraggingSession` is active; holds that session's id.
+    static ACTIVE_DRAG: AtomicU64 = AtomicU64::new(0);
+    static NEXT_DRAG: AtomicU64 = AtomicU64::new(1);
     static DRAG_APP: Mutex<Option<AppHandle>> = Mutex::new(None);
     static REGISTER_DRAG_SOURCE: Once = Once::new();
+
+    unsafe fn primary_button_held() -> bool {
+        let pressed: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+        pressed & 1 != 0
+    }
+
+    /// True only while a drag session we started is still live AND the primary
+    /// mouse button is actually held — self-heals immediately if AppKit ever
+    /// skips `endedAtPoint`.
+    fn drag_in_flight() -> bool {
+        if ACTIVE_DRAG.load(Ordering::SeqCst) == 0 {
+            return false;
+        }
+        if unsafe { primary_button_held() } {
+            return true;
+        }
+        ACTIVE_DRAG.store(0, Ordering::SeqCst);
+        false
+    }
 
     extern "C" fn drag_operation_mask(_this: &Object, _cmd: Sel, _session: id, _context: isize) -> usize {
         DRAG_OPS
     }
 
     extern "C" fn drag_ended(this: &Object, _cmd: Sel, _session: id, _point: NSPoint, operation: usize) {
-        DRAGGING.store(false, Ordering::SeqCst);
+        let session_gen: u64 = unsafe { *this.get_ivar("eavesy_gen") };
+        let _ = ACTIVE_DRAG.compare_exchange(session_gen, 0, Ordering::SeqCst, Ordering::SeqCst);
         let app = DRAG_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
         unsafe {
             let _: () = msg_send![this, release];
@@ -773,6 +790,7 @@ mod imp {
         REGISTER_DRAG_SOURCE.call_once(|| {
             let Some(superclass) = Class::get("NSObject") else { return };
             if let Some(mut decl) = ClassDecl::new("EavesyFileDragSource", superclass) {
+                decl.add_ivar::<u64>("eavesy_gen");
                 unsafe {
                     decl.add_method(
                         sel!(draggingSession:sourceOperationMaskForDraggingContext:),
@@ -790,18 +808,20 @@ mod imp {
     }
 
     pub fn start_file_drag(app: &AppHandle, path: &Path) -> Result<(), String> {
-        if DRAGGING.swap(true, Ordering::SeqCst) {
-            return Ok(());
+        if drag_in_flight() {
+            return Err("A file drag is already in progress.".into());
         }
+        let gen = NEXT_DRAG.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_DRAG.store(gen, Ordering::SeqCst);
         *DRAG_APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.clone());
-        let result = unsafe { start_file_drag_unsafe(app, path) };
+        let result = unsafe { start_file_drag_unsafe(app, path, gen) };
         if result.is_err() {
-            DRAGGING.store(false, Ordering::SeqCst);
+            let _ = ACTIVE_DRAG.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
         }
         result
     }
 
-    unsafe fn start_file_drag_unsafe(app: &AppHandle, path: &Path) -> Result<(), String> {
+    unsafe fn start_file_drag_unsafe(app: &AppHandle, path: &Path, gen: u64) -> Result<(), String> {
         let Some(window) = app.get_webview_window(super::LABEL) else {
             return Err("Panel is not open.".into());
         };
@@ -838,8 +858,7 @@ mod imp {
         };
         if !is_mouse {
             // Only fabricate a drag event when the primary mouse button is actually held.
-            let pressed: usize = msg_send![class!(NSEvent), pressedMouseButtons];
-            if pressed & 1 == 0 {
+            if !primary_button_held() {
                 return Err("Hold and drag a file to drop it into another app.".into());
             }
             let screen_pt: NSPoint = msg_send![class!(NSEvent), mouseLocation];
@@ -888,6 +907,7 @@ mod imp {
             return Err("Drag source is unavailable.".into());
         };
         let source: id = msg_send![cls, new];
+        (*source).set_ivar("eavesy_gen", gen);
         let session: id = msg_send![content_view, beginDraggingSessionWithItems: items event: event source: source];
         if session == nil {
             let _: () = msg_send![source, release];
@@ -912,7 +932,7 @@ mod imp {
         let delegate = panel_delegate!(EavesyClipboardDelegate { window_did_resign_key });
         let handle = app.clone();
         delegate.set_listener(Box::new(move |name: String| {
-            if name == "window_did_resign_key" && !crate::panel::is_yielding() && !DRAGGING.load(Ordering::SeqCst) {
+            if name == "window_did_resign_key" && !crate::panel::is_yielding() && !drag_in_flight() {
                 let close = handle.clone();
                 let _ = handle.run_on_main_thread(move || super::hide_on_main(&close));
             }
@@ -923,8 +943,7 @@ mod imp {
     }
 
     pub fn show(app: &AppHandle, _window: &WebviewWindow) {
-        // Recover if an earlier drag session ever exited without calling endedAtPoint.
-        DRAGGING.store(false, Ordering::SeqCst);
+        ACTIVE_DRAG.store(0, Ordering::SeqCst);
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
             panel.show();
             panel.make_key_window();
@@ -932,7 +951,7 @@ mod imp {
     }
 
     pub fn hide(app: &AppHandle) {
-        DRAGGING.store(false, Ordering::SeqCst);
+        ACTIVE_DRAG.store(0, Ordering::SeqCst);
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
             panel.order_out(None);
         }
