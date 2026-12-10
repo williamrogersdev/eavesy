@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  dropStored,
   addCaption,
   captionTail,
   EMPTY_RUNNING,
@@ -98,6 +99,26 @@ describe('liveView', () => {
   it('keeps only the most recent few', () => {
     const view = liveView([line(0, '1'), line(1_000, '2'), line(2_000, '3'), line(3_000, '4')], [], 2);
     expect(view.map((row) => row.text)).toEqual(['3', '4']);
+  });
+});
+
+describe('a long recording', () => {
+  const hour = Array.from({ length: 1_200 }, (_, i) => ({ ...line(i * 3_000, `Line ${i}.`), track: i % 2 ? 'system' : 'mic' }));
+
+  it('lets go of settled captions once their lines are stored, and keeps the rest', () => {
+    const finals = hour.map((stored) => ({ ...partial(stored.startMs, stored.text, true), endMs: stored.endMs, track: stored.track }));
+    const newest = { ...partial(4_000_000, 'Not stored yet.', true), endMs: 4_002_000 };
+    const state = { sessionId: 'rec', finals: [...finals, newest], partials: {} };
+    const kept = dropStored(state, hour);
+    expect(kept.finals).toEqual([newest]);
+    expect(liveView(hour, kept.finals, Infinity)).toEqual(liveView(hour, state.finals, Infinity));
+    expect(dropStored(kept, hour)).toBe(kept);
+  });
+
+  it('still finds an echo of what the call said just before', () => {
+    const theirs = { ...line(3_700_000, 'The annual plan comes to eighteen a seat.', true), track: 'system' };
+    const echo = line(3_700_400, 'the annual plan comes to eighteen a seat', true);
+    expect(liveView([...hour, theirs, echo], [], 2).map((row) => row.text)).toEqual(['Line 1199.', 'The annual plan comes to eighteen a seat.']);
   });
 });
 
