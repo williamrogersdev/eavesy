@@ -38,6 +38,13 @@ fn h264() -> Result<&'static str> {
     .ok_or_else(|| anyhow!("This computer has no H.264 encoder for GStreamer. Install gstreamer1.0-plugins-ugly, then try again."))
 }
 
+/// Puts the encoder's video the way an .mp4 holds it. The encoders that write
+/// it any other way come with `h264parse`, in the same package; x264 doesn't
+/// need it, and its package doesn't have it.
+fn h264_for_mp4() -> &'static str {
+    if exists("h264parse") { "h264parse ! video/x-h264,stream-format=avc" } else { "video/x-h264,stream-format=avc,alignment=au" }
+}
+
 fn audio_caps() -> String {
     format!("audio/x-raw,format=F32LE,rate={RATE},channels=1,layout=interleaved")
 }
@@ -140,11 +147,12 @@ impl VideoFile {
         let pipeline = launch(
             &format!(
                 "appsrc name=video format=time is-live=true ! queue max-size-buffers=60 max-size-bytes=0 max-size-time=0 ! videoconvert ! videoscale add-borders=true \
-                 ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1 ! {} ! h264parse ! video/x-h264,stream-format=avc \
+                 ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1 ! {} ! {} \
                  ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=10000000000 ! mux. \
                  appsrc name=audio format=time is-live=true caps={} ! queue ! audioconvert ! {} ! aacparse ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=10000000000 ! mux. \
                  mp4mux name=mux faststart=true ! filesink name=file",
                 h264()?,
+                h264_for_mp4(),
                 audio_caps(),
                 aac(128_000)?
             ),
@@ -200,4 +208,31 @@ impl VideoFile {
 
 fn even(size: i32) -> i32 {
     (size & !1).max(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever encoders this computer has, a recording has to open and close.
+    #[test]
+    fn a_screen_recording_is_written() {
+        gst::init().unwrap();
+        if h264().is_err() || aac(128_000).is_err() {
+            eprintln!("no encoders here: skipped");
+            return;
+        }
+        let caps = gst::Caps::builder("video/x-raw").field("format", "BGRx").field("width", 64i32).field("height", 48i32).field("framerate", gst::Fraction::new(30, 1)).build();
+        let path = std::env::temp_dir().join(format!("eavesy-encode-{}.mp4", std::process::id()));
+        let mut video = VideoFile::create(&path, &caps, 64, 48, 30).unwrap();
+        let frame = gst::Sample::builder().caps(&caps).buffer(&gst::Buffer::from_slice(vec![90u8; 64 * 48 * 4])).build();
+        for at in 0..30u64 {
+            video.push_frame(&frame, gst::ClockTime::from_mseconds(at * 33), gst::ClockTime::from_mseconds(33)).unwrap();
+            video.push_sound(&vec![0.1; RATE as usize / 30]).unwrap();
+        }
+        video.finish().unwrap();
+        let written = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(written.windows(4).any(|word| word == b"avc1"), "no H.264 track in the file");
+    }
 }

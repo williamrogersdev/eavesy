@@ -89,10 +89,7 @@ pub fn record(out: &Path, with_mic: bool, remember: Option<PathBuf>, control: Re
 }
 
 fn run(out: &Path, with_mic: bool, remember: Option<&Path>, control: &Receiver<Control>, asked_at: Instant) -> Result<()> {
-    let shared = portal::share_screen(remember)?;
-    if control.try_iter().any(|said| said == Control::Stop) {
-        return Err(anyhow!("Screen recording was cancelled."));
-    }
+    let shared = portal::share_screen(remember, || control.try_iter().any(|said| said == Control::Stop))?;
     let latest = Latest::default();
     let screen = watch(&shared, &latest)?;
     let asked = Instant::now();

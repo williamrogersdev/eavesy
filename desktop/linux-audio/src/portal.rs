@@ -3,6 +3,7 @@
 
 use std::os::fd::OwnedFd;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, StartCastOptions};
@@ -82,10 +83,13 @@ pub struct Shared {
 
 /// Asks which screen or window to record. With `remember`, an earlier answer
 /// kept in that file is used without asking again.
-pub fn share_screen(remember: Option<&Path>) -> Result<Shared> {
+/// Asks which screen or window to record. Stops asking once `cancelled`: the
+/// desktop's dialog can stay open for as long as the user likes, and the app
+/// that wanted it may be gone.
+pub fn share_screen(remember: Option<&Path>, cancelled: impl Fn() -> bool) -> Result<Shared> {
     let runtime = runtime()?;
     let what = "Screen recording";
-    let (remote, node, position, size, session) = runtime.block_on(async {
+    let asking = async {
         introduce().await;
         let cast = Screencast::new().await.map_err(|error| explain(error, what))?;
         let session = cast.create_session(Default::default()).await.map_err(|error| explain(error, what))?;
@@ -112,6 +116,17 @@ pub fn share_screen(remember: Option<&Path>) -> Result<Shared> {
         }
         let remote = cast.open_pipe_wire_remote(&session, Default::default()).await.map_err(|error| explain(error, what))?;
         anyhow::Ok((remote, stream.pipe_wire_node_id(), stream.position().unwrap_or_default(), stream.size(), (cast, session)))
+    };
+    let (remote, node, position, size, session) = runtime.block_on(async {
+        let mut asking = std::pin::pin!(asking);
+        loop {
+            if let Ok(answer) = tokio::time::timeout(Duration::from_millis(100), &mut asking).await {
+                return answer;
+            }
+            if cancelled() {
+                bail!("Screen recording was cancelled.");
+            }
+        }
     })?;
     Ok(Shared { remote, node, position, size, _alive: Box::new((session, runtime)) })
 }
