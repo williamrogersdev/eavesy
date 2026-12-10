@@ -407,6 +407,7 @@ export function Spotlight() {
   const [openMode, setOpenMode] = useState<'note' | null>(null);
   // A note pasted into the search, kept whole: the field can only show one line.
   const [pasted, setPasted] = useState<PastedNote | null>(null);
+  useEffect(() => { if (!query) setPasted(null); }, [query]);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // Bumped when captures change, so the capture search runs again.
@@ -1538,8 +1539,9 @@ export function Spotlight() {
             placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
             onPaste={(e) => {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
-              if (images.length === 0) {
-                const text = e.clipboardData.getData('text/plain');
+              // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
+              const text = e.clipboardData.getData('text/plain');
+              if (images.length === 0 || readsAsNote(text)) {
                 if (!readsAsNote(text)) return;
                 e.preventDefault();
                 const note = pastedNote(text);
