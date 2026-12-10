@@ -463,9 +463,9 @@ fn fit_on_main(app: &AppHandle, height: f64) {
     use crate::frame::Framed;
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let target_h = clamp_height(height);
-    let _ = window.fit(WIDTH, target_h);
-    if let Some((x, y, _low)) = crate::placement::anchored_popup(app, WIDTH, target_h) {
-        let _ = window.move_to(x, y);
+    match crate::placement::anchored_popup(app, WIDTH, target_h) {
+        Some((x, y, _low)) => { let _ = window.place((x, y, WIDTH, target_h), true); }
+        None => { let _ = window.fit(WIDTH, target_h); }
     }
 }
 
@@ -494,9 +494,9 @@ fn show_on_main(app: &AppHandle, toggle: bool) {
 fn present(app: &AppHandle, window: &tauri::WebviewWindow) {
     use crate::frame::Framed;
     let height = window.frame().map_or(DEFAULT_HEIGHT, |frame| clamp_height(frame.3));
-    let _ = window.fit(WIDTH, height);
-    if let Some((x, y, _low)) = crate::placement::anchored_popup(app, WIDTH, height) {
-        let _ = window.move_to(x, y);
+    match crate::placement::anchored_popup(app, WIDTH, height) {
+        Some((x, y, _low)) => { let _ = window.place((x, y, WIDTH, height), true); }
+        None => { let _ = window.fit(WIDTH, height); }
     }
     imp::show(app, window);
     crate::app_menu::activate();

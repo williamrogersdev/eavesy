@@ -15,6 +15,11 @@ pub trait Framed {
     /// Gives a window the user can resize a size, within its own limits.
     fn resize_to(&self, width: f64, height: f64) -> Result<(), String>;
     fn move_to(&self, x: f64, y: f64) -> Result<(), String>;
+    /// Size and place in one step, for one that changes both. `fixed` as in `fit`.
+    fn place(&self, to: Frame, fixed: bool) -> Result<(), String> {
+        if fixed { self.fit(to.2, to.3)? } else { self.resize_to(to.2, to.3)? }
+        self.move_to(to.0, to.1)
+    }
 }
 
 fn measured(window: &WebviewWindow) -> Option<Frame> {
@@ -118,7 +123,46 @@ mod linux {
         });
     }
 
+    /// Sends a window to where it was asked to be, in one step.
+    ///
+    /// GTK on its own moves a window at once and resizes it later. A window
+    /// manager that keeps windows on screen would judge the move by the old
+    /// size, and leave a bar that shrinks against an edge short of it.
+    fn send(window: &WebviewWindow) {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        let Some(Asked { position: Some((x, y)), size: Some((width, height)), .. }) = ASKED.lock().unwrap_or_else(|error| error.into_inner()).get(window.label()).copied() else { return };
+        let Ok(gtk_window) = window.gtk_window() else { return };
+        let Some(surface) = gtk_window.window().filter(|_| gtk_window.is_mapped()) else { return };
+        let (x, y, width, height) = (x.round() as i32, y.round() as i32, width.round() as i32, height.round() as i32);
+        gtk_window.resize(width, height);
+        surface.move_resize(x, y, width, height);
+    }
+
+    /// Looks again once the window has had time to open: one placed while it
+    /// was hidden opens where it was last.
+    fn check(window: &WebviewWindow) {
+        let window = window.clone();
+        gtk::glib::timeout_add_local_once(Duration::from_millis(60), move || {
+            let Some(real) = measured(&window) else { return };
+            let off = |asked: Asked| asked.position.is_some_and(|(x, y)| (real.0 - x).abs() > 1.5 || (real.1 - y).abs() > 1.5);
+            let pending = ASKED.lock().unwrap_or_else(|error| error.into_inner()).get(window.label()).copied();
+            if window.is_visible().unwrap_or(false) && pending.is_some_and(off) { send(&window); }
+        });
+    }
+
     impl Framed for WebviewWindow {
+        fn place(&self, to: Frame, fixed: bool) -> Result<(), String> {
+            let visible = self.is_visible().unwrap_or(false);
+            if fixed { limit(self, (to.2, to.3), (to.2, to.3)); }
+            if !visible {
+                self.resize_to(to.2, to.3)?;
+                self.move_to(to.0, to.1)?;
+            } else {
+                ask(self, |asked| (asked.position, asked.size) = (Some((to.0, to.1)), Some((to.2, to.3))));
+            }
+            let window = self.clone();
+            self.run_on_main_thread(move || { if visible { send(&window); } check(&window); }).map_err(|error| error.to_string())
+        }
         fn frame(&self) -> Option<Frame> {
             let mut real = measured(self)?;
             // Never shown, the toolkit hasn't measured it: GTK knows the size it will open at.

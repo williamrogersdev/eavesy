@@ -197,8 +197,7 @@ pub fn resize_panel(app: tauri::AppHandle, width: f64, height: f64) -> Result<()
     let current = main.frame().ok_or("couldn't read where the panel is")?;
     let area = crate::placement::work_area_at(&app, current.0 + current.2 / 2.0, current.1 + 1.0);
     let (x, y, w, h) = resized_frame(current, (width, height), area);
-    main.resize_to(w, h)?;
-    if let Err(error) = main.move_to(x, y) {
+    if let Err(error) = main.place((x, y, w, h), false) {
         // All or nothing: a caller that sees the error can trust the size is unchanged.
         let _ = main.resize_to(current.2, current.3);
         return Err(error);

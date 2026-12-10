@@ -987,8 +987,7 @@ fn show_unchecked(app: &AppHandle, state: &HudState) {
             Some(frame) => {
                 let low = crate::placement::in_lower_half(app, frame.x + frame.width / 2.0, frame.y, frame.height);
                 let frame = resting_for((frame.x, frame.y, frame.width, frame.height), low, rest);
-                let _ = window.fit(frame.width, frame.height);
-                let _ = window.move_to(frame.x, frame.y);
+                let _ = window.place((frame.x, frame.y, frame.width, frame.height), true);
             }
             None => {
                 let _ = window.fit(rest.0, rest.1);
@@ -1324,8 +1323,8 @@ mod imp {
         let mut placement = PLACEMENT.lock().unwrap_or_else(|error| error.into_inner());
         let ((x, y, width, height), anchor) = super::anchored_for(current, *placement, size, rest, keep_bottom, super::refit);
         // A meeting's box keeps the limits it was just given.
-        if super::MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst) { let _ = window.resize_to(width, height); } else { let _ = window.fit(width, height); }
-        let _ = window.move_to(x, y);
+        let fixed = !super::MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = window.place((x, y, width, height), fixed);
         *placement = super::frame_of(window).map(|set| super::Placement { anchor, set });
     }
 }
