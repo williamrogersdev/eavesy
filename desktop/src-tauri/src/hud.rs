@@ -1596,12 +1596,12 @@ mod tests {
 
     #[test]
     fn the_command_bar_keeps_its_width_from_rest_to_result() {
-        use super::{meeting_default, size_for_mode, COMMAND_BAR_SIZE, NOTICE_HEIGHT};
+        use super::{meeting_default, size_for_mode, COMMAND_BAR_SIZE};
         // Rust places the window, and the page draws in it: both give a meeting the taller row.
         assert_eq!(meeting_default(false), (COMMAND_BAR_SIZE.0, MEETING.1 + 8.0));
         assert_eq!(meeting_default(true), MEETING);
         let saved = HudState { notice: Some("Saved. Sign in to have it typed for you".into()), ..state(Phase::Saved, Some("audio"), None) };
-        assert_eq!(size_for_mode(&saved, 0, false, false, false, false), (COMMAND_BAR_SIZE.0, NOTICE_HEIGHT));
+        assert_eq!(size_for_mode(&saved, 0, false, false, false, false), (COMMAND_BAR_SIZE.0, 100.0));
         let talk = Some("audio");
         for (phase, mode, message) in [
             (Phase::Recording, talk, None),

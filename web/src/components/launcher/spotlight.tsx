@@ -1541,7 +1541,7 @@ export function Spotlight() {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
               // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
               const text = e.clipboardData.getData('text/plain');
-              if (wordsOverFiles(text, images)) {
+              if (wordsOverFiles(text, e.clipboardData.files)) {
                 e.preventDefault();
                 const note = pastedNote(text);
                 const { selectionStart, selectionEnd } = e.currentTarget;
