@@ -463,10 +463,7 @@ pub async fn machine_open_pr(window: tauri::WebviewWindow, url: String) -> Resul
     if !is_pr_url(&url) {
         return Err("That isn't a GitHub pull request link.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let status = std::process::Command::new("open").arg(&url).stdin(std::process::Stdio::null()).status().map_err(|error| error.to_string())?;
-        if status.success() { Ok(()) } else { Err("macOS couldn't open it.".to_string()) }
-    })
+    tauri::async_runtime::spawn_blocking(move || crate::cmd::open(&url))
     .await
     .map_err(|error| error.to_string())?
 }
@@ -482,8 +479,17 @@ pub async fn machine_open_worktree(window: tauri::WebviewWindow, path: String, h
         return Err("That worktree isn't there any more.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        if matches!(how, OpenHow::Reveal) {
+            return crate::linux::open(&path);
+        }
+        #[cfg(target_os = "linux")]
+        return crate::linux::terminal(&path, None);
+        #[cfg(not(target_os = "linux"))]
+        {
         let status = std::process::Command::new("open").args(open_args(how, &path)).stdin(std::process::Stdio::null()).status().map_err(|error| error.to_string())?;
         if status.success() { Ok(()) } else { Err("macOS couldn't open it.".to_string()) }
+        }
     })
     .await
     .map_err(|error| error.to_string())?

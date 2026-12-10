@@ -212,6 +212,7 @@ mod tests {
         assert_eq!(signer_from_details("TeamIdentifier=ab12\" or true"), Signer::Unknown);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn reads_a_dev_build_with_the_real_codesign() {
         // Test binaries are ad-hoc signed by the linker, like a dev build.

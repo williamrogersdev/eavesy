@@ -395,8 +395,13 @@ pub fn sign_in_claude_code(window: WebviewWindow) -> Result<(), String> {
         return Err("Add Eavesy to Claude Code first.".into());
     }
     let file = write_script(&sign_in_script(&cli, server_name(&status))).map_err(|error| format!("Couldn't write the sign-in script: {error}"))?;
+    #[cfg(target_os = "linux")]
+    return crate::linux::terminal(&dirs::home_dir().unwrap_or_default().to_string_lossy(), Some(&file));
+    #[cfg(not(target_os = "linux"))]
+    {
     let opened = Command::new("open").args(["-a", "Terminal"]).arg(&file).stdin(Stdio::null()).status().map_err(|error| error.to_string())?;
     if opened.success() { Ok(()) } else { Err("macOS couldn't open Terminal.".into()) }
+    }
 }
 
 const SCRIPT_DIR_PREFIX: &str = "eavesy-sign-in-";

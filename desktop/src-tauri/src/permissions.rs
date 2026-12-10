@@ -351,7 +351,39 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The microphone and the screen have no switches here: the desktop asks when
+/// a screen is shared. Pressing keys is the one thing to allow beforehand.
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::PermissionStatus;
+    pub fn accessibility_granted() -> bool {
+        crate::linux::paste::allowed()
+    }
+    pub fn prompt_accessibility() -> bool {
+        // The answer can take a while, and the caller may be drawing windows.
+        std::thread::spawn(|| {
+            if let Err(error) = crate::linux::paste::ask() {
+                tracing::info!("pasting not allowed: {error}");
+            }
+        });
+        accessibility_granted()
+    }
+    pub fn screen_recording_granted() -> bool {
+        true
+    }
+    pub fn input_monitoring_status() -> PermissionStatus {
+        PermissionStatus::Granted
+    }
+    pub fn request_input_monitoring() {}
+    pub fn notification_status() -> PermissionStatus {
+        PermissionStatus::Granted
+    }
+    pub fn request_notifications(answered: Box<dyn FnOnce() + Send>) {
+        answered();
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::PermissionStatus;
     pub fn accessibility_granted() -> bool {

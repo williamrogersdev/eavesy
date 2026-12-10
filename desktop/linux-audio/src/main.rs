@@ -54,6 +54,9 @@ fn main() {
     if let (Some(video), Some(folder)) = (path("walkthrough"), path("output-dir")) {
         return finish(video::walkthrough(&video, &folder));
     }
+    if let (Some(input), Some(output)) = (path("to-wav"), path("output")) {
+        return finish(video::to_wav(&input, &output));
+    }
     if let (Some(video), Some(at), Some(output)) = (path("extract-frame"), options.get("at").and_then(|at| at.parse().ok()), path("output")) {
         return finish(video::extract_frame(&video, at, &output));
     }

@@ -36,8 +36,6 @@ tauri-plugin-os = "2.0"
 tauri-plugin-single-instance = "2.0"
 tauri-plugin-updater = "2.0"
 
-window-vibrancy = "0.8"
-
 rusqlite = { version = "0.41", features = ["bundled", "hooks"] }
 
 serde = { version = "1.0", features = ["derive"] }
@@ -68,12 +66,22 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "18ffb9a201fbf6fedfaa382fd4b92315ea30ab1a" }
 security-framework = "3"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSError"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree through Tauri and its plugins, at these versions.
+gtk = "0.18"
+arboard = "3.6"
+x11rb = { version = "0.13", features = ["xfixes", "xtest"] }
+# remote_desktop does not build without screencast.
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts", "remote_desktop", "screencast"] }
+secret-service = { version = "5.2", features = ["rt-tokio-crypto-rust"] }
 
 [features]
 default = ["custom-protocol"]

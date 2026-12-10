@@ -195,7 +195,7 @@ function Agents() {
           maxLength={20000}
           onFocus={() => void invoke('agents_edit', { id: head.id })}
           onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && event.metaKey && draft.trim()) send(); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' ? (
         <p className="ag-note">Approve or deny it in {head.origin?.app ?? 'Claude'}. Eavesy never approves tools for you.</p>

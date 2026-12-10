@@ -153,11 +153,12 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// The signing key in the macOS Keychain, created on first save.
-#[cfg(target_os = "macos")]
+/// The signing key in the macOS Keychain (the desktop's keyring on Linux),
+/// created on first save.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub struct Keychain;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl KeyStore for Keychain {
     fn key(&self) -> Result<Option<Vec<u8>>, String> {
         match keychain_read(KEY_ACCOUNT)? {
@@ -171,16 +172,31 @@ impl KeyStore for Keychain {
     }
 
     fn set_latest(&self, mac: &str) -> Result<(), String> {
-        security_framework::passwords::set_generic_password(KEY_SERVICE, LATEST_ACCOUNT, mac.as_bytes())
+        keychain_write(LATEST_ACCOUNT, mac.as_bytes())
             .map_err(|error| format!("couldn't save the policy check in Keychain: {error}"))
     }
 
     fn create_key(&self) -> Result<Vec<u8>, String> {
         let key: Vec<u8> = uuid::Uuid::new_v4().as_bytes().iter().chain(uuid::Uuid::new_v4().as_bytes()).copied().collect();
-        security_framework::passwords::set_generic_password(KEY_SERVICE, KEY_ACCOUNT, hex::encode(&key).as_bytes())
+        keychain_write(KEY_ACCOUNT, hex::encode(&key).as_bytes())
             .map_err(|error| format!("couldn't save the policy key in Keychain: {error}"))?;
         Ok(key)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_write(account: &str, secret: &[u8]) -> Result<(), String> {
+    security_framework::passwords::set_generic_password(KEY_SERVICE, account, secret).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn keychain_write(account: &str, secret: &[u8]) -> Result<(), String> {
+    crate::linux::keyring::write(KEY_SERVICE, account, "Eavesy assistant rules", secret)
+}
+
+#[cfg(target_os = "linux")]
+fn keychain_read(account: &str) -> Result<Option<Vec<u8>>, String> {
+    crate::linux::keyring::read(KEY_SERVICE, account)
 }
 
 #[cfg(target_os = "macos")]
@@ -193,11 +209,11 @@ fn keychain_read(account: &str) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const KEY_SERVICE: &str = "com.eavesy.desktop.assistant-policy.v1";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const KEY_ACCOUNT: &str = "policy";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const LATEST_ACCOUNT: &str = "latest";
 
 #[cfg(test)]

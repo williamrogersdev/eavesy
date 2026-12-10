@@ -347,8 +347,7 @@ pub fn open_meeting_link(app: AppHandle, id: String) -> Result<(), String> {
         return Err("That link isn't one Eavesy opens.".into());
     }
     hide_card(&app);
-    let status = std::process::Command::new("open").arg(&url).stdin(std::process::Stdio::null()).status().map_err(|error| error.to_string())?;
-    if status.success() { Ok(()) } else { Err("macOS couldn't open the link.".into()) }
+    crate::cmd::open(&url)
 }
 
 #[tauri::command]

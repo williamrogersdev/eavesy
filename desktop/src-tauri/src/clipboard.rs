@@ -1094,7 +1094,26 @@ mod pasteboard {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod pasteboard {
+    use super::{Copied, IMAGE_LIMIT, TEXT_LIMIT};
+    use crate::linux::clipboard::{self, Contents};
+
+    pub use clipboard::change_count;
+
+    pub fn read() -> Option<Copied> {
+        match clipboard::read()? {
+            Contents::Files(files) => Some(Copied::file(files.first()?.to_string_lossy().into_owned())),
+            Contents::Text(text) => (!text.trim().is_empty() && text.len() <= TEXT_LIMIT).then(|| Copied::text(text)),
+            Contents::Image { width, height, rgba } => {
+                let png = crate::visual::encode_png(&rgba, width as u32, height as u32).ok()?;
+                (png.len() <= IMAGE_LIMIT).then(|| Copied::image(png, width as i64, height as i64))
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod pasteboard {
     pub fn change_count() -> Option<isize> { None }
     pub fn read() -> Option<super::Copied> { None }

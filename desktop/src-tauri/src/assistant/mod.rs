@@ -95,17 +95,17 @@ pub fn init(app: &AppHandle) {
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn keys() -> store::Keychain { store::Keychain }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn keys() -> NoKeys { NoKeys }
 
 /// Off macOS there's no Keychain, so nothing loads as anything but Ask.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 struct NoKeys;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl store::KeyStore for NoKeys {
     fn key(&self) -> Result<Option<Vec<u8>>, String> { Ok(None) }
     fn create_key(&self) -> Result<Vec<u8>, String> { Err("no Keychain on this platform".into()) }

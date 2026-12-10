@@ -133,7 +133,7 @@ pub async fn paste_clip(app: AppHandle) -> Result<String, String> {
     Ok(id)
 }
 
-fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -215,7 +215,11 @@ pub(crate) fn copy_file(path: &std::path::Path) -> Result<(), String> {
         if written == YES { Ok(()) } else { Err("Could not copy the file.".into()) }
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_file(path: &std::path::Path) -> Result<(), String> {
+    crate::linux::clipboard::put(&crate::linux::clipboard::Contents::Files(vec![path.to_path_buf()]))
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn copy_file(_path: &std::path::Path) -> Result<(), String> { Err("File copying is available on Mac.".into()) }
 
 #[cfg(test)]

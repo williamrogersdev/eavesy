@@ -198,6 +198,10 @@ impl CaptureEvent {
     }
 }
 
+/// The capture engine, beside the app. Each system has its own, speaking the
+/// same protocol: `desktop/swift-audio` and `desktop/linux-audio`.
+pub(crate) const ENGINE: &str = if cfg!(target_os = "linux") { "eavesy-capture" } else { "SwiftAudio" };
+
 pub(crate) fn capture_bin(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     if let Ok(p) = std::env::var("EAVESY_CAPTURE_BIN") {
@@ -207,7 +211,7 @@ pub(crate) fn capture_bin(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(sidecar) = exe.parent().map(|d| d.join("SwiftAudio")) {
+        if let Some(sidecar) = exe.parent().map(|d| d.join(ENGINE)) {
             if sidecar.exists() {
                 crate::sidecar_trust::check(&sidecar)?;
                 return Ok(sidecar);
@@ -216,7 +220,7 @@ pub(crate) fn capture_bin(app: &AppHandle) -> Result<PathBuf, String> {
     }
     if let Ok(resource) = app
         .path()
-        .resolve("SwiftAudio", tauri::path::BaseDirectory::Resource)
+        .resolve(ENGINE, tauri::path::BaseDirectory::Resource)
     {
         if resource.exists() {
             crate::sidecar_trust::check(&resource)?;
@@ -224,7 +228,7 @@ pub(crate) fn capture_bin(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     Err(
-        "capture engine not found — build swift-audio and set EAVESY_CAPTURE_BIN, \
+        "capture engine not found — build it and set EAVESY_CAPTURE_BIN, \
          or reinstall the app"
             .to_string(),
     )

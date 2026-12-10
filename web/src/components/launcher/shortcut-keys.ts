@@ -1,3 +1,4 @@
+import { ON_LINUX } from '@/lib/launcher/platform';
 import type { HotkeyAction, HotkeyConflict, HotkeyError } from '@/lib/desktop/bridge';
 
 /** The accelerator for the fn / 🌐 key on its own. */
@@ -14,9 +15,11 @@ export function talkHint(accelerator: string): string {
 }
 
 /** The one rule, shown wherever a shortcut is refused for lacking a modifier. */
-export const MODIFIER_RULE = 'Use ⌘, ⌃, ⌥ or fn with a key, or fn on its own.';
+export const MODIFIER_RULE = ON_LINUX ? 'Use Ctrl, Alt or Super with a key.' : 'Use ⌘, ⌃, ⌥ or fn with a key, or fn on its own.';
 
-const MODIFIER_GLYPHS: Record<string, string> = {
+const MODIFIER_GLYPHS: Record<string, string> = ON_LINUX ? {
+  cmd: 'Super', command: 'Super', super: 'Super', meta: 'Super', ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', option: 'Alt', shift: 'Shift', fn: 'fn',
+} : {
   cmd: '⌘', command: '⌘', super: '⌘', meta: '⌘', ctrl: '⌃', control: '⌃', alt: '⌥', option: '⌥', shift: '⇧', fn: 'fn',
 };
 
@@ -34,21 +37,21 @@ export function keyCaps(accelerator: string): string[] {
     .split('+')
     .map((raw) => raw.trim())
     .filter(Boolean)
-    .map((part) => MODIFIER_GLYPHS[part.toLowerCase()] ?? (part === 'Enter' ? '↩' : part.length === 1 ? part.toUpperCase() : part));
+    .map((part) => MODIFIER_GLYPHS[part.toLowerCase()] ?? (part === 'Enter' && !ON_LINUX ? '↩' : part.length === 1 ? part.toUpperCase() : part));
 }
 
 /** "⌘⇧Space" style, for sentences; fn chords read "fn Space". */
 export function keysText(accelerator: string): string {
   const caps = keyCaps(accelerator);
   if (caps[0] === 'fn' && caps.length > 1) return `fn ${caps.slice(1).join('')}`;
-  return caps.join('');
+  return caps.join(ON_LINUX ? '+' : '');
 }
 
 export type HeldModifiers = { meta: boolean; ctrl: boolean; alt: boolean; shift: boolean };
 
 /** Modifier caps held right now, in the order a recorded shortcut spells them. */
 export function heldCaps(held: HeldModifiers): string[] {
-  return [held.meta && '⌘', held.ctrl && '⌃', held.alt && '⌥', held.shift && '⇧'].filter((cap): cap is string => !!cap);
+  return [held.meta && 'cmd', held.ctrl && 'ctrl', held.alt && 'alt', held.shift && 'shift'].filter((name): name is string => !!name).map((name) => MODIFIER_GLYPHS[name]);
 }
 
 const NAMED_CODES: Record<string, string> = {

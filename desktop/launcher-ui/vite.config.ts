@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { platformWords } from './platform-words';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -10,8 +11,12 @@ const nm = (pkg: string) => path.resolve(dir, 'node_modules', pkg);
 const sharedDeps = ['react', 'react-dom', 'lucide-react', 'clsx', 'tailwind-merge', '@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu'];
 const depAliases = Object.fromEntries(sharedDeps.map((p) => [p, nm(p)]));
 
+// The app is built on the system it is for; EAVESY_PLATFORM previews another one's.
+const linux = (process.env.EAVESY_PLATFORM ?? process.platform) === 'linux';
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  define: { __EAVESY_LINUX__: JSON.stringify(linux) },
+  plugins: [platformWords(linux), react(), tailwindcss()],
   base: './',
   resolve: {
     dedupe: sharedDeps,

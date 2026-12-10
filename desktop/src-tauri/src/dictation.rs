@@ -588,7 +588,9 @@ fn deliver_then(app: &AppHandle, session_id: &str, text: &str, launcher_on_fallb
 pub(crate) fn accessibility_trusted() -> bool {
     #[cfg(target_os = "macos")]
     return unsafe { ax::AXIsProcessTrusted() };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return crate::linux::paste::allowed();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -646,12 +648,22 @@ fn press_key(key: u16, command: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn press_paste() -> Result<(), String> {
+    crate::linux::paste::paste()
+}
+
+#[cfg(target_os = "linux")]
+pub fn press_return(with_ctrl: bool) -> Result<(), String> {
+    crate::linux::paste::enter(with_ctrl)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn press_paste() -> Result<(), String> {
     Err("pasting is only supported on macOS".to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn press_return(_command: bool) -> Result<(), String> {
     Err("sending is only supported on macOS".to_string())
 }
@@ -788,7 +800,18 @@ pub(crate) unsafe fn expose_text_fields(app: ax::CFTypeRef, pid: i32) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Nothing says what kind of box has the keyboard here, and on Wayland not
+/// even which app does: a native window there is "some app", process 0.
+#[cfg(target_os = "linux")]
+fn front_app_and_role() -> Option<(Target, Option<String>)> {
+    match crate::linux::windows::front() {
+        Some(front) if !is_other_app(true, front.pid) => None,
+        Some(front) => Some((Target { pid: front.pid }, None)),
+        None => crate::linux::wayland().then_some((Target { pid: 0 }, None)),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn front_app_and_role() -> Option<(Target, Option<String>)> {
     None
 }

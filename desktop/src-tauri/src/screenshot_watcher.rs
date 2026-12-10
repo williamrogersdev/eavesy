@@ -25,6 +25,16 @@ pub struct ScreenshotWatcher {
 /// Where macOS saves screenshots: `defaults read com.apple.screencapture location`,
 /// else ~/Desktop. None when neither can be found.
 pub fn screenshot_folder() -> Option<PathBuf> {
+    // GNOME and KDE both use a Screenshots folder in Pictures. It only exists
+    // once one has been taken, so it is made here to be watched.
+    #[cfg(target_os = "linux")]
+    return dirs::picture_dir().map(|pictures| pictures.join("Screenshots")).filter(|folder| std::fs::create_dir_all(folder).is_ok());
+    #[cfg(not(target_os = "linux"))]
+    configured_folder()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn configured_folder() -> Option<PathBuf> {
     let configured = std::process::Command::new("defaults")
         .args(["read", "com.apple.screencapture", "location"])
         .output()
@@ -56,6 +66,10 @@ fn candidate(path: &Path) -> bool {
 /// macOS tags its screenshots with `kMDItemIsScreenCapture`; other images in
 /// the folder (downloads, exports) are left alone.
 fn is_screen_capture(path: &Path) -> bool {
+    // Nothing marks one on Linux: being in the Screenshots folder is the sign.
+    if cfg!(target_os = "linux") {
+        return true;
+    }
     std::process::Command::new("xattr")
         .args(["-p", "com.apple.metadata:kMDItemIsScreenCapture"])
         .arg(path)

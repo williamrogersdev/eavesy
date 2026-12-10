@@ -81,7 +81,12 @@ fn window_title(pid: i32) -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn window_title(pid: i32) -> Option<String> {
+    crate::linux::windows::front().filter(|front| front.pid == pid).and_then(|front| clean_title(front.title?))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn window_title(_pid: i32) -> Option<String> {
     None
 }

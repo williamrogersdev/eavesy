@@ -97,6 +97,40 @@ pub fn extract_frame(video: &Path, seconds: f64, output: &Path) -> Result<()> {
     save_jpeg(&image, output)
 }
 
+/// The sound as 16 kHz mono 16-bit WAV, which is what gets transcribed.
+pub fn to_wav(input: &Path, output: &Path) -> Result<()> {
+    let reader = Reader::open(input, "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=16000,channels=1,layout=interleaved")?;
+    reader.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!("the sound could not be read"))?;
+    let mut pcm: Vec<u8> = Vec::new();
+    while let Ok(sample) = reader.sink.pull_sample() {
+        if let Some(map) = sample.buffer().and_then(|buffer| buffer.map_readable().ok()) {
+            pcm.extend_from_slice(&map);
+        }
+    }
+    if pcm.is_empty() {
+        bail!("there is no sound in it");
+    }
+    std::fs::write(output, [wav_header(pcm.len() as u32).as_slice(), &pcm].concat()).with_context(|| format!("could not write {}", output.display()))
+}
+
+fn wav_header(length: u32) -> Vec<u8> {
+    const WAV_RATE: u32 = 16_000;
+    let mut header = Vec::with_capacity(44);
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&(36 + length).to_le_bytes());
+    header.extend_from_slice(b"WAVEfmt ");
+    header.extend_from_slice(&16u32.to_le_bytes());
+    header.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    header.extend_from_slice(&1u16.to_le_bytes()); // mono
+    header.extend_from_slice(&WAV_RATE.to_le_bytes());
+    header.extend_from_slice(&(WAV_RATE * 2).to_le_bytes());
+    header.extend_from_slice(&2u16.to_le_bytes());
+    header.extend_from_slice(&16u16.to_le_bytes());
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&length.to_le_bytes());
+    header
+}
+
 fn thumbnail(image: &RgbImage) -> Vec<u8> {
     image::imageops::grayscale(&image::imageops::thumbnail(image, THUMB.0, THUMB.1)).into_raw()
 }
