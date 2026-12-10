@@ -314,6 +314,8 @@ export function DesktopPanel() {
   /** A note pasted into search goes where Return saves it, with its line breaks. */
   const pasteNote = useCallback((text: string) => composerRef.current?.insertText(text), []);
 
+  const captureShown = useCallback(() => setCaptureRequest(null), []);
+
   const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
   useEffect(() => {
     runTask(() => setPanelPinned(keepPinned), 'Couldn’t keep the panel open');
@@ -681,6 +683,7 @@ export function DesktopPanel() {
               openKey={opened}
               searchRequest={searchRequest}
               captureRequest={captureRequest}
+              onCaptureShown={captureShown}
               onKeepText={saveNote}
               onPasteNote={pasteNote}
               onPasteFiles={pasteFromClipboard}
