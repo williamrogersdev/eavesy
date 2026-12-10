@@ -163,6 +163,15 @@ fn spawn_reconciler<R: Runtime>(
         if stopped.load(Ordering::Acquire) {
             return;
         }
+        // Off the reconciler thread, so a slow or external volume delays neither
+        // startup nor live edit events.
+        let prune_app = app.clone();
+        let prune_root = root.clone();
+        let _ = std::thread::Builder::new().name("fs-state-prune".into()).spawn(move || {
+            if let Err(error) = sqlite::prune_missing_file_state(&prune_app, &prune_root) {
+                crate::telemetry::capture("filesystem.state-prune", &error);
+            }
+        });
         let index_app = app.clone();
         let index_stop = stopped.clone();
         let index_worker = std::thread::spawn(move || loop {

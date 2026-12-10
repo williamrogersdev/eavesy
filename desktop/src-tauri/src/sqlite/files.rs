@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -353,6 +353,128 @@ pub(crate) fn record_file_observation_in(
     )
     .map_err(|error| format!("record observed file state: {error}"))?;
     Ok(())
+}
+
+/// Drop generated-file state for recordings deleted from disk, so the table
+/// stays the size of the library. Returns how many rows were removed.
+///
+/// Deleting a baseline makes edit detection treat the file as new, so this only
+/// acts on certainty. It does nothing unless `root` is a readable directory with
+/// at least one entry (an unmounted volume leaves a missing or empty mount
+/// point). A row goes only when it lies under `root` and its folder is
+/// confirmed absent (`NotFound`); any other error keeps the row.
+///
+/// If a pruned folder later reappears (restored from Trash, remounted), its files
+/// are classified like any file with no baseline: one matching the content the app
+/// would write is re-adopted as the baseline, anything else counts as an edit, the
+/// same as for a folder the app has never seen.
+pub fn prune_missing_file_state<R: Runtime>(app: &AppHandle<R>, root: &Path) -> Result<usize, String> {
+    let mut conn = open(app)?;
+    prune_missing_file_state_in(&mut conn, root)
+}
+
+/// True only when `folder` is certainly absent: every component below `root`
+/// is looked at without following symlinks, and a symlink or any error other
+/// than `NotFound` before the missing component means "unsure".
+fn folder_confirmed_gone(root: &Path, folder: &Path) -> bool {
+    let Ok(relative) = folder.strip_prefix(root) else { return false };
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return false;
+        }
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return false,
+            Ok(_) => {}
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+    false
+}
+
+pub(super) fn prune_missing_file_state_in(conn: &mut Connection, root: &Path) -> Result<usize, String> {
+    match std::fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        _ => {
+            tracing::info!("filesystem state prune skipped: recordings root is missing or not a folder");
+            return Ok(0);
+        }
+    }
+    match std::fs::read_dir(root) {
+        Ok(mut entries) => match entries.next() {
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                tracing::info!(kind = ?error.kind(), "filesystem state prune skipped: recordings root could not be listed");
+                return Ok(0);
+            }
+            None => {
+                tracing::info!("filesystem state prune skipped: recordings root is empty");
+                return Ok(0);
+            }
+        },
+        Err(error) => {
+            tracing::info!(kind = ?error.kind(), "filesystem state prune skipped: recordings root could not be listed");
+            return Ok(0);
+        }
+    }
+
+    let paths: Vec<String> = {
+        let mut statement = conn
+            .prepare("SELECT file_path FROM filesystem_state")
+            .map_err(|error| format!("list file state: {error}"))?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("list file state: {error}"))?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|error| format!("list file state: {error}"))?
+    };
+
+    let mut folder_gone: std::collections::HashMap<PathBuf, bool> = std::collections::HashMap::new();
+    let mut stale: Vec<&str> = Vec::new();
+    for path in &paths {
+        let file = Path::new(path);
+        if !file.starts_with(root) || file == root {
+            continue;
+        }
+        let Some(folder) = file.parent() else { continue };
+        if *folder_gone
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| folder_confirmed_gone(root, folder))
+        {
+            stale.push(path);
+        }
+    }
+    if stale.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = conn
+        .transaction()
+        .map_err(|error| format!("begin file state prune: {error}"))?;
+    let mut removed = 0;
+    for batch in stale.chunks(500) {
+        // A folder that came back since the scan keeps its baseline.
+        let still_gone: Vec<&&str> = batch
+            .iter()
+            .filter(|path| Path::new(**path).parent().is_some_and(|folder| folder_confirmed_gone(root, folder)))
+            .collect();
+        if still_gone.is_empty() {
+            continue;
+        }
+        let marks = vec!["?"; still_gone.len()].join(",");
+        removed += transaction
+            .execute(
+                &format!("DELETE FROM filesystem_state WHERE file_path IN ({marks})"),
+                rusqlite::params_from_iter(still_gone.iter().map(|path| **path)),
+            )
+            .map_err(|error| format!("prune file state: {error}"))?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| format!("commit file state prune: {error}"))?;
+    tracing::info!(pruned = removed, "pruned file state for recordings gone from disk");
+    Ok(removed)
 }
 
 pub fn relocate_recording_folder<R: Runtime>(
