@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
@@ -583,8 +583,6 @@ function Hud() {
   useEffect(() => {
     if (state?.phase && state.phase !== 'idle') setCaptureMenu(false);
   }, [state?.phase]);
-  // How lively the voice is right now, 0–1: a caption arriving lifts it, quiet lets it settle.
-  const [voice, setVoice] = useState(0);
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState(false);
   const marking = useMarking(browserPreviewMarking());
@@ -710,11 +708,6 @@ function Hud() {
     return () => { disposed = true; unlisten?.(); };
   }, []);
 
-  // The words themselves come through `useLiveLines`; a caption only lifts the voice bars here.
-  useEvent('recording:caption', (payload) => {
-    const caption = payload as LiveCaption;
-    if (caption.sessionId === currentSession.current && caption.text.trim()) setVoice(1);
-  });
   useEvent('recording:captions_status', (payload) => {
     const status = payload as { sessionId: string; live: boolean };
     setCaptionsOff(status.live ? null : status.sessionId);
@@ -758,12 +751,6 @@ function Hud() {
   };
 
   const live = state?.phase === 'recording' && !!state.sessionId;
-
-  useEffect(() => {
-    if (!live) { setVoice(0); return; }
-    const id = window.setInterval(() => setVoice((v) => (v < 0.05 ? 0 : v * 0.72)), 140);
-    return () => window.clearInterval(id);
-  }, [live]);
 
   useEffect(() => {
     if (state?.phase !== 'recording' && state?.phase !== 'prompt') return;
@@ -1677,7 +1664,7 @@ function Hud() {
           <>
             <span className="ctl-rec" data-paused={paused || undefined} aria-hidden />
             <span className="ctl-timer">{clock(elapsedSec)}</span>
-            {video ? errorSay ?? (paused ? <span className="ctl-say ctl-quiet" role="status" title="Nothing is being recorded: no screen, no microphone. The video picks up from here when you resume.">Paused</span> : <MicState heard={mic.heard} silent={mic.silent} />) : errorSay ?? <VoiceBars level={voice} />}
+            {video ? errorSay ?? (paused ? <span className="ctl-say ctl-quiet" role="status" title="Nothing is being recorded: no screen, no microphone. The video picks up from here when you resume.">Paused</span> : <MicState heard={mic.heard} silent={mic.silent} />) : errorSay ?? <VoiceBars sessionId={live ? state.sessionId ?? null : null} />}
           </>
         )}
         {video && !opening && !errorSay && !paused && <Marking state={marking} act={act} />}
@@ -2355,7 +2342,7 @@ function turnsFrom(rows: LiveRow[]): { label: string | null; startMs: number; te
  * Everything said so far in a meeting, to read and scroll back through. It
  * follows the newest words until you scroll up, then stays where you are.
  */
-function MeetingTranscript({ rows, startedAtMs, empty }: { rows: LiveRow[]; startedAtMs: number | null; empty: string }) {
+const MeetingTranscript = memo(function MeetingTranscript({ rows, startedAtMs, empty }: { rows: LiveRow[]; startedAtMs: number | null; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const turns = useMemo(() => turnsFrom(rows), [rows]);
@@ -2378,7 +2365,7 @@ function MeetingTranscript({ rows, startedAtMs, empty }: { rows: LiveRow[]; star
       {!following && <button type="button" className="ctl-btn ctl-latest" onClick={latest}><ArrowDown className="h-3 w-3" />Latest</button>}
     </>
   );
-}
+});
 
 /** Fades the editor's last line while more words are below it: Mac scrollbars hide until you scroll. */
 function markMore(editor: HTMLTextAreaElement) {
@@ -2422,10 +2409,30 @@ function Stamp({ tone, fit, title, children }: { tone: 'leaf' | 'manila' | 'warn
   return <span className="ctl-stamp" data-tone={tone} data-fit={fit || undefined} title={title} role="status">{tone === 'leaf' && <Check className="h-3 w-3" strokeWidth={3} />}{fit ? <span className="ctl-stamp-text">{children}</span> : children}</span>;
 }
 
-/** Bars that move with the voice: tall while words are arriving, a low idle sway in the quiet. */
-function VoiceBars({ level }: { level: number }) {
+/**
+ * Bars that move with the voice: tall while words are arriving, a low idle sway
+ * in the quiet. A caption lifts them and they settle on their own, straight on
+ * the element: the rest of the bar has nothing to redraw for it.
+ */
+function VoiceBars({ sessionId }: { sessionId: string | null }) {
+  const bars = useRef<HTMLSpanElement>(null);
+  const settling = useRef<number | undefined>(undefined);
+  const still = () => { window.clearInterval(settling.current); settling.current = undefined; bars.current?.style.setProperty('--lvl', '0'); };
+  useEffect(() => still, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The words themselves come through `useLiveLines`.
+  useEvent('recording:caption', (payload) => {
+    const caption = payload as LiveCaption;
+    if (!sessionId || caption.sessionId !== sessionId || !caption.text.trim()) return;
+    still();
+    let level = 1;
+    bars.current?.style.setProperty('--lvl', '1');
+    settling.current = window.setInterval(() => {
+      level *= 0.72;
+      if (level < 0.05) still(); else bars.current?.style.setProperty('--lvl', level.toFixed(2));
+    }, 140);
+  });
   return (
-    <span className="ctl-bars" aria-hidden style={{ '--lvl': level.toFixed(2) } as CSSProperties}>
+    <span ref={bars} className="ctl-bars" aria-hidden style={{ '--lvl': 0 } as CSSProperties}>
       <i /><i /><i /><i /><i />
     </span>
   );

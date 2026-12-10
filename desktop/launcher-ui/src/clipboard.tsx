@@ -57,6 +57,8 @@ document.body.style.background = 'transparent';
 /** Screenshots across the grid; the arrow keys count in these. */
 const COLUMNS = 3;
 const SHOT_LIMIT = 90;
+/** A pause in typing this long is worth a search. */
+const SEARCH_AFTER_MS = 80;
 const DRAG_THRESHOLD_PX = 5;
 const VIEWS: { value: View; label: string }[] = [
   { value: 'clipboard', label: 'Clipboard' },
@@ -151,32 +153,63 @@ function ClipboardPanel() {
   const load = useCallback((words: string) => {
     const turn = ++asked.current;
     const top = fresh.current;
-    void Promise.all([
-      invoke('clipboard_list', { query: words }) as Promise<{ items: Clip[] } | null>,
-      invoke('list_recordings', { offset: 0, limit: SHOT_LIMIT, query: words, filter: 'screens' }) as Promise<{ items: { id: string; title: string; started_at_ms: number }[] } | null>,
-      (invoke('downloads_list', { query: words }) as Promise<{ items: DownloadRow[] } | null>)
-        .then((listing) => ({ ok: true as const, items: listing?.items ?? [] }))
-        .catch((error: unknown) => ({ ok: false as const, error: errMsg(error) })),
-    ]).then(([listing, history, dl]) => {
-      if (turn !== asked.current) return;
+    const current = () => turn === asked.current;
+    // Each view fills in as its own answer arrives: a slow Downloads folder must not hold up the clipboard.
+    const failed = (error: unknown) => { if (current()) setNotice(errMsg(error)); };
+    const clipsIn = (invoke('clipboard_list', { query: words }) as Promise<{ items: Clip[] } | null>).then((listing) => {
+      if (!current()) return;
       const before = selection.current;
-      const nextClips = listing?.items ?? [];
-      const nextShots = (history?.items ?? []).map((row) => ({ id: row.id, title: row.title, atMs: row.started_at_ms }));
-      const nextDownloads = dl.ok ? dl.items : [];
-      setClips(nextClips);
-      setShots(nextShots);
-      setDownloads(nextDownloads);
-      setDownloadsError(dl.ok ? null : dl.error);
-      setClipId(top ? nextClips[0]?.id ?? null : keep(nextClips.map((clip) => clip.id), before.clipId, before.clips.findIndex((clip) => clip.id === before.clipId)) as number | null);
-      setShotId(top ? nextShots[0]?.id ?? null : keep(nextShots.map((shot) => shot.id), before.shotId, before.shots.findIndex((shot) => shot.id === before.shotId)) as string | null);
-      setDownloadPath(top ? nextDownloads[0]?.path ?? null : keep(nextDownloads.map((item) => item.path), before.downloadPath, before.downloads.findIndex((item) => item.path === before.downloadPath)) as string | null);
+      const next = listing?.items ?? [];
+      setClips(next);
+      setClipId(top ? next[0]?.id ?? null : keep(next.map((clip) => clip.id), before.clipId, before.clips.findIndex((clip) => clip.id === before.clipId)) as number | null);
+    });
+    const shotsIn = (invoke('list_recordings', { offset: 0, limit: SHOT_LIMIT, query: words, filter: 'screens' }) as Promise<{ items: { id: string; title: string; started_at_ms: number }[] } | null>).then((history) => {
+      if (!current()) return;
+      const before = selection.current;
+      const next = (history?.items ?? []).map((row) => ({ id: row.id, title: row.title, atMs: row.started_at_ms }));
+      setShots(next);
+      setShotId(top ? next[0]?.id ?? null : keep(next.map((shot) => shot.id), before.shotId, before.shots.findIndex((shot) => shot.id === before.shotId)) as string | null);
+    });
+    const downloadsIn = (invoke('downloads_list', { query: words }) as Promise<{ items: DownloadRow[] } | null>)
+      .then((listing) => ({ items: listing?.items ?? [], error: null as string | null }), (error: unknown) => ({ items: [] as DownloadRow[], error: errMsg(error) }))
+      .then(({ items: next, error }) => {
+        if (!current()) return;
+        const before = selection.current;
+        setDownloads(next);
+        setDownloadsError(error);
+        setDownloadPath(top ? next[0]?.path ?? null : keep(next.map((item) => item.path), before.downloadPath, before.downloads.findIndex((item) => item.path === before.downloadPath)) as string | null);
+      });
+    void Promise.all([clipsIn, shotsIn, downloadsIn]).then(() => {
+      if (!current()) return;
       fresh.current = false;
       setLoaded(true);
       setNotice(null);
-    }).catch((error) => { if (turn === asked.current) setNotice(errMsg(error)); });
+    }, failed);
   }, []);
 
-  useEffect(() => { load(query); }, [load, query]);
+  useEffect(() => {
+    if (!query) { load(query); return; }
+    const id = window.setTimeout(() => load(query), SEARCH_AFTER_MS);
+    return () => window.clearTimeout(id);
+  }, [load, query]);
+  // Out of sight there is nobody to show a new copy to: remember it, and look when the panel is back.
+  const stale = useRef(false);
+  const refresh = () => {
+    if (document.visibilityState === 'hidden') { stale.current = true; return; }
+    setNow(Date.now());
+    load(query);
+  };
+  const latest = useRef(refresh);
+  latest.current = refresh;
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !stale.current) return;
+      stale.current = false;
+      latest.current();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
   // Refresh Downloads when switching to it so files that just finished downloading appear immediately.
   useEffect(() => { if (view === 'downloads' && loaded) load(query); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -211,6 +244,7 @@ function ClipboardPanel() {
       setOpens((count) => count + 1);
       fresh.current = true;
       body.current?.querySelectorAll('.ev-clip-scroll').forEach((pane) => { pane.scrollTop = 0; });
+      stale.current = false;
       if (query) setQuery(''); else load('');
     }
     input.current?.focus();
@@ -221,8 +255,8 @@ function ClipboardPanel() {
   useEvent('clipboard:shortcut', (payload) => {
     if (payload === view) void invoke('hide_clipboard'); else if (isView(payload)) setView(payload);
   });
-  useEvent('clipboard:changed', () => { setNow(Date.now()); load(query); });
-  useEvent('recordings:updated', () => load(query));
+  useEvent('clipboard:changed', refresh);
+  useEvent('recordings:updated', refresh);
 
   // The preview follows the selection.
   useEffect(() => {

@@ -172,7 +172,7 @@ fn imported_media(folder: &std::path::Path) -> Option<PathBuf> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn capture_media(app: AppHandle, id: String) -> Result<String, String> {
     let (path, _) = media_path(&app, &id)?;
     app.asset_protocol_scope().allow_file(&path).map_err(|error| error.to_string())?;

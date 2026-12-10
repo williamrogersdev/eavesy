@@ -350,6 +350,16 @@ pub fn apply_delta(conn: &mut Connection, session_id: &str, delta: &Delta) -> Re
     Ok(!delta.ranges.is_empty() || !delta.lines.is_empty())
 }
 
+/// The cloud names speakers and the Mac names tracks. The interface matches a
+/// cloud line to the words heard here by track, so it gets one set of names.
+fn track_of(speaker: String) -> String {
+    match speaker.as_str() {
+        "you" => "mic".into(),
+        "them" => "system".into(),
+        _ => speaker,
+    }
+}
+
 pub fn lines(conn: &Connection, session_id: &str) -> Result<Vec<LiveLine>, String> {
     let mut statement = conn
         .prepare(
@@ -362,7 +372,7 @@ pub fn lines(conn: &Connection, session_id: &str) -> Result<Vec<LiveLine>, Strin
             Ok(LiveLine {
                 start_ms: row.get(0)?,
                 end_ms: row.get(1)?,
-                track: row.get(2)?,
+                track: row.get::<_, Option<String>>(2)?.map(track_of),
                 text: row.get(3)?,
                 provisional: row.get::<_, i64>(4)? != 0,
             })
@@ -415,7 +425,8 @@ fn midpoint(start_ms: i64, end_ms: i64) -> i64 {
     (start_ms + end_ms.max(start_ms)) / 2
 }
 
-#[tauri::command]
+/// Off the main thread: it shares the database with syncing, and it is asked for all through a recording.
+#[tauri::command(async)]
 pub fn live_transcript(app: AppHandle, session_id: String) -> Result<Vec<LiveLine>, String> {
     crate::sqlite::with_open(&app, |conn| lines(conn, &session_id))?
 }
@@ -568,6 +579,16 @@ mod tests {
         record_caption(&conn, &caption("The blue notebook is on the kitchen table.", 5000, 8000)).unwrap();
         assert_eq!(texts(&conn), vec![("The blue notebook is on the kitchen table.".into(), true), ("The blue notebook is on the kitchen table.".into(), true)]);
         assert_eq!(lines(&conn, "rec").unwrap().iter().map(|line| line.start_ms).collect::<Vec<_>>(), vec![1040, 5000]);
+    }
+
+    #[test]
+    fn cloud_lines_are_read_back_under_the_track_they_were_heard_on() {
+        let mut conn = db();
+        let said = |start_ms, speaker: &str| CloudLine { speaker_id: Some(speaker.into()), ..cloud(start_ms, "Hello.") };
+        let delta = Delta { cursor: 1, ranges: vec![], lines: vec![said(0, "you"), said(5_000, "them"), said(9_000, "speaker_1")] };
+        apply_delta(&mut conn, "rec", &delta).unwrap();
+        let tracks: Vec<_> = lines(&conn, "rec").unwrap().into_iter().map(|line| line.track).collect();
+        assert_eq!(tracks, [Some("mic".into()), Some("system".into()), Some("speaker_1".into())]);
     }
 
     #[test]

@@ -57,11 +57,10 @@ export interface LiveRow {
 export function liveView(lines: LiveLine[], partials: LiveCaption[], keep = 3): LiveRow[] {
   // Keep the last final on screen until its persisted row arrives. Tracks
   // advance independently: computer audio must not hide newer mic words.
+  const lastEnd = new Map<string | null, number>();
+  for (const line of lines) lastEnd.set(line.track, Math.max(lastEnd.get(line.track) ?? -1, line.endMs));
   const hearing = partials
-    .filter((caption) => {
-      const lastEnd = lines.filter((line) => line.track === caption.track).reduce((end, line) => Math.max(end, line.endMs), -1);
-      return caption.text.trim() && caption.endMs > lastEnd;
-    })
+    .filter((caption) => caption.text.trim() && caption.endMs > (lastEnd.get(caption.track) ?? -1))
     .sort((a, b) => a.startMs - b.startMs)
     .map(({ text, track, startMs, endMs }): LiveLine => ({ text, provisional: true, track, startMs, endMs }));
   return withoutEchoes([...lines, ...hearing])
@@ -78,9 +77,16 @@ export function liveView(lines: LiveLine[], partials: LiveCaption[], keep = 3): 
  * wrongly left out here comes back when the cloud's line replaces it.
  */
 function withoutEchoes(heard: LiveLine[]): LiveLine[] {
-  const theirs = heard.filter((line) => line.track === 'system');
-  if (!theirs.length || !heard.some((line) => line.provisional && line.track === 'mic')) return heard;
-  const candidates = heard.flatMap((line, index) => (line.track === 'system' || (line.track === 'mic' && line.provisional)
+  const mine = heard.filter((line) => line.provisional && line.track === 'mic');
+  if (!mine.length) return heard;
+  // Only what the call said around those words can be an echo of them. The
+  // rest of a long meeting is settled, and this runs on every caption.
+  const from = mine.reduce((start, line) => Math.min(start, line.startMs), Infinity) - ECHO_WINDOW_MS;
+  const to = mine.reduce((end, line) => Math.max(end, line.endMs), -Infinity) + ECHO_WINDOW_MS;
+  const near = (line: LiveLine) => line.track === 'system' && line.startMs <= to && line.endMs >= from;
+  const theirs = heard.filter(near);
+  if (!theirs.length) return heard;
+  const candidates = heard.flatMap((line, index) => (near(line) || (line.track === 'mic' && line.provisional)
     ? [{ id: String(index), speakerId: line.track === 'mic' ? 'you' : 'them', startMs: line.startMs, endMs: line.endMs, text: line.text }]
     : []));
   // `findEchoLines` only ever names lines of `you`: the call's own words always stay.
@@ -139,6 +145,17 @@ export function addCaption(state: RunningTranscript, caption: LiveCaption): Runn
     return { ...base, partials };
   }
   return { ...base, finals: [...base.finals.filter((previous) => !samePhrase(previous)), caption], partials };
+}
+
+/**
+ * Lets go of the settled captions the stored lines already cover: `liveView`
+ * would never show them again, and a long meeting has thousands.
+ */
+export function dropStored(state: RunningTranscript, lines: LiveLine[]): RunningTranscript {
+  const lastEnd = new Map<string | null, number>();
+  for (const line of lines) lastEnd.set(line.track, Math.max(lastEnd.get(line.track) ?? -1, line.endMs));
+  const finals = state.finals.filter((caption) => caption.endMs > (lastEnd.get(caption.track) ?? -1));
+  return finals.length === state.finals.length ? state : { ...state, finals };
 }
 
 /** The running transcript as plain text: settled words, then the words still being heard. */
