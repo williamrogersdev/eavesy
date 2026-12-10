@@ -132,9 +132,8 @@ fn remember_size(app: &tauri::AppHandle) {
     // Setup's roomier size is setup's own, not a size the person chose.
     if SETUP_LAYOUT.load(Ordering::SeqCst) { return; }
     let Some(main) = app.get_webview_window("main") else { return };
-    let (Ok(scale), Ok(size)) = (main.scale_factor(), main.inner_size()) else { return };
-    let size = size.to_logical::<f64>(scale);
-    let size = crate::settings::PanelSize { width: size.width.round(), height: size.height.round() };
+    let Some((_, _, width, height)) = crate::frame::Framed::frame(&main) else { return };
+    let size = crate::settings::PanelSize { width: width.round(), height: height.round() };
     if crate::settings::load(app).panel_size != Some(size) {
         let _ = crate::settings::update(app, |config| config.panel_size = Some(size));
     }
@@ -143,7 +142,7 @@ fn remember_size(app: &tauri::AppHandle) {
 fn restore_size(app: &tauri::AppHandle) {
     use tauri::Manager;
     let (Some(main), Some(size)) = (app.get_webview_window("main"), crate::settings::load(app).panel_size) else { return };
-    let _ = main.set_size(tauri::LogicalSize::new(size.width, size.height));
+    let _ = crate::frame::Framed::resize_to(&main, size.width, size.height);
 }
 
 const MIN_SIZE: (f64, f64) = (360.0, 320.0);
@@ -192,18 +191,17 @@ fn resized_frame(current: (f64, f64, f64, f64), requested: (f64, f64), area: Opt
 
 #[tauri::command]
 pub fn resize_panel(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    use crate::frame::Framed;
     use tauri::Manager;
     let main = app.get_webview_window("main").ok_or("main window not found")?;
-    let scale = main.scale_factor().map_err(|e| e.to_string())?;
-    let pos = main.outer_position().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
-    let size = main.outer_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
-    let area = crate::placement::work_area_at(&app, pos.x + size.width / 2.0, pos.y + 1.0);
-    let (x, y, w, h) = resized_frame((pos.x, pos.y, size.width, size.height), (width, height), area);
-    main.set_size(tauri::LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
-    if let Err(error) = main.set_position(tauri::LogicalPosition::new(x, y)) {
+    let current = main.frame().ok_or("couldn't read where the panel is")?;
+    let area = crate::placement::work_area_at(&app, current.0 + current.2 / 2.0, current.1 + 1.0);
+    let (x, y, w, h) = resized_frame(current, (width, height), area);
+    main.resize_to(w, h)?;
+    if let Err(error) = main.move_to(x, y) {
         // All or nothing: a caller that sees the error can trust the size is unchanged.
-        let _ = main.set_size(tauri::LogicalSize::new(size.width, size.height));
-        return Err(error.to_string());
+        let _ = main.resize_to(current.2, current.3);
+        return Err(error);
     }
     Ok(())
 }

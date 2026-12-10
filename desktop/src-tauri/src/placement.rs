@@ -1,3 +1,4 @@
+use crate::frame::Framed;
 use crate::settings::{self, LauncherPosition};
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize};
 
@@ -84,10 +85,7 @@ pub fn anchored_popup(app: &AppHandle, width: f64, height: f64) -> Option<(f64, 
     const GAP: f64 = 10.0;
     if let Some(hud) = app.get_webview_window("hud") {
         if hud.is_visible().unwrap_or(false) {
-            if let (Ok(scale), Ok(pos), Ok(size)) = (hud.scale_factor(), hud.outer_position(), hud.outer_size()) {
-                let pos = pos.to_logical::<f64>(scale);
-                let size = size.to_logical::<f64>(scale);
-                let anchor = (pos.x, pos.y, size.width, size.height);
+            if let Some(anchor) = hud.frame() {
                 if let Some(area) = work_area_at(app, anchor.0 + anchor.2 / 2.0, anchor.1 + anchor.3 / 2.0) {
                     let low = anchor.1 + anchor.3 / 2.0 > area.1 + area.3 / 2.0;
                     let (x, y) = popup_origin_for(anchor, (width, height), area, low, GAP);
@@ -118,15 +116,14 @@ pub fn anchored_popup(app: &AppHandle, width: f64, height: f64) -> Option<(f64, 
 pub fn place(app: &AppHandle) {
     if let (Some(frame), Some(main)) = (crate::hud::user_frame(app), app.get_webview_window("main")) {
         let anchor = (frame.x + frame.width / 2.0, frame.y);
-        if let (Some(area), Ok(scale), Ok(size)) = (work_area_at(app, anchor.0, anchor.1 + 1.0), main.scale_factor(), main.outer_size()) {
-            let size = size.to_logical::<f64>(scale);
+        if let (Some(area), Some((_, _, width, height))) = (work_area_at(app, anchor.0, anchor.1 + 1.0), main.frame()) {
             let top = if in_lower_half(app, anchor.0, frame.y, frame.height) {
-                frame.y + frame.height - size.height
+                frame.y + frame.height - height
             } else {
                 anchor.1
             };
-            let (x, y) = panel_origin_for(anchor.0, top, (size.width, size.height), area);
-            let _ = main.set_position(tauri::LogicalPosition::new(x, y));
+            let (x, y) = panel_origin_for(anchor.0, top, (width, height), area);
+            let _ = main.move_to(x, y);
             return;
         }
     }
@@ -135,11 +132,12 @@ pub fn place(app: &AppHandle) {
     let area = monitor.work_area();
     let main = app.get_webview_window("main");
     let hud = app.get_webview_window("hud");
-    let size = main.as_ref().and_then(|w| w.outer_size().ok()).unwrap_or(PhysicalSize::new((420.0*scale) as u32,(440.0*scale) as u32));
-    let pill = hud.as_ref().and_then(|w| w.outer_size().ok()).unwrap_or(PhysicalSize::new((300.0*scale) as u32,(40.0*scale) as u32));
+    let sized = |window: &tauri::WebviewWindow| window.frame().map(|(_, _, width, height)| tauri::LogicalSize::new(width, height).to_physical::<u32>(scale));
+    let size = main.as_ref().and_then(sized).unwrap_or(PhysicalSize::new((420.0*scale) as u32,(440.0*scale) as u32));
+    let pill = hud.as_ref().and_then(sized).unwrap_or(PhysicalSize::new((300.0*scale) as u32,(40.0*scale) as u32));
     let (launcher_position, hud_position) = companion_positions(area.position, area.size, size, pill, scale, settings::load(app).launcher_position);
-    if let Some(window) = main { let _ = window.set_position(launcher_position); }
-    if let Some(window) = hud { let _ = window.set_position(hud_position); }
+    if let Some(window) = main { let at = launcher_position.to_logical::<f64>(scale); let _ = window.move_to(at.x, at.y); }
+    if let Some(window) = hud { let at = hud_position.to_logical::<f64>(scale); let _ = window.move_to(at.x, at.y); }
 }
 
 #[cfg(test)]

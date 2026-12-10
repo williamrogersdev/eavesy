@@ -708,6 +708,7 @@ fn install(app: &AppHandle) -> Result<(), String> {
         .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not build the clipboard panel: {e}"))?;
+    let _ = crate::frame::Framed::fit(&window, SIZE.0, SIZE.1);
     imp::install(app, &window)
 }
 

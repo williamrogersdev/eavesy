@@ -460,11 +460,12 @@ fn clamp_height(height: f64) -> f64 {
 }
 
 fn fit_on_main(app: &AppHandle, height: f64) {
+    use crate::frame::Framed;
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let target_h = clamp_height(height);
-    let _ = window.set_size(tauri::LogicalSize::new(WIDTH, target_h));
+    let _ = window.fit(WIDTH, target_h);
     if let Some((x, y, _low)) = crate::placement::anchored_popup(app, WIDTH, target_h) {
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = window.move_to(x, y);
     }
 }
 
@@ -491,15 +492,11 @@ fn show_on_main(app: &AppHandle, toggle: bool) {
 }
 
 fn present(app: &AppHandle, window: &tauri::WebviewWindow) {
-    let height = window
-        .scale_factor()
-        .ok()
-        .and_then(|scale| window.outer_size().ok().map(|s| s.to_logical::<f64>(scale).height))
-        .map(clamp_height)
-        .unwrap_or(DEFAULT_HEIGHT);
-    let _ = window.set_size(tauri::LogicalSize::new(WIDTH, height));
+    use crate::frame::Framed;
+    let height = window.frame().map_or(DEFAULT_HEIGHT, |frame| clamp_height(frame.3));
+    let _ = window.fit(WIDTH, height);
     if let Some((x, y, _low)) = crate::placement::anchored_popup(app, WIDTH, height) {
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = window.move_to(x, y);
     }
     imp::show(app, window);
     crate::app_menu::activate();
@@ -549,6 +546,7 @@ fn install(app: &AppHandle) -> Result<(), String> {
         .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not build the overview drawer: {e}"))?;
+    let _ = crate::frame::Framed::fit(&window, WIDTH, DEFAULT_HEIGHT);
     imp::install(app, &window)
 }
 

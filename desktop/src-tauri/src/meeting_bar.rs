@@ -268,6 +268,7 @@ fn build_card(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
         .visible(false)
         .accept_first_mouse(true)
         .build()?;
+    let _ = crate::frame::Framed::fit(&window, CARD_WIDTH, CARD_HEIGHT);
     above_capture_control(&window);
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -360,7 +361,7 @@ pub fn close_meeting_card(app: AppHandle) {
 pub fn fit_meeting_card(app: AppHandle, height: f64) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let height = if height.is_finite() { height.clamp(96.0, CARD_MAX_HEIGHT) } else { CARD_HEIGHT };
-        let _ = window.set_size(tauri::LogicalSize::new(CARD_WIDTH, height));
+        let _ = crate::frame::Framed::fit(&window, CARD_WIDTH, height);
     }
 }
 

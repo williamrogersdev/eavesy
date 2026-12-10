@@ -27,6 +27,7 @@ mod work_queue;
 mod history_search;
 #[cfg(target_os = "macos")]
 mod fn_key;
+mod frame;
 mod front_window;
 mod shortcut_conflicts;
 mod hotkeys;
