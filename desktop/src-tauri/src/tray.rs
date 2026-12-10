@@ -154,12 +154,14 @@ fn apply_recording_glyph(app: &AppHandle) {
     if SHOWING_RECORDING.load(Ordering::SeqCst) == want {
         return;
     }
-    let icon = if want {
-        tauri::include_image!("icons/tray-recording.png")
+    // The recording glyph keeps its own colour; the resting one is a template
+    // the menu bar tints.
+    let swapped = if want {
+        tray.set_icon(Some(tauri::include_image!("icons/tray-recording.png")))
     } else {
-        tauri::include_image!("icons/tray.png")
+        tray.set_icon_templated(Some(tauri::include_image!("icons/tray.png")))
     };
-    match tray.set_icon(Some(icon)).and_then(|()| tray.set_icon_as_template(!want)) {
+    match swapped {
         Ok(()) => SHOWING_RECORDING.store(want, Ordering::SeqCst),
         Err(error) => eprintln!("tray: couldn't swap the recording glyph: {error}"),
     }
@@ -200,9 +202,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
         });
 
-    builder = builder
-        .icon(tauri::include_image!("icons/tray.png"))
-        .icon_as_template(true);
+    builder = builder.icon_templated(tauri::include_image!("icons/tray.png"));
 
     builder.build(app)?;
     // A capture may have started before the tray existed.
