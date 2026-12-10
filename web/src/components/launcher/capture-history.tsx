@@ -74,7 +74,7 @@ import {
   type HistoryFilter,
   type MeetingBrief,
 } from './history-model';
-import { readsAsNote } from './pasted-note';
+import { wordsOverFiles } from './pasted-note';
 import { FN } from './shortcut-keys';
 import type { Flash, RunTask } from './types';
 import { Bubble, Button, Chip, IconButton, Kbd, Mascot, Menu } from './ui';
@@ -850,8 +850,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   searchRequest?: { query: string; nonce: number } | null;
   /** A finished capture to show: "Open" on its result. */
   captureRequest?: { id: string; nonce: number } | null;
-  /** It is on screen: asking again takes a new request. */
-  onCaptureShown?: () => void;
+  /** It is on screen, or the user moved on: asking again takes a new request. */
+  onCaptureShown: () => void;
   /** Saves what is in the search as a note. */
   onKeepText?: (text: string) => Promise<void>;
   /** A note was pasted into the search: it belongs in the ask bar, where Return saves it. */
@@ -973,7 +973,7 @@ export const CaptureHistory = memo(function CaptureHistory({
     requestAnimationFrame(() => {
       scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(captureRequest.id)}"]`)?.scrollIntoView({ block: 'nearest' });
     });
-    onCaptureShown?.();
+    onCaptureShown();
   }, [captureRequest, visible, query, filter, scrollRef, onCaptureShown]);
   const keeping = useRef(false);
   const keepText = () => {
@@ -1048,12 +1048,12 @@ export const CaptureHistory = memo(function CaptureHistory({
               value={query}
               placeholder="Search captures, transcripts, or /prompts…"
               aria-label="Search captures"
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
               onPaste={(e) => {
                 // The panel opens with the keyboard here, so ⌘V to keep something lands in search too.
                 // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
                 const text = e.clipboardData.getData('text/plain');
-                if (onPasteNote && readsAsNote(text)) {
+                if (onPasteNote && wordsOverFiles(text, e.clipboardData.files)) {
                   e.preventDefault();
                   onPasteNote(text);
                 } else if (onPasteFiles && e.clipboardData.files.length) {

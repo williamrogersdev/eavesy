@@ -80,7 +80,7 @@ import {
   type SpotlightSnapshot,
   type SpotlightUsageRow,
 } from '@/lib/desktop/bridge';
-import { holdsPaste, pastedNote, readsAsNote, withPaste, type PastedNote } from './pasted-note';
+import { holdsPaste, pastedNote, withPaste, wordsOverFiles, type PastedNote } from './pasted-note';
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
@@ -1541,8 +1541,7 @@ export function Spotlight() {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
               // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
               const text = e.clipboardData.getData('text/plain');
-              if (images.length === 0 || readsAsNote(text)) {
-                if (!readsAsNote(text)) return;
+              if (wordsOverFiles(text, images)) {
                 e.preventDefault();
                 const note = pastedNote(text);
                 const { selectionStart, selectionEnd } = e.currentTarget;
@@ -1551,7 +1550,7 @@ export function Spotlight() {
                 setSelected(0);
                 return;
               }
-              if (!desktop) return;
+              if (!desktop || images.length === 0) return;
               e.preventDefault();
               runTask(async () => {
                 for (const image of images) await saveImage(image);
