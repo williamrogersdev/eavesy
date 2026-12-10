@@ -873,6 +873,8 @@ fn spawn_capture(
         }
     };
 
+    // On Linux the desktop asks which screen to record before it starts.
+    let yielded = (cfg!(target_os = "linux") && mode == "screen").then(|| crate::panel::yield_for_system_prompt(app));
     let (mut child, stdin, reader, first_video) = loop {
         let (mut child, stdin, stdout) = started;
         let not_ready = match await_ready(BufReader::new(stdout), START_TIMEOUT) {
@@ -909,6 +911,7 @@ fn spawn_capture(
         }
         return Err(msg);
     };
+    drop(yielded);
 
     if mode == "audio" {
         if let Err(error) = crate::sqlite::begin_recording(

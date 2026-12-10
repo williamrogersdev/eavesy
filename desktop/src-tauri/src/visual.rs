@@ -67,6 +67,8 @@ async fn attach_to_meeting(app: &AppHandle, recording: &crate::meeting_attachmen
 }
 
 async fn take_screenshot(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let _yielded = crate::panel::yield_for_system_prompt(app);
     let output = tokio::time::timeout(std::time::Duration::from_secs(20), tokio::process::Command::new(audio::capture_bin(app)?)
         .arg("--screenshot").arg(path).kill_on_drop(true).output()).await
         .map_err(|_| "Screenshot timed out. Check Screen Recording access.".to_string())?

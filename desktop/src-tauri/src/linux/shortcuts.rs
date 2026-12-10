@@ -43,7 +43,9 @@ async fn listen(app: &AppHandle, wanted: Vec<(Action, String, Shortcut)>) -> ash
     let mut pressed = portal.receive_activated().await?;
     let mut released = portal.receive_deactivated().await?;
     let asked: Vec<NewShortcut> = wanted.iter().map(|(action, keys, shortcut)| NewShortcut::new(id(*action, keys), action.label()).preferred_trigger(trigger(shortcut).as_deref())).collect();
+    let yielded = crate::panel::yield_for_system_prompt(app);
     let bound = portal.bind_shortcuts(&session, &asked, None, BindShortcutsOptions::default()).await?.response()?;
+    drop(yielded);
     tracing::info!(asked = asked.len(), bound = bound.shortcuts().len(), "shortcuts bound through the desktop");
     let action = |name: &str| wanted.iter().find(|(action, keys, _)| id(*action, keys) == name).map(|(action, _, _)| *action);
     loop {

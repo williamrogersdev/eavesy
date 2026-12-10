@@ -2048,6 +2048,7 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   color: var(--ev-ink);
   font: var(--ev-t-body);
 }
+[data-solid] .spotlight-panel { --sp-bg: var(--ev-paper); }
 .spotlight-panel :focus-visible {
   outline: none;
   box-shadow: var(--ev-focus);

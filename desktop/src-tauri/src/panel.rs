@@ -408,7 +408,15 @@ mod imp {
 mod imp {
     use tauri::{AppHandle, Manager, WebviewWindow};
 
-    pub fn set_yielded(_app: &AppHandle, _yielded: bool) {}
+    /// The desktop's own questions are ordinary windows: anything kept above
+    /// the others would cover their buttons.
+    pub fn set_yielded(app: &AppHandle, yielded: bool) {
+        for label in ["main", "hud"] {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.set_always_on_top(!yielded);
+            }
+        }
+    }
 
     pub fn install(app: &AppHandle) -> Result<(), String> {
         super::restore_size(app);
