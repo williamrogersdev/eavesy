@@ -81,9 +81,8 @@ function withoutEchoes(heard: LiveLine[]): LiveLine[] {
   if (!mine.length) return heard;
   // Only what the call said around those words can be an echo of them. The
   // rest of a long meeting is settled, and this runs on every caption.
-  const from = mine.reduce((start, line) => Math.min(start, line.startMs), Infinity) - ECHO_WINDOW_MS;
-  const to = mine.reduce((end, line) => Math.max(end, line.endMs), -Infinity) + ECHO_WINDOW_MS;
-  const near = (line: LiveLine) => line.track === 'system' && line.startMs <= to && line.endMs >= from;
+  const windows = windowsAround(mine);
+  const near = (line: LiveLine) => line.track === 'system' && windows.some(({ from, to }) => line.startMs <= to && line.endMs >= from);
   const theirs = heard.filter(near);
   if (!theirs.length) return heard;
   const candidates = heard.flatMap((line, index) => (near(line) || (line.track === 'mic' && line.provisional)
@@ -94,6 +93,18 @@ function withoutEchoes(heard: LiveLine[]): LiveLine[] {
   // Split into words once, not once for every line of yours.
   const said = theirs.map((other) => ({ startMs: other.startMs, endMs: other.endMs, words: wordsOf(other.text) }));
   return heard.filter((line, index) => !(line.provisional && line.track === 'mic' && (echoes.has(String(index)) || mostlyTheirWords(line, said))));
+}
+
+/** The stretches an echo of `lines` could be in, joined where they meet: one line left over from long ago is its own. */
+function windowsAround(lines: LiveLine[]): { from: number; to: number }[] {
+  const windows: { from: number; to: number }[] = [];
+  for (const line of [...lines].sort((a, b) => a.startMs - b.startMs)) {
+    const from = line.startMs - ECHO_WINDOW_MS;
+    const to = line.endMs + ECHO_WINDOW_MS;
+    const last = windows[windows.length - 1];
+    if (last && from <= last.to) last.to = Math.max(last.to, to); else windows.push({ from, to });
+  }
+  return windows;
 }
 
 const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean);

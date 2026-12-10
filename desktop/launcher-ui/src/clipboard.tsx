@@ -155,7 +155,6 @@ function ClipboardPanel() {
     const top = fresh.current;
     const current = () => turn === asked.current;
     // Each view fills in as its own answer arrives: a slow Downloads folder must not hold up the clipboard.
-    const failed = (error: unknown) => { if (current()) setNotice(errMsg(error)); };
     const clipsIn = (invoke('clipboard_list', { query: words }) as Promise<{ items: Clip[] } | null>).then((listing) => {
       if (!current()) return;
       const before = selection.current;
@@ -179,12 +178,14 @@ function ClipboardPanel() {
         setDownloadsError(error);
         setDownloadPath(top ? next[0]?.path ?? null : keep(next.map((item) => item.path), before.downloadPath, before.downloads.findIndex((item) => item.path === before.downloadPath)) as string | null);
       });
-    void Promise.all([clipsIn, shotsIn, downloadsIn]).then(() => {
+    // One that failed says so, and the others are still there to use.
+    void Promise.allSettled([clipsIn, shotsIn, downloadsIn]).then((views) => {
       if (!current()) return;
       fresh.current = false;
       setLoaded(true);
-      setNotice(null);
-    }, failed);
+      const failed = views.find((view) => view.status === 'rejected');
+      setNotice(failed ? errMsg(failed.reason) : null);
+    });
   }, []);
 
   useEffect(() => {
