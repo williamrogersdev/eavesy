@@ -751,6 +751,18 @@ pub fn show_launcher(app: AppHandle) {
     hotkeys::show_launcher(&app);
 }
 
+/// Opens the panel on one capture: what "Open" means on a result, rather than
+/// wherever the panel was left.
+#[tauri::command]
+pub fn show_capture(app: AppHandle, id: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        crate::hud::close_idle_drawers_on_main(&handle);
+        crate::hud::release_preview_editor_on_main(&handle);
+    });
+    hotkeys::show_launcher_and_emit_payload(&app, "launcher:capture", serde_json::json!({ "id": id }));
+}
+
 #[tauri::command]
 pub fn show_launcher_search(app: AppHandle, query: String) {
     let handle = app.clone();

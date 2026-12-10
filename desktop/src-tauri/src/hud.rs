@@ -270,6 +270,14 @@ const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 /// Keep in step with `CAPTURE_MENU_HEIGHT` in launcher-ui/src/hud.tsx.
 const CAPTURE_MENU_HEIGHT: f64 = 246.0;
 
+/// The controls' row above live words, a result or a meeting on the compact pill (`.ctl-top`).
+const CONTROLS_ROW: f64 = 38.0;
+
+/// A meeting's box until it is dragged to another size.
+fn meeting_default(compact: bool) -> (f64, f64) {
+    if compact { MEETING } else { (COMMAND_BAR_SIZE.0, MEETING.1) }
+}
+
 pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
     if compact { DEFAULT_SIZE } else { COMMAND_BAR_SIZE }
 }
@@ -333,8 +341,20 @@ pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64,
 }
 
 /// Full sizing including compact vs expanded command bar and the idle capture menu.
+///
+/// The command bar keeps its width through every phase, so recording, writing
+/// and the result happen inside the bar that was there, and Home, Screenshots
+/// and Clipboard never move. Only what opens under its row changes its height.
 pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, compact: bool, capture_menu: bool) -> (f64, f64) {
-    let rest = resting_size(compact);
+    let size = pill_size(state, lines, peek, options, resting_size(compact), capture_menu);
+    if compact || state.phase == Phase::Idle {
+        return size;
+    }
+    let height = if size.1 <= COMMAND_BAR_SIZE.1 { COMMAND_BAR_SIZE.1 } else { size.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW };
+    (COMMAND_BAR_SIZE.0, height)
+}
+
+fn pill_size(state: &HudState, lines: u8, peek: bool, options: bool, rest: (f64, f64), capture_menu: bool) -> (f64, f64) {
     let video = state.mode.as_deref() == Some("video");
     // Talking to Eavesy always shows your words as you say them, and its answer after.
     let eavesy = state.mode.as_deref() == Some(crate::assistant::voice::MODE);
@@ -456,7 +476,7 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
     let meeting = is_meeting(state);
     let size = if meeting {
         let fitted = MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
-        meeting_size(meeting_wanted(fitted, (from.2, from.3), prefs.meeting.map(|size| (size.width, size.height))), screen_of(app, from))
+        meeting_size(meeting_wanted(fitted, (from.2, from.3), prefs.meeting.map(|size| (size.width, size.height))).or(Some(meeting_default(prefs.compact))), screen_of(app, from))
     } else {
         size_for_mode(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open(), prefs.compact, capture_menu_open())
     };
@@ -1047,7 +1067,7 @@ fn save_frame(app: &AppHandle) {
     if is_meeting(&self::current()) && current.2 >= MEETING_MIN.0 && current.3 >= MEETING_MIN.1 {
         let (width, height) = meeting_size(Some((current.2, current.3)), None);
         let size = settings::PanelSize { width, height };
-        if prefs(app).meeting.map_or((width, height) != MEETING, |saved| saved != size) {
+        if prefs(app).meeting.map_or((width, height) != meeting_default(prefs(app).compact), |saved| saved != size) {
             update_prefs(app, |config| config.hud_meeting_size = Some(size));
         }
     }
@@ -1565,6 +1585,26 @@ mod tests {
         assert_eq!(size_for_mode(&idle, 0, false, false, true, false), DEFAULT_SIZE);
         assert_eq!(size_for_mode(&idle, 0, false, false, false, true), (COMMAND_BAR_SIZE.0, CAPTURE_MENU_HEIGHT));
         // Recording ignores the idle capture menu.
-        assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, false, true), BAR);
+        assert_eq!(size_for_mode(&state(Phase::Recording, Some("audio"), None), 0, false, false, true, true), BAR);
+    }
+
+    #[test]
+    fn the_command_bar_keeps_its_width_from_rest_to_result() {
+        use super::{size_for_mode, COMMAND_BAR_SIZE};
+        let talk = Some("audio");
+        for (phase, mode, message) in [
+            (Phase::Recording, talk, None),
+            (Phase::Transcribing, talk, None),
+            (Phase::Done, talk, Some("hello there")),
+            (Phase::Recording, Some("video"), None),
+            (Phase::Done, Some("video"), None),
+            (Phase::Saved, talk, None),
+        ] {
+            assert_eq!(size_for_mode(&state(phase, mode, message), 0, false, false, false, false), COMMAND_BAR_SIZE);
+        }
+        // What opens under the row is as tall as on the pill, below the taller row.
+        assert_eq!(size_for_mode(&state(Phase::Done, talk, Some("hello there")), 0, true, false, false, false), (COMMAND_BAR_SIZE.0, RESULT.1 + 8.0));
+        assert_eq!(size_for_mode(&state(Phase::Recording, talk, None), 2, false, false, false, false), (COMMAND_BAR_SIZE.0, 110.0));
+        assert_eq!(size_for_mode(&state(Phase::Done, Some("image"), None), 0, false, false, false, false), (COMMAND_BAR_SIZE.0, SHOT.1 + 8.0));
     }
 }

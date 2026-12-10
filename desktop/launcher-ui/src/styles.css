@@ -2068,3 +2068,29 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   color: var(--ev-ink-2);
   font: 500 10.5px/1 var(--ev-font-round);
 }
+
+/* The command bar through a capture: the same width and row from rest to
+   result, with Home on the left and the places on the right standing still.
+   Only what opens under the row is new (DESIGN.md §5, HUD). */
+.eavesy-control[data-command]:is([data-size="wide"], [data-size="result"], [data-size="shot"], [data-size="meeting"], [data-options]) { border-radius: 20px; }
+.eavesy-control[data-command][data-phase]:not([data-phase="idle"]) .ctl-top { height: 46px; gap: 5px; padding: 0 8px; }
+.eavesy-control[data-command][data-phase="recording"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ev-rec) 42%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.eavesy-control[data-command][data-mode="eavesy"]:is([data-phase="recording"], [data-phase="starting"]) {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ev-manila) 75%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.eavesy-control[data-command][data-mode="reply"][data-phase="recording"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ev-voice) 60%, white), inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+/* The middle is what changes, so it alone fades in. */
+.ctl-mid { display: flex; flex: 1 1 0; min-width: 0; align-items: center; justify-content: flex-end; gap: 5px; overflow: hidden; }
+.ctl-slot { flex: none; width: 24px; }
+.eavesy-control[data-command][data-phase]:not([data-phase="idle"]) > .ctl-top { animation: none; }
+.eavesy-control[data-command][data-swap="a"] .ctl-mid { animation: ctl-swap-a var(--ev-d-state) ease-out both; }
+.eavesy-control[data-command][data-swap="b"] .ctl-mid { animation: ctl-swap-b var(--ev-d-state) ease-out both; }
+@media (prefers-reduced-motion: reduce) { .eavesy-control .ctl-mid { animation: none !important; } }
+/* A meeting's box dragged narrow keeps Stop and the places; its label goes first. */
+@media (max-width: 420px) {
+  .eavesy-control[data-command][data-size="meeting"] .ctl-mid > .ctl-say { display: none; }
+}

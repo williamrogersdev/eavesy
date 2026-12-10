@@ -95,6 +95,17 @@
 /* ---------- toolbar + search & filter bar ---------- */
 .ev-toolbar { flex: none; padding: 9px 12px 6px; }
 .ev-toolbar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* In a narrow panel there is no room for five names and the project on one
+   line: the tiles take the row, icon over name, and the project sits above. */
+.ev-toolbar { container: ev-toolbar / inline-size; }
+@container ev-toolbar (max-width: 600px) {
+  .ev-toolbar-row { flex-wrap: wrap; row-gap: 4px; }
+  .ev-toolbar-row .ev-toolbar-dest { order: -1; flex: 1 0 100%; justify-content: flex-end; }
+  .ev-toolbar-row .ev-shelf { display: grid; flex: 1 0 100%; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; }
+  .ev-toolbar-row .ev-seg { position: relative; flex-direction: column; justify-content: center; gap: 3px; width: auto; min-width: 0; height: 52px; padding: 4px 2px; }
+  .ev-toolbar-row .ev-seg-label { max-width: 100%; font-size: 11.5px; }
+  .ev-toolbar-row .ev-seg-kbd { position: absolute; top: 4px; right: 5px; }
+}
 .ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 2px 7px; }
 .ev-section-label { margin: 0; color: var(--ev-ink-2); font: var(--ev-t-group); }
 .ev-toolbar-dest { display: inline-flex; flex: none; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
@@ -619,6 +630,15 @@
   text-align: center;
 }
 .ev-empty-pointer { width: 0; height: 40px; margin: -8px auto -10px; border-left: 1.5px dotted var(--ev-line-strong); }
+/* What is in the search, kept as a note instead: one quiet line above the results. */
+.ev-keep {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: var(--ev-r-ctl);
+  color: var(--ev-ink-2); font: var(--ev-t-ui); text-align: left; transition: background var(--ev-d-press);
+}
+.ev-keep > svg { flex: none; color: var(--ev-note); }
+.ev-keep:hover { background: var(--ev-well); color: var(--ev-ink); }
+.ev-keep:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+.ev-keep-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ev-empty-search { padding: 28px 16px; color: var(--ev-ink-2); font: var(--ev-t-ui); text-align: center; }
 
 /* ---------- toast ---------- */
