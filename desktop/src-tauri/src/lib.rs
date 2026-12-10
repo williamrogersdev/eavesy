@@ -307,6 +307,7 @@ pub fn run() {
             settings_window::close_settings_window,
             commands::pair_device,
             commands::show_launcher,
+            commands::show_capture,
             commands::show_launcher_search,
             commands::dismiss_hud,
             commands::peek_hud,

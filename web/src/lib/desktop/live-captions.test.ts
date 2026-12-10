@@ -115,6 +115,21 @@ describe('a long recording', () => {
     expect(dropStored(kept, hour)).toBe(kept);
   });
 
+  it('lets go by track, up to the last word stored', () => {
+    const mic = { ...partial(8_000, 'Mine, not stored.', true), endMs: 9_000, track: 'mic' };
+    const system = { ...partial(8_000, 'Theirs, stored.', true), endMs: 9_000, track: 'system' };
+    const stored = [{ ...line(0, 'Hello.'), endMs: 1_000, track: 'mic' }, { ...line(8_000, 'Theirs, stored.'), endMs: 9_000, track: 'system' }];
+    expect(dropStored({ sessionId: 'rec', finals: [mic, system], partials: {} }, stored).finals).toEqual([mic]);
+  });
+
+  it('keeps your words when the call said the same far from them, even with an old line of yours near it', () => {
+    const words = 'The annual plan comes to eighteen a seat.';
+    const stale = line(1_000, 'Something of yours the cloud never settled.', true);
+    const theirs = { ...line(60_000, words, true), track: 'system' };
+    const mine = line(600_000, words, true);
+    expect(liveView([stale, theirs, mine], [], 10).map((row) => row.label)).toEqual(['You', 'Others', 'You']);
+  });
+
   it('still finds an echo of what the call said just before', () => {
     const theirs = { ...line(3_700_000, 'The annual plan comes to eighteen a seat.', true), track: 'system' };
     const echo = line(3_700_400, 'the annual plan comes to eighteen a seat', true);

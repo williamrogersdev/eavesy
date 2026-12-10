@@ -13,6 +13,7 @@ import {
   onAssistantShow,
   onDictionaryLearning,
   onDragDrop,
+  onLauncherCapture,
   onLauncherOpened,
   onLauncherRecordings,
   onLauncherSearch,
@@ -86,6 +87,7 @@ export function DesktopPanel() {
   // Bumped each time the panel opens, so prompts edited elsewhere show up and search starts fresh.
   const [opened, setOpened] = useState(0);
   const [searchRequest, setSearchRequest] = useState<{ query: string; nonce: number } | null>(null);
+  const [captureRequest, setCaptureRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
@@ -309,6 +311,9 @@ export function DesktopPanel() {
     }, 'Couldn’t paste that');
   }, [landed, runTask]);
 
+  /** A note pasted into search goes where Return saves it, with its line breaks. */
+  const pasteNote = useCallback((text: string) => composerRef.current?.insertText(text), []);
+
   const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
   useEffect(() => {
     runTask(() => setPanelPinned(keepPinned), 'Couldn’t keep the panel open');
@@ -351,6 +356,12 @@ export function DesktopPanel() {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
           setSearchRequest((prev) => ({ query, nonce: (prev?.nonce ?? 0) + 1 }));
+        }),
+        onLauncherCapture((id) => {
+          setView((v) => (v === 'setup' ? v : 'list'));
+          setConversation(false);
+          setContextDraft(null);
+          setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
         }),
         onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
       ]);
@@ -669,6 +680,10 @@ export function DesktopPanel() {
               refreshRevision={historyRevision}
               openKey={opened}
               searchRequest={searchRequest}
+              captureRequest={captureRequest}
+              onKeepText={saveNote}
+              onPasteNote={pasteNote}
+              onPasteFiles={pasteFromClipboard}
               prompts={savedPrompts.prompts}
               promptsError={savedPrompts.error}
               onRetryPrompts={savedPrompts.reload}

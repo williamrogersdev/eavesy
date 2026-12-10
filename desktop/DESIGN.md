@@ -525,8 +525,11 @@ This is the one obvious place to put things in, and to ask Eavesy.
   placeholder for 1.2s. Asking empties the field at once and opens the
   conversation; if Eavesy can't take it (still answering), the words and the
   attached captures come back.
-- **Routing:** ⌘V anywhere in the panel (outside search or another text
-  field) goes to the ask bar. Files and images save immediately. Text lands
+- **Routing:** ⌘V anywhere in the panel (outside another text field) goes to
+  the ask bar. Search has the keyboard when the panel opens, so it looks at what
+  is pasted: files and images save, several lines or more than 100 characters go
+  to the ask bar, and anything shorter is searched for. Words in search can
+  always be kept with "Save … as a note" above the results, or ⌘Return. Files and images save immediately. Text lands
   in the field as a draft so you can edit it first. Typing a printable key
   with nothing focused doesn't steal into the bar (that would surprise
   people). `/` goes to the captures and opens search, `N` focuses the bar, and
@@ -614,7 +617,16 @@ the pill can't jitter or flip while words arrive.
 | result | 400 × 176 | a finished dictation's drawer: the words that went out, editable, and the tone row (the dictation setting: the write chip, then Translate). Opens by itself unless that switch is off; then hovering the receipt opens it |
 | shot | 360 × 172 | a screenshot, with its thumbnail |
 
-**The idle pill** reads, left to right: **Open Eavesy** (a house, then a
+**The command bar** (the default; the sizes above are the compact pill's) is
+548 wide from rest to result. Its row is 46 tall in every phase, and only what
+opens under it (live words, a result, a meeting) changes the height. Open
+Eavesy stays at the left; Screenshots, Clipboard and Downloads stay at the
+right, so they are one click away while something records. The last slot puts
+away what is showing: × at rest, hide while recording, – on a result. Only the
+middle changes between phases, and only it fades. Open on a result shows that
+capture in the panel, not wherever the panel was left.
+
+**The compact pill** at rest reads, left to right: **Open Eavesy** (a house, then a
 hairline), **Talk** with its shortcut, Meeting, Screenshot, Video, Clipboard, bare room, and
 **×**. Open Eavesy is the sure way into the panel; a click on the bare room
 opens it too, and a drag there moves the control. It leads the pill so a
