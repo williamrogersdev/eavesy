@@ -1106,7 +1106,7 @@ export const CaptureHistory = memo(function CaptureHistory({
                 data-kind={f.value === 'all' ? undefined : f.value}
                 selected={filter === f.value}
                 count={!onlyPrompts && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
-                onClick={() => setFilter(filter === f.value ? 'all' : f.value)}
+                onClick={() => { setFilter(filter === f.value ? 'all' : f.value); onCaptureShown(); }}
               >
                 {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
                 {f.label}
