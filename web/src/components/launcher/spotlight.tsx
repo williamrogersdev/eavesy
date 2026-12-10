@@ -1539,7 +1539,8 @@ export function Spotlight() {
             placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
             onPaste={(e) => {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
-              // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
+              // A note copied from a spreadsheet or a document brings a picture of itself along: the note wins.
+              // Beside a picture, one short line is its name or its link, so the picture is what is kept.
               const text = e.clipboardData.getData('text/plain');
               if (wordsOverFiles(text, e.clipboardData.files)) {
                 e.preventDefault();

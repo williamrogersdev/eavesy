@@ -22,7 +22,8 @@ export function readsAsNote(text: string): boolean {
 /**
  * Whether a paste that brings files along is really its words. A spreadsheet or
  * a document copies a picture of them too; a file manager copies the files'
- * names, one a line.
+ * names, one a line. One short line beside a picture is the picture's own name
+ * or link, so the picture is kept and the line is not.
  */
 export function wordsOverFiles(text: string, files: ArrayLike<{ name: string }>): boolean {
   if (!readsAsNote(text)) return false;
