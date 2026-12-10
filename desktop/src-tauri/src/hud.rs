@@ -356,7 +356,7 @@ pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, com
         return size;
     }
     // Two lines at this width say why nothing was typed; the pill needs more.
-    if size == WIDE && matches!(state.phase, Phase::Saved | Phase::Done) {
+    if size == WIDE && state.notice.is_some() && matches!(state.phase, Phase::Saved | Phase::Done) {
         return (COMMAND_BAR_SIZE.0, NOTICE_HEIGHT);
     }
     let height = if size.1 <= COMMAND_BAR_SIZE.1 { COMMAND_BAR_SIZE.1 } else { size.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW };
