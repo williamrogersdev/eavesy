@@ -1,7 +1,8 @@
 import * as dictionary from '@/db/repo/dictionary';
 import { repairTranscriptSegments, repairAi } from '@/lib/ai/repair-transcript';
 import { guardedImportWrite } from './import-guard';
-import { createAiRunner } from '@/lib/ai/credit-runner';
+import { labelSpeakers } from './speakers';
+import { aiRunner } from '@/lib/ai/workers-ai';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { meetings, meetingSegments, transcriptSegments, users } from '@/db/schema';
 import * as projectsRepo from '@/db/repo/projects';
@@ -21,6 +22,7 @@ import {
   isSilentTrack,
   keptCallLines,
   speakerForTrack,
+  speakerName,
 } from '@/lib/transcription/two-track';
 import { meetingVocabulary } from '@/lib/meetings/meeting-context';
 import { loadMeetingContext } from './meeting-context';
@@ -51,6 +53,9 @@ export function crossesRollingNotesBoundary(segment: { offsetMs: number; duratio
   return Math.floor(end / ROLLING_NOTES_EVERY_MS) > Math.floor(segment.offsetMs / ROLLING_NOTES_EVERY_MS);
 }
 
+/** The id of one line of a browser recording's transcript. */
+const webLineId = (meetingId: string, index: number, startMs: number) => `web_${meetingId}_${index}_${startMs}`;
+
 export async function handleProcessRecording(meetingId: string, db: Db, env: ProcessingEnv) {
   const meeting = (await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1))[0];
   if (!meeting) return;
@@ -74,13 +79,13 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
     contextBlurb: meeting.contextBlurb,
     vocabulary: [...meetingVocabulary(calendar), ...entries.map(e => e.to), ...contextTerms(project, team), ...parseVocabulary(userRow?.customVocabularyJson).reverse()],
     spoken: userRow ? spokenLanguages(userRow) : [],
-    ai: env.AI,
+    ai: aiRunner(env, 'transcription'),
   });
   const language = whisperLanguage(meeting.language) ?? transcription.language ?? null;
 
   const repaired = await repairTranscriptSegments(transcription.segments, { dictionary: entries, ai: repairAi(env) });
   await runBatched(db, repaired.map((segment, index) => {
-    const id = `web_${meetingId}_${index}_${segment.startMs}`;
+    const id = webLineId(meetingId, index, segment.startMs);
     return db
       .insert(transcriptSegments)
       .values({
@@ -113,8 +118,17 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
 
   if (transcription.segments.length > 0) await recordFirstTranscript(db, meeting);
 
+  // One file holds the whole recording, so its voices can be told apart before the notes are written.
+  const stored = await db.select().from(transcriptSegments).where(eq(transcriptSegments.meetingId, meetingId)).orderBy(transcriptSegments.startMs);
+  const speakers = new Map((await labelSpeakers(db, env, meeting, stored)).map((line) => [line.id, line.speakerId]));
+  // Labelling can take minutes; a recording deleted meanwhile gets no notes.
+  const [current] = await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1);
+  if (!current || current.deletedAt !== null || transcriptionAbandoned(current)) return;
   const fullText = repaired
-    .map((segment) => `${segment.speakerId ? `${segment.speakerId}: ` : ''}${segment.text}`)
+    .map((segment, index) => {
+      const speaker = speakers.get(webLineId(meetingId, index, segment.startMs)) ?? segment.speakerId;
+      return `${speaker ? `${speakerName(speaker, null)}: ` : ''}${segment.text}`;
+    })
     .join('\n');
   const now = Date.now();
   if (fullText.trim()) {
@@ -239,7 +253,7 @@ export async function handleTranscribeSegment(
       const object = await env.AUDIO_BUCKET.get(segment.r2Key);
       if (!object) throw new Error(`segment object missing: ${segment.r2Key}`);
       const audio = new Uint8Array(await object.arrayBuffer());
-      const transcriber = new WorkersAiSegmentTranscriber(meeting.source === 'import' ? createAiRunner(env, 'import-transcription') : env.AI);
+      const transcriber = new WorkersAiSegmentTranscriber(aiRunner(env, 'transcription'));
       const prefs = await userPrefs(db, meeting.userId);
       const entries = await dictionary.listForTranscription(db, meeting.userId);
       const calendar = meeting.source === 'import' ? null : await loadMeetingContext(db, meeting);

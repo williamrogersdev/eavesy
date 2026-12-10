@@ -16,6 +16,11 @@ export const EAVESY_ACTIONS = {
     subtitle: 'Browse, copy and paste recent screenshots',
     keywords: 'screenshots screenshot history images snaps pictures',
   },
+  'cmd:downloads': {
+    title: 'Your downloads',
+    subtitle: 'Browse, paste and drag recent downloads',
+    keywords: 'downloads download folder files recent drop attach',
+  },
   'cmd:record-meeting': {
     title: 'Record meeting',
     subtitle: 'Both sides of a call: your mic and your Mac’s audio',

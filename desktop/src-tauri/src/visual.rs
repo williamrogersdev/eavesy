@@ -144,7 +144,7 @@ fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn media_path(app: &AppHandle, id: &str) -> Result<(PathBuf, bool), String> {
+pub(crate) fn media_path(app: &AppHandle, id: &str) -> Result<(PathBuf, bool), String> {
     let recording = store::get(app, id)?.ok_or("Capture not found.")?;
     let image = matches!(recording.source.as_str(), "screenshot" | "image");
     if !image && !recording.has_video && !recording.has_audio { return Err("This capture has no saved media.".into()); }
@@ -212,11 +212,11 @@ pub(crate) fn copy_file(path: &std::path::Path) -> Result<(), String> {
         let _: isize = msg_send![clipboard, clearContents];
         let written: BOOL = msg_send![clipboard, writeObjects: objects];
         let _: () = msg_send![string, release];
-        if written == YES { Ok(()) } else { Err("Could not copy the video file.".into()) }
+        if written == YES { Ok(()) } else { Err("Could not copy the file.".into()) }
     }
 }
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn copy_file(_path: &std::path::Path) -> Result<(), String> { Err("Video file copying is available on Mac.".into()) }
+pub(crate) fn copy_file(_path: &std::path::Path) -> Result<(), String> { Err("File copying is available on Mac.".into()) }
 
 #[cfg(test)]
 mod tests {

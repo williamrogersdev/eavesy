@@ -11,6 +11,8 @@ what, follow-ups, open questions), and you can ask Eavesy about any of it.
 | `EavesyKit/` | Swift package: API client, offline outbox, library database, sync. No UIKit, so `swift test` runs on a Mac. |
 | `Eavesy/` | The SwiftUI app: library, capture dock, recorder, shortcuts. |
 | `EavesyShare/` | Share extension ("Save to Eavesy" in the share sheet). |
+| `EavesyUITests/` | The smoke test: the app on a simulator against a stand-in account. |
+| `store/` | The App Store listing: texts, age rating, notes for App Review. |
 | `Config/` | Info.plists and entitlements. |
 | `Eavesy.xcodeproj` | The project. Both source folders are synchronized, so new files need no project edit. |
 
@@ -153,11 +155,18 @@ In the simulator, items with no Keychain group land in the App Group's
 group, so there the app's "own" token slot and the shared one are the same
 item; on a phone the own slot is `TEAMID.com.eavesy.mobile`.
 
+## Testing and releasing
+
+`scripts/smoke.sh` runs the app end to end on a simulator against a stand-in
+for the account (`EavesyUITests`), and CI runs it on every change here.
+Releases go to TestFlight and App Review from the **Release iPhone app**
+workflow on that check alone, with nobody trying the build on a phone; what it
+can't cover is listed in [`docs/RELEASING.md`](../docs/RELEASING.md#iphone-app).
+The App Store listing is in `store/`.
+
 ## Not built yet
 
 What comes next, and why, is in [`docs/plans/mobile.md`](../docs/plans/mobile.md).
 
-- A CI job for TestFlight. Releases are made from a Mac with
-  `mobile/scripts/release.sh`; see [`docs/RELEASING.md`](../docs/RELEASING.md#iphone-app).
 - Server semantic search merged into local search; the Drop inbox.
 - Live captions while recording; Android.

@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07 - desktop
+
+### Added
+
+- Mac app: add Downloads view and native file drag-out to clipboard panel ([#503](https://github.com/williamrogersdev/eavesy/pull/503))
+
 ## [0.17.0] - 2026-12-06 - desktop
 
 ### Added

@@ -5,7 +5,7 @@ import { getDb } from '@/db/client';
 import { clampLimit } from '@/lib/http/clamp-limit';
 import { guardUserQuota } from '@/server/rate-limit';
 import { resolveIngestActor } from '@/server/device-auth';
-import { createAiRunner, type CreditEnv } from '@/lib/ai/credit-runner';
+import { aiRunner, type WorkersAiEnv } from '@/lib/ai/workers-ai';
 import { embedTexts } from '@/lib/ai/embed';
 import { searchItems, type SearchHit, type SemanticMatch } from '@/server/search/library';
 import { validTimeZone } from '@/server/search/query';
@@ -38,7 +38,7 @@ export const Route = createFileRoute('/api/search')({
           query: q.slice(0, 1000),
           limit,
           timeZone: validTimeZone(tz) ? tz : undefined,
-          semantic: (text, topK) => semanticMatches(env as SemanticEnv, actor.userId, text, topK),
+          semantic: (text, topK) => semanticMatches(env, actor.userId, text, topK),
         });
         return Response.json({
           items: result.hits.map(searchItem),
@@ -52,7 +52,7 @@ export const Route = createFileRoute('/api/search')({
   },
 });
 
-type SemanticEnv = CreditEnv & { VECTORIZE?: VectorizeIndex };
+type SemanticEnv = WorkersAiEnv & { VECTORIZE?: VectorizeIndex };
 
 const UNAVAILABLE = 'Search by meaning is unavailable right now, so these are word matches only.';
 
@@ -63,8 +63,7 @@ async function semanticMatches(env: SemanticEnv, userId: string, text: string, t
     return { matches: [], note: 'Search by meaning has reached today’s limit, so these are word matches only.' };
   }
   try {
-    // Query embeddings never go through the credit pilot: without the binding there is no vector to search with.
-    const [vector] = await embedTexts(createAiRunner(env, 'search-embedding'), [text]);
+    const [vector] = await embedTexts(aiRunner(env, 'search-embedding'), [text]);
     const found = await env.VECTORIZE.query(vector, { topK, filter: { userId }, returnMetadata: 'all' });
     return {
       matches: (found.matches ?? []).flatMap((match) => {

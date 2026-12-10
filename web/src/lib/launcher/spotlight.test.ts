@@ -91,6 +91,10 @@ describe('the one search box', () => {
     expect(rank('screenshots')).toContain('cmd:screenshot');
   });
 
+  test('"downloads" puts Your downloads first', () => {
+    expect(rank('downloads')[0]).toBe('cmd:downloads');
+  });
+
   test('"screenshot" puts Take screenshot first', () => {
     expect(rank('screenshot')[0]).toBe('cmd:screenshot');
     expect(rank('screenshot')).toContain('cmd:screenshot-history');

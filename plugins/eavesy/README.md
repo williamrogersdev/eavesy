@@ -54,7 +54,7 @@ write access.
 | `recent` | List the newest items, by kind, project and date. |
 | `get` | Read one item: a recording's summary, notes and transcript, a note, a dictation, or a screenshot with its image. Long transcripts come a page at a time. |
 | `search_transcripts` | Find the passages where something was said, with the recording and the time. |
-| `ask_library` | Answer a question across many recordings, with quotes. Counts against your daily AI quota. |
+| `ask_library` | Answer a question across many recordings, with quotes. Counts against your daily chat limit. |
 | `get_action_items` | List action items by status, owner, project, recording or date. |
 | `list_projects` | List your projects and your team's. |
 | `get_account_info` | Show which account and connection this is, and whether it can write. |

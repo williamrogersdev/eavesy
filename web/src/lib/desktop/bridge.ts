@@ -1016,6 +1016,7 @@ export interface Settings {
   control_hotkey?: string;
   clipboard_hotkey?: string;
   screenshots_hotkey?: string;
+  downloads_hotkey?: string;
   fill_hotkey?: string;
   note_hotkey?: string;
   overview_hotkey?: string;
@@ -1153,7 +1154,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'fill' | 'note' | 'overview' | 'screen_context' | 'screenshot' | 'meeting' | 'voice_note';
+export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'downloads' | 'fill' | 'note' | 'overview' | 'screen_context' | 'screenshot' | 'meeting' | 'voice_note';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1196,7 +1197,7 @@ export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, Ho
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C', screenshot: 'Alt+Shift+4', meeting: 'Alt+Shift+M', voice_note: 'Alt+Shift+A' };
+  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', downloads: 'Alt+Shift+D', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C', screenshot: 'Alt+Shift+4', meeting: 'Alt+Shift+M', voice_note: 'Alt+Shift+A' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }
@@ -1366,8 +1367,8 @@ export async function clearClipboardHistory(): Promise<void> {
   await invoke('clipboard_clear');
 }
 
-/** Opens the clipboard panel on one of its two views. */
-export async function showClipboard(view: 'clipboard' | 'screenshots'): Promise<void> {
+/** Opens the clipboard panel on one of its three views. */
+export async function showClipboard(view: 'clipboard' | 'screenshots' | 'downloads'): Promise<void> {
   await invoke('show_clipboard', { view });
 }
 
