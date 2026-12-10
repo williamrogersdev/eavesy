@@ -74,7 +74,7 @@ import {
   type HistoryFilter,
   type MeetingBrief,
 } from './history-model';
-import { readsAsNote } from './pasted-note';
+import { wordsOverFiles } from './pasted-note';
 import { FN } from './shortcut-keys';
 import type { Flash, RunTask } from './types';
 import { Bubble, Button, Chip, IconButton, Kbd, Mascot, Menu } from './ui';
@@ -818,6 +818,7 @@ export const CaptureHistory = memo(function CaptureHistory({
   openKey,
   searchRequest = null,
   captureRequest = null,
+  onCaptureShown,
   onKeepText,
   onPasteNote,
   onPasteFiles,
@@ -849,6 +850,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   searchRequest?: { query: string; nonce: number } | null;
   /** A finished capture to show: "Open" on its result. */
   captureRequest?: { id: string; nonce: number } | null;
+  /** It is on screen, or the user moved on: asking again takes a new request. */
+  onCaptureShown: () => void;
   /** Saves what is in the search as a note. */
   onKeepText?: (text: string) => Promise<void>;
   /** A note was pasted into the search: it belongs in the ask bar, where Return saves it. */
@@ -962,17 +965,16 @@ export const CaptureHistory = memo(function CaptureHistory({
     setExpandedIds(new Set());
   }, [openKey]);
   // The capture "Open" asked for, once its row is here: it can land a moment after the panel.
-  const shownRequest = useRef(0);
   useEffect(() => {
-    if (!captureRequest || shownRequest.current === captureRequest.nonce || query || filter !== 'all') return;
+    if (!captureRequest || query || filter !== 'all') return;
     if (!visible.some((rec) => rec.id === captureRequest.id)) return;
-    shownRequest.current = captureRequest.nonce;
     setSelectedId(captureRequest.id);
     setExpandedIds(new Set([captureRequest.id]));
     requestAnimationFrame(() => {
       scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(captureRequest.id)}"]`)?.scrollIntoView({ block: 'nearest' });
     });
-  }, [captureRequest, visible, query, filter, scrollRef]);
+    onCaptureShown();
+  }, [captureRequest, visible, query, filter, scrollRef, onCaptureShown]);
   const keeping = useRef(false);
   const keepText = () => {
     const text = query.trim();
@@ -1046,25 +1048,24 @@ export const CaptureHistory = memo(function CaptureHistory({
               value={query}
               placeholder="Search captures, transcripts, or /prompts…"
               aria-label="Search captures"
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
               onPaste={(e) => {
                 // The panel opens with the keyboard here, so ⌘V to keep something lands in search too.
-                if (e.clipboardData.files.length) {
-                  if (!onPasteFiles) return;
+                // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
+                const text = e.clipboardData.getData('text/plain');
+                if (onPasteNote && wordsOverFiles(text, e.clipboardData.files)) {
+                  e.preventDefault();
+                  onPasteNote(text);
+                } else if (onPasteFiles && e.clipboardData.files.length) {
                   e.preventDefault();
                   onPasteFiles();
-                  return;
                 }
-                const text = e.clipboardData.getData('text/plain');
-                if (!onPasteNote || !readsAsNote(text)) return;
-                e.preventDefault();
-                onPasteNote(text);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) pastePrompt(promptHits[0]);
-                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !onlyPrompts && typed && !e.nativeEvent.isComposing) {
+                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onKeepText && !onlyPrompts && typed && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) keepText();
                 } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && visible.length) {
@@ -1105,7 +1106,7 @@ export const CaptureHistory = memo(function CaptureHistory({
                 data-kind={f.value === 'all' ? undefined : f.value}
                 selected={filter === f.value}
                 count={!onlyPrompts && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
-                onClick={() => setFilter(filter === f.value ? 'all' : f.value)}
+                onClick={() => { setFilter(filter === f.value ? 'all' : f.value); onCaptureShown(); }}
               >
                 {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
                 {f.label}

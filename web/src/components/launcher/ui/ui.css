@@ -360,9 +360,8 @@
   padding: 8px 10px 7px;
   border-radius: 14px;
 }
-.ev-composer[data-rich='true'] .ev-composer-field { padding: 2px 4px 4px; }
 /* Its height is set as you type; in this column `flex: 1` would hold it at one line. */
-.ev-composer[data-rich='true'] .ev-composer-field { flex: 0 0 auto; width: 100%; }
+.ev-composer[data-rich='true'] .ev-composer-field { flex: 0 0 auto; width: 100%; padding: 2px 4px 4px; }
 .ev-composer-bar {
   display: flex;
   align-items: center;

@@ -80,7 +80,7 @@ import {
   type SpotlightSnapshot,
   type SpotlightUsageRow,
 } from '@/lib/desktop/bridge';
-import { holdsPaste, pastedNote, readsAsNote, withPaste, type PastedNote } from './pasted-note';
+import { holdsPaste, pastedNote, withPaste, wordsOverFiles, type PastedNote } from './pasted-note';
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
@@ -407,6 +407,7 @@ export function Spotlight() {
   const [openMode, setOpenMode] = useState<'note' | null>(null);
   // A note pasted into the search, kept whole: the field can only show one line.
   const [pasted, setPasted] = useState<PastedNote | null>(null);
+  useEffect(() => { if (!query) setPasted(null); }, [query]);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // Bumped when captures change, so the capture search runs again.
@@ -1538,9 +1539,10 @@ export function Spotlight() {
             placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
             onPaste={(e) => {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
-              if (images.length === 0) {
-                const text = e.clipboardData.getData('text/plain');
-                if (!readsAsNote(text)) return;
+              // A note copied from a spreadsheet or a document brings a picture of itself along: the note wins.
+              // Beside a picture, one short line is its name or its link, so the picture is what is kept.
+              const text = e.clipboardData.getData('text/plain');
+              if (wordsOverFiles(text, e.clipboardData.files)) {
                 e.preventDefault();
                 const note = pastedNote(text);
                 const { selectionStart, selectionEnd } = e.currentTarget;
@@ -1549,7 +1551,7 @@ export function Spotlight() {
                 setSelected(0);
                 return;
               }
-              if (!desktop) return;
+              if (!desktop || images.length === 0) return;
               e.preventDefault();
               runTask(async () => {
                 for (const image of images) await saveImage(image);

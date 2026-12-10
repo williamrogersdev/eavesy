@@ -149,6 +149,9 @@ body {
   --ctl-ink-3: rgb(22 33 63 / 0.64);
   --ctl-line: rgb(22 33 63 / 0.18);
   --ctl-warn: #9a5b00;
+  --ctl-ok: #1f7a4d;
+  --ctl-manila: #8a5a00;
+  --ctl-agent: var(--ev-voice);
   --ctl-text-shadow: none;
   --ctl-hover: rgb(var(--ctl-fg) / 0.11);
   display: flex;
@@ -229,6 +232,9 @@ body {
   --ctl-ink-3: rgb(247 241 232 / 0.5);
   --ctl-line: rgb(255 244 228 / 0.16);
   --ctl-warn: #ffc870;
+  --ctl-ok: #7fd8a4;
+  --ctl-manila: #f0c879;
+  --ctl-agent: color-mix(in srgb, var(--ev-voice) 45%, white);
   --ctl-text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
 }
 .eavesy-control[data-tint="charcoal"][data-translucent] { --ctl-bg: 28 28 30; }
@@ -247,6 +253,9 @@ body {
     --ctl-ink-3: rgb(243 244 246 / 0.54);
     --ctl-line: rgb(255 255 255 / 0.11);
     --ctl-warn: #ffc870;
+    --ctl-ok: #7fd8a4;
+    --ctl-manila: #f0c879;
+    --ctl-agent: color-mix(in srgb, var(--ev-voice) 45%, white);
     --ctl-text-shadow: none;
     --ctl-hover: rgb(255 255 255 / 0.085);
   }
@@ -285,7 +294,7 @@ body {
    bottom scrolling must not expose half a line. */
 .eavesy-control[data-size="wide"] .ctl-below,
 .eavesy-control[data-size="result"] .ctl-below { flex: 0 0 calc(var(--ctl-lines, 4) * 20px); height: calc(var(--ctl-lines, 4) * 20px); }
-.eavesy-control[data-size="shot"].ctl-below { padding: 2px; }
+.eavesy-control[data-size="shot"] .ctl-below { display: flex; margin: 0 8px 8px; padding: 0; overflow: hidden; }
 /* The drawer a finished dictation opens on hover: the same charcoal as
    recording, so stopping never turns the control into another object. */
 .eavesy-control[data-size="result"] .ctl-stamp + .ctl-say { margin-left: 4px; }
@@ -667,7 +676,7 @@ body {
 
 /* A rubber stamp: what just happened to the capture. */
 .ctl-stamp {
-  --stamp: #7fd8a4;
+  --stamp: var(--ctl-ok);
   display: inline-flex;
   flex: 0 1 auto;
   min-width: 0;
@@ -682,13 +691,12 @@ body {
   font: 650 12px/22px var(--ev-font-round);
   animation: ctl-stamp 240ms var(--ev-ease-spring) both;
 }
-.ctl-stamp[data-tone="manila"] { --stamp: #f0c879; }
+.ctl-stamp[data-tone="manila"] { --stamp: var(--ctl-manila); }
 /* A stamp with a word in it gives way in a narrow pill instead of pushing Close out. */
 .ctl-stamp[data-fit] { flex: 0 1 auto; min-width: 0; }
 .ctl-stamp-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctl-stamp[data-tone="warn"] { --stamp: var(--ctl-warn); }
-/* Agents: the voice blue, lifted to read on the dark pill. */
-.ctl-stamp[data-tone="agent"] { --stamp: color-mix(in srgb, var(--ev-voice) 45%, white); }
+.ctl-stamp[data-tone="agent"] { --stamp: var(--ctl-agent); }
 @keyframes ctl-stamp {
   from { opacity: 0; transform: scale(0.85); }
   to { opacity: 1; transform: scale(1); }

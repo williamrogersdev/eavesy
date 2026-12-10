@@ -270,12 +270,17 @@ const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 /// Keep in step with `CAPTURE_MENU_HEIGHT` in launcher-ui/src/hud.tsx.
 const CAPTURE_MENU_HEIGHT: f64 = 246.0;
 
-/// The controls' row above live words, a result or a meeting on the compact pill (`.ctl-top`).
+/// The controls' row above live words, a result or a meeting on the compact pill.
+/// Keep in step with `.ctl-top` in launcher-ui/src/styles.css, and the difference
+/// from the command bar's with `TALLER_ROW` in hud.tsx.
 const CONTROLS_ROW: f64 = 38.0;
+
+/// The command bar with a notice under it, and nothing to press.
+const NOTICE_HEIGHT: f64 = 100.0;
 
 /// A meeting's box until it is dragged to another size.
 fn meeting_default(compact: bool) -> (f64, f64) {
-    if compact { MEETING } else { (COMMAND_BAR_SIZE.0, MEETING.1) }
+    if compact { MEETING } else { (COMMAND_BAR_SIZE.0, MEETING.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW) }
 }
 
 pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
@@ -349,6 +354,10 @@ pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, com
     let size = pill_size(state, lines, peek, options, resting_size(compact), capture_menu);
     if compact || state.phase == Phase::Idle {
         return size;
+    }
+    // Two lines at this width say why nothing was typed; the pill needs more.
+    if size == WIDE && state.notice.is_some() && matches!(state.phase, Phase::Saved | Phase::Done) {
+        return (COMMAND_BAR_SIZE.0, NOTICE_HEIGHT);
     }
     let height = if size.1 <= COMMAND_BAR_SIZE.1 { COMMAND_BAR_SIZE.1 } else { size.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW };
     (COMMAND_BAR_SIZE.0, height)
@@ -1590,7 +1599,12 @@ mod tests {
 
     #[test]
     fn the_command_bar_keeps_its_width_from_rest_to_result() {
-        use super::{size_for_mode, COMMAND_BAR_SIZE};
+        use super::{meeting_default, size_for_mode, COMMAND_BAR_SIZE};
+        // Rust places the window, and the page draws in it: both give a meeting the taller row.
+        assert_eq!(meeting_default(false), (COMMAND_BAR_SIZE.0, MEETING.1 + 8.0));
+        assert_eq!(meeting_default(true), MEETING);
+        let saved = HudState { notice: Some("Saved. Sign in to have it typed for you".into()), ..state(Phase::Saved, Some("audio"), None) };
+        assert_eq!(size_for_mode(&saved, 0, false, false, false, false), (COMMAND_BAR_SIZE.0, 100.0));
         let talk = Some("audio");
         for (phase, mode, message) in [
             (Phase::Recording, talk, None),
