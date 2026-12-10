@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use gtk::gio::{self, AppInfo, DesktopAppInfo};
+use gio_unix::DesktopAppInfo;
+use gtk::gio::{self, AppInfo};
 use gtk::prelude::{AppInfoExt, Cast, FileExt, IconExt};
 
 pub struct App {
