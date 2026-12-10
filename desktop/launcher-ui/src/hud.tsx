@@ -82,6 +82,8 @@ type Look = { lines: 0 | 1 | 2 | 4 | 8; tint: string; opacity: number; compact: 
 const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false, low: true };
 /** The window's height with the dictation options open (`OPTIONS_HEIGHT` in hud.rs). */
 const OPTIONS_HEIGHT = 292;
+/** How much taller the command bar's row is than the compact pill's controls (`CONTROLS_ROW` in hud.rs). */
+const TALLER_ROW = 8;
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
@@ -1030,13 +1032,15 @@ function Hud() {
     const live = state?.phase === 'recording' || state?.phase === 'transcribing';
     // Same as `live_size` and `size_for_mode` in hud.rs.
     const restSize: [number, number] = look.compact ? [300, 36] : [548, 46];
-    const [width, rest] = size === 'pill'
+    const [pillWidth, pillHeight] = size === 'pill'
       ? restSize
       : size === 'wide' && live
         ? [400, 62 + 20 * look.lines]
         : PREVIEW_SIZES[size];
+    const width = look.compact ? pillWidth : restSize[0];
+    const rest = look.compact ? pillHeight : pillHeight <= restSize[1] ? restSize[1] : pillHeight + TALLER_ROW;
     const height = choosing && state?.phase === 'recording'
-      ? OPTIONS_HEIGHT
+      ? OPTIONS_HEIGHT + (look.compact ? 0 : TALLER_ROW)
       : captureMenu && state?.phase === 'idle'
         ? CAPTURE_MENU_HEIGHT
         : rest;
@@ -1132,7 +1136,8 @@ function Hud() {
       .then((saved) => saved ? invoke('dismiss_hud', { sessionId: state.sessionId }).then(() => invoke('close_hud')) : window.requestAnimationFrame(() => retrySaveButton.current?.focus()))
       .catch((error) => setActionError(hudError(error, 'Couldn’t hide it')));
   };
-  const close = (
+  // Beside a collapse button it would be a second, near-identical way out: the command bar keeps it for rest.
+  const close = (look.compact || state.phase === 'idle') && (
     <button type="button" onClick={hide} aria-label="Hide Eavesy" title="Hide Eavesy (reopen it from the menu bar)" className="ctl-btn ctl-icon"><X className="h-3.5 w-3.5" /></button>
   );
   const collapse = () => {
@@ -1146,11 +1151,16 @@ function Hud() {
       .catch((error) => setActionError(hudError(error, 'Couldn’t put it away')));
   };
   collapseRef.current = ['done', 'saved', 'failed'].includes(state.phase) ? collapse : null;
-  const minimize = (
+  const collapseButton = (
     <button type="button" onClick={collapse} aria-label="Collapse to the pill" title="Collapse to the pill (esc)" className="ctl-btn ctl-icon"><Minus className="h-3.5 w-3.5" /></button>
   );
-  const history = (
-    <button type="button" onClick={() => act('show_launcher')} aria-label="Open capture history" title="Capture history" className="ctl-btn ctl-icon"><History className="h-3.5 w-3.5" /></button>
+  // On the command bar it has its own slot at the end of the row (`putAway`).
+  const minimize = look.compact && collapseButton;
+  // The result's own capture, not wherever the panel was left.
+  const openCapture = () => void (state.sessionId ? act('show_capture', { id: state.sessionId }) : act('show_launcher'));
+  // On the command bar Home is always there, so a second way to the captures would only repeat it.
+  const history = look.compact && (
+    <button type="button" onClick={openCapture} aria-label="Open capture history" title="Capture history" className="ctl-btn ctl-icon"><History className="h-3.5 w-3.5" /></button>
   );
   const copyWords = (
     <button type="button" className="ctl-btn" onClick={() => { copy('copy_text', { text: words }); if (state.phase === 'done') void releaseEditor(state.sessionId); }}>{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? 'Copied' : 'Copy'}</button>
@@ -1600,6 +1610,41 @@ function Hud() {
     }
     return savedCount;
   };
+  const closeCaptureMenu = () => {
+    if (!captureMenu) return;
+    setCaptureMenu(false);
+    if (tauri()) void invoke('hud_capture_menu', { open: false }).catch(() => {});
+  };
+  // The command bar's fixed places: the same buttons in the same spots whether
+  // it is resting, recording or showing a result, so your screenshots and
+  // everything you copied are one click away without stopping anything.
+  const home = (
+    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-mascot-btn">
+      <Mascot size={20} state="idle" detail="mini" />
+    </button>
+  );
+  const places = (
+    <>
+      <button type="button" onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'screenshots' }); }} aria-label="Screenshots" title={`Screenshots${shotsShortcut ? ` (${shotsShortcut})` : ''}`} className="ctl-btn ctl-icon">
+        <Images className="h-3.5 w-3.5" />
+      </button>
+      <button type="button" onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'clipboard' }); }} aria-label="Clipboard history" title={`Clipboard history${clipShortcut ? ` (${clipShortcut})` : ''}`} className="ctl-btn ctl-icon">
+        <ClipboardList className="h-3.5 w-3.5" />
+      </button>
+      <button type="button" onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'downloads' }); }} aria-label="Downloads" title={`Downloads${downloadsShortcut ? ` (${downloadsShortcut})` : ''}`} className="ctl-btn ctl-icon">
+        <FolderDown className="h-3.5 w-3.5" />
+      </button>
+    </>
+  );
+  // The last slot puts away what is showing: a recording's control, then its result.
+  const putAway = state.phase === 'recording'
+    ? (
+      <button type="button" disabled={opening || !state.sessionId} onClick={() => { if (tauri()) void invoke('tuck_hud').catch((error: unknown) => setActionError(hudError(error, 'Couldn’t hide Eavesy. Try again?'))); }}
+        aria-label="Hide Eavesy while it records" title={`Hide this while it records. The recording carries on${hideShortcut ? `; ${hideShortcut} brings it back` : '; Eavesy in the menu bar brings it back'}.`} className="ctl-btn ctl-icon"><EyeOff className="h-3.5 w-3.5" /></button>
+    )
+    : state.phase === 'transcribing' || state.phase === 'prompt' || (receipt && receipt !== 'blocked')
+      ? <span className="ctl-slot" aria-hidden />
+      : collapseButton;
   let top: ReactNode;
   let below: ReactNode = null;
   let foot: ReactNode = null;
@@ -1674,6 +1719,9 @@ function Hud() {
         <span className="ctl-fill" />
         {dictating && !opening && writeChip(prefs ?? PLAIN, cancelDisabled, () => void showOptions(!choosing))}
         {meeting && !opening && (
+          <button type="button" disabled={!state.sessionId || starting} onClick={() => void startRecording('image')} aria-label="Add a screenshot to this meeting" title="Add a screenshot to this meeting" className="ctl-btn ctl-icon"><Camera className="h-3.5 w-3.5" /></button>
+        )}
+        {meeting && !opening && look.compact && (
           <button type="button" disabled={!state.sessionId} onClick={() => { if (tauri()) void invoke('tuck_hud').catch((error: unknown) => setActionError(hudError(error, 'Couldn’t hide Eavesy. Try again?'))); }}
             aria-label="Hide Eavesy while it records" title={`Hide this while you share your screen. The recording carries on${hideShortcut ? `; ${hideShortcut} brings it back` : '; Eavesy in the menu bar brings it back'}.`} className="ctl-btn ctl-icon"><EyeOff className="h-3.5 w-3.5" /></button>
         )}
@@ -1740,21 +1788,21 @@ function Hud() {
       : ready ? <><Stamp tone="leaf" title={notice ?? undefined}>Ready</Stamp><span className="ctl-say ctl-quiet">{[length, highlights].filter(Boolean).join(' · ')}</span></>
       : <span className="ctl-say ctl-quiet" role="status" title="The video is saved. Eavesy is reading the narration and the screen so Copy carries both.">Saved{length ? ` ${length}` : ''} · preparing{dots}</span>)}
       <span className="ctl-fill" />
-      <button type="button" className="ctl-btn ctl-icon" onClick={() => act('show_launcher')} aria-label="Open recording" title="Open the recording"><Maximize2 className="h-3.5 w-3.5" /></button>
+      <button type="button" className="ctl-btn ctl-icon" onClick={openCapture} aria-label="Open recording" title="Open the recording"><Maximize2 className="h-3.5 w-3.5" /></button>
       <button type="button" className="ctl-btn" disabled={copying} title={ready ? 'Copy the walkthrough: narration, screen text and highlights' : 'Copies as soon as the walkthrough is ready'} onClick={() => copy('copy_capture_media', { id: state.sessionId })}><Copy className="h-3.5 w-3.5" />Copy</button>{minimize}{close}</>;
   } else if (state.phase === 'done' && state.mode === 'image') {
     top = (
       <>
         {errorSay ?? <Stamp tone="manila">{copied ? 'Copied' : 'Snapped'}</Stamp>}
         <span className="ctl-fill" />
-        <button type="button" className="ctl-btn" onClick={() => act('show_launcher')}><Maximize2 className="h-3.5 w-3.5" />Open</button>
+        <button type="button" className="ctl-btn" onClick={openCapture}><Maximize2 className="h-3.5 w-3.5" />Open</button>
         <button type="button" className="ctl-btn" onClick={() => copy('copy_capture_media', { id: state.sessionId })}><Copy className="h-3.5 w-3.5" />Copy</button>
         {minimize}
         {close}
       </>
     );
     below = (
-      <button type="button" className="ctl-shot" onClick={() => act('show_launcher')} aria-label="Open the screenshot" title="Open the screenshot">
+      <button type="button" className="ctl-shot" onClick={openCapture} aria-label="Open the screenshot" title="Open the screenshot">
         {imageSrc ? <img src={imageSrc} alt="" draggable={false} /> : <span className="ctl-shot-wait" />}
       </button>
     );
@@ -1784,7 +1832,7 @@ function Hud() {
         {!notice && !toneStamp && !errorSay && hasAttachedTranscript(words) && <span className="ctl-say ctl-quiet" title="Rewritten as a prompt for an AI agent, with the full transcript attached below it">Rewritten · transcript attached</span>}
         <span className="ctl-fill" />
         {notPasted && <button type="button" className="ctl-btn" onClick={() => act('open_privacy_settings', { pane: 'accessibility' })}><ShieldCheck className="h-3.5 w-3.5" />Allow</button>}
-        {size === 'result' && <button type="button" className="ctl-btn ctl-icon" onClick={() => act('show_launcher')} aria-label="Open in Eavesy" title="Open in Eavesy, with the whole transcript"><Maximize2 className="h-3.5 w-3.5" /></button>}
+        {size === 'result' && <button type="button" className="ctl-btn ctl-icon" onClick={openCapture} aria-label="Open in Eavesy" title="Open in Eavesy, with the whole transcript"><Maximize2 className="h-3.5 w-3.5" /></button>}
         {words && copyWords}
         {minimize}
         {close}
@@ -1865,11 +1913,6 @@ function Hud() {
         .then((opened) => setCaptureMenu(opened === true))
         .catch(() => setCaptureMenu(false));
     };
-    const closeCaptureMenu = () => {
-      if (!captureMenu) return;
-      setCaptureMenu(false);
-      if (tauri()) void invoke('hud_capture_menu', { open: false }).catch(() => {});
-    };
     const runCapture = (kind?: 'meeting' | 'image' | 'video' | 'assistant') => {
       closeCaptureMenu();
       if (kind === 'assistant') {
@@ -1917,15 +1960,7 @@ function Hud() {
 
     top = (
       <>
-        <button
-          type="button"
-          onClick={() => { closeCaptureMenu(); void act('show_launcher'); }}
-          aria-label="Open Eavesy"
-          title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`}
-          className="ctl-btn ctl-icon ctl-mascot-btn"
-        >
-          <Mascot size={20} state="idle" detail="mini" />
-        </button>
+        {home}
 
         <button
           type="button"
@@ -2013,35 +2048,7 @@ function Hud() {
           {sessionsLabel && <span className="ctl-sess-label">{sessionsLabel}</span>}
         </button>
 
-        <button
-          type="button"
-          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'screenshots' }); }}
-          aria-label="Screenshots"
-          title={`Screenshots${shotsShortcut ? ` (${shotsShortcut})` : ''}`}
-          className="ctl-btn ctl-icon"
-        >
-          <Images className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'clipboard' }); }}
-          aria-label="Clipboard history"
-          title={`Clipboard history${clipShortcut ? ` (${clipShortcut})` : ''}`}
-          className="ctl-btn ctl-icon"
-        >
-          <ClipboardList className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { closeCaptureMenu(); void act('show_clipboard', { view: 'downloads' }); }}
-          aria-label="Downloads"
-          title={`Downloads${downloadsShortcut ? ` (${downloadsShortcut})` : ''}`}
-          className="ctl-btn ctl-icon"
-        >
-          <FolderDown className="h-3.5 w-3.5" />
-        </button>
+        {places}
 
         {close}
       </>
@@ -2136,7 +2143,7 @@ function Hud() {
       data-translucent={(look.opacity < 100 && !video) || undefined}
       data-tint={look.tint === DEFAULT_LOOK.tint ? undefined : look.tint}
       data-options={(choosing && state.phase === 'recording') || undefined}
-      data-command={(!look.compact && state.phase === 'idle') || undefined}
+      data-command={!look.compact || undefined}
       data-capture-menu={(captureMenu && state.phase === 'idle') || undefined}
       data-low={(lowPos ?? state.low ?? look.low) || undefined}
       data-drag={anyDragActive || undefined}
@@ -2188,7 +2195,9 @@ function Hud() {
       onMouseLeave={() => { cancelPeekDwell(); setPointer((was) => was === 'over' ? 'left' : was); }}
       className="launcher-scope ev eavesy-control"
     >
-      <div className="ctl-top">{top}</div>
+      <div className="ctl-top">
+        {look.compact || state.phase === 'idle' ? top : <>{home}<div className="ctl-mid">{top}</div><span className="ctl-sep" aria-hidden />{places}{putAway}</>}
+      </div>
       {below && <div className="ctl-below" data-busy={rewriting || undefined} data-finding={finding || choosing || undefined} onMouseDown={(event) => event.stopPropagation()}>{below}</div>}
       {foot && <div className="ctl-foot" onMouseDown={(event) => event.stopPropagation()}>{foot}</div>}
       {size === 'meeting' && <span className="ctl-grip" aria-hidden title="Drag to resize" onMouseDown={pressGrip} />}

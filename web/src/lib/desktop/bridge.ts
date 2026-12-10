@@ -1274,6 +1274,12 @@ export async function onLauncherSearch(cb: (query: string) => void): Promise<Unl
   if (!t) return () => {};
   return t.event.listen<{ query?: string }>('launcher:search', (event) => cb(event.payload?.query ?? ''));
 }
+/** Open on a finished capture: the panel should show that one. */
+export async function onLauncherCapture(cb: (id: string) => void): Promise<UnlistenFn> {
+  const t = tauri();
+  if (!t) return () => {};
+  return t.event.listen<{ id?: string }>('launcher:capture', (event) => { if (event.payload?.id) cb(event.payload.id); });
+}
 export async function onLauncherSetup(cb: () => void): Promise<UnlistenFn> {
   const t = tauri();
   if (!t) return () => {};

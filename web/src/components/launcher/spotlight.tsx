@@ -80,6 +80,7 @@ import {
   type SpotlightSnapshot,
   type SpotlightUsageRow,
 } from '@/lib/desktop/bridge';
+import { holdsPaste, pastedNote, readsAsNote, withPaste, type PastedNote } from './pasted-note';
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
@@ -404,6 +405,8 @@ export function Spotlight() {
   const [toast, setToast] = useState<string | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
   const [openMode, setOpenMode] = useState<'note' | null>(null);
+  // A note pasted into the search, kept whole: the field can only show one line.
+  const [pasted, setPasted] = useState<PastedNote | null>(null);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // Bumped when captures change, so the capture search runs again.
@@ -882,19 +885,21 @@ export function Spotlight() {
       const topHit = topCandidates[0];
       const topId = !calc && topHit && topHit.score >= 520 ? topHit.id : null;
 
+      // Quick note, or a note pasted in: Return keeps it.
+      const saveFirst = openMode === 'note' || holdsPaste(q, pasted);
       const askRows: SpotlightRow[] = calc
         ? []
-        : (openMode === 'note' ? (['save', 'ask'] as const) : (['ask', 'save'] as const)).map((mode) => ({
+        : (saveFirst ? (['save', 'ask'] as const) : (['ask', 'save'] as const)).map((mode) => ({
             kind: 'ask' as const,
             id: `ask:${mode}`,
             section: 'ask',
             mode,
-            text: q,
+            text: withPaste(q, pasted),
             score: 0,
           }));
       // Quick note, or a question: Ask or save comes first. Otherwise Eavesy's
       // own results (actions, then captures) come before apps and files.
-      const askFirst = openMode === 'note' || looksLikeQuestion(q);
+      const askFirst = saveFirst || looksLikeQuestion(q);
       if (askFirst) out.push(...askRows);
       if (topId && topHit) {
         out.push({ ...topHit, section: 'top' });
@@ -933,7 +938,7 @@ export function Spotlight() {
     }
 
     return out;
-  }, [commands, desktop, favoriteSet, files, live, openMode, query, recordings, snapshot.apps, snapshot.usage]);
+  }, [commands, desktop, favoriteSet, files, live, openMode, pasted, query, recordings, snapshot.apps, snapshot.usage]);
 
   // Keep selected index clamped when results change
   useEffect(() => {
@@ -1533,7 +1538,18 @@ export function Spotlight() {
             placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
             onPaste={(e) => {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
-              if (!desktop || images.length === 0) return;
+              if (images.length === 0) {
+                const text = e.clipboardData.getData('text/plain');
+                if (!readsAsNote(text)) return;
+                e.preventDefault();
+                const note = pastedNote(text);
+                const { selectionStart, selectionEnd } = e.currentTarget;
+                setPasted(note);
+                setQuery(query.slice(0, selectionStart ?? query.length) + note.flat + query.slice(selectionEnd ?? query.length));
+                setSelected(0);
+                return;
+              }
+              if (!desktop) return;
               e.preventDefault();
               runTask(async () => {
                 for (const image of images) await saveImage(image);
