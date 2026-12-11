@@ -35,6 +35,14 @@ describe('eavesy', () => {
     expect(miss.err).toContain('No captures match');
   });
 
+  test('filters both recent and search by recording type and rejects unknown types', async () => {
+    const voice = await cli(['recent', '--recording-type', 'voice', '--json']);
+    expect(JSON.parse(voice.out)).toMatchObject([{ id: 'meeting-pending', recording_type: 'voice' }]);
+    expect((await cli(['search', 'design', '--recording-type=meeting'])).out).toContain('meeting-design-review');
+    expect((await cli(['search', 'design', '--recording-type=voice'])).out).toBe('');
+    expect((await cli(['recent', '--recording-type', 'unknown'])).code).toBe(2);
+  });
+
   test('get prints the files; a missing id exits 1', async () => {
     const got = await cli(['get', 'meeting-design-review', `--root=${FIXTURE}`]);
     expect(got.out).toContain('# Design review');

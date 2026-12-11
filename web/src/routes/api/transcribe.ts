@@ -91,12 +91,16 @@ export const Route = createFileRoute('/api/transcribe')({
           });
           // A desktop paste has a 20s end-to-end deadline including upload and
           // recognition. Optional edits must not consume that whole window.
+          const repairStarted = Date.now();
           const repaired = await repairTranscript(result.text, {
             dictionary: entries,
             clean: voiceNote,
             timeoutMs: voiceNote ? 1500 : undefined,
             ai: repairAi(getCloudflareContext<WorkersAiEnv>().env),
           });
+          if (voiceNote) console.info(JSON.stringify({
+            event: 'voice_repair', status: repaired.status, elapsedMs: Date.now() - repairStarted,
+          }));
           return Response.json({
             text: repaired.text,
             rawText: result.text,

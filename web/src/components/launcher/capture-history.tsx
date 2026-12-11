@@ -283,7 +283,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   );
 }
 
-/** Keep the list mounted at its original scroll position while reading. */
+/** Modal reader for one voice or typed note. */
 function NoteReader({ rec, heading, text, query, onBack, children }: {
   rec: Recording;
   heading: string;
@@ -293,6 +293,8 @@ function NoteReader({ rec, heading, text, query, onBack, children }: {
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const latest = useRef(rec);
+  latest.current = rec;
   const [full, setFull] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -303,13 +305,12 @@ function NoteReader({ rec, heading, text, query, onBack, children }: {
   useEffect(() => {
     if (!rec.transcriptTruncated) return;
     let active = true;
-    setFull(null);
     setFailed(false);
-    void loadRecordingDetails(rec).then((result) => {
+    void loadRecordingDetails(latest.current).then((result) => {
       if (active) setFull(plainTranscript(result.transcript ?? ''));
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [rec]);
+  }, [rec.id, rec.revision, rec.transcriptTruncated]);
   return (
     <dialog ref={dialog} role="dialog" data-state="open" aria-label={heading} className="ev-reader"
       onCancel={onBack} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -319,6 +320,7 @@ function NoteReader({ rec, heading, text, query, onBack, children }: {
         <span>{timeOfDay(rec.startedAt)}</span>
         {children}
       </header>
+      {failed && full !== null && <span role="alert">Couldn’t refresh. Showing the previous version.</span>}
       <div tabIndex={0} className="ev-reader-text" dir="auto">
         {rec.transcriptTruncated && full === null
           ? <span role="status">{failed ? 'Couldn’t load the full note. Go back and try again.' : 'Loading note…'}</span>
@@ -766,7 +768,7 @@ const CaptureRow = memo(function CaptureRow({
         </>
       )}
       {readable && expanded && (
-        <NoteReader rec={current} heading={title || kind.label} text={shownText} query={query} onBack={() => { player.pause(); toggleSelf(false); }}>
+        <NoteReader key={current.id} rec={current} heading={title || kind.label} text={shownText} query={query} onBack={() => { player.pause(); toggleSelf(false); }}>
           {playable && <Button size="sm" variant="quiet" disabled={player.failed} onClick={() => void player.toggle()}>
             {player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio'}
           </Button>}
