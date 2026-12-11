@@ -12,6 +12,7 @@ import { learnedLabel, learnedPending, type LearningEvent } from '@/lib/desktop/
 import { hasAttachedTranscript, splitAttached } from '@/lib/transcription/attached-transcript';
 import { ATTACH_TRANSCRIPT_HINT, isWritingChoice, sameWriting, WRITING_CHOICES, writingChoice, writingFor, writingFrom, type DictationStyle, type Writing } from '@/lib/transcription/dictation-style';
 import { prettyAccel } from '@/lib/launcher/accel';
+import { ON_LINUX } from '@/lib/launcher/platform';
 import { requestTranslation } from '@/lib/translation/client';
 import { languageName, type Language } from '@/lib/translation/languages';
 import { joinTranslatedChunks, translationChunks } from '@/lib/translation/use-inline-translation';
@@ -320,10 +321,7 @@ const ROOM_FOR_WORDS = 60;
 /** The recording bar's row (`.ctl-top` at data-size="bar"); a shorter window gets the pill's 36px row. */
 const BAR_ROW = 40;
 
-/** How long a saved screen recording's pill waits to hear it is ready (`READY_WAIT` in walkthrough.rs). */
-const VIDEO_PREPARING_HOLD_MS = 300_000;
-/** Past that, how much longer a pending Copy keeps the pill, so Copy's own answer lands first. */
-const VIDEO_COPY_GRACE_MS = 10_000;
+const PASTE_KEYS = ON_LINUX ? 'Ctrl+V' : '⌘V';
 
 /** How long an error on the idle pill stays before Talk comes back. */
 const IDLE_ERROR_MS = 6000;
@@ -964,16 +962,9 @@ function Hud() {
 
   useEffect(() => {
     if (!state || editing || finding || choosing || saving || saveError || rewriting || pendingEdit.current || !HELD_PHASES.includes(state.phase)) return;
-    // A saved screen recording stays until it is ready to copy (its notice
-    // says so), and while a Copy is waiting on that. Every saved screen
-    // recording gets a notice (`finish_stopped_capture` always starts the
-    // walkthrough, which sets one on success and on failure); should it
-    // never come, the pill still goes after as long as Copy would wait,
-    // with a little longer for a pending Copy so its own answer shows first.
-    const savedVideo = state.phase === 'done' && state.mode === 'video';
-    const hold = savedVideo && copying ? VIDEO_PREPARING_HOLD_MS + VIDEO_COPY_GRACE_MS
-      : savedVideo && !state.notice ? VIDEO_PREPARING_HOLD_MS
-      : holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice);
+    // Only a screen recording makes Copy wait. One still waiting must not hold the next capture's result.
+    const copy = copying && state.phase === 'done' && state.mode === 'video' ? 'waiting' : copied ? 'copied' : null;
+    const hold = holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice, copy);
     if (hold === null) return;
     const sessionId = state.sessionId;
     const timeout = window.setTimeout(() => {
@@ -981,7 +972,7 @@ function Hud() {
       else setState({ ...state, phase: 'idle', message: null, notice: null });
     }, hold);
     return () => window.clearTimeout(timeout);
-  }, [state?.phase, state?.sessionId, pointer, pointerMoved, editing, finding, choosing, saving, saveError, draft, saveRevision, receipt, rewriting, state?.mode, state?.notice, copying]);
+  }, [state?.phase, state?.sessionId, pointer, pointerMoved, editing, finding, choosing, saving, saveError, draft, saveRevision, receipt, rewriting, state?.mode, state?.notice, copying, copied]);
 
   const cancelPeekDwell = () => {
     if (peekDwell.current !== null) window.clearTimeout(peekDwell.current);
@@ -1566,10 +1557,10 @@ function Hud() {
   ));
   const toneStamp = ownTranslation?.busy ? <span className="ctl-say ctl-quiet">Translating<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>
     : ownTranslation?.landed === 'replaced' ? <Stamp tone="leaf">{ownTranslation.language ? languageName(ownTranslation.language) : 'Original'}</Stamp>
-    : ownTranslation?.landed === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">⌘V to paste</span></>
+    : ownTranslation?.landed === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">{PASTE_KEYS} to paste</span></>
     : ownTone?.busy ? <span className="ctl-say ctl-quiet">Rewriting<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>
     : ownTone?.landed === 'replaced' ? <Stamp tone="leaf">Updated</Stamp>
-    : ownTone?.landed === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">⌘V to paste</span></>
+    : ownTone?.landed === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">{PASTE_KEYS} to paste</span></>
     : null;
 
   const anyDragActive = dragActive || htmlDragActive;
@@ -1635,6 +1626,12 @@ function Hud() {
         <FolderDown className="h-3.5 w-3.5" />
       </button>
     </>
+  );
+  // The compact pill has room for one way there while something records: the
+  // clipboard, with Screenshots and Downloads beside it. At rest it has its
+  // own, and a result is gone in seconds.
+  const compactPlaces = look.compact && (state.phase === 'recording' || state.phase === 'transcribing') && (
+    <button type="button" onClick={() => void act('show_clipboard', { view: 'clipboard' })} aria-label="Clipboard, screenshots and downloads" title={`Clipboard, screenshots and downloads${clipShortcut ? ` (${clipShortcut})` : ''}`} className="ctl-btn ctl-icon"><ClipboardList className="h-3.5 w-3.5" /></button>
   );
   // The last slot puts away what is showing: a recording's control, then its result.
   const putAway = state.phase === 'recording'
@@ -1782,7 +1779,7 @@ function Hud() {
     const partly = !!notice?.startsWith('Partly');
     const dots = <span className="ctl-dots" aria-hidden><i /><i /><i /></span>;
     top = <>{errorSay
-      ?? (copied ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">⌘V to paste</span></>
+      ?? (copied ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">{PASTE_KEYS} to paste</span></>
       : copying ? <span className="ctl-say ctl-quiet" role="status">{ready ? 'Copying' : 'Copies when it’s ready'}{dots}</span>
       : partly ? <><Stamp tone="warn" title={notice ?? undefined}>Partly ready</Stamp>{length && <span className="ctl-say ctl-quiet">{length}</span>}</>
       : ready ? <><Stamp tone="leaf" title={notice ?? undefined}>Ready</Stamp><span className="ctl-say ctl-quiet">{[length, highlights].filter(Boolean).join(' · ')}</span></>
@@ -1809,7 +1806,7 @@ function Hud() {
   } else if (receipt) {
     // The words are already where they went: say so on the pill, and keep them one hover away.
     const stamp = receipt === 'blocked' ? <Stamp tone="warn">Not pasted</Stamp>
-      : receipt === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">⌘V to paste</span></>
+      : receipt === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">{PASTE_KEYS} to paste</span></>
       : receipt === 'kept' ? <><Stamp tone="manila">As typed</Stamp><span className="ctl-say ctl-quiet" title={notice ?? undefined}>Tidied on clipboard</span></>
       : <Stamp tone="leaf">Pasted<span className="ctl-stamp-sub"> · {wordCount(words)}</span></Stamp>;
     top = (
@@ -1828,7 +1825,7 @@ function Hud() {
     top = (
       <>
         {status}
-        {notice && !notPasted && !learnedStamp && !toneStamp && !errorSay && <span className="ctl-say ctl-quiet">{draftKept ? 'Tidied on clipboard' : '⌘V to paste'}</span>}
+        {notice && !notPasted && !learnedStamp && !toneStamp && !errorSay && <span className="ctl-say ctl-quiet">{draftKept ? 'Tidied on clipboard' : `${PASTE_KEYS} to paste`}</span>}
         {!notice && !toneStamp && !errorSay && hasAttachedTranscript(words) && <span className="ctl-say ctl-quiet" title="Rewritten as a prompt for an AI agent, with the full transcript attached below it">Rewritten · transcript attached</span>}
         <span className="ctl-fill" />
         {notPasted && <button type="button" className="ctl-btn" onClick={() => act('open_privacy_settings', { pane: 'accessibility' })}><ShieldCheck className="h-3.5 w-3.5" />Allow</button>}
@@ -2196,7 +2193,7 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       <div className="ctl-top">
-        {look.compact || state.phase === 'idle' ? top : <>{home}<div className="ctl-mid">{top}</div><span className="ctl-sep" aria-hidden />{places}{putAway}</>}
+        {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div><span className="ctl-sep" aria-hidden />{places}{putAway}</>}
       </div>
       {below && <div className="ctl-below" data-busy={rewriting || undefined} data-finding={finding || choosing || undefined} onMouseDown={(event) => event.stopPropagation()}>{below}</div>}
       {foot && <div className="ctl-foot" onMouseDown={(event) => event.stopPropagation()}>{foot}</div>}

@@ -1,5 +1,8 @@
 # Desktop dictation and preview QA handoff — 2026-10-20
 
+> 2026-12-11: results now leave sooner than the 15 seconds below. A finished
+> one goes after 6 seconds, or 2 after its Copy (`desktop/launcher-ui/src/hud-hold.ts`).
+
 Repository: https://github.com/williamrogersdev/eavesy. Start from the latest
 `main` after the PR containing this document has merged. Read `AGENTS.md`,
 `web/AGENTS.md`, `desktop/DESIGN.md`, and `docs/RELEASING.md`.
