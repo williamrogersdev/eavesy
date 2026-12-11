@@ -74,9 +74,9 @@ echo "▸ Making it the newest release"
 put latest.json "$MANIFEST" application/json
 
 for kind in deb appimage; do
-  offered="$(curl --fail --silent --show-error --retry 3 --retry-all-errors "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version)"
+  offered="$(curl --fail --silent --show-error --retry 3 --retry-all-errors "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version || true)"
   if [[ "$offered" != "$VERSION" ]]; then
-    echo "$VERSION is out, but the updater offers '$offered' to a $kind install. Look at $SITE/api/updates." >&2
+    echo "$VERSION is out and can be downloaded, but asked for a $kind update the site answered '$offered'. Check $SITE/api/updates/linux-$kind/x86_64/0.0.0 by hand." >&2
     exit 1
   fi
 done
