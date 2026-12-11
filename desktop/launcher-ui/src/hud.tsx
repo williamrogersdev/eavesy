@@ -17,7 +17,7 @@ import { requestTranslation } from '@/lib/translation/client';
 import { languageName, type Language } from '@/lib/translation/languages';
 import { joinTranslatedChunks, translationChunks } from '@/lib/translation/use-inline-translation';
 import { clicksLabel, invoke, NO_MARKING, tauri, useEvent, useMarking, type MarkingState } from './marking';
-import { HELD_PHASES, USED_HOLD_MS, holdMs, type Receipt } from './hud-hold';
+import { HELD_PHASES, holdMs, type Receipt } from './hud-hold';
 import { changeOutcome, needsRewrite, PLAIN, toneRow, type TonePick, type WrittenAs } from './hud-writing';
 import { findLanguages, loadRecentLanguages, rememberLanguage, saveRecentLanguages } from './hud-language';
 import { createRoot } from 'react-dom/client';
@@ -320,11 +320,6 @@ function useViewportHeight(): number | null {
 const ROOM_FOR_WORDS = 60;
 /** The recording bar's row (`.ctl-top` at data-size="bar"); a shorter window gets the pill's 36px row. */
 const BAR_ROW = 40;
-
-/** How long a pressed Copy waits for a saved screen recording to be ready (`READY_WAIT` in walkthrough.rs). */
-const VIDEO_PREPARING_HOLD_MS = 300_000;
-/** Past that, how much longer a pending Copy keeps the pill, so Copy's own answer lands first. */
-const VIDEO_COPY_GRACE_MS = 10_000;
 
 const PASTE_KEYS = ON_LINUX ? 'Ctrl+V' : '⌘V';
 
@@ -967,13 +962,8 @@ function Hud() {
 
   useEffect(() => {
     if (!state || editing || finding || choosing || saving || saveError || rewriting || pendingEdit.current || !HELD_PHASES.includes(state.phase)) return;
-    // Getting a saved screen recording ready can take minutes, so its result
-    // goes like any other and the recording is in Eavesy when it's wanted.
-    // Only a Copy waiting on it keeps the bar, a little past the wait itself
-    // so that Copy's own answer shows first.
-    const hold = state.phase === 'done' && state.mode === 'video' && copying ? VIDEO_PREPARING_HOLD_MS + VIDEO_COPY_GRACE_MS
-      : copied ? USED_HOLD_MS
-      : holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice);
+    const copy = copying ? 'waiting' : copied ? 'copied' : null;
+    const hold = holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice, copy);
     if (hold === null) return;
     const sessionId = state.sessionId;
     const timeout = window.setTimeout(() => {

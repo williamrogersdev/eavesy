@@ -23,6 +23,9 @@ export const COPIED_HOLD_MS = 4000;
 /** How long a result stays once its Copy was pressed: it has been used, so
  * it goes whatever the pointer does, and the bar is free for the next thing. */
 export const USED_HOLD_MS = 2000;
+/** How long a pressed Copy can wait for a saved screen recording to be ready
+ * (`READY_WAIT` in walkthrough.rs), and a little more so its answer shows first. */
+export const COPY_WAIT_MS = 300_000 + 10_000;
 
 /** What a finished dictation's pill says happened to the words, before its drawer is opened. */
 export type Receipt = 'pasted' | 'copied' | 'kept' | 'blocked';
@@ -35,9 +38,14 @@ export const HELD_PHASES: readonly string[] = ['saved', 'done', 'failed'];
  * pill, or null to stay until dismissed. A receipt keeps its own time
  * whatever the pointer does: hovering it opens the drawer, which is held like
  * a result. `notice` is true when the result carries a line to read (a save
- * that says why the words weren't typed).
+ * that says why the words weren't typed). `copy` is its Copy button: waiting
+ * on a screen recording that isn't ready, or done. Nothing else waits for one
+ * to be ready, which can take minutes: its result goes like any other, and
+ * the recording is in Eavesy when it's wanted.
  */
-export function holdMs(phase: string, pointer: 'away' | 'over' | 'left', overSince: number, now: number, receipt: Receipt | null = null, notice = false): number | null {
+export function holdMs(phase: string, pointer: 'away' | 'over' | 'left', overSince: number, now: number, receipt: Receipt | null = null, notice = false, copy: 'waiting' | 'copied' | null = null): number | null {
+  if (copy === 'waiting') return COPY_WAIT_MS;
+  if (copy === 'copied') return USED_HOLD_MS;
   // Not pasted needs Accessibility turned on: it stays until that's done or it's closed.
   if (receipt === 'blocked') return null;
   if (receipt) return receipt === 'pasted' ? PASTED_HOLD_MS : COPIED_HOLD_MS;

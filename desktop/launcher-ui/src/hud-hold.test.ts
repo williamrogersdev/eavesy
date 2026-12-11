@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { COPIED_HOLD_MS, DONE_HOLD_MS, DRAWER_LEFT_HOLD_MS, HELD_PHASES, LEFT_HOLD_MS, NOTICE_HOLD_MS, OVER_HOLD_MS, OVER_MAX_MS, PASTED_HOLD_MS, SAVED_HOLD_MS, holdMs } from './hud-hold';
+import { COPIED_HOLD_MS, COPY_WAIT_MS, DONE_HOLD_MS, DRAWER_LEFT_HOLD_MS, HELD_PHASES, LEFT_HOLD_MS, NOTICE_HOLD_MS, OVER_HOLD_MS, OVER_MAX_MS, PASTED_HOLD_MS, SAVED_HOLD_MS, USED_HOLD_MS, holdMs } from './hud-hold';
 
 test('a hover holds the result, but never past the cap', () => {
+  expect(OVER_HOLD_MS).toBe(10_000);
   expect(holdMs('done', 'over', 0, 0)).toBe(OVER_HOLD_MS);
   expect(holdMs('done', 'over', 0, OVER_MAX_MS - 5_000)).toBe(5_000);
   expect(holdMs('done', 'over', 0, OVER_MAX_MS + 1)).toBe(0);
@@ -47,12 +48,20 @@ test('a save that says why the words were not typed stays long enough to read', 
 test('a finished dictation stays long enough to read, then gets out of the way', () => {
   expect(DONE_HOLD_MS).toBe(6000);
   expect(DRAWER_LEFT_HOLD_MS).toBe(4000);
-  // Under a pointer that isn't moving, which on a Mac may have left without a word.
-  expect(OVER_HOLD_MS).toBe(10_000);
   // A failure still gets out of the way quickly once the pointer leaves it.
   expect(holdMs('failed', 'left', 0, 0)).toBe(LEFT_HOLD_MS);
 });
 
 test('only results are held: idle and live phases never collapse on a timer', () => {
   for (const phase of ['idle', 'recording', 'transcribing']) expect(HELD_PHASES).not.toContain(phase);
+});
+
+test('a copied result goes, even under the pointer that copied it', () => {
+  for (const pointer of ['away', 'over', 'left'] as const) expect(holdMs('done', pointer, 0, 0, null, false, 'copied')).toBe(USED_HOLD_MS);
+  expect(USED_HOLD_MS).toBeLessThan(DONE_HOLD_MS);
+});
+
+test('a Copy waiting on a screen recording keeps it past the longest wait, whatever the pointer does', () => {
+  for (const pointer of ['away', 'over', 'left'] as const) expect(holdMs('done', pointer, 0, 0, null, false, 'waiting')).toBe(COPY_WAIT_MS);
+  expect(COPY_WAIT_MS).toBeGreaterThan(300_000);
 });
