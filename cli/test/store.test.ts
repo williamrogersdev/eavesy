@@ -87,6 +87,7 @@ describe('search', () => {
   test('every term must match; title hits rank first', () => {
     expect(search(FIXTURE, 'checklist').map((h) => h.capture.id)).toEqual(['meeting-design-review', NOTE_ID]);
     expect(search(FIXTURE, 'checklist flag').map((h) => h.capture.id)).toEqual(['meeting-design-review']);
+    expect(search(FIXTURE, 'flag copy')[0]).toMatchObject({ matchedIn: 'summary.md' });
     expect(search(FIXTURE, 'design').map((h) => h.matchedIn)).toEqual(['summary.md']);
     expect(search(FIXTURE, 'nothing-matches-this')).toEqual([]);
     expect(search(FIXTURE, '   ')).toEqual([]);

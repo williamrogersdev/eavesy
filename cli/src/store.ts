@@ -286,9 +286,28 @@ export function search(root: string, query: string, opts: SearchOptions = {}): S
     for (const [name, body] of lowered) {
       for (const term of terms) score += countOf(body, term) * (name === 'title' ? 5 : 1);
     }
-    const [matchedIn, body] =
-      sources.find(([name, text]) => name !== 'title' && text.toLowerCase().includes(terms[0])) ?? sources[0];
-    hits.push({ capture, score, matchedIn, snippet: snippetAround(body, terms[0]) });
+    // A notes file often contains only the recording title in its front matter.
+    // Prefer a passage covering more query words and anchor it on the rarest.
+    let best = 0;
+    let coverage = 0;
+    for (let i = 1; i < lowered.length; i++) {
+      const matched = terms.filter((term) => lowered[i][1].includes(term)).length;
+      if (matched > coverage) {
+        best = i;
+        coverage = matched;
+      }
+    }
+    const [matchedIn, body] = sources[best];
+    let anchor = terms[0];
+    let fewest = Infinity;
+    for (const term of terms) {
+      const count = countOf(lowered[best][1], term);
+      if (count && count <= fewest) {
+        anchor = term;
+        fewest = count;
+      }
+    }
+    hits.push({ capture, score, matchedIn, snippet: snippetAround(body, anchor) });
   }
   return hits
     .sort((a, b) => b.score - a.score || b.capture.startedAtMs - a.capture.startedAtMs)
