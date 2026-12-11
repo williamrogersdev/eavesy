@@ -351,7 +351,7 @@ function ClipboardPanel() {
         if (query) setQuery(''); else void invoke('hide_clipboard');
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        use(!(event.metaKey || event.ctrlKey));
+        use(!(event.metaKey || (ON_LINUX && event.ctrlKey)));
       } else if (event.key === 'c' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
         // ⌘C copies the selected item, unless you selected some of your search to copy.
         const field = input.current;

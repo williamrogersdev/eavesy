@@ -38,6 +38,16 @@ fn token_file() -> Option<std::path::PathBuf> {
     super::state_file("paste-permission")
 }
 
+/// Written so that only this user can read it: it lets keys be pressed
+/// without asking.
+fn save_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+    open.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    open.write_all(text.as_bytes())
+}
+
 /// Whether Eavesy may press keys without asking anything now.
 pub fn allowed() -> bool {
     !super::wayland() || ALLOWED.load(Ordering::SeqCst) || token_file().is_some_and(|file| file.exists())
@@ -195,7 +205,7 @@ async fn start() -> Result<Open, String> {
             ALLOWED.store(true, Ordering::SeqCst);
             // Each token works once: keep the new one.
             if let (Some(file), Some(token)) = (file, token) {
-                let _ = std::fs::write(file, token);
+                let _ = save_private(&file, &token);
             }
             Ok((desktop, session))
         }

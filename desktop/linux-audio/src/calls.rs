@@ -3,14 +3,15 @@
 //!
 //! Apps go by the names the rest of Eavesy already knows calls by.
 
-use std::collections::BTreeSet;
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufReader, Read};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-const EVERY: Duration = Duration::from_secs(2);
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// A word in the program's name, and the id Eavesy knows that app by.
 const APPS: &[(&str, &str)] = &[
@@ -31,30 +32,61 @@ const APPS: &[(&str, &str)] = &[
 ];
 
 pub fn watch() -> ! {
+    static DUMP: Mutex<Option<Child>> = Mutex::new(None);
+    let end = || {
+        if let Some(mut child) = DUMP.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    };
     // The app closes our stdin when it quits.
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        end();
         std::process::exit(0);
     });
     let mut last = None;
     loop {
-        let now = listening();
-        if now.is_some() && now != last {
-            crate::events::emit(json!({ "event": "mic", "precise": true, "apps": now }));
-            last = now;
+        // It prints everything once and then only what changes, so nothing
+        // runs while nothing happens.
+        let dump = Command::new("pw-dump").args(["--monitor", "--no-colors"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        if let Ok(mut child) = dump {
+            let output = child.stdout.take().expect("piped");
+            *DUMP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+            let mut objects = BTreeMap::new();
+            for changes in serde_json::Deserializer::from_reader(BufReader::new(output)).into_iter::<Vec<Value>>() {
+                let Ok(changes) = changes else { break };
+                apply(&mut objects, changes);
+                let now = Some(apps_in(objects.values()));
+                if now != last {
+                    crate::events::emit(json!({ "event": "mic", "precise": true, "apps": now }));
+                    last = now;
+                }
+            }
+            end();
         }
-        std::thread::sleep(EVERY);
+        // The sound server restarted, or isn't there.
+        std::thread::sleep(AGAIN);
     }
 }
 
-fn listening() -> Option<BTreeSet<String>> {
-    let output = Command::new("pw-dump").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    Some(apps_in(&serde_json::from_slice(&output.stdout).ok()?))
+/// Takes in one batch from `pw-dump --monitor`. A removed object comes
+/// without its info.
+fn apply(objects: &mut BTreeMap<u64, Value>, changes: Vec<Value>) {
+    for object in changes {
+        let Some(id) = object.get("id").and_then(Value::as_u64) else { continue };
+        if object.pointer("/info/props/media.class").and_then(Value::as_str).is_some_and(|class| class == "Stream/Input/Audio") {
+            objects.insert(id, object);
+        } else {
+            objects.remove(&id);
+        }
+    }
 }
 
-fn apps_in(dump: &Value) -> BTreeSet<String> {
-    let nodes = dump.as_array().into_iter().flatten().filter_map(|object| object.pointer("/info"));
-    nodes
+fn apps_in<'a>(objects: impl IntoIterator<Item = &'a Value>) -> BTreeSet<String> {
+    objects
+        .into_iter()
+        .filter_map(|object| object.get("info"))
         .filter(|info| info.get("state").and_then(Value::as_str) == Some("running"))
         .filter_map(|info| {
             let props = info.get("props")?;
@@ -68,7 +100,9 @@ fn apps_in(dump: &Value) -> BTreeSet<String> {
 }
 
 fn id_for(names: &str) -> Option<String> {
-    APPS.iter().find(|(word, _)| names.split(|c: char| !c.is_alphanumeric() && c != '-').any(|part| part.starts_with(word))).map(|(_, id)| id.to_string())
+    // "teams-for-linux" and "firefox2" are theirs; "teamspeak" and "zenity" aren't.
+    let named = |part: &str, word: &str| part.strip_prefix(word).is_some_and(|rest| !rest.starts_with(char::is_alphabetic));
+    APPS.iter().find(|(word, _)| names.split(|c: char| !c.is_alphanumeric() && c != '-').any(|part| named(part, word))).map(|(_, id)| id.to_string())
 }
 
 #[cfg(test)]
@@ -81,14 +115,41 @@ mod tests {
 
     #[test]
     fn a_call_is_named_by_the_app_taking_the_mic() {
-        let dump = json!([
+        let dump = [
             stream("zoom", "Stream/Input/Audio", "running"),
             stream("firefox", "Stream/Output/Audio", "running"),
             stream("slack", "Stream/Input/Audio", "idle"),
             stream("eavesy-capture", "Stream/Input/Audio", "running"),
             stream("gnome-control-center", "Stream/Input/Audio", "running"),
-        ]);
+        ];
         assert_eq!(apps_in(&dump), BTreeSet::from(["us.zoom.xos".to_string()]));
+    }
+
+    #[test]
+    fn a_call_ends_when_its_stream_goes_idle_or_away() {
+        let with_id = |id: u64, mut object: Value| {
+            object["id"] = id.into();
+            object
+        };
+        let call = || with_id(7, stream("zoom", "Stream/Input/Audio", "running"));
+        let mut objects = BTreeMap::new();
+        apply(&mut objects, vec![with_id(3, stream("firefox", "Stream/Output/Audio", "running")), call()]);
+        assert_eq!(apps_in(objects.values()).len(), 1);
+        apply(&mut objects, vec![with_id(7, stream("zoom", "Stream/Input/Audio", "idle"))]);
+        assert!(apps_in(objects.values()).is_empty());
+        apply(&mut objects, vec![call()]);
+        assert_eq!(apps_in(objects.values()).len(), 1);
+        apply(&mut objects, vec![json!({ "id": 7, "info": null })]);
+        assert!(objects.is_empty());
+    }
+
+    #[test]
+    fn a_name_that_only_starts_like_a_call_app_is_not_one() {
+        for other in ["teamspeak", "zenity", "operator", "slackware-updater"] {
+            assert_eq!(id_for(other), None, "{other}");
+        }
+        assert_eq!(id_for("teams-for-linux").as_deref(), Some("com.microsoft.teams2"));
+        assert_eq!(id_for("firefox-esr").as_deref(), Some("org.mozilla.firefox"));
     }
 
     #[test]

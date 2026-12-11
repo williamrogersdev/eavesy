@@ -164,7 +164,11 @@ fn run(out: &Path, with_mic: bool, remember: Option<&Path>, control: &Receiver<C
         let due = (elapsed.as_nanos() * u128::from(FPS) / 1_000_000_000) as u64;
         if due >= frames {
             if let Some(frame) = latest.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| !video.is_behind()) {
-                video.push_frame(&frame, frame_time(due), frame_time(due + 1) - frame_time(due))?;
+                if let Err(error) = video.push_frame(&frame, frame_time(due), frame_time(due + 1) - frame_time(due)) {
+                    // Out of disk space, say: end here and keep what there is.
+                    events::warning(&error.to_string());
+                    stop = true;
+                }
             }
             frames = due + 1;
         }
@@ -177,8 +181,10 @@ fn run(out: &Path, with_mic: bool, remember: Option<&Path>, control: &Receiver<C
                 mic_samples += count as u64;
                 sound = sound::mix(&sound, &voice);
             }
-            video.push_sound(&sound)?;
-            audio.push(&sound)?;
+            if let Err(error) = video.push_sound(&sound).and_then(|()| audio.push(&sound)) {
+                events::warning(&error.to_string());
+                stop = true;
+            }
             if last_level.elapsed() >= Duration::from_millis(100) {
                 last_level = Instant::now();
                 events::level(sound::rms(&sound));

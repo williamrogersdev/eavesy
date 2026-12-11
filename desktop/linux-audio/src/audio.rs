@@ -86,6 +86,8 @@ struct Open {
     level: TrackLevel,
 }
 
+const SEGMENT_RETRY_SEC: u64 = 10;
+
 /// The per-track segment files, and the threads finishing closed ones.
 struct Segments {
     dir: PathBuf,
@@ -95,16 +97,21 @@ struct Segments {
     started_at: u64,
     open: Vec<Open>,
     closing: Vec<JoinHandle<()>>,
+    /// No file could be opened: not tried again before this many samples.
+    retry_at: u64,
 }
 
 impl Segments {
     fn new(dir: PathBuf, segment_sec: f64) -> Self {
         let samples = |sec: f64| (sec * RATE as f64) as u64;
-        Self { dir, target: samples(segment_sec), cap: samples(hard_cap_sec(segment_sec)), index: 0, started_at: 0, open: Vec::new(), closing: Vec::new() }
+        Self { dir, target: samples(segment_sec), cap: samples(hard_cap_sec(segment_sec)), index: 0, started_at: 0, open: Vec::new(), closing: Vec::new(), retry_at: 0 }
     }
 
     fn push(&mut self, at: u64, tracks: &[(&'static str, Vec<f32>)], level: f64) {
         if self.open.is_empty() {
+            if at < self.retry_at {
+                return;
+            }
             self.started_at = at;
             for (track, _) in tracks {
                 let path = self.dir.join(format!("segment-{:06}-{track}.m4a", self.index));
@@ -112,6 +119,10 @@ impl Segments {
                     Ok(file) => self.open.push(Open { track, file, level: TrackLevel::default() }),
                     Err(error) => events::segment_error(&error.to_string()),
                 }
+            }
+            if self.open.is_empty() {
+                self.retry_at = at + SEGMENT_RETRY_SEC * RATE as u64;
+                return;
             }
         }
         let mut length = 0;

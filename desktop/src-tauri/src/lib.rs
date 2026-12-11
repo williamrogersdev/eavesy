@@ -361,9 +361,11 @@ pub fn run() {
 
             // Before any portal is asked for anything: they know Eavesy by this file.
             #[cfg(target_os = "linux")]
-            linux::paste::install(app.handle());
-            if let Err(error) = linux::desktop_entry::install() {
-                telemetry::capture("linux.desktop_entry", &error);
+            {
+                linux::paste::install(app.handle());
+                if let Err(error) = linux::desktop_entry::install() {
+                    telemetry::capture("linux.desktop_entry", &error);
+                }
             }
 
             if let Err(error) = sqlite::initialize(&handle) {

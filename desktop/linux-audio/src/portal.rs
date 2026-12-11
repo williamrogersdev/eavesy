@@ -48,10 +48,21 @@ pub fn screenshot(out: &Path) -> Result<()> {
         .map_err(|error| explain(error, "Screenshot"))?;
         file_path(taken.uri().as_str())
     })?;
-    // The portal leaves its file in Pictures; the capture folder is where it belongs.
+    // The portal made this file for this one request, and leaves it in Pictures.
+    // The capture folder is where it belongs.
     std::fs::copy(&file, out).with_context(|| format!("could not read {}", file.display()))?;
     let _ = std::fs::remove_file(&file);
     Ok(())
+}
+
+/// Written so that only this user can read it: it lets the screen be recorded
+/// without asking.
+fn save_private(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+    open.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    open.write_all(text.as_bytes())
 }
 
 fn file_path(uri: &str) -> Result<std::path::PathBuf> {
@@ -82,10 +93,9 @@ pub struct Shared {
 }
 
 /// Asks which screen or window to record. With `remember`, an earlier answer
-/// kept in that file is used without asking again.
-/// Asks which screen or window to record. Stops asking once `cancelled`: the
-/// desktop's dialog can stay open for as long as the user likes, and the app
-/// that wanted it may be gone.
+/// kept in that file is used without asking again. Stops asking once
+/// `cancelled`: the desktop's dialog can stay open for as long as the user
+/// likes, and the app that wanted it may be gone.
 pub fn share_screen(remember: Option<&Path>, cancelled: impl Fn() -> bool) -> Result<Shared> {
     let runtime = runtime()?;
     let what = "Screen recording";
@@ -110,7 +120,7 @@ pub fn share_screen(remember: Option<&Path>, cancelled: impl Fn() -> bool) -> Re
         if let Some(file) = remember {
             // Only a whole screen is worth remembering: a window won't be there next time.
             match streams.restore_token().filter(|_| stream.source_type() == Some(SourceType::MONITOR)) {
-                Some(token) => drop(std::fs::write(file, token)),
+                Some(token) => drop(save_private(file, token)),
                 None => drop(std::fs::remove_file(file)),
             }
         }
@@ -133,7 +143,18 @@ pub fn share_screen(remember: Option<&Path>, cancelled: impl Fn() -> bool) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::file_path;
+    use super::{file_path, save_private};
+
+    #[test]
+    fn a_kept_answer_is_readable_by_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("eavesy-token-{}", std::process::id()));
+        std::fs::write(&file, "an older, longer one").unwrap();
+        save_private(&file, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn a_portal_address_becomes_a_path() {

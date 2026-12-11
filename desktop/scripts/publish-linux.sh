@@ -27,11 +27,20 @@ cd "$REPO/web"
 put() { bunx wrangler r2 object put "eavesy-audio/downloads/linux/$1" --file "$2" --content-type "$3" --remote; }
 sha() { sha256sum | awk '{print $1}'; }
 
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
 # A released file never changes: installed copies and scripts may point at it.
 for file in "$DEB" "$APPIMAGE"; do
-  url="$SITE/api/downloads/linux/$(basename "$file")"
-  if curl --fail --silent --head "$url" >/dev/null && [[ "$(curl --fail --silent "$url" | sha)" != "$(sha <"$file")" ]]; then
-    echo "$(basename "$file") is already published with different bytes. Bump the version instead." >&2
+  name="$(basename "$file")"
+  status="$(curl --silent --show-error --output "$WORK/published" --write-out '%{http_code}' "$SITE/api/downloads/linux/$name")"
+  if [[ "$status" == 200 ]]; then
+    if ! cmp --silent "$WORK/published" "$file"; then
+      echo "$name is already published with different bytes. Bump the version instead." >&2
+      exit 1
+    fi
+  elif [[ "$status" != 404 ]]; then
+    echo "Can't tell whether $name is already published: the site answered $status. Nothing has been uploaded." >&2
     exit 1
   fi
 done
@@ -52,8 +61,10 @@ echo "▸ Making it the newest release"
 put eavesy-latest.deb "$DEB" application/vnd.debian.binary-package
 put eavesy-latest.AppImage "$APPIMAGE" application/vnd.appimage
 
-MANIFEST="$(mktemp)"
-trap 'rm -f "$MANIFEST"' EXIT
+MANIFEST="$WORK/latest.json"
+PREVIOUS="$WORK/previous.json"
+# Absent before the first release.
+bunx wrangler r2 object get eavesy-audio/downloads/linux/latest.json --file "$PREVIOUS" --remote || rm -f "$PREVIOUS"
 jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg base "$SITE/api/downloads/linux" \
   --rawfile deb "$DEB.sig" --rawfile appimage "$APPIMAGE.sig" '{
     version: $version,
@@ -66,9 +77,10 @@ jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg
 put latest.json "$MANIFEST" application/json
 
 for kind in deb appimage; do
-  offered="$(curl --fail --silent --show-error "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version)"
+  offered="$(curl --fail --silent --show-error "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version || true)"
   if [[ "$offered" != "$VERSION" ]]; then
-    echo "The updater offers '$offered' to a $kind install instead of $VERSION." >&2
+    echo "The updater offers '$offered' to a $kind install instead of $VERSION. Putting the last manifest back." >&2
+    if [[ -s "$PREVIOUS" ]]; then put latest.json "$PREVIOUS" application/json; fi
     exit 1
   fi
 done

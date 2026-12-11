@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X } from 'lucide-react';
+import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { invoke, useEvent } from './marking';
 import './styles.css';
@@ -195,7 +196,7 @@ function Agents() {
           maxLength={20000}
           onFocus={() => void invoke('agents_edit', { id: head.id })}
           onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && draft.trim()) send(); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' ? (
         <p className="ag-note">Approve or deny it in {head.origin?.app ?? 'Claude'}. Eavesy never approves tools for you.</p>
