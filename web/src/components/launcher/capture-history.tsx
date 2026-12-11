@@ -69,6 +69,7 @@ import {
   kindLabel,
   meetingBrief,
   meetingTitle,
+  noteTitle,
   plainTranscript,
   searchFocusOpens,
   timeOfDay,
@@ -141,7 +142,7 @@ function usePlayer(id: string) {
       setFailed(true);
     }
   };
-  return { playing, failed, toggle };
+  return { playing, failed, toggle, pause: () => audio.current?.pause() };
 }
 
 /** The full image over the panel. Esc, the close button or a click outside the image closes it. */
@@ -279,6 +280,51 @@ function Highlighted({ text, query }: { text: string; query: string }) {
         part.hit ? <mark key={i} className="ev-hl">{part.text}</mark> : part.text,
       )}
     </>
+  );
+}
+
+/** Keep the list mounted at its original scroll position while reading. */
+function NoteReader({ rec, heading, text, query, onBack, children }: {
+  rec: Recording;
+  heading: string;
+  text: string;
+  query: string;
+  onBack: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [full, setFull] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useEffect(() => {
+    if (!rec.transcriptTruncated) return;
+    let active = true;
+    setFull(null);
+    setFailed(false);
+    void loadRecordingDetails(rec).then((result) => {
+      if (active) setFull(plainTranscript(result.transcript ?? ''));
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [rec]);
+  return (
+    <dialog ref={dialog} role="dialog" data-state="open" aria-label={heading} className="ev-reader"
+      onCancel={onBack} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <header>
+        <Button size="sm" variant="quiet" onClick={onBack}>Back</Button>
+        <strong>{heading}</strong>
+        <span>{timeOfDay(rec.startedAt)}</span>
+        {children}
+      </header>
+      <div tabIndex={0} className="ev-reader-text" dir="auto">
+        {rec.transcriptTruncated && full === null
+          ? <span role="status">{failed ? 'Couldn’t load the full note. Go back and try again.' : 'Loading note…'}</span>
+          : <Highlighted text={rec.transcriptTruncated ? full ?? '' : text} query={query} />}
+      </div>
+    </dialog>
   );
 }
 
@@ -506,7 +552,8 @@ const CaptureRow = memo(function CaptureRow({
   const spoken = rec.source !== 'note' && !image && rec.source !== 'upload';
   // A meeting leads with its name and what it was about; the transcript waits behind a click.
   const meeting = filterOf(rec) === 'meetings' && !video;
-  const title = meeting ? meetingTitle(current) : null;
+  const readable = !meeting && !image && !video && !!text;
+  const title = meeting ? meetingTitle(current) : readable ? noteTitle(current, text) : null;
   const brief = useMemo(() => (meeting ? meetingBrief(current.summary) : null), [meeting, current.summary]);
   const [transcriptChosen, setTranscriptChosen] = useState<boolean | null>(null);
   useEffect(() => setTranscriptChosen(null), [query]);
@@ -576,10 +623,10 @@ const CaptureRow = memo(function CaptureRow({
       key={`${translation.language ?? ''}-${rewrite.text === null ? '' : `${rewrite.version.tone}:${rewrite.version.forAgents}`}`}
       text={shownText}
       query={query}
-      expanded={expanded}
+      expanded={!readable && expanded}
       onToggleExpand={toggleSelf}
       muted={rewrite.busy || translation.busy}
-      onExpand={!changed && current.transcriptTruncated ? expand : undefined}
+      onExpand={!readable && !changed && current.transcriptTruncated ? expand : undefined}
     />}
     {signedIn === true && rec.status === 'processing' && <div className="ev-sub">First pass. Refining in the cloud…</div>}
   </>;
@@ -653,6 +700,8 @@ const CaptureRow = memo(function CaptureRow({
   const onCardClick = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, summary, input, textarea, [role="menu"], .ev-viewer')) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    if (readable) { toggleSelf(true); return; }
     onSelect?.(rec.id);
     if (!image && (text || brief)) {
       if (!expanded && current.transcriptTruncated) {
@@ -715,6 +764,14 @@ const CaptureRow = memo(function CaptureRow({
           )}
           {body}
         </>
+      )}
+      {readable && expanded && (
+        <NoteReader rec={current} heading={title || kind.label} text={shownText} query={query} onBack={() => { player.pause(); toggleSelf(false); }}>
+          {playable && <Button size="sm" variant="quiet" disabled={player.failed} onClick={() => void player.toggle()}>
+            {player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio'}
+          </Button>}
+          <IconButton label={copyLabel} icon={Copy} onClick={copy} />
+        </NoteReader>
       )}
       {onResolveFlags && <ItemFlags items={flags} onDismiss={(ids) => onResolveFlags(ids, 'dismissed')} onFixed={(ids) => onResolveFlags(ids, 'fixed')} />}
       {trayOpen && (
@@ -826,8 +883,6 @@ export const CaptureHistory = memo(function CaptureHistory({
   searchRequest = null,
   captureRequest = null,
   onCaptureShown,
-  onKeepText,
-  onPasteNote,
   onPasteFiles,
   liveId,
   hasLive,
@@ -859,10 +914,6 @@ export const CaptureHistory = memo(function CaptureHistory({
   captureRequest?: { id: string; nonce: number } | null;
   /** It is on screen, or the user moved on: asking again takes a new request. */
   onCaptureShown: () => void;
-  /** Saves what is in the search as a note. */
-  onKeepText?: (text: string) => Promise<void>;
-  /** A note was pasted into the search: it belongs in the ask bar, where Return saves it. */
-  onPasteNote?: (text: string) => void;
   /** Files or images were pasted into the search: they are saved at once. */
   onPasteFiles?: () => void;
   /** Saved prompts the search can find; null when signed out or still loading. */
@@ -982,21 +1033,6 @@ export const CaptureHistory = memo(function CaptureHistory({
     });
     onCaptureShown();
   }, [captureRequest, visible, query, filter, scrollRef, onCaptureShown]);
-  const keeping = useRef(false);
-  const keepText = () => {
-    const text = query.trim();
-    if (!onKeepText || !text || keeping.current) return;
-    keeping.current = true;
-    runTask(async () => {
-      try {
-        await onKeepText(text);
-        setQuery((current) => (current.trim() === text ? '' : current));
-        flash('Saved as a note');
-      } finally {
-        keeping.current = false;
-      }
-    }, 'Couldn’t save that note');
-  };
   const selectRow = useCallback((id: string) => setSelectedId(id), []);
   const toggleExpandRow = useCallback((id: string, next: boolean) => {
     setExpandedIds((prev) => {
@@ -1053,17 +1089,12 @@ export const CaptureHistory = memo(function CaptureHistory({
               ref={searchRef}
               type="search"
               value={query}
-              placeholder="Search captures, transcripts, or /prompts…"
+              placeholder="Search your library"
               aria-label="Search captures"
               onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
               onPaste={(e) => {
-                // The panel opens with the keyboard here, so ⌘V to keep something lands in search too.
-                // Words copied from a spreadsheet or a document bring a picture of themselves along: the words win.
                 const text = e.clipboardData.getData('text/plain');
-                if (onPasteNote && wordsOverFiles(text, e.clipboardData.files)) {
-                  e.preventDefault();
-                  onPasteNote(text);
-                } else if (onPasteFiles && e.clipboardData.files.length) {
+                if (!wordsOverFiles(text, e.clipboardData.files) && onPasteFiles && e.clipboardData.files.length) {
                   e.preventDefault();
                   onPasteFiles();
                 }
@@ -1072,9 +1103,6 @@ export const CaptureHistory = memo(function CaptureHistory({
                 if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) pastePrompt(promptHits[0]);
-                } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onKeepText && !onlyPrompts && typed && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  if (!e.repeat) keepText();
                 } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && visible.length) {
                   e.preventDefault();
                   moveSelection(1);
@@ -1144,13 +1172,6 @@ export const CaptureHistory = memo(function CaptureHistory({
             else if (e.key === 'Enter' && selectedId) { e.preventDefault(); activateSelected(); }
           }}
         >
-          {typed && !onlyPrompts && onKeepText && (
-            <button type="button" className="ev-keep" onMouseDown={(e) => e.preventDefault()} onClick={keepText}>
-              <StickyNote size={14} strokeWidth={1.75} aria-hidden />
-              <span className="ev-keep-text">Save “{query.trim()}” as a note</span>
-              <Kbd keys="⌘↩" />
-            </button>
-          )}
           {promptHits.length > 0 && (
             <section className="ev-group" aria-label="Prompts">
               <h2 className="ev-gh">Prompts</h2>

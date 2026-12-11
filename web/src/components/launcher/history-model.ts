@@ -173,6 +173,14 @@ export function meetingTitle(rec: Pick<Recording, 'title'>): string | null {
   return title && !PLACEHOLDER_TITLES.has(title.toLowerCase()) ? title : null;
 }
 
+/** Skip generic labels and titles made by clipping the start of the transcript. */
+export function noteTitle(rec: Pick<Recording, 'title'>, text: string): string | null {
+  const title = meetingTitle(rec);
+  if (!title || /^(voice note|note|talk|dictation|untitled)$/i.test(title)) return null;
+  const start = title.toLowerCase().replace(/[.…]+$/, '').trim();
+  return text.trimStart().toLowerCase().startsWith(start) ? null : title;
+}
+
 export interface BriefSection { heading: string; items: string[] }
 /** What a meeting was about: a few sentences, then its decisions, action items and so on. */
 export interface MeetingBrief { overview: string; sections: BriefSection[] }

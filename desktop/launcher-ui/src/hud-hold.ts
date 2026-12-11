@@ -17,7 +17,7 @@ export const OVER_HOLD_MS = 10_000;
 /** The longest a hover can hold a result, however the pointer moves. */
 export const OVER_MAX_MS = 120_000;
 /** How long "Pasted" shows on the pill: the words are already in the app. */
-export const PASTED_HOLD_MS = 1600;
+export const PASTED_HOLD_MS = 950;
 /** How long "Copied" shows: time to read it. The words stay on the clipboard after it goes. */
 export const COPIED_HOLD_MS = 4000;
 /** How long a result stays once its Copy was pressed: it has been used, so

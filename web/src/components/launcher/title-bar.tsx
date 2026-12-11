@@ -112,10 +112,10 @@ export function TitleBar({
             type="button"
             aria-pressed={activeTab === 'captures'}
             className="ev-tb-tab"
-            title="Captures (⌘1)"
+            title="Library (⌘1)"
             onClick={() => onTabChange('captures')}
           >
-            Captures
+            Library
           </button>
           <button
             type="button"

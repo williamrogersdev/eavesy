@@ -38,7 +38,6 @@ export interface CaptureWithText extends Capture {
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
-const MAX_FOLDERS = 10_000;
 const TEXT_EXTENSIONS = new Set(['.md', '.txt']);
 const MEDIA_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.m4a', '.mp3', '.wav', '.mp4', '.mov', '.pdf']);
 const MANIFESTS = new Set(['meeting.json', 'capture.json']);
@@ -184,7 +183,6 @@ export function listCaptures(root: string): Capture[] {
   }
   const captures: Capture[] = [];
   for (const entry of entries) {
-    if (captures.length >= MAX_FOLDERS) break;
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     try {
       const capture = readCapture(join(root, entry.name));
@@ -228,7 +226,27 @@ export function getCapture(root: string, ref: string): CaptureWithText | null {
   return found ? { ...found, text: readText(found) } : null;
 }
 
+/** Keep kind=meeting compatible with older clients that expect all audio. */
+export const RECORDING_TYPES = ['voice', 'meeting', 'screen', 'other'] as const;
+export type RecordingType = typeof RECORDING_TYPES[number];
+
+export function recordingType(capture: Capture): RecordingType | undefined {
+  if (capture.kind !== 'meeting') return undefined;
+  switch (capture.source) {
+    case 'mic': case 'dictation': return 'voice';
+    case 'mixed': case 'both': case 'system': case 'desktop': return 'meeting';
+    case 'screen': return 'screen';
+    default: return 'other';
+  }
+}
+
+function matches(capture: Capture, opts: RecentOptions) {
+  return (!opts.kind || capture.kind === opts.kind)
+    && (!opts.recordingType || recordingType(capture) === opts.recordingType);
+}
+
 export interface RecentOptions {
+  recordingType?: RecordingType;
   kind?: Kind;
   limit?: number;
 }
@@ -236,7 +254,7 @@ export interface RecentOptions {
 export function recent(root: string, opts: RecentOptions = {}): Capture[] {
   const limit = clampLimit(opts.limit, 20);
   return listCaptures(root)
-    .filter((c) => !opts.kind || c.kind === opts.kind)
+    .filter((c) => matches(c, opts))
     .slice(0, limit);
 }
 
@@ -257,8 +275,11 @@ export function search(root: string, query: string, opts: SearchOptions = {}): S
   const limit = clampLimit(opts.limit, 20);
   const hits: SearchHit[] = [];
   for (const capture of listCaptures(root)) {
-    if (opts.kind && capture.kind !== opts.kind) continue;
-    const sources: [string, string][] = [['title', capture.title], ...Object.entries(readText(capture))];
+    if (!matches(capture, opts)) continue;
+    const files = readText(capture);
+    // The raw and cleaned transcripts often match byte for byte. Don't double their rank.
+    if (files['transcript.raw.md'] === files['transcript.md']) delete files['transcript.raw.md'];
+    const sources: [string, string][] = [['title', capture.title], ...Object.entries(files)];
     const lowered = sources.map(([name, body]) => [name, body.toLowerCase()] as const);
     if (!terms.every((term) => lowered.some(([, body]) => body.includes(term)))) continue;
     let score = 0;

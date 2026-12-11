@@ -99,7 +99,7 @@
    line: the tiles take the row, icon over name, and the project sits above. */
 .ev-toolbar { container: ev-toolbar / inline-size; }
 @container ev-toolbar (max-width: 600px) {
-  .ev-toolbar-row { flex-wrap: wrap; row-gap: 4px; }
+  .ev-toolbar-row { min-height: 80px; flex-wrap: wrap; row-gap: 4px; }
   .ev-toolbar-row .ev-toolbar-dest { order: -1; flex: 1 0 100%; justify-content: flex-end; }
   .ev-toolbar-row .ev-shelf { display: grid; flex: 1 0 100%; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; }
   .ev-toolbar-row .ev-seg { position: relative; flex-direction: column; justify-content: center; gap: 3px; width: auto; min-width: 0; height: 52px; padding: 4px 2px; }
@@ -268,7 +268,7 @@
 }
 .ev-row[data-selected='true'] {
   background: var(--ev-raised);
-  box-shadow: inset 0 0 0 1.5px var(--ev-brand), var(--ev-e-1);
+  box-shadow: inset 3px 0 var(--ev-ink-3);
 }
 /* Going with the next question: a manila highlight, like a tab stuck to the page. */
 .ev-row[data-attached] {
@@ -555,7 +555,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 10px 12px 14px;
+  padding: 2px 4px 2px 10px;
   border-radius: var(--ev-r-pop);
   background: var(--ev-pill);
   box-shadow: inset 0 0 0 1px var(--ev-pill-line);
@@ -566,15 +566,10 @@
 .ev-livebar-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ev-rec); }
 .ev-livebar-label { flex: none; font: 600 13px/1 var(--ev-font-round); }
 .ev-livebar-time { flex: none; font: 600 12px/1 var(--ev-font-round); color: var(--ev-pill-ink-2); font-variant-numeric: tabular-nums; }
-.ev-livebar-spacer { flex: 1; }
-.ev-livebar-lines { display: flex; flex-direction: column; gap: 2px; padding-right: 4px; }
-.ev-livebar-lines p {
-  margin: 0;
-  color: var(--ev-pill-ink-2);
-  font: var(--ev-t-body);
-  overflow-wrap: anywhere;
+.ev-livebar-spacer { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ev-pill-ink-2); font: var(--ev-t-body); }
+@container ev-toolbar (max-width: 600px) {
+  .ev-livebar { min-height: 80px; justify-content: center; }
 }
-.ev-livebar-lines p[data-latest] { color: var(--ev-pill-ink); }
 .ev-livebar-stop {
   display: inline-flex;
   flex: none;
@@ -1012,3 +1007,20 @@
 .ev-action-row { display: flex; gap: 8px; align-items: flex-start; font: var(--ev-t-small); color: var(--ev-ink); overflow-wrap: anywhere; }
 .ev-action-row input { flex: none; margin-top: 2px; accent-color: var(--ev-coat); }
 .ev-action-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+
+.ev-reader[open] {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% - 32px);
+  height: calc(100% - 32px);
+  padding: 0;
+  color: var(--ev-ink);
+  background: var(--ev-paper);
+  border: 1px solid var(--ev-line);
+  border-radius: var(--ev-r-pop);
+}
+.ev-reader::backdrop { background: var(--ev-paper); }
+.ev-reader header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid var(--ev-line); }
+.ev-reader strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-reader-text { overflow: auto; flex: 1; padding: 22px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ev-t-body); line-height: 1.65; user-select: text; -webkit-user-select: text; }

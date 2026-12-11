@@ -31,6 +31,7 @@ export type ComposerProps = {
   onFiles: (files: File[]) => void;
   /** Opens a native file picker instead of the browser one (the desktop app needs real paths). */
   onPick?: () => void;
+  active?: boolean;
   placeholder?: string;
   maxLines?: number;
   /** Set by a panel-level drag listener while a file hovers the panel. */
@@ -96,6 +97,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     onSaveError,
     onFiles,
     onPick,
+    active = true,
     placeholder = 'Paste, drop a file, or jot a note…',
     maxLines = 4,
     dragActive = false,
@@ -154,10 +156,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // Grow upward to maxLines, then scroll inside.
   useLayoutEffect(() => {
     const el = fieldRef.current;
-    if (!el) return;
+    if (!el || !active) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, maxLines * LINE + 8)}px`;
-  }, [draft, maxLines]);
+  }, [active, draft, maxLines]);
 
   const text = noteText(draft, pasted);
   const multiline = draft.includes('\n') || pasted !== null;
@@ -302,7 +304,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         placeholder={saved ? 'Saved' : pasted ? (onAsk ? 'Add a line, or ask about it' : 'Add a line, or press ⌘↩ to save') : placeholder}
-        aria-label={onAsk ? 'Ask Eavesy or write a note; paste or drop a file to save it' : 'New note, or paste or drop a file'}
+        aria-label={onAsk ? 'Ask Eavesy' : 'New note, or paste or drop a file'}
         aria-multiline="true"
         className="ev-composer-field"
         spellCheck
@@ -344,11 +346,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </Button>
           )}
         </>
-      ) : text ? (
-        <Button size="sm" variant="quiet" onClick={() => void save()} title={multiline ? 'Save (⌘↩)' : 'Save (↩)'}>
-          Save
+      ) : !onAsk ? (
+        <Button size="sm" variant="primary" disabled={!text} onClick={() => void save()} title={multiline ? 'Save (⌘↩)' : 'Save (↩)'}>
+          Save note
         </Button>
-      ) : footer && onAsk ? (
+      ) : footer ? (
         <button
           type="button"
           className="ev-send-btn"

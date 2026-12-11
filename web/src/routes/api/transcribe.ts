@@ -68,8 +68,11 @@ export const Route = createFileRoute('/api/transcribe')({
         if (limited) return limited;
 
         const url = new URL(request.url);
-        const prefs = await transcriptionPrefs(getDb(), actor.userId);
-        const entries = await dictionary.listForTranscription(getDb(), actor.userId);
+        const db = getDb();
+        const [prefs, entries] = await Promise.all([
+          transcriptionPrefs(db, actor.userId),
+          dictionary.listForTranscription(db, actor.userId),
+        ]);
         const requested = url.searchParams.get('language')?.trim().toLowerCase();
         const language = requested && isTranscriptionLanguage(requested) ? requested : prefs.language;
         // `voice=1` marks the user's own mic alone, such as a dictation.
@@ -86,7 +89,14 @@ export const Route = createFileRoute('/api/transcribe')({
             voiceNote,
             heardOnDevice,
           });
-          const repaired = await repairTranscript(result.text, { dictionary: entries, clean: voiceNote, ai: repairAi(getCloudflareContext<WorkersAiEnv>().env) });
+          // A desktop paste has a 20s end-to-end deadline including upload and
+          // recognition. Optional edits must not consume that whole window.
+          const repaired = await repairTranscript(result.text, {
+            dictionary: entries,
+            clean: voiceNote,
+            timeoutMs: voiceNote ? 1500 : undefined,
+            ai: repairAi(getCloudflareContext<WorkersAiEnv>().env),
+          });
           return Response.json({
             text: repaired.text,
             rawText: result.text,

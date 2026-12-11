@@ -97,3 +97,9 @@ test('an edit crossing timestamp boundaries is not moved into either speaker lin
   });
   expect(result.map(s => s.text)).toEqual(['first', 'second']);
 });
+
+test('a slow optional repair returns the recognized words within the caller budget', async () => {
+  const raw = 'Keep this sentence.';
+  const result = await repairTranscript(raw, { timeoutMs: 5, complete: () => new Promise<string>(() => {}) });
+  expect(result).toEqual({ text: raw, status: 'unavailable' });
+});

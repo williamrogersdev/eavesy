@@ -85,7 +85,7 @@ import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
 import { EAVESY_ACTIONS } from '@/lib/launcher/eavesy-actions';
-import { fuzzyMatch, looksLikeQuestion, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
+import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
 import type { Recording } from '@/lib/launcher/types';
 import { cn, formatDuration } from '@/lib/utils';
 
@@ -505,7 +505,7 @@ export function Spotlight() {
   useEffect(() => {
     if (!desktop) return;
     const trimmed = query.trim();
-    if (trimmed.startsWith('/') || trimmed.startsWith('~')) {
+    if (openMode === 'note' || trimmed.startsWith('/') || trimmed.startsWith('~')) {
       setRecordings([]);
       return;
     }
@@ -516,7 +516,7 @@ export function Spotlight() {
         .catch(() => { if (!cancelled) setRecordings([]); });
     }, trimmed ? 110 : 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [desktop, query, capturesStamp]);
+  }, [desktop, openMode, query, capturesStamp]);
 
   const live = capture?.phase === 'recording' && capture.sessionId ? capture : null;
   // A clock for the live row's elapsed time, running only while something records.
@@ -531,7 +531,7 @@ export function Spotlight() {
   useEffect(() => {
     const trimmed = query.trim();
     const isPath = trimmed.startsWith('/') || trimmed.startsWith('~');
-    if (!desktop || (!isPath && trimmed.length < 2)) {
+    if (!desktop || openMode === 'note' || (!isPath && trimmed.length < 2)) {
       setFiles([]);
       setFilesLoading(false);
       return;
@@ -556,7 +556,7 @@ export function Spotlight() {
     }, isPath ? 35 : 105);
 
     return () => window.clearTimeout(timer);
-  }, [desktop, query]);
+  }, [desktop, openMode, query]);
 
   /* ---- Built-in Eavesy & macOS System Commands --------------------------- */
   const commands = useMemo<BuiltinCommand[]>(() => {
@@ -687,12 +687,17 @@ export function Spotlight() {
     const q = query.trim();
     const out: SpotlightRow[] = [];
 
-    // A recording in progress is always first, whatever is typed: Enter stops it.
-    if (live?.sessionId) {
+    // Never let Return stop a recording while typing a note or query.
+    if (!q && !openMode && live?.sessionId) {
       out.push({ kind: 'live', id: `live:${live.sessionId}`, section: 'live', status: { ...live, sessionId: live.sessionId }, score: 100_000 });
     }
 
     // 1. Empty query: Favorites, Suggestions, Eavesy commands, recent captures.
+    // Quick note has one destination, even for a URL, calculation or question.
+    if (openMode === 'note') {
+      if (q) out.push({ kind: 'ask', id: 'ask:save', section: 'ask', mode: 'save', text: withPaste(q, pasted), score: 0 });
+      return out;
+    }
     if (!q) {
       const favApps = snapshot.apps
         .filter((a) => favoriteSet.has(a.id))
@@ -886,11 +891,11 @@ export function Spotlight() {
       const topHit = topCandidates[0];
       const topId = !calc && topHit && topHit.score >= 520 ? topHit.id : null;
 
-      // Quick note, or a note pasted in: Return keeps it.
-      const saveFirst = openMode === 'note' || holdsPaste(q, pasted);
+      // A pasted note can be saved directly.
+      const saveFirst = holdsPaste(q, pasted);
       const askRows: SpotlightRow[] = calc
         ? []
-        : (saveFirst ? (['save', 'ask'] as const) : (['ask', 'save'] as const)).map((mode) => ({
+        : (['save', 'ask'] as const).map((mode) => ({
             kind: 'ask' as const,
             id: `ask:${mode}`,
             section: 'ask',
@@ -898,16 +903,14 @@ export function Spotlight() {
             text: withPaste(q, pasted),
             score: 0,
           }));
-      // Quick note, or a question: Ask or save comes first. Otherwise Eavesy's
-      // own results (actions, then captures) come before apps and files.
-      const askFirst = saveFirst || looksLikeQuestion(q);
-      if (askFirst) out.push(...askRows);
+      // Ask requires deliberate selection. Question punctuation is not consent to send.
+      if (saveFirst) out.push(...askRows);
       if (topId && topHit) {
         out.push({ ...topHit, section: 'top' });
       }
       out.push(...matchedCmds.filter((r) => r.id !== topId));
       out.push(...matchedCaptures.filter((r) => r.id !== topId));
-      if (!askFirst) out.push(...askRows);
+      if (!saveFirst) out.push(...askRows);
       out.push(...matchedApps.filter((r) => r.id !== topId));
       out.push(...matchedFiles.filter((r) => r.id !== topId));
     }
@@ -982,7 +985,6 @@ export function Spotlight() {
           } else {
             await saveNote(row.text);
             setQuery('');
-            setOpenMode(null);
             flash('Saved note');
           }
           return;
@@ -1041,6 +1043,10 @@ export function Spotlight() {
   /* ---- Contextual Actions Menu (⌘K) -------------------------------------- */
   const actions = useMemo<SpotlightAction[]>(() => {
     if (!currentRow) return [];
+    if (openMode === 'note') return [{
+      id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
+      run: async () => { setActionsOpen(false); await executeRow(currentRow); },
+    }];
     const close = () => {
       setActionsOpen(false);
       focusSearch();
@@ -1329,7 +1335,7 @@ export function Spotlight() {
           },
         ];
     }
-  }, [currentRow, favoriteSet, flash, focusSearch, handleToggleFavorite, query]);
+  }, [currentRow, openMode, executeRow, favoriteSet, flash, focusSearch, handleToggleFavorite, query]);
 
   const filteredActions = useMemo(() => {
     const q = actionsQuery.trim().toLowerCase();
@@ -1520,7 +1526,7 @@ export function Spotlight() {
             <Search className="h-[18px] w-[18px]" strokeWidth={2.2} />
           </span>
           <label htmlFor={inputId} className="sr-only">
-            Search Eavesy, your captures, apps and files, or ask Eavesy
+            {openMode === 'note' ? 'Write a note' : 'Search your captures, apps and files'}
           </label>
           <input
             id={inputId}
@@ -1536,7 +1542,7 @@ export function Spotlight() {
               setQuery(e.target.value);
               setSelected(0);
             }}
-            placeholder={openMode === 'note' ? 'Write a note…' : 'Search, capture, or ask Eavesy…'}
+            placeholder={openMode === 'note' ? 'Write a note' : 'Search captures, apps and files'}
             onPaste={(e) => {
               const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
               // A note copied from a spreadsheet or a document brings a picture of itself along: the note wins.
@@ -1589,8 +1595,8 @@ export function Spotlight() {
         >
           {rows.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
-              <Search className="h-6 w-6 opacity-40" />
-              <p>{filesLoading ? 'Searching…' : `No matches for “${query}”`}</p>
+              {openMode === 'note' ? <StickyNote className="h-6 w-6 opacity-40" /> : <Search className="h-6 w-6 opacity-40" />}
+              <p>{openMode === 'note' ? 'Press Return to save a note' : filesLoading ? 'Searching…' : `No matches for “${query}”`}</p>
             </div>
           )}
 
@@ -1604,7 +1610,7 @@ export function Spotlight() {
                 {showHeader && (
                   <div className="flex items-center justify-between px-2.5 pb-1 pt-2.5 first:pt-1.5">
                     <span className="text-[11px] font-semibold text-[var(--ev-ink-3)]" style={{ font: 'var(--ev-t-small)' }}>
-                      {SECTION_TITLES[row.section]}
+                      {openMode === 'note' ? 'Quick note' : SECTION_TITLES[row.section]}
                     </span>
                     {row.section === 'files' && filesLoading && (
                       <span className="text-[10px] text-muted-foreground/70">Searching…</span>

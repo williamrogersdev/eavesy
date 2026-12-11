@@ -26,7 +26,10 @@ canonical names from `docs/plans/agent-architecture.md`:
 | `recent` | The newest captures, optionally of one `kind`. |
 | `get` | One capture's metadata and Markdown files. Screenshots and images are attached as MCP image content (4 MB each, 12 MB per call). |
 
-Kinds are `meeting`, `note`, `image` and `screenshot`.
+Kinds are `meeting`, `note`, `image` and `screenshot`. The legacy `meeting` kind includes all recordings.
+For calls, use `recent --recording-type meeting`. For dictated notes, try `search pricing --recording-type voice`.
+The MCP equivalent is `recording_type`. These filters use the audio source. Omit them to include imports and mic-only calls.
+Ask Eavesy chat threads are separate from the Recordings folder.
 
 Add it next to the hosted `eavesy` server (the Claude Code plugin's), under a
 different name:

@@ -1,5 +1,5 @@
 import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Layers, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
@@ -362,7 +362,6 @@ function useHudSettings(recording: boolean): {
   shotsShortcut: string;
   downloadsShortcut: string;
   noteShortcut: string;
-  overviewShortcut: string;
   screenShortcut: string;
   toggleShortcut: string;
   look: Look;
@@ -376,7 +375,6 @@ function useHudSettings(recording: boolean): {
   const [shotsShortcut, setShotsShortcut] = useState(() => tauri() ? '' : '⌥⇧S');
   const [downloadsShortcut, setDownloadsShortcut] = useState(() => tauri() ? '' : '⌥⇧D');
   const [noteShortcut, setNoteShortcut] = useState(() => tauri() ? '' : '⌥⇧N');
-  const [overviewShortcut, setOverviewShortcut] = useState(() => tauri() ? '' : '⌥⇧O');
   const [screenShortcut, setScreenShortcut] = useState(() => tauri() ? '' : '⌥⇧R');
   const [toggleShortcut, setToggleShortcut] = useState(() => tauri() ? '' : '⌘⇧Space');
   const [look, setLook] = useState<Look>(() => {
@@ -414,7 +412,6 @@ function useHudSettings(recording: boolean): {
     setShotsShortcut(raw.screenshots_hotkey ? prettyAccel(raw.screenshots_hotkey) : '');
     setDownloadsShortcut(raw.downloads_hotkey ? prettyAccel(raw.downloads_hotkey) : '');
     setNoteShortcut(raw.note_hotkey ? prettyAccel(raw.note_hotkey) : '');
-    setOverviewShortcut(raw.overview_hotkey ? prettyAccel(raw.overview_hotkey) : '');
     setScreenShortcut(raw.screen_hotkey ? prettyAccel(raw.screen_hotkey) : '');
     setToggleShortcut(raw.toggle_hotkey ? prettyAccel(raw.toggle_hotkey) : '');
     setTypeLive(raw.type_as_you_talk === true);
@@ -438,43 +435,7 @@ function useHudSettings(recording: boolean): {
   }, []);
   // Settings may have changed it since: each recording starts from what is saved.
   useEffect(() => { if (recording && tauri()) reloadShortcut(); }, [recording]);
-  return { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look, typeLive, setTypeLive };
-}
-
-interface SessionBadge {
-  active: number;
-  waiting: number;
-  leftovers: number;
-}
-
-function useSessionBadge(): SessionBadge {
-  const [badge, setBadge] = useState<SessionBadge>(() => {
-    if (tauri()) return { active: 0, waiting: 0, leftovers: 0 };
-    const params = new URLSearchParams(window.location.search);
-    return {
-      active: Number(params.get('active') ?? 3),
-      waiting: Number(params.get('waiting') ?? 1),
-      leftovers: Number(params.get('leftovers') ?? 0),
-    };
-  });
-  useEvent('sessions:badge', (payload) => {
-    const raw = payload as Partial<SessionBadge> | null;
-    if (raw && typeof raw.active === 'number') {
-      setBadge({ active: raw.active, waiting: raw.waiting ?? 0, leftovers: raw.leftovers ?? 0 });
-    }
-  });
-  useEffect(() => {
-    if (!tauri()) return;
-    void invoke('sessions_badge')
-      .then((raw) => {
-        const b = raw as Partial<SessionBadge> | null;
-        if (b && typeof b.active === 'number') {
-          setBadge({ active: b.active, waiting: b.waiting ?? 0, leftovers: b.leftovers ?? 0 });
-        }
-      })
-      .catch(() => {});
-  }, []);
-  return badge;
+  return { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, screenShortcut, toggleShortcut, look, typeLive, setTypeLive };
 }
 
 /**
@@ -554,8 +515,7 @@ function Hud() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, overviewShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
-  const sessionBadge = useSessionBadge();
+  const { shortcut, talkShortcut, hideShortcut, clipShortcut, shotsShortcut, downloadsShortcut, noteShortcut, screenShortcut, toggleShortcut, look: settingsLook, typeLive, setTypeLive } = useHudSettings(state?.phase === 'recording');
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [barStamp, setBarStamp] = useState<string | null>(null);
@@ -959,12 +919,15 @@ function Hud() {
     : wanted;
   // Otherwise, until its drawer is opened, a finished dictation is just a stamp on the pill.
   const receipt = state && !drawer ? finished : null;
+  // Pointer movement must not restart a successful paste receipt's timer.
+  const holdPointer = receipt === 'pasted' ? 'away' : pointer;
+  const holdMovement = receipt === 'pasted' ? 0 : pointerMoved;
 
   useEffect(() => {
     if (!state || editing || finding || choosing || saving || saveError || rewriting || pendingEdit.current || !HELD_PHASES.includes(state.phase)) return;
     // Only a screen recording makes Copy wait. One still waiting must not hold the next capture's result.
     const copy = copying && state.phase === 'done' && state.mode === 'video' ? 'waiting' : copied ? 'copied' : null;
-    const hold = holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice, copy);
+    const hold = holdMs(state.phase, holdPointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice, copy);
     if (hold === null) return;
     const sessionId = state.sessionId;
     const timeout = window.setTimeout(() => {
@@ -972,7 +935,7 @@ function Hud() {
       else setState({ ...state, phase: 'idle', message: null, notice: null });
     }, hold);
     return () => window.clearTimeout(timeout);
-  }, [state?.phase, state?.sessionId, pointer, pointerMoved, editing, finding, choosing, saving, saveError, draft, saveRevision, receipt, rewriting, state?.mode, state?.notice, copying, copied]);
+  }, [state?.phase, state?.sessionId, holdPointer, holdMovement, editing, finding, choosing, saving, saveError, draft, saveRevision, receipt, rewriting, state?.mode, state?.notice, copying, copied]);
 
   const cancelPeekDwell = () => {
     if (peekDwell.current !== null) window.clearTimeout(peekDwell.current);
@@ -985,7 +948,7 @@ function Hud() {
   });
   const openPeek = () => {
     const sessionId = state?.sessionId;
-    if (!sessionId || peekDwell.current !== null) return;
+    if (receipt === 'pasted' || !sessionId || peekDwell.current !== null) return;
     peekDwell.current = window.setTimeout(() => { peekDwell.current = null; void showDrawer(sessionId); }, PEEK_DWELL_MS);
   };
   // Words being edited keep their drawer, and Rust has to know that before it
@@ -1813,6 +1776,7 @@ function Hud() {
       <>
         {errorSay ?? learnedStamp ?? stamp}
         <span className="ctl-fill" />
+        {receipt === 'pasted' && <button type="button" className="ctl-btn" onClick={() => { if (state.sessionId) void showDrawer(state.sessionId); }}>Review</button>}
         {receipt === 'blocked' && <button type="button" className="ctl-btn" onClick={() => act('open_privacy_settings', { pane: 'accessibility' })}><ShieldCheck className="h-3.5 w-3.5" />Allow</button>}
         {receipt === 'blocked' && minimize}
       </>
@@ -1949,12 +1913,6 @@ function Hud() {
       void invoke('spotlight_show', { query: null, mode: null }).catch((error: unknown) => setActionError(hudError(error, 'Couldn’t open search')));
     };
 
-    const sessionsLabel = sessionBadge.waiting > 0
-      ? `${sessionBadge.waiting} waiting`
-      : sessionBadge.active > 0
-        ? String(sessionBadge.active)
-        : '';
-
     top = (
       <>
         {home}
@@ -2003,12 +1961,12 @@ function Hud() {
               <button
                 type="button"
                 className="ctl-omni-input ctl-omni-trigger"
-                aria-label={`Search, capture, or ask Eavesy${noteShortcut ? ` (Quick note ${noteShortcut})` : ''}`}
-                title="Search, capture, ask Eavesy, or jot a note · drop images here to keep them"
+                aria-label="Search"
+                title="Search apps, files and captures"
                 onClick={openSearch}
               >
                 <Search className="ctl-omni-icon h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>Search, capture, or ask…</span>
+                <span>Search</span>
               </button>
                 <button
                   type="button"
@@ -2028,21 +1986,13 @@ function Hud() {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => { closeCaptureMenu(); void act('toggle_overview'); }}
-          aria-label={sessionBadge.waiting > 0 ? `${sessionBadge.waiting} sessions waiting` : sessionBadge.active > 0 ? `${sessionBadge.active} active sessions` : 'Sessions overview'}
-          title={`Sessions & activity overview${overviewShortcut ? ` (${overviewShortcut})` : ''}`}
-          className={`ctl-btn ${sessionsLabel ? 'ctl-sessions-btn' : 'ctl-icon'}`}
-          data-waiting={sessionBadge.waiting > 0 || undefined}
-          data-active={sessionBadge.active > 0 || undefined}
-        >
-          {sessionBadge.waiting > 0 || sessionBadge.active > 0 ? (
-            <span className="ctl-sess-dot" data-waiting={sessionBadge.waiting > 0 || undefined} aria-hidden />
-          ) : (
-            <Layers className="h-3.5 w-3.5" aria-hidden />
-          )}
-          {sessionsLabel && <span className="ctl-sess-label">{sessionsLabel}</span>}
+        <button type="button" className="ctl-btn" title={noteShortcut ? `Quick note (${noteShortcut})` : 'Quick note'}
+          onClick={() => {
+            closeCaptureMenu();
+            if (tauri()) void invoke('spotlight_show', { query: null, mode: 'note' }).catch(() => setActionError('Couldn’t open Quick note'));
+            else flashBarStamp('Quick note');
+          }}>
+          <PencilLine className="h-3.5 w-3.5" />Note
         </button>
 
         {places}
@@ -2193,7 +2143,7 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       <div className="ctl-top">
-        {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div><span className="ctl-sep" aria-hidden />{places}{putAway}</>}
+        {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
       </div>
       {below && <div className="ctl-below" data-busy={rewriting || undefined} data-finding={finding || choosing || undefined} onMouseDown={(event) => event.stopPropagation()}>{below}</div>}
       {foot && <div className="ctl-foot" onMouseDown={(event) => event.stopPropagation()}>{foot}</div>}
