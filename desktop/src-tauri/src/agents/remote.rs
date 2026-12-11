@@ -211,7 +211,7 @@ enum Outcome<'a> {
 }
 
 async fn resolve(app: &AppHandle, cloud_id: &str, outcome: Outcome<'_>) -> Result<(), String> {
-    let credential = crate::settings::device_credential(app).ok_or("Connect this Mac to your Eavesy account first.")?;
+    let credential = crate::settings::device_credential(app).ok_or(crate::wording::per_os("Connect this Mac to your Eavesy account first.", "Sign in to Eavesy first."))?;
     let client = crate::sync::http_client().map_err(|error| error.to_string())?;
     let response = client
         .post(crate::base_url::join(&credential.base, &format!("/api/agents/inbox/{cloud_id}")))

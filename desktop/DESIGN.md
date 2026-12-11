@@ -118,7 +118,7 @@ Geometry (viewBox `0 0 64 64`, see `icons/mascot.svg` / `ui/mascot.tsx`):
 
 | state | pose | motion |
 |---|---|---|
-| `idle` | hat level, eyes open | blinks about every 6–9s (two out-of-step cycles, so it never feels looped). No breathing at sizes under 40px. |
+| `idle` | hat level, eyes open | blinks about every 6–9s (two out-of-step cycles, so it never feels looped). From 40px it also glances to one side and the other every 13s. Timers start each move; nothing loops while it rests. |
 | `listening` | hat tipped up off the brow, eyes wide | hat lifts `2u + level × 4u` and tilts −3°, body bobs `−2.5u × level`, 80ms linear transition (follows the mic level live, no keyframes) |
 | `thinking` | eyes drift up | eyes glance slowly side to side (3s) |
 | `happy` | `^ ^` eyes | eyes close into arcs and the body lifts 1.5u once (360ms). No hop, no sparkle under 40px. Back to idle after 1.4s. |

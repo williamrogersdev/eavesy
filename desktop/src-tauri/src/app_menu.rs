@@ -127,6 +127,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    // Off the Mac a menu bar would sit inside each window; the tray menu has it all.
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
     imp::hide_full_screen_item();
     let menu = build(app)?;
     #[cfg(target_os = "macos")]
@@ -357,7 +361,35 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::sync::Mutex;
+
+    static LAST: Mutex<Option<(i32, Option<String>)>> = Mutex::new(None);
+
+    pub fn remember_frontmost() {
+        if let Some(front) = frontmost() {
+            *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(front);
+        }
+    }
+    pub fn frontmost() -> Option<(i32, Option<String>)> {
+        let front = crate::linux::windows::front().filter(|front| front.pid != std::process::id() as i32);
+        match front {
+            Some(front) => Some((front.pid, front.app)),
+            None => is_active().then(|| LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())?,
+        }
+    }
+    pub fn activate_app() {}
+    pub fn is_active() -> bool {
+        crate::linux::windows::eavesy_in_front()
+    }
+    /// The window manager hands the keyboard back once Eavesy's window is gone.
+    pub fn return_focus() {}
+    pub fn hide_full_screen_item() {}
+    pub fn order_front_about_panel(_version: &str) {}
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     pub fn remember_frontmost() {}
     pub fn frontmost() -> Option<(i32, Option<String>)> {

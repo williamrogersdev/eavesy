@@ -577,7 +577,7 @@ fn not_recording(app: &AppHandle) {
     crate::commands::show_notice(
         app.clone(),
         "Eavesy isn’t recording this call".into(),
-        "It couldn’t start. Check Microphone and Screen Recording access in Eavesy’s setup, then choose Record a Meeting.".into(),
+        crate::wording::per_os("It couldn’t start. Check Microphone and Screen Recording access in Eavesy’s setup, then choose Record a Meeting.", "It couldn’t start. Check that your microphone is connected, then choose Record a Meeting.").into(),
     );
 }
 

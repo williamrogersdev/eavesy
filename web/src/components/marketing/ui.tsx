@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Link } from '@/components/ui/app-link';
-import { Apple } from 'lucide-react';
+import { Apple, Download } from 'lucide-react';
+import { isLinuxDesktop } from '@/lib/visitor-platform';
 import { cn } from '@/lib/utils';
 
 export const DOWNLOAD_HREF = '/download/mac?start=1';
@@ -9,15 +11,19 @@ const PRIMARY =
 
 export function DownloadButton({
   className,
-  label = 'Download for Mac',
+  label,
 }: {
   className?: string;
   label?: string;
 }) {
+  // The page is the same for everyone until it runs: the button then follows the computer it's on.
+  const [linux, setLinux] = useState(false);
+  useEffect(() => setLinux(isLinuxDesktop(navigator.userAgent)), []);
+  const Icon = linux ? Download : Apple;
   return (
-    <Link href={DOWNLOAD_HREF} className={cn(PRIMARY, className)}>
-      <Apple className="h-4 w-4" />
-      {label}
+    <Link href={linux ? '/download/linux' : DOWNLOAD_HREF} className={cn(PRIMARY, className)}>
+      <Icon className="h-4 w-4" />
+      {label ?? (linux ? 'Download for Linux' : 'Download for Mac')}
     </Link>
   );
 }

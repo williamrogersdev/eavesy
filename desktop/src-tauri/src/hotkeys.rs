@@ -530,6 +530,26 @@ pub fn register_all(app: &AppHandle, settings: &Settings) -> Vec<(Action, String
 }
 
 fn register_bindings(app: &AppHandle, bindings: &Bindings) -> Vec<(Action, String, HotkeyError)> {
+    // On Wayland the desktop takes them all at once, after asking the user.
+    #[cfg(target_os = "linux")]
+    if crate::linux::wayland() {
+        let mut failures = Vec::new();
+        let mut wanted = Vec::new();
+        for action in Action::ALL {
+            let accelerator = bindings.get(action).to_string();
+            match keys(&accelerator) {
+                Ok(None) => {}
+                Ok(Some(Keys::Plain { .. })) => match parse_accelerator(&accelerator) {
+                    Ok(shortcut) => wanted.push((action, accelerator, shortcut)),
+                    Err(error) => failures.push((action, accelerator, HotkeyError::invalid(error))),
+                },
+                Ok(Some(_)) => failures.push((action, accelerator, HotkeyError::invalid("fn works on macOS only"))),
+                Err(error) => failures.push((action, accelerator, HotkeyError::invalid(error))),
+            }
+        }
+        crate::linux::shortcuts::bind(app, wanted);
+        return failures;
+    }
     Action::ALL
         .into_iter()
         .filter_map(|action| {
@@ -544,6 +564,8 @@ fn unregister_everything(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
     #[cfg(target_os = "macos")]
     crate::fn_key::unbind();
+    #[cfg(target_os = "linux")]
+    crate::linux::shortcuts::release();
 }
 
 fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), HotkeyError> {
@@ -573,88 +595,60 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
     if app.global_shortcut().is_registered(shortcut) {
         return Err(HotkeyError::Taken { by: TakenBy::Other });
     }
-    let registered = match action {
-        Action::Toggle => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { toggle_launcher(app); }
-        }),
-        Action::Spotlight => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::spotlight::toggle(app); }
-        }),
-        Action::Dictation => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| match event.state {
-            ShortcutState::Pressed => crate::dictate::key_down(app),
-            ShortcutState::Released => crate::dictate::key_up(app),
-        }),
-        Action::Assistant => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| match event.state {
-            ShortcutState::Pressed => crate::dictate::talk_key_down(app),
-            ShortcutState::Released => crate::dictate::talk_key_up(app),
-        }),
-        Action::Screen => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::audio::toggle_screen_recording(app); }
-        }),
-        Action::Clipboard => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::clipboard::toggle(app, crate::clipboard::View::Clipboard); }
-        }),
-        Action::Screenshots => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::clipboard::toggle(app, crate::clipboard::View::Screenshots); }
-        }),
-        Action::Downloads => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::clipboard::toggle(app, crate::clipboard::View::Downloads); }
-        }),
-        Action::Fill => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::form_fill::fill(app); }
-        }),
-        Action::Note => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                crate::spotlight::open_with(app, crate::spotlight::Opened { mode: Some(crate::spotlight::OpenMode::Note), ..Default::default() });
-            }
-        }),
-        Action::Overview => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::sessions::toggle(app); }
-        }),
-        Action::ScreenContext => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                let Some(guard) = crate::screen_context::CaptureFlightGuard::try_acquire() else {
-                    return;
-                };
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    let _guard = guard;
-                    if let Err(err) = crate::screen_context::hide_panel_and_wait(&handle) {
-                        tracing::warn!("screen context aborted: {err}");
-                        show_launcher(&handle);
-                        return;
-                    }
-                    match crate::screen_context::capture_screen_context_inner(&handle) {
-                        Ok(draft) => show_launcher_and_emit_payload(&handle, EVENT_SCREEN_CONTEXT, draft),
-                        Err(err) => {
-                            tracing::warn!("screen context capture failed: {err}");
-                            show_launcher(&handle);
-                        }
-                    }
-                });
-            }
-        }),
-        Action::Screenshot => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::visual::take_screenshot_from_shortcut(app); }
-        }),
-        Action::Meeting => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::audio::toggle_meeting(app); }
-        }),
-        Action::VoiceNote => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed { crate::audio::toggle_voice_note(app); }
-        }),
-        Action::Control => app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || crate::hud::toggle_visible_on_main(&handle));
-            }
-        }),
-    };
+    let registered = app.global_shortcut().on_shortcut(shortcut, move |app, _shortcut, event| fire(app, action, event.state == ShortcutState::Pressed));
     // macOS refuses a hotkey another app already registered.
     registered.map_err(|e| {
         crate::telemetry::capture("hotkeys.register_one", &format!("{accelerator}: {e}"));
         HotkeyError::Taken { by: TakenBy::Other }
     })
+}
+
+/// What pressing a shortcut does, and for the ones that are held, letting go.
+pub fn fire(app: &AppHandle, action: Action, pressed: bool) {
+    match action {
+        Action::Dictation if pressed => crate::dictate::key_down(app),
+        Action::Dictation => crate::dictate::key_up(app),
+        Action::Assistant if pressed => crate::dictate::talk_key_down(app),
+        Action::Assistant => crate::dictate::talk_key_up(app),
+        _ if !pressed => {}
+        Action::Toggle => toggle_launcher(app),
+        Action::Spotlight => crate::spotlight::toggle(app),
+        Action::Screen => crate::audio::toggle_screen_recording(app),
+        Action::Clipboard => crate::clipboard::toggle(app, crate::clipboard::View::Clipboard),
+        Action::Screenshots => crate::clipboard::toggle(app, crate::clipboard::View::Screenshots),
+        Action::Downloads => crate::clipboard::toggle(app, crate::clipboard::View::Downloads),
+        Action::Fill => crate::form_fill::fill(app),
+        Action::Note => crate::spotlight::open_with(app, crate::spotlight::Opened { mode: Some(crate::spotlight::OpenMode::Note), ..Default::default() }),
+        Action::Overview => crate::sessions::toggle(app),
+        Action::ScreenContext => {
+            let Some(guard) = crate::screen_context::CaptureFlightGuard::try_acquire() else {
+                return;
+            };
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                let _guard = guard;
+                if let Err(err) = crate::screen_context::hide_panel_and_wait(&handle) {
+                    tracing::warn!("screen context aborted: {err}");
+                    show_launcher(&handle);
+                    return;
+                }
+                match crate::screen_context::capture_screen_context_inner(&handle) {
+                    Ok(draft) => show_launcher_and_emit_payload(&handle, EVENT_SCREEN_CONTEXT, draft),
+                    Err(err) => {
+                        tracing::warn!("screen context capture failed: {err}");
+                        show_launcher(&handle);
+                    }
+                }
+            });
+        }
+        Action::Screenshot => crate::visual::take_screenshot_from_shortcut(app),
+        Action::Meeting => crate::audio::toggle_meeting(app),
+        Action::VoiceNote => crate::audio::toggle_voice_note(app),
+        Action::Control => {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || crate::hud::toggle_visible_on_main(&handle));
+        }
+    }
 }
 
 /// Starts or stops dictation without opening the launcher, so focus stays in
@@ -841,7 +835,8 @@ pub fn startup_notice(failures: &[(Action, String, HotkeyError)], notes: &[Strin
     let mut lines: Vec<String> = failures.iter().map(|(action, accelerator, error)| error.describe(*action, accelerator)).collect();
     lines.extend(notes.iter().cloned());
     if lines.is_empty() { return None; }
-    Some(format!("{} Open Settings from the Eavesy menu bar icon to change it.", lines.join(" ")))
+    let bar = crate::wording::per_os("menu bar", "top bar");
+    Some(format!("{} Open Settings from the Eavesy {bar} icon to change it.", lines.join(" ")))
 }
 
 /// Talk to Eavesy used to default to ⌥Space, which Raycast, ChatGPT and Alfred
@@ -1100,6 +1095,7 @@ mod tests {
         assert_eq!(serde_json::to_value(HotkeyError::InputMonitoring).unwrap(), serde_json::json!({"kind": "inputMonitoring"}));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn startup_notice_names_the_failing_shortcut_and_why() {
         assert_eq!(startup_notice(&[], &[]), None);
@@ -1164,6 +1160,7 @@ mod tests {
         assert_eq!(serde_json::to_value(HotkeyError::Accessibility).unwrap(), serde_json::json!({"kind": "accessibility"}));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_old_option_space_default_moves_once_and_only_when_an_app_holds_it() {
         let raycast = |_: &str| Some("Raycast".to_string());

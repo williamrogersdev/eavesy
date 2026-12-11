@@ -33,6 +33,9 @@ pub(crate) fn glyphs(accelerator: &str) -> String {
         let rest: Vec<&str> = tokens.into_iter().filter(|t| !t.trim().eq_ignore_ascii_case(crate::hotkeys::FN)).collect();
         return format!("fn {}", glyphs(&rest.join("+")));
     }
+    if cfg!(target_os = "linux") {
+        return accelerator.split('+').map(|part| if part.trim().eq_ignore_ascii_case("cmd") { "Super" } else { part.trim() }).collect::<Vec<_>>().join("+");
+    }
     accelerator
         .split('+')
         .map(|part| match part.trim().to_ascii_lowercase().as_str() {
@@ -221,6 +224,14 @@ mod tests {
         assert_eq!(dock::badge(false), None);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shortcuts_are_spelled_out_on_linux() {
+        assert_eq!(glyphs("Cmd+Shift+D"), "Super+Shift+D");
+        assert_eq!(glyphs("Ctrl+Alt+Space"), "Ctrl+Alt+Space");
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn shortcuts_render_as_glyphs_and_fn_is_not_a_menu_accelerator() {
         assert_eq!(glyphs("Cmd+Shift+D"), "⌘⇧D");

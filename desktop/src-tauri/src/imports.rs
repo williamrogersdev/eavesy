@@ -437,7 +437,14 @@ fn clipboard_file_paths() -> Vec<PathBuf> {
     }
     paths
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn clipboard_file_paths() -> Vec<PathBuf> {
+    match crate::linux::clipboard::read() {
+        Some(crate::linux::clipboard::Contents::Files(files)) => files,
+        _ => Vec::new(),
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn clipboard_file_paths() -> Vec<PathBuf> { Vec::new() }
 
 /// Removes a capture from the history and moves its folder to the Trash.
@@ -525,18 +532,16 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
         if moved == YES { Ok(()) } else { Err("Couldn't move the capture to the Trash.".into()) }
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+use crate::linux::move_to_trash;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn move_to_trash(_path: &Path) -> Result<(), String> { Err("Delete is available on Mac.".into()) }
 
 /// Opens the recordings folder (~/Eavesy/Recordings by default) in Finder.
 #[tauri::command]
 pub fn open_recordings_folder(app: AppHandle) -> Result<(), String> {
     let root = fs_writer::recordings_root(&app)?;
-    std::process::Command::new("open")
-        .arg(&root)
-        .status()
-        .map_err(|error| format!("Couldn't open Finder: {error}"))
-        .and_then(|status| if status.success() { Ok(()) } else { Err("Finder couldn't open your Eavesy folder.".into()) })
+    crate::cmd::open(&root.to_string_lossy())
 }
 
 #[cfg(test)]

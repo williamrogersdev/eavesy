@@ -1,6 +1,6 @@
-# Testing without taking over your Mac
+# Testing without taking over your computer
 
-Two ways to test, neither of which needs your screen, mic, clipboard or
+Three ways to test, none of which needs your screen, mic, clipboard or
 keyboard. Agents should use these instead of computer use on your own
 desktop.
 
@@ -8,6 +8,7 @@ desktop.
 | --- | --- |
 | Web, workers, Rust, Swift, HUD/launcher UI | `scripts/test-local.sh` (headless, on the host) |
 | The installed Mac app: first run, permissions, menu bar, windows, paste | `desktop/scripts/vm-test.sh` (a throwaway macOS VM) |
+| The real Linux app | `desktop/scripts/linux-session.py` (a throwaway GNOME desktop) |
 
 ## Headless checks: `scripts/test-local.sh`
 
@@ -29,6 +30,30 @@ Notes for this machine's toolchain:
   you haven't agreed to the Xcode license, run `sudo xcodebuild -license` once.
 - On the macOS 27 SDK, `aws-lc-sys` fails to link. The script falls back to a
   26.x Command Line Tools SDK when one is installed.
+
+## The real Linux app: `desktop/scripts/linux-session.py`
+
+Runs a headless GNOME Shell with its own D-Bus, home folder, clipboard and
+PipeWire. Its microphone and speaker are made up, and it refuses to start when
+a real one is in reach. The desktop's own questions (shortcuts, sharing the
+screen, typing for you) appear in it as they would for a user.
+
+```bash
+desktop/scripts/linux-session.py up
+desktop/scripts/linux-session.py run                 # the debug build, or a path to another
+desktop/scripts/linux-session.py shot /tmp/a.png
+desktop/scripts/linux-session.py click 1085 288
+desktop/scripts/linux-session.py key super+shift+d
+desktop/scripts/linux-session.py play speech.wav     # into its microphone
+desktop/scripts/linux-session.py wins                # where each window is
+desktop/scripts/linux-session.py down
+```
+
+It draws without a graphics card, so something that repaints for no reason
+shows up as a busy `WebKitWebProcess`.
+
+`desktop/scripts/test-linux-packages.sh` starts a built `.deb` and AppImage on a
+virtual screen. CI runs it on every package it builds.
 
 ## The real app in a VM: `desktop/scripts/vm-test.sh`
 

@@ -157,6 +157,10 @@ pub fn misplaced() -> Option<Misplaced> {
 /// Where this copy runs from, as a fixed category for launch analytics, so
 /// stray copies (a disk image, a build folder) show up next to the real one.
 pub fn label() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() {
+        return "appimage";
+    }
     match std::env::current_exe() {
         Ok(exe) => location_label(&exe),
         Err(_) => "unknown",
@@ -164,6 +168,9 @@ pub fn label() -> &'static str {
 }
 
 fn location_label(exe: &Path) -> &'static str {
+    if cfg!(target_os = "linux") && exe.starts_with("/usr") {
+        return "package";
+    }
     let Some(bundle) = exe.ancestors().find(|p| p.extension().is_some_and(|ext| ext == "app")) else {
         return "unbundled";
     };
@@ -458,7 +465,8 @@ pub(crate) fn applescript_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', r"\\").replace('"', "\\\""))
 }
 
-#[cfg(test)]
+// Mac app bundles and disk images, made and moved with the Mac's own tools.
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

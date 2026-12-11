@@ -319,6 +319,7 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
   '/api/dictations/polish': {
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'tidies the caller’s own words with their vocabulary; nothing is stored' },
   },
+  '/api/downloads/linux/$file': { GET: { public: 'Public app download' } },
   '/api/downloads/mac/$file': { GET: { public: 'Public versioned app download' } },
   '/api/downloads/mac/latest': { GET: { public: 'Public app download' } },
   '/api/downloads/mac/update/$file': { GET: { public: 'Public app update artifacts' } },

@@ -67,9 +67,11 @@ async fn attach_to_meeting(app: &AppHandle, recording: &crate::meeting_attachmen
 }
 
 async fn take_screenshot(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let _yielded = crate::panel::yield_for_system_prompt(app);
     let output = tokio::time::timeout(std::time::Duration::from_secs(20), tokio::process::Command::new(audio::capture_bin(app)?)
         .arg("--screenshot").arg(path).kill_on_drop(true).output()).await
-        .map_err(|_| "Screenshot timed out. Check Screen Recording access.".to_string())?
+        .map_err(|_| crate::wording::per_os("Screenshot timed out. Check Screen Recording access.", "Your desktop didn’t send the screenshot in time. Try again.").to_string())?
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!("Could not capture screenshot: {}", engine_error(&String::from_utf8_lossy(&output.stdout))));
@@ -133,7 +135,7 @@ pub async fn paste_clip(app: AppHandle) -> Result<String, String> {
     Ok(id)
 }
 
-fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -215,7 +217,11 @@ pub(crate) fn copy_file(path: &std::path::Path) -> Result<(), String> {
         if written == YES { Ok(()) } else { Err("Could not copy the file.".into()) }
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_file(path: &std::path::Path) -> Result<(), String> {
+    crate::linux::clipboard::put(&crate::linux::clipboard::Contents::Files(vec![path.to_path_buf()]))
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn copy_file(_path: &std::path::Path) -> Result<(), String> { Err("File copying is available on Mac.".into()) }
 
 #[cfg(test)]

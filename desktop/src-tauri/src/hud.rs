@@ -423,12 +423,7 @@ fn refit_cocoa(from: (f64, f64, f64, f64), size: (f64, f64), keep_bottom: bool) 
 }
 
 fn frame_of(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
-    let (Ok(scale), Ok(position), Ok(size)) = (window.scale_factor(), window.outer_position(), window.outer_size()) else {
-        return None;
-    };
-    let position = position.to_logical::<f64>(scale);
-    let size = size.to_logical::<f64>(scale);
-    Some((position.x, position.y, size.width, size.height))
+    crate::frame::Framed::frame(window)
 }
 
 type Frame = (f64, f64, f64, f64);
@@ -986,6 +981,7 @@ pub fn collapse_from_panel_on_main(app: &AppHandle) {
 }
 
 fn show_unchecked(app: &AppHandle, state: &HudState) {
+    use crate::frame::Framed;
     let Some(window) = app.get_webview_window("hud") else {
         return;
     };
@@ -1000,11 +996,10 @@ fn show_unchecked(app: &AppHandle, state: &HudState) {
             Some(frame) => {
                 let low = crate::placement::in_lower_half(app, frame.x + frame.width / 2.0, frame.y, frame.height);
                 let frame = resting_for((frame.x, frame.y, frame.width, frame.height), low, rest);
-                let _ = window.set_size(tauri::LogicalSize::new(frame.width, frame.height));
-                let _ = window.set_position(tauri::LogicalPosition::new(frame.x, frame.y));
+                let _ = window.place((frame.x, frame.y, frame.width, frame.height), true);
             }
             None => {
-                let _ = window.set_size(tauri::LogicalSize::new(rest.0, rest.1));
+                let _ = window.fit(rest.0, rest.1);
                 crate::placement::place(app);
             }
         }
@@ -1039,11 +1034,7 @@ pub fn geometry_changed(app: &AppHandle) {
 
 fn follow_panel(app: &AppHandle) {
     let Some(main) = app.get_webview_window("main") else { return };
-    let (Ok(scale), Ok(position), Ok(size)) = (main.scale_factor(), main.outer_position(), main.outer_size()) else {
-        return;
-    };
-    let position = position.to_logical::<f64>(scale);
-    let size = size.to_logical::<f64>(scale);
+    let Some((left, top, panel_width, panel_height)) = crate::frame::Framed::frame(&main) else { return };
     let saved = prefs(app).frame;
     let (width, height) = resting_size(prefs(app).compact);
     // A control docked low opened the panel upwards: hand it back at the bottom.
@@ -1052,11 +1043,11 @@ fn follow_panel(app: &AppHandle) {
         None => settings::load(app).launcher_position.is_bottom(),
     };
     let y = if low {
-        position.y + size.height - height
+        top + panel_height - height
     } else {
-        position.y
+        top
     };
-    let frame = HudFrame { x: position.x + (size.width - width) / 2.0, y, width, height };
+    let frame = HudFrame { x: left + (panel_width - width) / 2.0, y, width, height };
     if prefs(app).frame != Some(frame) {
         update_prefs(app, |config| config.hud_frame = Some(frame));
     }
@@ -1314,9 +1305,14 @@ mod imp {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
+    use crate::frame::Framed;
     use tauri::{AppHandle, Manager, WebviewWindow};
     pub fn focus_editor(app: &AppHandle) {
-        if let Some(window) = app.get_webview_window("hud") { let _ = window.set_focus(); }
+        let Some(window) = app.get_webview_window("hud") else { return };
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(&window);
+        #[cfg(not(target_os = "linux"))]
+        let _ = window.set_focus();
     }
     pub fn hide(app: &AppHandle) { if let Some(window) = app.get_webview_window("hud") { let _ = window.hide(); } }
     pub fn refresh_shadow(_app: &AppHandle) {}
@@ -1324,10 +1320,14 @@ mod imp {
         let _ = window.show();
     }
     pub fn set_user_resizable(window: &WebviewWindow, limits: Option<((f64, f64), (f64, f64))>) {
+        // On Linux the size given next sets the limits of one that can't be.
+        #[cfg(target_os = "linux")]
+        if let Some((min, max)) = limits { crate::frame::limit(window, min, max); }
+        #[cfg(not(target_os = "linux"))]
         let _ = window.set_resizable(limits.is_some());
     }
     pub fn resize_from_top_left(window: &WebviewWindow, size: (f64, f64)) {
-        let _ = window.set_size(tauri::LogicalSize::new(size.0, size.1));
+        let _ = window.resize_to(size.0, size.1);
     }
     static PLACEMENT: std::sync::Mutex<Option<super::Placement>> = std::sync::Mutex::new(None);
 
@@ -1335,8 +1335,9 @@ mod imp {
         let Some(current) = super::frame_of(window) else { return };
         let mut placement = PLACEMENT.lock().unwrap_or_else(|error| error.into_inner());
         let ((x, y, width, height), anchor) = super::anchored_for(current, *placement, size, rest, keep_bottom, super::refit);
-        let _ = window.set_size(tauri::LogicalSize::new(width, height));
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        // A meeting's box keeps the limits it was just given.
+        let fixed = !super::MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = window.place((x, y, width, height), fixed);
         *placement = super::frame_of(window).map(|set| super::Placement { anchor, set });
     }
 }
@@ -1478,7 +1479,7 @@ mod tests {
         assert!(!opens_by_itself(&pasted, false));
         let copied = HudState { notice: Some("Copied — press ⌘V to paste".into()), ..pasted.clone() };
         assert!(opens_by_itself(&copied, true));
-        let blocked = HudState { notice: Some("Copied — allow Accessibility to paste automatically".into()), ..pasted.clone() };
+        let blocked = HudState { notice: crate::dictation::Delivery::CopiedNoAccessibility.notice().map(str::to_string), ..pasted.clone() };
         assert!(!opens_by_itself(&blocked, true));
         assert_eq!(receipt(&pasted), Some("pasted"));
         assert_eq!(receipt(&copied), Some("copied"));

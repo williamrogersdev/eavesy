@@ -42,6 +42,7 @@ export const MARKETING_ROUTES: RouteEntry[] = [
   { path: '/contact', changeFrequency: 'yearly', priority: 0.4 },
   { path: '/security', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/download/mac', changeFrequency: 'monthly', priority: 0.8 },
+  { path: '/download/linux', changeFrequency: 'monthly', priority: 0.7 },
   { path: '/privacy', changeFrequency: 'yearly', priority: 0.3 },
   { path: '/terms', changeFrequency: 'yearly', priority: 0.3 },
 ];

@@ -20,6 +20,7 @@ import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
 import { captureMediaUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
 import { prettyAccel } from '@/lib/launcher/accel';
+import { ON_LINUX } from '@/lib/launcher/platform';
 import {
   clock,
   dayLabel,
@@ -350,15 +351,15 @@ function ClipboardPanel() {
         if (query) setQuery(''); else void invoke('hide_clipboard');
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        use(!event.metaKey);
-      } else if (event.key === 'c' && event.metaKey && !event.shiftKey && !event.altKey) {
+        use(!(event.metaKey || (ON_LINUX && event.ctrlKey)));
+      } else if (event.key === 'c' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
         // ⌘C copies the selected item, unless you selected some of your search to copy.
         const field = input.current;
         if (field && field.selectionStart !== field.selectionEnd) return;
         if (!window.getSelection()?.isCollapsed) return;
         event.preventDefault();
         use(false);
-      } else if (event.key === 'Backspace' && event.metaKey) {
+      } else if (event.key === 'Backspace' && (event.metaKey || (ON_LINUX && event.ctrlKey))) {
         // With words in the search field, ⌘⌫ is the field's own: it deletes them, never a row.
         if (query) return;
         event.preventDefault();

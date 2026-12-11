@@ -250,8 +250,13 @@ fn toggle_card(app: &AppHandle, click: tauri::PhysicalPosition<f64>, item: tauri
     with_bar(|bar| bar.lost_focus_at = None);
     place_card(app, &window, click, item);
     let _ = window.emit("meeting:updated", with_bar(|bar| bar.shown.as_ref().map(|shown| shown.meeting.clone())));
-    let _ = window.show();
-    let _ = window.set_focus();
+    #[cfg(target_os = "linux")]
+    let _ = crate::linux::windows::show_with_keyboard(&window);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn build_card(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
@@ -268,6 +273,7 @@ fn build_card(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
         .visible(false)
         .accept_first_mouse(true)
         .build()?;
+    let _ = crate::frame::Framed::fit(&window, CARD_WIDTH, CARD_HEIGHT);
     above_capture_control(&window);
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -347,8 +353,7 @@ pub fn open_meeting_link(app: AppHandle, id: String) -> Result<(), String> {
         return Err("That link isn't one Eavesy opens.".into());
     }
     hide_card(&app);
-    let status = std::process::Command::new("open").arg(&url).stdin(std::process::Stdio::null()).status().map_err(|error| error.to_string())?;
-    if status.success() { Ok(()) } else { Err("macOS couldn't open the link.".into()) }
+    crate::cmd::open(&url)
 }
 
 #[tauri::command]
@@ -361,7 +366,7 @@ pub fn close_meeting_card(app: AppHandle) {
 pub fn fit_meeting_card(app: AppHandle, height: f64) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let height = if height.is_finite() { height.clamp(96.0, CARD_MAX_HEIGHT) } else { CARD_HEIGHT };
-        let _ = window.set_size(tauri::LogicalSize::new(CARD_WIDTH, height));
+        let _ = crate::frame::Framed::fit(&window, CARD_WIDTH, height);
     }
 }
 

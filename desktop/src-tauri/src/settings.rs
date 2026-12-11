@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-pub const DEFAULT_TOGGLE_HOTKEY: &str = "Cmd+Shift+Space";
+pub const DEFAULT_TOGGLE_HOTKEY: &str = if cfg!(target_os = "linux") { "Cmd+Shift+E" } else { "Cmd+Shift+Space" };
 /// Raycast/Spotlight replacement: instant app, file & capture search.
-pub const DEFAULT_SPOTLIGHT_HOTKEY: &str = "Cmd+Space";
+// On Linux, Super+Space changes the keyboard layout.
+pub const DEFAULT_SPOTLIGHT_HOTKEY: &str = if cfg!(target_os = "linux") { "Ctrl+Alt+Space" } else { "Cmd+Space" };
 pub const DEFAULT_DICTATION_HOTKEY: &str = "Cmd+Shift+D";
 /// Talk to Eavesy. Not ⌥Space, which Raycast, ChatGPT and Alfred all default
 /// to; not ⌃Space or ⌃⌥Space, which macOS uses to switch input sources (and
@@ -914,7 +915,40 @@ mod keychain {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod keychain {
+    use super::{Keychain, Legacy, DEVICE_TOKEN_SERVICE};
+    use crate::linux::keyring;
+
+    pub struct System;
+
+    impl Keychain for System {
+        fn read(&self, account: &str) -> Result<Option<String>, String> {
+            let Some(secret) = keyring::read(DEVICE_TOKEN_SERVICE, account)? else { return Ok(None) };
+            let token = String::from_utf8(secret).map_err(|_| "the stored credential is not text".to_string())?;
+            let token = token.trim().to_string();
+            Ok((!token.is_empty()).then_some(token))
+        }
+        fn write(&self, account: &str, token: &str) -> Result<(), String> {
+            keyring::write(DEVICE_TOKEN_SERVICE, account, "Eavesy sign-in", token.as_bytes())
+                .map_err(|error| format!("Eavesy couldn't save your sign-in. {error}"))
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            keyring::delete(DEVICE_TOKEN_SERVICE, account)
+        }
+        fn read_legacy(&self, _account: &str) -> Legacy {
+            Legacy::NotFound
+        }
+        fn delete_legacy(&self, _account: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn accounts(&self) -> Result<Vec<String>, String> {
+            keyring::accounts(DEVICE_TOKEN_SERVICE)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod keychain {
     use super::{Keychain, Legacy};
 

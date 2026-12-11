@@ -559,7 +559,7 @@ fn deliver(app: &AppHandle, paste: bool) -> &'static str {
         Err(error) => {
             use tauri_plugin_notification::NotificationExt;
             eprintln!("clipboard: {error}");
-            let _ = app.notification().builder().title("Copied, not pasted").body("Allow Eavesy in System Settings → Privacy & Security → Accessibility to paste for you. It's on your clipboard: press ⌘V.").show();
+            let _ = app.notification().builder().title("Copied, not pasted").body(crate::wording::per_os("Allow Eavesy in System Settings → Privacy & Security → Accessibility to paste for you. It's on your clipboard: press ⌘V.", "It's on your clipboard: press Ctrl+V. To have Eavesy paste for you, agree when your desktop asks.")).show();
             "copied"
         }
     }
@@ -708,6 +708,7 @@ fn install(app: &AppHandle) -> Result<(), String> {
         .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not build the clipboard panel: {e}"))?;
+    let _ = crate::frame::Framed::fit(&window, SIZE.0, SIZE.1);
     imp::install(app, &window)
 }
 
@@ -971,8 +972,13 @@ mod imp {
     pub fn start_file_drag(_app: &AppHandle, _path: &Path) -> Result<(), String> { Err("Dragging files out is available on Mac.".into()) }
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(window);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
 
     pub fn hide(app: &AppHandle) {
@@ -1094,7 +1100,26 @@ mod pasteboard {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod pasteboard {
+    use super::{Copied, IMAGE_LIMIT, TEXT_LIMIT};
+    use crate::linux::clipboard::{self, Contents};
+
+    pub use clipboard::change_count;
+
+    pub fn read() -> Option<Copied> {
+        match clipboard::read()? {
+            Contents::Files(files) => Some(Copied::file(files.first()?.to_string_lossy().into_owned())),
+            Contents::Text(text) => (!text.trim().is_empty() && text.len() <= TEXT_LIMIT).then(|| Copied::text(text)),
+            Contents::Image { width, height, rgba } => {
+                let png = crate::visual::encode_png(&rgba, width as u32, height as u32).ok()?;
+                (png.len() <= IMAGE_LIMIT).then(|| Copied::image(png, width as i64, height as i64))
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod pasteboard {
     pub fn change_count() -> Option<isize> { None }
     pub fn read() -> Option<super::Copied> { None }

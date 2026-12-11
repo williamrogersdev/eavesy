@@ -1169,7 +1169,18 @@ impl Action for OpenApp {
             };
             Ran { summary, detail: serde_json::Value::Null }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let wanted = self.name.trim();
+            let app = crate::linux::apps::installed().into_iter().find(|app| app.name.eq_ignore_ascii_case(wanted) || app.id.eq_ignore_ascii_case(wanted));
+            let summary = match app.map(|app| crate::linux::apps::open(&app.path)) {
+                Some(Ok(())) => format!("Opened {}", self.name),
+                Some(Err(error)) => format!("Couldn't open {}: {error}", self.name),
+                None => format!("Couldn't open {}: it isn't installed", self.name),
+            };
+            Ran { summary, detail: serde_json::Value::Null }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         Ran { summary: "Opening apps is supported on Mac.".into(), detail: serde_json::Value::Null }
     }
 }
@@ -1214,7 +1225,16 @@ impl Action for OpenPath {
             };
             Ran { summary, detail: serde_json::Value::Null }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let (done, opened) = if self.reveal { ("Revealed", crate::linux::reveal(&self.path)) } else { ("Opened", crate::linux::open(&self.path.to_string_lossy())) };
+            let summary = match opened {
+                Ok(()) => format!("{done} {}", self.path.display()),
+                Err(error) => format!("Couldn't open {}: {error}", self.path.display()),
+            };
+            Ran { summary, detail: serde_json::Value::Null }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         Ran { summary: "Opening paths is supported on Mac.".into(), detail: serde_json::Value::Null }
     }
 }
@@ -1250,7 +1270,14 @@ impl Action for FindFiles {
                 Err(error) => Ran { summary: format!("Search failed: {error}"), detail: serde_json::Value::Null },
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let mut paths = crate::linux::find_files(&self.folder, &self.query, self.limit * 4, Duration::from_secs(4));
+            paths.retain(|path| !is_sensitive_path(Path::new(path)) && !crate::spotlight::is_noisy_path(path));
+            paths.truncate(self.limit);
+            Ran { summary: format!("Found {} matching files", paths.len()), detail: serde_json::json!({ "paths": paths }) }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (&self.folder, self.limit);
             Ran { summary: "File search uses Spotlight on Mac.".into(), detail: serde_json::Value::Null }

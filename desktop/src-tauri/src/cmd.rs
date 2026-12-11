@@ -37,6 +37,17 @@ pub fn output<S: AsRef<OsStr>>(program: &str, args: &[S], timeout: Duration) -> 
     }
 }
 
+/// Opens a file, folder or link with the app the user chose for it.
+pub fn open(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return crate::linux::open(target);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let status = Command::new("open").arg(target).stdin(Stdio::null()).status().map_err(|error| format!("couldn't run open: {error}"))?;
+        if status.success() { Ok(()) } else { Err("macOS couldn't open it.".into()) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

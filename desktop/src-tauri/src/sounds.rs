@@ -62,7 +62,14 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod imp {
+    pub fn play(name: &str) {
+        crate::linux::play(if name == "Tink" { "audio-volume-change" } else { "message" });
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     pub fn play(_name: &str) {}
 }

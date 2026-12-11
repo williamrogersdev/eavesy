@@ -11,7 +11,7 @@
       "cwd": "../launcher-ui"
     },
     "beforeBuildCommand": {
-      "script": "sh scripts/prebuild.sh",
+      "script": "bash scripts/prebuild.sh",
       "cwd": ".."
     }
   },
@@ -29,6 +29,7 @@
         "minHeight": 320,
         "center": false,
         "resizable": true,
+        "maximizable": false,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

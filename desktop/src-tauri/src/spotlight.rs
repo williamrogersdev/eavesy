@@ -156,6 +156,7 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
     .accept_first_mouse(true)
     .build()
     .map_err(|e| format!("could not build the spotlight panel: {e}"))?;
+    let _ = crate::frame::Framed::fit(&window, SIZE.0, SIZE.1);
     imp::install(app, &window)
 }
 
@@ -339,8 +340,13 @@ mod imp {
     }
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(window);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
 
     pub fn hide(app: &AppHandle) {
@@ -433,7 +439,30 @@ async fn discover_apps(app: &AppHandle, icon_dir: Option<&Path>) -> Vec<RawDisco
         }
         discover_apps_fallback()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        let icons = icon_dir.map(Path::to_path_buf);
+        let found = tokio::task::spawn_blocking(move || {
+            crate::linux::apps::installed()
+                .into_iter()
+                .map(|app| RawDiscoveredApp {
+                    icon_path: icons.as_deref().and_then(|folder| crate::linux::apps::cache_icon(&app, folder)),
+                    name: app.name,
+                    path: app.path,
+                    bundle_id: Some(app.id),
+                    category: None,
+                    is_running: false,
+                    is_active: false,
+                    pid: None,
+                    last_used_ms: None,
+                    use_count: None,
+                })
+                .collect()
+        });
+        found.await.unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (app, icon_dir);
         Vec::new()
@@ -1164,7 +1193,28 @@ pub async fn search_files(
             .collect()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs::home_dir();
+        let root = directory.map(PathBuf::from).filter(|path| path.is_dir()).or_else(|| home.clone()).unwrap_or_else(|| PathBuf::from("/"));
+        let query = q.to_string();
+        let found = tokio::task::spawn_blocking(move || crate::linux::find_files(&root, &query, capped_limit * 4, Duration::from_millis(900)));
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut scored: Vec<(f64, FileResult)> = found
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|path| !is_noisy_path(path))
+            .filter_map(|path| {
+                let file = build_file_result(Path::new(path), home.as_deref())?;
+                let name = fuzzy_match_score(q, &file.name, &file.parent_display).unwrap_or(60.0);
+                Some((name + recency_boost(now, file.modified_ms, 55.0) + if file.is_dir { 12.0 } else { 0.0 }, file))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+        scored.into_iter().take(capped_limit).map(|(_, file)| file).collect()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = directory;
         Vec::new()
@@ -1343,7 +1393,9 @@ pub fn open_app_path(
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return crate::linux::apps::open(trimmed);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err("Launching applications is supported on macOS.".to_string())
     }
@@ -1441,7 +1493,9 @@ pub fn open_file_path(
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return if reveal { crate::linux::reveal(Path::new(trimmed)) } else { crate::linux::open(trimmed) };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = reveal;
         Err("Opening files is supported on macOS.".to_string())
@@ -1467,7 +1521,9 @@ pub fn open_safe_url(app: &AppHandle, url: &str, hide_panel: bool) -> Result<(),
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return crate::linux::open(trimmed);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err("Opening URLs is supported on macOS.".to_string())
     }

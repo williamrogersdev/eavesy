@@ -541,7 +541,20 @@ fn split_wav(bytes: &[u8], secs: usize) -> Option<Vec<Vec<u8>>> {
     )
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn transcode_to_wav(input: &Path) -> Option<PathBuf> {
+    let engine = std::env::current_exe().ok()?.parent()?.join(crate::audio::ENGINE);
+    let out = std::env::temp_dir().join(format!("eavesy-{}.wav", uuid::Uuid::new_v4()));
+    let status = std::process::Command::new(engine).arg("--to-wav").arg(input).arg("--output").arg(&out).status();
+    if status.is_ok_and(|status| status.success()) && out.exists() {
+        Some(out)
+    } else {
+        let _ = std::fs::remove_file(&out);
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn transcode_to_wav(_input: &Path) -> Option<PathBuf> {
     None
 }

@@ -235,8 +235,15 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RecentLogs {
 
 /// `~/Library/Logs/com.eavesy.desktop`, the same folder Tauri's
 /// `app_log_dir` resolves to on macOS. Known before the app handle exists.
+#[cfg(not(target_os = "linux"))]
 pub fn log_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join("Library/Logs").join(IDENTIFIER))
+}
+
+/// `~/.local/share/com.eavesy.desktop/logs`, where Tauri's is on Linux.
+#[cfg(target_os = "linux")]
+pub fn log_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|data| data.join(IDENTIFIER).join("logs"))
 }
 
 fn init_logging() -> Option<WorkerGuard> {

@@ -164,6 +164,15 @@ fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool) -> Result<
         generation
     };
 
+    #[cfg(target_os = "linux")]
+    {
+        let _ = crate::linux::clipboard::set_selection(text);
+        if let Err(error) = crate::dictation::press_paste() {
+            // The words stay on the clipboard: nothing is put back.
+            restore().cancel();
+            return Err(format!("{error}. The text is on your clipboard: press Ctrl+V to paste it."));
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         let learning_target = if learn { crate::paste_learning::capture() } else { None };
@@ -173,10 +182,11 @@ fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool) -> Result<
             eprintln!("paste: {error}");
             // The words stay on the clipboard for ⌘V: nothing is put back.
             restore().cancel();
-            let message = "Couldn't paste automatically. Grant Accessibility to Eavesy in System \
-                 Settings → Privacy & Security → Accessibility. The text is on your \
-                 clipboard — press ⌘V to paste it now."
-                .to_string();
+            let message = crate::wording::per_os(
+                "Couldn't paste automatically. Grant Accessibility to Eavesy in System Settings → Privacy & Security → Accessibility. The text is on your clipboard — press ⌘V to paste it now.",
+                "Couldn't paste automatically. The text is on your clipboard: press Ctrl+V to paste it now.",
+            )
+            .to_string();
             let _ = app
                 .notification()
                 .builder()
@@ -336,7 +346,32 @@ mod clip {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod clip {
+    use crate::linux::clipboard::{self, Contents};
+
+    /// The clipboard, and what was selected: a paste sets both.
+    pub struct Snapshot(Option<Contents>, Option<String>);
+
+    pub use clipboard::change_count;
+
+    /// None for a password manager's copy: it must not be put back.
+    pub fn snapshot() -> Option<Snapshot> {
+        let contents = clipboard::read()?;
+        Some(Snapshot(Some(contents), clipboard::selection()))
+    }
+
+    pub fn put_back(snapshot: &Snapshot) {
+        if let Some(contents) = &snapshot.0 {
+            let _ = clipboard::put(contents);
+        }
+        if let Some(text) = &snapshot.1 {
+            let _ = clipboard::set_selection(text);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod clip {
     pub struct Snapshot;
     pub fn change_count() -> Option<isize> {
@@ -891,8 +926,8 @@ pub async fn pair_device(app: AppHandle) -> Result<(), String> {
     let cancelled = matches!(&result, Err(e) if e == PAIR_CANCELLED);
     if !cancelled {
         let (title, body) = match &result {
-            Ok(()) => ("Signed in", "Eavesy for Mac is connected to your account.".to_string()),
-            Err(e) => ("Couldn't connect this Mac", e.clone()),
+            Ok(()) => ("Signed in", crate::wording::per_os("Eavesy for Mac is connected to your account.", "Eavesy is connected to your account.").to_string()),
+            Err(e) => (crate::wording::per_os("Couldn't connect this Mac", "Couldn't connect this computer"), e.clone()),
         };
         let _ = app.notification().builder().title(title).body(body).show();
     }
@@ -960,11 +995,8 @@ async fn pair_device_inner(app: &AppHandle, generation: u64) -> Result<(), Strin
         return Err("The server returned a sign-in link on a different site, so it was not opened.".to_string());
     }
 
-    #[cfg(target_os = "macos")]
-    std::process::Command::new("open")
-        .arg(&pairing.verification_url)
-        .status()
-        .map_err(|e| format!("could not open your browser: {e}"))?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    crate::cmd::open(&pairing.verification_url).map_err(|e| format!("could not open your browser: {e}"))?;
 
     const POLL_INTERVAL_SEC: u64 = 2;
     let window_sec = pairing.expires_in_sec.unwrap_or(600);

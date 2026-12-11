@@ -1,0 +1,77 @@
+---
+title: Install the Linux app
+description: Requirements, installing the .deb or the AppImage, what your desktop asks, and what differs from the Mac app.
+category: Getting started
+order: 3
+---
+
+## Requirements
+
+- A 64-bit Intel or AMD computer.
+- Ubuntu 22.04 or Debian 12, or newer. Other distributions with PipeWire can
+  use the AppImage.
+
+Eavesy is tested on Ubuntu with GNOME and Wayland.
+
+## Install
+
+Get either file from [eavesy.com/download/linux](/download/linux).
+
+**Ubuntu and Debian.** Open `Eavesy.deb` with App Center, or run:
+
+```bash
+sudo apt install ./Eavesy.deb
+```
+
+**Any other Linux.** An AppImage is one file that runs without installing:
+
+```bash
+chmod +x Eavesy.AppImage
+./Eavesy.AppImage
+```
+
+Keep it somewhere it can stay. Eavesy adds itself to your app menu from there.
+
+Eavesy updates itself either way. Updating the `.deb` asks for your password.
+
+## What your desktop asks
+
+On Wayland, apps can't take keys, see the screen or type into other apps by
+themselves. Your desktop asks you each time one wants to:
+
+| It asks about | When | Needed for |
+| --- | --- | --- |
+| Shortcuts | The first start | Opening Eavesy and starting Talk from any app |
+| Sharing the screen | Your first video | Video. It remembers a whole screen, not a single window |
+| Controlling the keyboard | The first time Talk pastes | Pasting text where your cursor is |
+
+Shortcuts from any app need GNOME 48, KDE Plasma 6 or an X11 session. Without
+them, open Eavesy from its icon in the top bar.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| `Super+Shift+E` | Open Eavesy |
+| `Super+Shift+D` | Talk |
+| `Ctrl+Alt+Space` | Search |
+| `Alt+Shift+4` | Screenshot |
+| `Alt+Shift+R` | Record the screen |
+| `Alt+Shift+V` | Clipboard history |
+
+Change them under **Settings → Shortcuts**.
+
+## What differs from the Mac app
+
+- There is no on-device speech recognition, so there are no live captions, and
+  Talk's text waits for the cloud transcript. Sign in to get it.
+- Recording, screenshots, notes and clipboard history work without an account.
+
+## If something doesn't work
+
+- **No sound is recorded.** Eavesy records through PipeWire. Check that
+  `wpctl status` lists your microphone.
+- **The icon is missing from the top bar.** GNOME needs the AppIndicator
+  extension for it, which Ubuntu already has. The shortcuts work without it.
+- **Signing in doesn't last.** Eavesy keeps its token in your keyring. Make
+  sure GNOME Keyring or KWallet is running and unlocked.

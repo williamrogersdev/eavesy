@@ -129,6 +129,8 @@ pub fn reveal_in_finder(app: AppHandle, meeting_id: String) -> Result<(), String
             return Err("Finder could not reveal that recording folder".to_string());
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::linux::open(&target)?;
     Ok(())
 }
 

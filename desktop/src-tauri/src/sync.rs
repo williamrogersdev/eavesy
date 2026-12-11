@@ -168,7 +168,7 @@ fn set_signed_out<R: Runtime>(app: &AppHandle<R>, signed_out: bool) {
     }
     crate::telemetry::capture("recording upload paused", "device credential rejected");
     if let Some(app) = crate::ui::wry(app) {
-        let message = "Eavesy is signed out. Recordings are kept on this Mac and will upload after you reconnect your account.";
+        let message = crate::wording::per_os("Eavesy is signed out. Recordings are kept on this Mac and will upload after you reconnect your account.", "Eavesy is signed out. Recordings are kept on this computer and will upload after you reconnect your account.");
         // Only over a control with nothing on it (`signed_out_may_replace`).
         // The notification below and `sync:status` carry the message either way.
         crate::hud::set_state_if(
@@ -316,7 +316,7 @@ pub(crate) fn report_recovery_wait<R:Runtime>(app:&AppHandle<R>,error:&str) {
     if let Some(app)=crate::ui::wry(app) {
         use tauri_plugin_notification::NotificationExt;
         let _=app.notification().builder().title("Sync is waiting for local files")
-            .body("Recordings are safe on this Mac. Choose your recordings folder again in Settings, or restart Eavesy if syncing stays paused.")
+            .body(crate::wording::per_os("Recordings are safe on this Mac. Choose your recordings folder again in Settings, or restart Eavesy if syncing stays paused.", "Recordings are safe on this computer. Choose your recordings folder again in Settings, or restart Eavesy if syncing stays paused."))
             .show();
     }
 }

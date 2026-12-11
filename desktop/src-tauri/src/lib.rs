@@ -11,6 +11,8 @@ mod audio_upload;
 mod base_url;
 mod captions;
 mod capture_sync;
+#[cfg(target_os = "linux")]
+mod linux;
 mod live;
 mod live_transcript;
 mod live_edit;
@@ -25,6 +27,7 @@ mod work_queue;
 mod history_search;
 #[cfg(target_os = "macos")]
 mod fn_key;
+mod frame;
 mod front_window;
 mod shortcut_conflicts;
 mod hotkeys;
@@ -69,6 +72,7 @@ mod sqlite;
 mod standby;
 mod transcribe;
 mod walkthrough;
+mod wording;
 mod walkthrough_agent;
 mod learning;
 mod paste_learning;
@@ -86,6 +90,8 @@ pub fn run() {
     // Claude Code hooks run this binary; they must not start the app.
     if agents::hook::maybe_run() { return; }
     if walkthrough_agent::maybe_run() { return; }
+    #[cfg(target_os = "linux")]
+    linux::choose_display();
     let _error_reporting = telemetry::init();
     #[cfg(target_os = "macos")]
     match install_location::open_existing_installation() {
@@ -349,8 +355,17 @@ pub fn run() {
             let handle = app.handle().clone();
             assistant::init(&handle);
             // Check the capture engine's signature now, off the main thread, so the first capture doesn't wait.
-            if let Some(engine) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("SwiftAudio"))).filter(|path| path.exists()) {
+            if let Some(engine) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(audio::ENGINE))).filter(|path| path.exists()) {
                 sidecar_trust::warm(engine);
+            }
+
+            // Before any portal is asked for anything: they know Eavesy by this file.
+            #[cfg(target_os = "linux")]
+            {
+                linux::paste::install(app.handle());
+                if let Err(error) = linux::desktop_entry::install() {
+                    telemetry::capture("linux.desktop_entry", &error);
+                }
             }
 
             if let Err(error) = sqlite::initialize(&handle) {
