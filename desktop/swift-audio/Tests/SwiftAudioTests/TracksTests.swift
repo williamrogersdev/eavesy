@@ -21,11 +21,31 @@ final class TracksTests: XCTestCase {
         frame[1] = .infinity
         level.observe(frame)
         XCTAssertEqual(level.activeMs, 0)
+        XCTAssertEqual(level.peakRms, 0)
         for i in 0..<240 { frame[i] = 0.25 }
         level.observe(frame)
         XCTAssertEqual(level.activeMs, 5)
         XCTAssertEqual(level.peakRms, 0.25, accuracy: 0.001)
         XCTAssertNotNil(EventEmitter.line(["peakRms": level.peakRms]))
+    }
+
+    func testSegmentSurvivesMissingRecoveryFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sidecar = dir.appendingPathComponent("segment.json")
+        let manifest = ["path": "segment.m4a"]
+        var failures: [String] = []
+        let event = EventEmitter.segmentEvent(manifest, sidecar: sidecar) { failures.append($0) }
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertEqual(event["sidecarMissing"] as? Bool, true)
+        XCTAssertEqual(event["event"] as? String, "segment")
+        XCTAssertEqual(event["path"] as? String, manifest["path"])
+        XCTAssertNotNil(EventEmitter.line(event))
+
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let saved = EventEmitter.segmentEvent(manifest, sidecar: sidecar) { XCTFail($0) }
+        XCTAssertNil(saved["sidecarMissing"])
+        XCTAssertEqual(try Data(contentsOf: sidecar), EventEmitter.line(manifest))
     }
 
     func testPCMLevelAcrossMemoryBlocks() throws {

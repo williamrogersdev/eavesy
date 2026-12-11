@@ -61,7 +61,8 @@ struct TrackLevel {
                 power.add(Double(partial[i]))
             }
             let rms = power.rms
-            peakRms = max(peakRms, rms)
+            // A peak needs at least one millisecond of usable signal at 48 kHz.
+            if power.count >= 48 { peakRms = max(peakRms, rms) }
             // Count only usable audio in an active frame (48 samples per ms).
             if rms >= Self.activeThreshold { activeSamples += Int64(power.count) }
             offset += Self.frameSamples
