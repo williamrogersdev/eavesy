@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { repairAi, applyTranscriptEdits, repairFailureReason, repairTranscript, repairTranscriptSegments } from './repair-transcript';
+import { applyTranscriptEdits, repairFailureReason, repairTranscript, repairTranscriptSegments } from './repair-transcript';
 
 const edits = (from: string, to: string) => JSON.stringify({ edits: [{ from, to }] });
 
@@ -96,17 +96,4 @@ test('an edit crossing timestamp boundaries is not moved into either speaker lin
     complete: async () => edits('first\nsecond', 'combined'),
   });
   expect(result.map(s => s.text)).toEqual(['first', 'second']);
-});
-
-test('a slow optional repair returns the recognized words within the caller budget', async () => {
-  const raw = 'Keep this sentence.';
-  let aborted = false;
-  const ai = repairAi({ AI: {
-    run: (_model, _input, options) => new Promise((_resolve, reject) => {
-      options?.signal?.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')); });
-    }),
-  } });
-  const result = await repairTranscript(raw, { timeoutMs: 5, ai });
-  expect(aborted).toBe(true);
-  expect(result).toEqual({ text: raw, status: 'unavailable' });
 });

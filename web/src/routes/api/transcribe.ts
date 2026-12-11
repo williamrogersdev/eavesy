@@ -89,18 +89,15 @@ export const Route = createFileRoute('/api/transcribe')({
             voiceNote,
             heardOnDevice,
           });
-          // A desktop paste has a 20s end-to-end deadline including upload and
-          // recognition. Optional edits must not consume that whole window.
-          const repairStarted = Date.now();
-          const repaired = await repairTranscript(result.text, {
-            dictionary: entries,
-            clean: voiceNote,
-            timeoutMs: voiceNote ? 1500 : undefined,
-            ai: repairAi(getCloudflareContext<WorkersAiEnv>().env),
-          });
-          if (voiceNote) console.info(JSON.stringify({
-            event: 'voice_repair', status: repaired.status, elapsedMs: Date.now() - repairStarted,
-          }));
+          // Desktop voice chunks are joined and polished in deliver_dictation.
+          // Repairing each fragment first adds a second model call and can
+          // change words before the model sees the rest of the sentence.
+          const repaired = voiceNote
+            ? { text: result.text, status: 'skipped' }
+            : await repairTranscript(result.text, {
+                dictionary: entries,
+                ai: repairAi(getCloudflareContext<WorkersAiEnv>().env),
+              });
           return Response.json({
             text: repaired.text,
             rawText: result.text,

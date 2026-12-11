@@ -25,7 +25,18 @@ beforeAll(async () => {
   await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
 });
 
-describe('/api/transcribe large uploads', () => {
+describe('/api/transcribe', () => {
+  it('returns voice chunks for the desktop to polish once after joining', async () => {
+    const body = new FormData();
+    body.set('audio', new File([new Uint8Array([1, 2, 3])], 'voice.m4a'));
+    const response = await post({
+      request: new Request('https://eavesy.test/api/transcribe?voice=1', { method: 'POST', body }),
+      params: {},
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ text: 'ok', rawText: 'ok', repairStatus: 'skipped' });
+  });
+
   // The desktop app sends whole clips as multipart (reqwest Form with an
   // "audio" part), and they can run well past 25 MB.
   it('accepts a 90 MB multipart upload', async () => {

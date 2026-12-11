@@ -87,10 +87,10 @@ export function aiRunner(env: WorkersAiEnv, purpose: AiPurpose): WorkersAiRunner
   const ai = env.AI;
   if (!ai) throw new Error('AI binding unavailable');
   return {
-    async run(model, input, options) {
+    async run(model, input) {
       const started = Date.now();
       try {
-        return await ai.run(model, input, options);
+        return await ai.run(model, input);
       } catch (error) {
         console.warn(JSON.stringify({
           message: 'workers ai call failed',

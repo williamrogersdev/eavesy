@@ -1,5 +1,5 @@
 export interface WorkersAiRunner {
-  run(model: string, input: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
+  run(model: string, input: unknown): Promise<unknown>;
 }
 
 export const EMBEDDING_MODEL = '@cf/qwen/qwen3-embedding-0.6b';
