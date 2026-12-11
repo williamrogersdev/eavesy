@@ -8,12 +8,9 @@ import { Link } from '@/components/ui/app-link';
 import { seoHead } from '@/lib/seo-head';
 import { siteConfig } from '@/lib/site';
 import { objectExists } from '@/server/r2';
-import { linuxPackage } from '@/lib/linux-package-name';
+import { LINUX_MANIFEST_KEY } from '@/lib/linux-package-name';
 
-const checkDownloadAvailable = createServerFn({ method: 'GET' }).handler(async () => {
-  const keys = [linuxPackage('deb'), linuxPackage('appimage')].flatMap((found) => (found ? [found.key] : []));
-  return { available: (await Promise.all(keys.map(objectExists))).every(Boolean) };
-});
+const checkDownloadAvailable = createServerFn({ method: 'GET' }).handler(async () => ({ available: await objectExists(LINUX_MANIFEST_KEY) }));
 
 export const Route = createFileRoute('/(marketing)/download/linux')({
   loader: async () => checkDownloadAvailable(),

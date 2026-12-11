@@ -58,10 +58,10 @@ pub fn screenshot(out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether a file is this request's own: never remove a picture that was there before it.
+/// Whether a file was written after the request, and so is its own. In doubt
+/// (a file system that keeps only whole seconds) it isn't, and is left alone.
 fn made_since(file: &Path, asked: SystemTime) -> bool {
-    // Some file systems keep times to the second.
-    std::fs::metadata(file).and_then(|file| file.modified()).is_ok_and(|made| made + Duration::from_secs(1) >= asked)
+    std::fs::metadata(file).and_then(|file| file.modified()).is_ok_and(|made| made >= asked)
 }
 
 /// Written so that only this user can read it: it lets the screen be recorded
@@ -163,7 +163,7 @@ mod tests {
         let now = SystemTime::now();
         picture.set_modified(now).unwrap();
         assert!(made_since(&file, now));
-        picture.set_modified(now - Duration::from_secs(60)).unwrap();
+        picture.set_modified(now - Duration::from_millis(1)).unwrap();
         assert!(!made_since(&file, now));
         std::fs::remove_file(&file).unwrap();
         assert!(!made_since(&file, now));

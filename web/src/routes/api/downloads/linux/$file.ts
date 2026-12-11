@@ -1,27 +1,35 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { linuxPackage } from '@/lib/linux-package-name';
+import { LINUX_MANIFEST_KEY, linuxPackage, newestLinuxPackage } from '@/lib/linux-package-name';
+import { getObject } from '@/server/r2';
 import { serveR2Object } from '@/server/r2-ranged';
 
 const TYPES = { deb: 'application/vnd.debian.binary-package', AppImage: 'application/vnd.appimage' };
 
-/** `deb` and `appimage` are the newest release; a versioned name is that release, and never changes. */
+const redirect = (location: string) => new Response(null, { status: 302, headers: { location, 'cache-control': 'public, max-age=300' } });
+
+/** A released package by its file name, which never changes; `deb` and `appimage` lead to the newest one's. */
 export const Route = createFileRoute('/api/downloads/linux/$file')({
   server: {
     handlers: {
       GET: async ({ request, params }) => {
+        if (params.file === 'deb' || params.file === 'appimage') {
+          const manifest = await getObject(LINUX_MANIFEST_KEY);
+          const newest = manifest && newestLinuxPackage(params.file, await manifest.text());
+          return redirect(newest ? `/api/downloads/linux/${newest}` : '/download/linux');
+        }
         const wanted = linuxPackage(params.file);
-        if (!wanted) return new Response('Not found', { status: 404 });
-        const response = await serveR2Object(
-          request,
-          wanted.key,
-          new Headers({
-            'content-disposition': `attachment; filename="${wanted.filename}"`,
-            'cache-control': wanted.versioned ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
-          }),
-          () => TYPES[wanted.kind],
-        );
-        if (response) return response;
-        return wanted.versioned ? new Response('Not found', { status: 404 }) : new Response(null, { status: 302, headers: { location: '/download/linux' } });
+        const response =
+          wanted &&
+          (await serveR2Object(
+            request,
+            wanted.key,
+            new Headers({
+              'content-disposition': `attachment; filename="${wanted.filename}"`,
+              'cache-control': 'public, max-age=31536000, immutable',
+            }),
+            () => TYPES[wanted.kind],
+          ));
+        return response || new Response('Not found', { status: 404 });
       },
     },
   },

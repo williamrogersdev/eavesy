@@ -65,9 +65,9 @@ The same tag builds Eavesy for Linux (`linux-build.yml`, x86_64, on Ubuntu
 22.04): a `.deb` and an AppImage, signed with the same updater key, started once
 on a virtual screen, and attached to the draft release. **publish-linux** waits
 for the same `macos-release` approval, so approve both at once. It runs
-`desktop/scripts/publish-linux.sh`: the versioned files first, then the newest
-ones behind `/download/linux`, then `downloads/linux/latest.json`, which the
-updater reads. If the Linux build fails, the Mac release goes ahead without it.
+`desktop/scripts/publish-linux.sh`: the versioned files first, then
+`downloads/linux/latest.json`, which both the links on `/download/linux` and the
+updater go by. If the Linux build fails, the Mac release goes ahead without it.
 
 `gh workflow run linux-build.yml` builds the packages without releasing them.
 
