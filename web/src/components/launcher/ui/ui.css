@@ -3,7 +3,6 @@
  * and reads only --ev-* tokens from tokens.css.
  */
 
-.ev-focusable:focus-visible,
 .ev-btn:focus-visible,
 .ev-ib:focus-visible,
 .ev-chip:focus-visible,

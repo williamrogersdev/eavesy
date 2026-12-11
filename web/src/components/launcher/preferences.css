@@ -129,7 +129,6 @@
 .ev-settings-feedback { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--ev-r-ctl); background: var(--ev-warn-soft); color: var(--ev-warn-ink); font: var(--ev-t-body); }
 .ev-settings-feedback p { flex: 1; min-width: 0; margin: 0; }
 .ev-settings-feedback .ev-btn { flex: none; }
-.ev-settings-save { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; }
 .ev-signin-note { display: flex; align-items: center; gap: 16px; padding: 16px; border-radius: 10px; background: var(--evs-group); box-shadow: var(--evs-group-ring); }
 .ev-signin-note > p { flex: 1; min-width: 0; margin: 0; }
 
@@ -150,7 +149,6 @@
 .ev-style-typed { color: var(--ev-ink); font: var(--ev-t-body); }
 .ev-style-typed span { font-style: normal; }
 
-.ev-plain-list { margin: 0 0 4px; padding: 0; list-style: none; }
 .ev-howto { margin: 0; padding: 12px 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 10px; }
 .ev-howto li { counter-increment: step; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; color: var(--ev-ink-2); font: 400 12.5px/18px var(--ev-font-text); }
 .ev-howto li::before { content: counter(step); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ev-manila-soft); color: var(--ev-manila-ink); font: 700 11.5px/1 var(--ev-font-round); }
