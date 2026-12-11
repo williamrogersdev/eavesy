@@ -128,12 +128,6 @@ summary,
   animation: recording-pulse 1.4s ease-in-out infinite;
 }
 
-.text-gradient {
-  background: linear-gradient(180deg, var(--foreground) 0%, color-mix(in oklab, var(--foreground) 55%, transparent) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(8px); }
@@ -152,11 +146,9 @@ summary,
 }
 .animate-eq { transform-origin: bottom; animation: eq 0.9s ease-in-out infinite; }
 
-@keyframes spin-slow { to { transform: rotate(360deg); } }
-.animate-spin-slow { animation: spin-slow 8s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-marquee, .animate-eq, .animate-spin-slow,
+  .animate-marquee, .animate-eq,
   .animate-fade-up, .animate-recording-pulse { animation: none; }
 }
 

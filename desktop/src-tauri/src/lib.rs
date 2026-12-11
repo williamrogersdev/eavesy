@@ -226,6 +226,7 @@ pub fn run() {
             audio::check_permissions,
             visual::capture_screenshot,
             visual::capture_media,
+            visual::capture_thumbnail,
             visual::copy_capture_media,
             screen_context::capture_screen_context,
             screen_context::save_screen_context,

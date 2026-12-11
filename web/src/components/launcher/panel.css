@@ -106,8 +106,6 @@
   .ev-toolbar-row .ev-seg-label { max-width: 100%; font-size: 11.5px; }
   .ev-toolbar-row .ev-seg-kbd { position: absolute; top: 4px; right: 5px; }
 }
-.ev-toolbar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin: 0 2px 7px; }
-.ev-section-label { margin: 0; color: var(--ev-ink-2); font: var(--ev-t-group); }
 .ev-toolbar-dest { display: inline-flex; flex: none; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
 
 .ev-search-wrap {
@@ -728,22 +726,6 @@
 
 /* ---------- shortcut rows (Settings + onboarding, DESIGN.md §5) ---------- */
 .ev-shortcut { padding: 10px 12px; }
-.ev-shortcut-row { display: flex; align-items: center; gap: 12px; }
-.ev-shortcut-keys { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
-.ev-shortcut-chip {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 30px; margin-right: 4px; padding: 3px 6px;
-  border-radius: var(--ev-r-ctl); background: none; color: var(--ev-ink);
-  box-shadow: inset 0 0 0 1px transparent;
-  transition: background var(--ev-d-state) ease, box-shadow var(--ev-d-state) ease;
-}
-.ev-shortcut-chip:hover:not(:disabled) { background: var(--ev-hover); }
-.ev-shortcut-chip:focus-visible { outline: none; box-shadow: var(--ev-focus); }
-.ev-shortcut-chip:disabled { cursor: default; opacity: 0.6; }
-.ev-shortcut-chip[data-recording] { outline: 1.5px dashed var(--ev-coat); outline-offset: -1.5px; background: var(--ev-coat-soft); }
-.ev-shortcut-slot { display: inline-flex; width: 24px; justify-content: center; }
-.ev-shortcut-prompt { color: var(--ev-ink-2); font: var(--ev-t-small); }
-.ev-shortcut-note { margin-top: 6px; color: var(--ev-ink-2); font: 400 12px/16px var(--ev-font-text); }
 .ev-shortcut-error { margin-top: 6px; color: var(--ev-warn-ink); font: 500 12px/16px var(--ev-font-text); }
 .ev-shortcut-card {
   margin-top: 8px; padding: 10px 12px; border-radius: var(--ev-r-ctl);

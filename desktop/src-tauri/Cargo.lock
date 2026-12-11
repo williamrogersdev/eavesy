@@ -1075,6 +1075,7 @@ dependencies = [
  "gio-unix",
  "gtk",
  "hex",
+ "image",
  "libc",
  "minisign-verify",
  "notify",
@@ -2181,6 +2182,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
