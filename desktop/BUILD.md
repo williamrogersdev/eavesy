@@ -197,3 +197,27 @@ DMG used for the smoke test so the published bytes are the tested artifact.
    `summary.md` files.
 7. Put the Mac to sleep during a second recording and verify capture resumes
    without losing already sealed segments.
+
+# Building Eavesy for Linux
+
+```bash
+sudo desktop/scripts/linux-deps.sh
+cd desktop/src-tauri
+bunx @tauri-apps/cli build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+leaves a `.deb` and an AppImage in `target/release/bundle`. A package runs on
+the Ubuntu it was built on and newer ones, so releases are built on 22.04
+(`.github/workflows/linux-build.yml`). On a newer system add `NO_STRIP=true` if
+linuxdeploy fails while stripping libraries.
+
+What differs from the Mac app:
+
+| | Mac | Linux |
+| --- | --- | --- |
+| Capture engine | `swift-audio` (ScreenCaptureKit, Core Audio) | `linux-audio` (PipeWire, GStreamer, desktop portals) |
+| Live captions and on-device text | SpeechAnalyzer | none yet: text comes from the cloud |
+| Shortcuts | Carbon hot keys | GlobalShortcuts portal on Wayland, X11 grabs otherwise |
+| Typing for you | Accessibility | RemoteDesktop portal on Wayland, XTest otherwise |
+| Sign-in token | Keychain | Secret Service (GNOME Keyring, KWallet) |
+| Windows | NSPanel | X11 windows through XWayland, so they can stay on top and stay put |

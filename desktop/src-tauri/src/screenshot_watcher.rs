@@ -28,7 +28,7 @@ pub fn screenshot_folder() -> Option<PathBuf> {
     // GNOME and KDE both use a Screenshots folder in Pictures. It only exists
     // once one has been taken, so it is made here to be watched.
     #[cfg(target_os = "linux")]
-    return dirs::picture_dir().map(|pictures| pictures.join("Screenshots")).filter(|folder| std::fs::create_dir_all(folder).is_ok());
+    return dirs::picture_dir().or_else(|| dirs::home_dir().map(|home| home.join("Pictures"))).map(|pictures| pictures.join("Screenshots")).filter(|folder| std::fs::create_dir_all(folder).is_ok());
     #[cfg(not(target_os = "linux"))]
     configured_folder()
 }
@@ -85,7 +85,7 @@ impl ScreenshotWatcher {
         if !enabled {
             return Ok(());
         }
-        let folder = screenshot_folder().ok_or("Couldn't find the folder macOS saves screenshots to.")?;
+        let folder = screenshot_folder().ok_or(crate::wording::per_os("Couldn't find the folder macOS saves screenshots to.", "Couldn't find your Pictures folder, where screenshots are saved."))?;
         let (sender, receiver) = mpsc::channel::<PathBuf>();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };

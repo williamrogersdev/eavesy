@@ -82,7 +82,7 @@ fn active() -> &'static Mutex<HashSet<String>> {
 fn recording(app: &AppHandle, id: &str) -> Result<crate::store::StoredRecording, String> {
     crate::store::get(app, id)?
         .filter(|r| r.has_video && r.source == "screen")
-        .ok_or_else(|| "Screen recording not found on this Mac".into())
+        .ok_or_else(|| crate::wording::per_os("Screen recording not found on this Mac", "Screen recording not found on this computer").into())
 }
 fn folder(rec: &crate::store::StoredRecording) -> Result<PathBuf, String> {
     rec.folder_path

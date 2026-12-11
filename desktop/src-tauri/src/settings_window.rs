@@ -36,8 +36,13 @@ fn open(app: &AppHandle, section: Option<String>) -> Result<(), String> {
             // the key again on focus; this focus event covers a window that already has it.
             let _ = window.eval(format!("try {{ sessionStorage.removeItem('eavesy.settings.asked'); }} catch {{}} {script} window.dispatchEvent(new Event('focus'));"));
         }
-        window.show().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
+        #[cfg(target_os = "linux")]
+        return crate::linux::windows::show_with_keyboard(&window).map_err(|error| error.to_string());
+        #[cfg(not(target_os = "linux"))]
+        {
+            window.show().map_err(|error| error.to_string())?;
+            return window.set_focus().map_err(|error| error.to_string());
+        }
     }
     let mut builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()));
     if let Some(script) = &section {
@@ -55,7 +60,11 @@ fn open(app: &AppHandle, section: Option<String>) -> Result<(), String> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
-    builder.build().map_err(|error| error.to_string())?;
+    let window = builder.build().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    let _ = crate::linux::windows::show_with_keyboard(&window);
+    #[cfg(not(target_os = "linux"))]
+    drop(window);
     Ok(())
 }
 

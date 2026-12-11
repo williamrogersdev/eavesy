@@ -835,7 +835,8 @@ pub fn startup_notice(failures: &[(Action, String, HotkeyError)], notes: &[Strin
     let mut lines: Vec<String> = failures.iter().map(|(action, accelerator, error)| error.describe(*action, accelerator)).collect();
     lines.extend(notes.iter().cloned());
     if lines.is_empty() { return None; }
-    Some(format!("{} Open Settings from the Eavesy menu bar icon to change it.", lines.join(" ")))
+    let bar = crate::wording::per_os("menu bar", "top bar");
+    Some(format!("{} Open Settings from the Eavesy {bar} icon to change it.", lines.join(" ")))
 }
 
 /// Talk to Eavesy used to default to ⌥Space, which Raycast, ChatGPT and Alfred

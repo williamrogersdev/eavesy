@@ -1308,7 +1308,11 @@ mod imp {
     use crate::frame::Framed;
     use tauri::{AppHandle, Manager, WebviewWindow};
     pub fn focus_editor(app: &AppHandle) {
-        if let Some(window) = app.get_webview_window("hud") { let _ = window.set_focus(); }
+        let Some(window) = app.get_webview_window("hud") else { return };
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(&window);
+        #[cfg(not(target_os = "linux"))]
+        let _ = window.set_focus();
     }
     pub fn hide(app: &AppHandle) { if let Some(window) = app.get_webview_window("hud") { let _ = window.hide(); } }
     pub fn refresh_shadow(_app: &AppHandle) {}

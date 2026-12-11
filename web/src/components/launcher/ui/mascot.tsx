@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type RefObject } from 'react';
 
 /**
  * Eavesy's mascot: a marigold bean in a navy hat. The hat lifts off
@@ -58,20 +58,18 @@ const CSS = `
 
 .evm[data-blink="a"] .evm-eyes{animation:evm-blink-a 249ms 1}
 .evm[data-blink="b"] .evm-eyes{animation:evm-blink-b 415ms 1}
-.evm-full.evm-idle .evm-pupils{animation:evm-glance 13.1s ease-in-out infinite}
-.evm-full.evm-idle .evm-breathe{animation:evm-breathe 4.1s ease-in-out infinite}
+.evm[data-look="right"] .evm-pupils{transform:translate(1.3px,-.3px)}
+.evm[data-look="left"] .evm-pupils{transform:translate(-1px,0)}
 .evm-thinking .evm-pupils{animation:evm-ponder 3s ease-in-out infinite alternate}
 .evm-happy .evm-breathe{animation:evm-lift 360ms cubic-bezier(.34,1.56,.64,1) 1 both}
 .evm-confused .evm-figure{transform:rotate(-6deg)}
-.evm-sleeping .evm-breathe{animation:evm-sleep 5s ease-in-out infinite}
+.evm-full.evm-sleeping .evm-breathe{animation:evm-sleep 5s ease-in-out infinite}
 .evm-z{opacity:0;fill:var(--evm-smoke);font:700 9px ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;animation:evm-z 3s ease-out infinite}
 .evm-z:nth-of-type(2){animation-delay:1.5s;font-size:7px}
 .evm-q{fill:var(--evm-smoke);font:800 13px ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif}
 
 @keyframes evm-blink-a{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.1)}}
 @keyframes evm-blink-b{0%,100%{transform:scaleY(1)}30%{transform:scaleY(.1)}}
-@keyframes evm-glance{0%,40%,100%{transform:translate(0,0)}46%,62%{transform:translate(1.3px,-.3px)}68%,74%{transform:translate(-1px,0)}}
-@keyframes evm-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-.6px)}}
 @keyframes evm-ponder{0%{transform:translate(-1.4px,-.8px)}100%{transform:translate(1.4px,-.8px)}}
 @keyframes evm-lift{0%{transform:translateY(0)}45%{transform:translateY(-1.5px)}100%{transform:translateY(0)}}
 @keyframes evm-sleep{0%,100%{transform:scale(1,1)}50%{transform:scale(1.012,.985)}}
@@ -99,8 +97,35 @@ const CSS = `
 const FIRST_BLINK_MS = 4731;
 const BLINKS: ReadonlyArray<readonly ['a' | 'b', number]> = [['a', 5146], ['b', 3154]];
 
-function useBlink(enabled: boolean) {
-  const ref = useRef<SVGSVGElement>(null);
+/**
+ * A look to one side and the other, every 13 s: each entry is where to look and
+ * how long for. Timers for the same reason as the blink. At full size an
+ * endless loop of it, with a breath too small to see, took most of a core to
+ * draw without a graphics card.
+ */
+const LOOKS: ReadonlyArray<readonly ['right' | 'left' | null, number]> = [[null, 5600], ['right', 2900], ['left', 1600], [null, 3000]];
+
+function useGlance(ref: RefObject<SVGSVGElement | null>, enabled: boolean) {
+  useEffect(() => {
+    const svg = ref.current;
+    if (!enabled || !svg || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let timer: number | undefined;
+    const look = (step: number) => {
+      const [where, ms] = LOOKS[step];
+      if (where) svg.setAttribute('data-look', where);
+      else svg.removeAttribute('data-look');
+      timer = window.setTimeout(() => look((step + 1) % LOOKS.length), ms);
+    };
+    look(0);
+    return () => {
+      window.clearTimeout(timer);
+      svg.removeAttribute('data-look');
+    };
+  }, [ref, enabled]);
+}
+
+function useBlink(ref: RefObject<SVGSVGElement | null>, enabled: boolean) {
   useEffect(() => {
     const svg = ref.current;
     if (!enabled || !svg || typeof window === 'undefined') return;
@@ -119,8 +144,7 @@ function useBlink(enabled: boolean) {
       window.clearTimeout(timer);
       svg.removeAttribute('data-blink');
     };
-  }, [enabled]);
-  return ref;
+  }, [ref, enabled]);
 }
 
 function clamp01(n: number) {
@@ -148,14 +172,16 @@ export function Mascot({
   const lift = state === 'listening' ? 2 + lvl * 4 : state === 'sleeping' ? -3 : 0;
   const tilt = state === 'confused' ? 6 : state === 'listening' ? -3 : 0;
   const bob = -lvl * 2.5;
-  const blinkRef = useBlink(state === 'idle' || state === 'listening');
+  const ref = useRef<SVGSVGElement>(null);
+  useBlink(ref, state === 'idle' || state === 'listening');
+  useGlance(ref, full && state === 'idle');
 
   return (
     <>
       {/* Hoisted and deduped by React 19: one copy in <head> however many mascots render. */}
       <style href="ev-mascot" precedence="default">{CSS}</style>
       <svg
-        ref={blinkRef}
+        ref={ref}
         viewBox="-4 -8 72 72"
         width={size}
         height={size}

@@ -69,6 +69,16 @@ See [desktop/BUILD.md](desktop/BUILD.md) for running and signing builds. To
 point a debug build at another server set `EAVESY_API_BASE`, for example
 `EAVESY_API_BASE=http://localhost:3000`.
 
+### Linux app
+
+```bash
+sudo desktop/scripts/linux-deps.sh     # Ubuntu or Debian packages, once
+desktop/scripts/prebuild.sh            # builds launcher UI + the Rust capture engine
+cd desktop/src-tauri && cargo build
+desktop/scripts/linux-session.py up    # a GNOME desktop nobody sees
+desktop/scripts/linux-session.py run   # Eavesy in it
+```
+
 ## Running the tests
 
 CI runs exactly these (see `.github/workflows/ci.yml`):
@@ -91,6 +101,9 @@ docker build --platform linux/amd64 ../workers/meeting-bot   # the bot's image
 # desktop
 cd desktop/src-tauri && cargo test --locked
 cd desktop/swift-audio && swift test
+
+# desktop on Linux
+cd desktop/linux-audio && cargo test --locked
 
 # mobile
 cd mobile/EavesyKit && swift test

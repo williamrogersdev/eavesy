@@ -182,10 +182,11 @@ fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool) -> Result<
             eprintln!("paste: {error}");
             // The words stay on the clipboard for ⌘V: nothing is put back.
             restore().cancel();
-            let message = "Couldn't paste automatically. Grant Accessibility to Eavesy in System \
-                 Settings → Privacy & Security → Accessibility. The text is on your \
-                 clipboard — press ⌘V to paste it now."
-                .to_string();
+            let message = crate::wording::per_os(
+                "Couldn't paste automatically. Grant Accessibility to Eavesy in System Settings → Privacy & Security → Accessibility. The text is on your clipboard — press ⌘V to paste it now.",
+                "Couldn't paste automatically. The text is on your clipboard: press Ctrl+V to paste it now.",
+            )
+            .to_string();
             let _ = app
                 .notification()
                 .builder()
@@ -925,8 +926,8 @@ pub async fn pair_device(app: AppHandle) -> Result<(), String> {
     let cancelled = matches!(&result, Err(e) if e == PAIR_CANCELLED);
     if !cancelled {
         let (title, body) = match &result {
-            Ok(()) => ("Signed in", "Eavesy for Mac is connected to your account.".to_string()),
-            Err(e) => ("Couldn't connect this Mac", e.clone()),
+            Ok(()) => ("Signed in", crate::wording::per_os("Eavesy for Mac is connected to your account.", "Eavesy is connected to your account.").to_string()),
+            Err(e) => (crate::wording::per_os("Couldn't connect this Mac", "Couldn't connect this computer"), e.clone()),
         };
         let _ = app.notification().builder().title(title).body(body).show();
     }

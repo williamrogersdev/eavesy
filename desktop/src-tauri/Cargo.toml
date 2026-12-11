@@ -77,6 +77,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already in the tree through Tauri and its plugins, at these versions.
 gtk = "0.19"
+gdkx11 = "0.19"
 gio-unix = "0.22"
 arboard = "3.6"
 x11rb = { version = "0.13", features = ["xfixes", "xtest"] }

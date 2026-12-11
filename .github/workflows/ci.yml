@@ -57,7 +57,7 @@ jobs:
               mobile/*) mobile=true ;;
               docs/*|packaging/*|plugins/*|LICENSE|NOTICE) ;;
               .github/ISSUE_TEMPLATE/*|.github/CODEOWNERS|.github/dependabot.yml) ;;
-              .github/workflows/macos-release.yml|.github/workflows/release-desktop.yml|.github/workflows/tag-desktop-release.yml) ;;
+              .github/workflows/macos-release.yml|.github/workflows/linux-build.yml|.github/workflows/release-desktop.yml|.github/workflows/tag-desktop-release.yml) ;;
               *) web=true ;;
             esac
           done <<< "$files"
@@ -227,6 +227,40 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/mobile-size" \
             CODE_SIGNING_ALLOWED=NO build
           mobile/scripts/app-size.sh "$RUNNER_TEMP/mobile-size/Build/Products/Release-iphoneos/Eavesy.app" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  desktop-linux:
+    name: Desktop (Linux)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.desktop == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            desktop/src-tauri
+            desktop/linux-audio
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install packages
+        run: sudo desktop/scripts/linux-deps.sh
+      - name: Prebuild
+        run: desktop/scripts/prebuild.sh
+      - name: Capture engine
+        working-directory: desktop/linux-audio
+        run: |
+          cargo test --locked
+          cargo clippy --locked -- -D warnings
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --lib
+      - name: Clippy
+        working-directory: desktop/src-tauri
+        run: cargo clippy --locked -- -D warnings
 
   desktop-windows:
     name: Desktop (Windows build check)

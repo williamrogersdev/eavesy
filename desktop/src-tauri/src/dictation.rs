@@ -224,8 +224,8 @@ impl Delivery {
     pub fn notice(self) -> Option<&'static str> {
         match self {
             Delivery::Pasted | Delivery::InEavesy => None,
-            Delivery::CopiedNoAccessibility => Some("Copied — allow Accessibility to paste automatically"),
-            Delivery::CopiedNoTextBox => Some("Copied — press ⌘V to paste"),
+            Delivery::CopiedNoAccessibility => Some(crate::wording::per_os("Copied — allow Accessibility to paste automatically", "Copied — press Ctrl+V to paste")),
+            Delivery::CopiedNoTextBox => Some(crate::wording::per_os("Copied — press ⌘V to paste", "Copied — press Ctrl+V to paste")),
             Delivery::DraftKept => Some("Left as typed — the tidied version is on the clipboard"),
         }
     }
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(delivery(true, None, None), Delivery::CopiedNoTextBox);
         // Without Accessibility there is no target and no way to paste.
         assert_eq!(delivery(false, None, None), Delivery::CopiedNoAccessibility);
-        assert_eq!(Delivery::CopiedNoAccessibility.notice(), Some("Copied — allow Accessibility to paste automatically"));
+        assert!(Delivery::CopiedNoAccessibility.notice().is_some_and(|notice| notice.starts_with("Copied — ")));
         assert_eq!(Delivery::Pasted.notice(), None);
     }
 

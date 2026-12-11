@@ -559,7 +559,7 @@ fn deliver(app: &AppHandle, paste: bool) -> &'static str {
         Err(error) => {
             use tauri_plugin_notification::NotificationExt;
             eprintln!("clipboard: {error}");
-            let _ = app.notification().builder().title("Copied, not pasted").body("Allow Eavesy in System Settings → Privacy & Security → Accessibility to paste for you. It's on your clipboard: press ⌘V.").show();
+            let _ = app.notification().builder().title("Copied, not pasted").body(crate::wording::per_os("Allow Eavesy in System Settings → Privacy & Security → Accessibility to paste for you. It's on your clipboard: press ⌘V.", "It's on your clipboard: press Ctrl+V. To have Eavesy paste for you, agree when your desktop asks.")).show();
             "copied"
         }
     }
@@ -972,8 +972,13 @@ mod imp {
     pub fn start_file_drag(_app: &AppHandle, _path: &Path) -> Result<(), String> { Err("Dragging files out is available on Mac.".into()) }
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(&window);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
 
     pub fn hide(app: &AppHandle) {

@@ -21,7 +21,9 @@ Open Eavesy: Cmd+Shift+Space. Only Open and Talk are global shortcuts. Docs: htt
 ## Web app
 Browser recorder (account required; uploads in about 4-minute segments), a capture bar for audio, webcam or screen video and screenshots (uploaded), and drops between your signed-in browsers. Browser recordings are copied to a signed-in Mac's ~/Eavesy/Recordings without audio. Docs: https://eavesy.com/docs/browser-recorder
 
-There is no iPhone, iPad, Windows, Linux or Intel Mac app.
+There is a Linux app (64-bit Intel or AMD; .deb for Ubuntu 22.04, Debian 12 or newer, AppImage for others). It records, dictates and takes screenshots like the Mac app, without on-device speech recognition. Docs: https://eavesy.com/docs/installing-on-linux
+
+There is no iPhone, iPad, Windows or Intel Mac app.
 
 ## Where the files live
 The Mac app writes each capture to a folder under `~/Eavesy/Recordings/` (change it under Settings > Recordings folder in the Mac app). Folders are named `<YYYY-MM-DD> <title at start>`, for example `2026-06-15 Meeting recording`, and are never renamed. A clash gets ` (HH-MM)` added. Launcher screenshots use `Screenshot-<id>`.

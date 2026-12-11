@@ -2,7 +2,8 @@ import { createFileRoute } from '@tanstack/react-router';
 import { compareVersions } from '@/lib/version';
 import { getObject } from '@/server/r2';
 
-const MANIFEST_KEY = process.env.MAC_UPDATE_MANIFEST_R2_KEY ?? 'downloads/mac/latest.json';
+const MAC_MANIFEST_KEY = process.env.MAC_UPDATE_MANIFEST_R2_KEY ?? 'downloads/mac/latest.json';
+const LINUX_MANIFEST_KEY = 'downloads/linux/latest.json';
 
 interface UpdateManifest {
   version: string;
@@ -15,7 +16,9 @@ export const Route = createFileRoute('/api/updates/$target/$arch/$version')({
   server: {
     handlers: {
       GET: async ({ params }) => {
-        const object = await getObject(MANIFEST_KEY);
+        // Linux asks as `linux-deb` or `linux-appimage`: each is replaced by its own kind.
+        const manifestKey = params.target.startsWith('linux') ? LINUX_MANIFEST_KEY : MAC_MANIFEST_KEY;
+        const object = await getObject(manifestKey);
         if (!object) return new Response(null, { status: 204 });
 
         let manifest: UpdateManifest;

@@ -250,8 +250,13 @@ fn toggle_card(app: &AppHandle, click: tauri::PhysicalPosition<f64>, item: tauri
     with_bar(|bar| bar.lost_focus_at = None);
     place_card(app, &window, click, item);
     let _ = window.emit("meeting:updated", with_bar(|bar| bar.shown.as_ref().map(|shown| shown.meeting.clone())));
-    let _ = window.show();
-    let _ = window.set_focus();
+    #[cfg(target_os = "linux")]
+    let _ = crate::linux::windows::show_with_keyboard(&window);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn build_card(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {

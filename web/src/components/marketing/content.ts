@@ -120,7 +120,7 @@ export const FAQS: Faq[] = [
   { q: 'Does it still record meetings?', a: 'Yes. The Mac app records your screen, system audio, and microphone, and the web app has a browser recorder. Recording is one of the inputs, not the whole product. On-device live captions are available with Speech Recognition permission. Signed-in recordings also receive cloud transcripts and summaries after processing. You remain responsible for following consent rules.' },
   { q: 'Do I have to create an account?', a: 'Pasting clipboard text or images and taking screenshots on your Mac works without one. On-device dictation, captions, and local recording work without an account when the required permissions and speech recognition are available. Sign in for cloud transcription, summaries, and hosted search and MCP access to synced recordings.' },
   { q: 'Where does my data live?', a: 'With the Mac app, each capture is a folder on your disk containing Markdown, JSON, and media files. Dictation and recordings are also uploaded to a private cloud copy for transcription, search, and recovery, and screenshots and images sync between your signed-in Macs. Clipboard notes are not uploaded, and signed out, nothing leaves your Mac. You can connect your own OpenRouter account to run the AI on your own credits.' },
-  { q: 'Which platforms are supported?', a: 'The Mac app supports Apple Silicon Macs on macOS 13 or later (screenshots need macOS 14). The web app and browser recorder work in a modern browser. Other platforms are not available yet.' },
+  { q: 'Which platforms are supported?', a: 'The Mac app supports Apple Silicon Macs on macOS 13 or later (screenshots need macOS 14). The Linux app runs on 64-bit Intel and AMD computers with Ubuntu 22.04, Debian 12 or newer, and on other distributions as an AppImage. The web app and browser recorder work in a modern browser. Windows is not available yet.' },
 ];
 
 export interface FooterColumn {
@@ -129,7 +129,7 @@ export interface FooterColumn {
 }
 
 export const FOOTER_COLUMNS: FooterColumn[] = [
-  { title: 'Product', links: [{ label: 'Features', href: '/features' }, { label: 'How it works', href: '/how-it-works' }, { label: 'Integrations', href: '/integrations' }, { label: 'Mac app', href: '/download/mac' }] },
+  { title: 'Product', links: [{ label: 'Features', href: '/features' }, { label: 'How it works', href: '/how-it-works' }, { label: 'Integrations', href: '/integrations' }, { label: 'Mac app', href: '/download/mac' }, { label: 'Linux app', href: '/download/linux' }] },
   { title: 'Resources', links: [{ label: 'Guides', href: '/guides' }, { label: 'Templates', href: '/templates' }, { label: 'Examples', href: '/examples' },{ label: 'Docs', href: '/docs' }, { label: 'Blog', href: '/blog' }, { label: 'Changelog', href: '/changelog' }, { label: 'GitHub', href: 'https://github.com/williamrogersdev/eavesy' }] },
   { title: 'Company', links: [{ label: 'About', href: '/about' }, { label: 'Contact', href: '/contact' }, { label: 'Security', href: '/security' }] },
   { title: 'Legal', links: [{ label: 'Privacy', href: '/privacy' }, { label: 'Terms', href: '/terms' }] },

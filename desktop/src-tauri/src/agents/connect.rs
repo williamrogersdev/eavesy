@@ -358,7 +358,7 @@ fn plugins_dir() -> Option<PathBuf> {
 #[tauri::command(async)]
 pub fn connect_claude_code(window: WebviewWindow) -> Result<ClaudeCodeStatus, String> {
     crate::assistant::from_ui(&window)?;
-    let cli = cli_path().ok_or("Eavesy couldn't find Claude Code on this Mac. Install Claude Code, then try again.")?;
+    let cli = cli_path().ok_or(crate::wording::per_os("Eavesy couldn't find Claude Code on this Mac. Install Claude Code, then try again.", "Eavesy couldn't find Claude Code on this computer. Install Claude Code, then try again."))?;
     let plugins_dir = plugins_dir();
     // Turned on, with its plugin list really on disk, means there's nothing to repair.
     if !(status(false).plugin && marketplace_on_disk(plugins_dir.as_deref())) {
@@ -390,7 +390,7 @@ fn sign_in_script(cli: &str, server: &str) -> String {
 pub fn sign_in_claude_code(window: WebviewWindow) -> Result<(), String> {
     crate::assistant::from_ui(&window)?;
     let status = status(false);
-    let cli = status.cli.clone().ok_or("Eavesy couldn't find Claude Code on this Mac.")?;
+    let cli = status.cli.clone().ok_or(crate::wording::per_os("Eavesy couldn't find Claude Code on this Mac.", "Eavesy couldn't find Claude Code on this computer."))?;
     if !status.plugin && !status.server {
         return Err("Add Eavesy to Claude Code first.".into());
     }

@@ -13,6 +13,9 @@ brew install --cask williamrogersdev/eavesy/eavesy
 Or [download the DMG](https://eavesy.com/api/downloads/mac/latest), open it,
 and drag Eavesy into Applications. The app updates itself.
 
+**Linux app** (64-bit Intel or AMD): get the `.deb` or the AppImage from
+[eavesy.com/download/linux](https://eavesy.com/download/linux).
+
 **Web app**: [eavesy.com](https://eavesy.com) works in any browser, no install.
 
 **Connect your agent**: create an MCP connection in the web app's

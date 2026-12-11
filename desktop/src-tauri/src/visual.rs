@@ -71,7 +71,7 @@ async fn take_screenshot(app: &AppHandle, path: &std::path::Path) -> Result<(), 
     let _yielded = crate::panel::yield_for_system_prompt(app);
     let output = tokio::time::timeout(std::time::Duration::from_secs(20), tokio::process::Command::new(audio::capture_bin(app)?)
         .arg("--screenshot").arg(path).kill_on_drop(true).output()).await
-        .map_err(|_| "Screenshot timed out. Check Screen Recording access.".to_string())?
+        .map_err(|_| crate::wording::per_os("Screenshot timed out. Check Screen Recording access.", "Your desktop didn’t send the screenshot in time. Try again.").to_string())?
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!("Could not capture screenshot: {}", engine_error(&String::from_utf8_lossy(&output.stdout))));

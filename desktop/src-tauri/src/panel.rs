@@ -425,8 +425,13 @@ mod imp {
 
     pub fn show(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
         crate::placement::place(app);
-        window.show().map_err(|e| e.to_string())?;
-        window.set_focus().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        crate::linux::windows::show_with_keyboard(window).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            window.show().map_err(|e| e.to_string())?;
+            window.set_focus().map_err(|e| e.to_string())?;
+        }
         crate::hud::hide_on_main(app);
         Ok(())
     }

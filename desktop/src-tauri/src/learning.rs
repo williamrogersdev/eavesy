@@ -10,7 +10,7 @@ pub fn request(app: &AppHandle, method: &str, body: Option<Value>) -> Result<Val
 /// snippets). A change refreshes the cached words and snippets dictation uses.
 fn account_request(app: &AppHandle, path: &str, method: &str, body: Option<Value>, failed: &str) -> Result<Value, String> {
     let credential = crate::settings::device_credential(app)
-        .ok_or("Pair this Mac with your Eavesy account first.")?;
+        .ok_or(crate::wording::per_os("Pair this Mac with your Eavesy account first.", "Sign in to Eavesy first."))?;
     let base = &credential.base;
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))

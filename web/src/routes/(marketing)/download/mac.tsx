@@ -8,6 +8,7 @@ import { siteConfig } from '@/lib/site';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@/components/ui/app-link';
 import { seoHead } from '@/lib/seo-head';
+import { isLinuxDesktop } from '@/lib/visitor-platform';
 import { objectExists } from '@/server/r2';
 
 const DMG_KEY = process.env.MAC_DMG_R2_KEY ?? 'downloads/mac/eavesy-latest.dmg';
@@ -36,12 +37,12 @@ export const Route = createFileRoute('/(marketing)/download/mac')({
   component: DownloadMacPage,
 });
 
-type Device = 'unknown' | 'mac' | 'other';
+type Device = 'unknown' | 'mac' | 'linux' | 'other';
 
 function detectDevice(): Device {
   const ua = navigator.userAgent;
   if (/Macintosh|Mac OS X/.test(ua) && navigator.maxTouchPoints <= 1) return 'mac';
-  return 'other';
+  return isLinuxDesktop(ua) ? 'linux' : 'other';
 }
 
 function DownloadMacPage() {
@@ -104,9 +105,16 @@ function DownloadMacPage() {
                 <p className="rounded-[var(--ev-r-pop)] bg-ev-well px-4 py-3 text-sm text-ev-ink-2">
                   The download is being updated. Check back in a few minutes.
                 </p>
+              ) : device === 'linux' ? (
+                <div className="max-w-md rounded-[var(--ev-r-pop)] bg-ev-raised p-4 text-sm shadow-[0_0_0_1px_var(--ev-line),var(--ev-e-2)]">
+                  <p className="font-round font-bold text-ev-ink">You’re on Linux.</p>
+                  <p className="mt-1 text-ev-ink-2">
+                    Eavesy runs there too: <Link href="/download/linux" className="font-semibold text-ev-coat underline underline-offset-2">get the Linux app</Link>.
+                  </p>
+                </div>
               ) : device === 'other' ? (
                 <div className="max-w-md rounded-[var(--ev-r-pop)] bg-ev-raised p-4 text-sm shadow-[0_0_0_1px_var(--ev-line),var(--ev-e-2)]">
-                  <p className="font-round font-bold text-ev-ink">Eavesy runs on Mac.</p>
+                  <p className="font-round font-bold text-ev-ink">Eavesy runs on Mac and Linux.</p>
                   <p className="mt-1 text-ev-ink-2">
                     Open <span className="font-semibold text-ev-ink">eavesy.com/download/mac</span> on your Mac to install it,
                     or record from any browser with the <Link href="/app/record" className="font-semibold text-ev-coat underline underline-offset-2">web recorder</Link>.

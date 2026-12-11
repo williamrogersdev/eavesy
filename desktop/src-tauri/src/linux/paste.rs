@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use ashpd::desktop::remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions, StartOptions};
@@ -18,6 +18,9 @@ const ENTER: i32 = 28;
 /// Long enough for someone to read the question and answer it.
 const ANSWER: Duration = Duration::from_secs(120);
 const PRESS: Duration = Duration::from_secs(5);
+/// The top bar shows an orange badge while the session is open. Opening it
+/// again asks nothing, so it needn't stay.
+const IDLE: Duration = Duration::from_secs(20);
 
 enum Ask {
     Allow(Sender<Result<(), String>>),
@@ -25,6 +28,11 @@ enum Ask {
 }
 
 static ALLOWED: AtomicBool = AtomicBool::new(false);
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn install(app: &tauri::AppHandle) {
+    let _ = APP.set(app.clone());
+}
 
 fn token_file() -> Option<std::path::PathBuf> {
     super::state_file("paste-permission")
@@ -41,6 +49,8 @@ pub fn ask() -> Result<(), String> {
     if !super::wayland() {
         return Ok(());
     }
+    // Eavesy floats above other windows, the question's among them.
+    let _aside = APP.get().map(crate::panel::yield_for_system_prompt);
     send(Ask::Allow, ANSWER)
 }
 
@@ -58,9 +68,25 @@ fn press(keys: &'static [i32]) -> Result<(), String> {
         return press_x11(keys);
     }
     if !allowed() {
+        ask_once();
         return Err("Eavesy isn't allowed to paste for you yet".into());
     }
     send(|reply| Ask::Press(keys, reply), PRESS)
+}
+
+/// The first time something wants pasting, the desktop asks. The words are on
+/// the clipboard meanwhile, so nothing waits for the answer. After a no it is
+/// only asked again from Settings.
+fn ask_once() {
+    let Some(asked) = super::state_file("paste-asked") else { return };
+    if asked.exists() || std::fs::write(&asked, "").is_err() {
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Err(error) = ask() {
+            tracing::info!("pasting not allowed: {error}");
+        }
+    });
 }
 
 fn press_x11(keys: &[i32]) -> Result<(), String> {
@@ -105,7 +131,17 @@ fn run(mut asks: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
     runtime.block_on(async move {
         let mut open: Option<Open> = None;
-        while let Some(ask) = asks.recv().await {
+        loop {
+            let ask = match (&open, tokio::time::timeout(IDLE, asks.recv()).await) {
+                (_, Ok(Some(ask))) => ask,
+                (_, Ok(None)) => return,
+                (None, Err(_)) => continue,
+                (Some((_, session)), Err(_)) => {
+                    let _ = session.close().await;
+                    open = None;
+                    continue;
+                }
+            };
             let (keys, reply): (&[i32], _) = match ask {
                 Ask::Allow(reply) => (&[], reply),
                 Ask::Press(keys, reply) => (keys, reply),

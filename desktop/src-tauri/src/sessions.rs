@@ -609,8 +609,13 @@ mod imp {
     pub fn install(_app: &AppHandle, _window: &WebviewWindow) -> Result<(), String> { Ok(()) }
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        let _ = crate::linux::windows::show_with_keyboard(&window);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     }
 
     pub fn hide(app: &AppHandle) {

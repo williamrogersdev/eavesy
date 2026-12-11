@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 
 const CHIPS = ['All', 'Voice', 'Meetings', 'Screens', 'Notes'];
 
-export function LauncherPreview({ className }: { className?: string }) {
+export function LauncherPreview({ className, linux = false }: { className?: string; linux?: boolean }) {
   return (
     <div aria-hidden inert className={cn('ev-app-type relative mx-auto w-full max-w-[420px] select-none', className)}>
       <div className="overflow-hidden rounded-[var(--ev-r-panel)] bg-ev-paper text-left shadow-[var(--ev-e-3)]">
@@ -22,7 +22,7 @@ export function LauncherPreview({ className }: { className?: string }) {
 
         <div className="px-3.5">
           <ToolbarShelf>
-            <ToolbarSegment icon={AudioLines} label="Talk" kbd="fn" tabIndex={-1} />
+            <ToolbarSegment icon={AudioLines} label="Talk" kbd={linux ? undefined : 'fn'} tabIndex={-1} />
             <ToolbarSegment icon={Users} label="Meeting" tabIndex={-1} />
             <ToolbarSegment icon={Camera} label="Screenshot" tabIndex={-1} />
             <ToolbarSegment icon={Clapperboard} label="Video" tabIndex={-1} />
@@ -63,7 +63,7 @@ export function LauncherPreview({ className }: { className?: string }) {
               <Plus size={16} strokeWidth={1.75} />
             </span>
             Paste, drop a file, or jot a note…
-            <Kbd keys="⌘V" className="ml-auto mr-1" />
+            {linux ? null : <Kbd keys="⌘V" className="ml-auto mr-1" />}
           </div>
         </div>
       </div>

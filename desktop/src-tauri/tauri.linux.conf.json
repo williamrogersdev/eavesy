@@ -1,7 +1,44 @@
 {
   "$schema": "https://schema.tauri.app/config/2.0.0",
   "bundle": {
-    "targets": ["deb", "rpm", "appimage"],
-    "externalBin": ["binaries/eavesy-capture"]
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "externalBin": [
+      "binaries/eavesy-capture"
+    ],
+    "category": "Productivity",
+    "shortDescription": "Record, dictate and find what was said",
+    "longDescription": "Eavesy records meetings and your own voice, takes screenshots, keeps your clipboard, and turns what was said into notes you can search.",
+    "license": "Apache-2.0",
+    "homepage": "https://eavesy.com",
+    "linux": {
+      "deb": {
+        "section": "sound",
+        "depends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-ugly",
+          "gstreamer1.0-libav",
+          "gstreamer1.0-pipewire",
+          "xdg-desktop-portal",
+          "xdg-utils"
+        ],
+        "recommends": [
+          "gnome-keyring | org.freedesktop.secrets"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://eavesy.com/api/updates/{{target}}-{{bundle_type}}/{{arch}}/{{current_version}}"
+      ]
+    }
   }
 }

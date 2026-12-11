@@ -298,7 +298,7 @@ pub fn list_in_limited(root: &Path, query: &str, limit: usize) -> Result<Downloa
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err("Eavesy needs access to your Downloads folder. Allow it in System Settings → Privacy & Security → Files & Folders.".into());
+            return Err(crate::wording::per_os("Eavesy needs access to your Downloads folder. Allow it in System Settings → Privacy & Security → Files & Folders.", "Eavesy isn’t allowed to read your Downloads folder. Check its permissions in Files.").into());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(DownloadsListing { items: Vec::new(), total: 0, folder: Some(root.to_string_lossy().into_owned()) });

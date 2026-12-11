@@ -1,0 +1,78 @@
+name: Linux packages
+
+# Builds the .deb and the AppImage. Called by macos-release.yml for a release;
+# on its own (by hand, or when a pull request changes the packaging) it leaves
+# them as a CI artifact and publishes nothing.
+
+on:
+  workflow_call:
+    inputs:
+      signed:
+        description: "Sign the packages for the updater"
+        type: boolean
+        default: false
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/linux-build.yml
+      - desktop/linux-audio/**
+      - desktop/scripts/linux-deps.sh
+      - desktop/scripts/prebuild.sh
+      - desktop/src-tauri/tauri.linux.conf.json
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build .deb and AppImage
+    # The oldest Ubuntu the packages should run on: they work on newer ones, not the other way round.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    environment: ${{ inputs.signed && 'macos-signing' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.13
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+      - name: Install packages
+        run: sudo desktop/scripts/linux-deps.sh
+      - name: Build
+        working-directory: desktop/src-tauri
+        env:
+          SIGNED: ${{ inputs.signed }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          EAVESY_POSTHOG_KEY: ${{ inputs.signed && vars.DESKTOP_POSTHOG_KEY || '' }}
+          EAVESY_POSTHOG_HOST: ${{ inputs.signed && vars.DESKTOP_POSTHOG_HOST || '' }}
+        run: |
+          args=()
+          if [[ "$SIGNED" != "true" ]]; then
+            args=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          bunx @tauri-apps/cli@2 build "${args[@]}"
+      - name: Check the updater signatures
+        if: ${{ inputs.signed }}
+        working-directory: desktop/src-tauri
+        run: |
+          for package in target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage; do
+            cargo run --release --quiet --locked --example verify_updater_signature -- "$package" "$package.sig" tauri.conf.json
+          done
+      - name: Start each package
+        run: desktop/scripts/test-linux-packages.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eavesy-linux
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/src-tauri/target/release/bundle/deb/*.deb
+            desktop/src-tauri/target/release/bundle/deb/*.deb.sig
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
