@@ -26,7 +26,7 @@ func splitChunk(system: [Float], mic: [Float]) -> SplitChunk {
 
 struct SamplePower {
     private var squares = 0.0
-    private var count = 0
+    private(set) var count = 0
 
     mutating func add(_ value: Double) {
         guard value.isFinite else { return }
@@ -34,8 +34,8 @@ struct SamplePower {
         count += 1
     }
 
-    var rms: Double? {
-        count == 0 ? nil : (squares / Double(count)).squareRoot()
+    var rms: Double {
+        count == 0 ? 0 : (squares / Double(count)).squareRoot()
     }
 }
 
@@ -47,10 +47,10 @@ struct TrackLevel {
     static let activeThreshold = 0.004
 
     private(set) var peakRms = 0.0
-    private(set) var activeFrames = 0
+    private var activeSamples: Int64 = 0
     private var partial: [Float] = []
 
-    var activeMs: Int64 { Int64(activeFrames * 30) }
+    var activeMs: Int64 { activeSamples / 48 }
 
     mutating func observe(_ samples: [Float]) {
         partial.append(contentsOf: samples)
@@ -60,9 +60,10 @@ struct TrackLevel {
             for i in offset..<(offset + Self.frameSamples) {
                 power.add(Double(partial[i]))
             }
-            let rms = power.rms ?? 0
+            let rms = power.rms
             peakRms = max(peakRms, rms)
-            if rms >= Self.activeThreshold { activeFrames += 1 }
+            // Count only usable audio in an active frame (48 samples per ms).
+            if rms >= Self.activeThreshold { activeSamples += Int64(power.count) }
             offset += Self.frameSamples
         }
         if offset > 0 { partial.removeFirst(offset) }

@@ -20,7 +20,10 @@ final class TracksTests: XCTestCase {
         frame[0] = 0.25
         frame[1] = .infinity
         level.observe(frame)
-        XCTAssertEqual(level.activeMs, 30)
+        XCTAssertEqual(level.activeMs, 0)
+        for i in 0..<240 { frame[i] = 0.25 }
+        level.observe(frame)
+        XCTAssertEqual(level.activeMs, 5)
         XCTAssertEqual(level.peakRms, 0.25, accuracy: 0.001)
         XCTAssertNotNil(EventEmitter.line(["peakRms": level.peakRms]))
     }
@@ -42,7 +45,7 @@ final class TracksTests: XCTestCase {
             }
         }
         try append([.nan, .infinity, -.infinity])
-        XCTAssertNil(AudioRecorder.pcmLevel(block, isFloat: true))
+        XCTAssertEqual(AudioRecorder.pcmLevel(block, isFloat: true), 0)
         try append([0.25, -0.25])
         XCTAssertFalse(CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: 20))
         XCTAssertEqual(AudioRecorder.pcmLevel(block, isFloat: true), 0.25)

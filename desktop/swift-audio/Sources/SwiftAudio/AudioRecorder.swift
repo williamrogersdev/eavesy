@@ -440,12 +440,15 @@ final class AudioRecorder: NSObject, Recorder {
                     "peakRms": open.level.peakRms,
                     "activeMs": open.level.activeMs,
                 ]
-                if let data = EventEmitter.line(manifest) {
-                    try? data.write(
-                        to: URL(fileURLWithPath: path + ".json"),
-                        options: .atomic)
-                } else {
+                guard let data = EventEmitter.line(manifest) else {
                     EventEmitter.segmentError("Could not encode segment metadata")
+                    return
+                }
+                do {
+                    try data.write(to: URL(fileURLWithPath: path + ".json"), options: .atomic)
+                } catch {
+                    EventEmitter.segmentError("Could not save segment metadata: \(error.localizedDescription)")
+                    return
                 }
                 EventEmitter.segment(
                     path: path,
