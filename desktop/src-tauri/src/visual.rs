@@ -177,46 +177,76 @@ fn imported_media(folder: &std::path::Path) -> Option<PathBuf> {
 /// Enough for a grid tile on a 2x display.
 const THUMBNAIL_SIDE: u32 = 480;
 
-/// A small copy of the picture at `source`, kept next to it so it goes when
-/// the capture is deleted. Made the first time, and again if the picture is
-/// newer. The picture itself when it is small already.
-fn thumbnail(source: &std::path::Path) -> Result<PathBuf, String> {
-    // Several full-size pictures decoded at once would take hundreds of MB.
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The small copy kept next to the picture at `source`, unless the picture is newer.
+fn kept_thumbnail(source: &std::path::Path) -> Option<PathBuf> {
     let small = source.with_file_name("thumbnail.png");
     let changed = |path: &std::path::Path| std::fs::metadata(path).and_then(|file| file.modified()).ok();
-    let current = || changed(&small).is_some_and(|made| changed(source).is_some_and(|picture| made >= picture));
-    if current() {
-        return Ok(small);
-    }
-    let _turn = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if current() {
-        return Ok(small);
-    }
-    let reader = image::ImageReader::open(source).and_then(|file| file.with_guessed_format()).map_err(|error| error.to_string())?;
-    let picture = reader.decode().map_err(|error| error.to_string())?;
-    if picture.width().max(picture.height()) <= THUMBNAIL_SIDE {
+    (changed(&small)? >= changed(source)?).then_some(small)
+}
+
+/// Makes a small copy of the picture at `source`, next to it so that it goes
+/// when the capture is deleted. The picture itself when it is small already.
+fn make_thumbnail(source: &std::path::Path) -> Result<PathBuf, String> {
+    use image::{DynamicImage, ImageDecoder, ImageReader};
+    let open = || ImageReader::open(source).and_then(|file| file.with_guessed_format()).map_err(|error| error.to_string());
+    // Only the header is read for this, so a small picture, or a format it
+    // doesn't know, costs next to nothing each time.
+    let (width, height) = open()?.into_dimensions().map_err(|error| error.to_string())?;
+    if width.max(height) <= THUMBNAIL_SIDE {
         return Ok(source.to_path_buf());
     }
+    let mut decoder = open()?.into_decoder().map_err(|error| error.to_string())?;
+    // Phones store a turned photo as it came and say which way is up; the copy doesn't say.
+    let orientation = decoder.orientation().map_err(|error| error.to_string())?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE);
+    picture.apply_orientation(orientation);
     let mut bytes = std::io::Cursor::new(Vec::new());
-    picture.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE).write_to(&mut bytes, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    picture.write_to(&mut bytes, image::ImageFormat::Png).map_err(|error| error.to_string())?;
     // Renamed into place, so a half-written one is never shown.
+    let small = source.with_file_name("thumbnail.png");
     let unfinished = source.with_file_name("thumbnail.part");
-    std::fs::write(&unfinished, bytes.into_inner()).and_then(|()| std::fs::rename(&unfinished, &small)).map_err(|error| error.to_string())?;
+    std::fs::write(&unfinished, bytes.into_inner()).and_then(|()| std::fs::rename(&unfinished, &small)).map_err(|error| {
+        let _ = std::fs::remove_file(&unfinished);
+        error.to_string()
+    })?;
     Ok(small)
 }
 
 /// A screenshot for a list or grid: small, so a page of them stays light.
-#[tauri::command(async)]
-pub fn capture_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
-    let (path, image) = media_path(&app, &id)?;
-    if !image {
-        return Err("Only pictures have a thumbnail.".into());
-    }
-    // A format it can't read (HEIC) is left to the web view.
-    let path = thumbnail(&path).unwrap_or(path);
-    app.asset_protocol_scope().allow_file(&path).map_err(|error| error.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+#[tauri::command]
+pub async fn capture_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
+    // A full-size picture takes tens of MB while it is shrunk.
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let blocking = |error: tauri::Error| error.to_string();
+    let handle = app.clone();
+    let (path, kept) = tauri::async_runtime::spawn_blocking(move || {
+        let (path, image) = media_path(&handle, &id)?;
+        if !image {
+            return Err("Only pictures have a thumbnail.".to_string());
+        }
+        let kept = kept_thumbnail(&path);
+        Ok((path, kept))
+    })
+    .await
+    .map_err(blocking)??;
+    let shown = match kept {
+        Some(small) => small,
+        None => {
+            let _turn = TURNS.acquire().await.map_err(|error| error.to_string())?;
+            tauri::async_runtime::spawn_blocking(move || {
+                // Another list may have asked for the same one meanwhile.
+                kept_thumbnail(&path).map(Ok).unwrap_or_else(|| make_thumbnail(&path)).unwrap_or_else(|error| {
+                    // HEIC, say: the web view shows the picture itself.
+                    tracing::info!("no thumbnail for a picture: {error}");
+                    path
+                })
+            })
+            .await
+            .map_err(blocking)?
+        }
+    };
+    app.asset_protocol_scope().allow_file(&shown).map_err(|error| error.to_string())?;
+    Ok(shown.to_string_lossy().into_owned())
 }
 
 #[tauri::command(async)]
@@ -284,20 +314,38 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let source = folder.join("screenshot.png");
         let save = |width: u32, height: u32| std::fs::write(&source, super::encode_png(&vec![200; (width * height * 4) as usize], width, height).unwrap()).unwrap();
+        let age = |seconds: u64| std::fs::File::options().write(true).open(&source).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
         save(1600, 800);
-        let small = super::thumbnail(&source).unwrap();
+        age(60);
+        assert_eq!(super::kept_thumbnail(&source), None);
+        let small = super::make_thumbnail(&source).unwrap();
         assert_eq!(image::image_dimensions(&small).unwrap(), (480, 240));
-        let made = std::fs::metadata(&small).unwrap().modified().unwrap();
-        assert_eq!(super::thumbnail(&source).unwrap(), small);
-        assert_eq!(std::fs::metadata(&small).unwrap().modified().unwrap(), made);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        save(800, 1600);
-        assert_eq!(image::image_dimensions(super::thumbnail(&source).unwrap()).unwrap(), (240, 480));
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(super::kept_thumbnail(&source), Some(small.clone()));
+        std::fs::File::options().write(true).open(&small).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120)).unwrap();
+        assert_eq!(super::kept_thumbnail(&source), None);
         save(40, 30);
-        assert_eq!(super::thumbnail(&source).unwrap(), source);
+        assert_eq!(super::make_thumbnail(&source).unwrap(), source);
         std::fs::write(&source, b"not a picture").unwrap();
-        assert!(super::thumbnail(&source).is_err());
+        assert!(super::make_thumbnail(&source).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_turned_photo_has_an_upright_thumbnail() {
+        let folder = std::env::temp_dir().join(format!("eavesy-turned-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("image.jpg");
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(1600, 800).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        // An Exif block with one entry, orientation 6: turn a quarter clockwise.
+        let exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut turned = jpeg.get_ref()[..2].to_vec();
+        turned.extend([0xff, 0xe1]);
+        turned.extend((exif.len() as u16 + 2).to_be_bytes());
+        turned.extend(exif);
+        turned.extend(&jpeg.get_ref()[2..]);
+        std::fs::write(&source, turned).unwrap();
+        assert_eq!(image::image_dimensions(super::make_thumbnail(&source).unwrap()).unwrap(), (240, 480));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
