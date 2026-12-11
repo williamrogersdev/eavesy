@@ -202,11 +202,13 @@ fn make_thumbnail(source: &std::path::Path) -> Result<PathBuf, String> {
     picture.apply_orientation(orientation);
     let mut bytes = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut bytes, image::ImageFormat::Png).map_err(|error| error.to_string())?;
-    // Renamed into place, so a half-written one is never shown.
+    // Renamed into place, so a half-written one is never shown. Two lists can
+    // ask for the same picture at once, so each writes a file of its own.
     let small = source.with_file_name("thumbnail.png");
-    let unfinished = source.with_file_name("thumbnail.part");
+    let unfinished = source.with_file_name(format!("thumbnail-{}.part", uuid::Uuid::new_v4()));
     std::fs::write(&unfinished, bytes.into_inner()).and_then(|()| std::fs::rename(&unfinished, &small)).map_err(|error| {
         let _ = std::fs::remove_file(&unfinished);
+        tracing::warn!("could not keep a thumbnail, so lists load the full picture: {error}");
         error.to_string()
     })?;
     Ok(small)
@@ -321,6 +323,14 @@ mod tests {
         let small = super::make_thumbnail(&source).unwrap();
         assert_eq!(image::image_dimensions(&small).unwrap(), (480, 240));
         assert_eq!(super::kept_thumbnail(&source), Some(small.clone()));
+        std::thread::scope(|scope| {
+            let both = [(); 2].map(|()| scope.spawn(|| super::make_thumbnail(&source)));
+            for one in both {
+                assert_eq!(one.join().unwrap().unwrap(), small);
+            }
+        });
+        assert_eq!(image::image_dimensions(&small).unwrap(), (480, 240));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
         std::fs::File::options().write(true).open(&small).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120)).unwrap();
         assert_eq!(super::kept_thumbnail(&source), None);
         save(40, 30);
