@@ -1,5 +1,5 @@
 import { serveStdio, summarize } from './mcp';
-import { getCapture, isKind, KINDS, recent, resolveRoot, search, type Capture, type Kind } from './store';
+import { getCapture, isKind, KINDS, RECORDING_TYPES, recent, resolveRoot, search, type Capture, type Kind } from './store';
 import { VERSION } from './version';
 
 export const USAGE = `eavesy ${VERSION}: your local Eavesy captures, for you and your agents
@@ -13,6 +13,7 @@ Usage:
 Options:
   --root <dir>     Recordings folder (default: the app's setting, then ~/Eavesy/Recordings)
   --kind <kind>    ${KINDS.join(' | ')}
+  --recording-type <type>  ${RECORDING_TYPES.join(' | ')}
   --limit <n>      Maximum results (default 20)
   --json           Machine-readable output
   -h, --help       Show this help
@@ -33,7 +34,7 @@ interface Parsed {
   flags: Record<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(['root', 'kind', 'limit']);
+const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type']);
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'version']);
 
 export function parseArgs(argv: string[]): Parsed {
@@ -74,6 +75,14 @@ function kindFlag(flags: Parsed['flags']): Kind | undefined {
   if (kind === undefined) return undefined;
   if (!isKind(kind)) throw new UsageError(`--kind must be one of: ${KINDS.join(', ')}`);
   return kind;
+}
+
+function recordingFlag(flags: Parsed['flags']) {
+  const value = flagString(flags, 'recording-type');
+  if (value === undefined) return undefined;
+  const type = RECORDING_TYPES.find((item) => item === value);
+  if (!type) throw new UsageError('Invalid --recording-type');
+  return type;
 }
 
 function limitFlag(flags: Parsed['flags']): number | undefined {
@@ -119,7 +128,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       case 'search': {
         const query = rest.join(' ');
         if (!query.trim()) throw new UsageError('search needs a query');
-        const hits = search(root, query, { kind: kindFlag(flags), limit: limitFlag(flags) });
+        const hits = search(root, query, { kind: kindFlag(flags), recordingType: recordingFlag(flags), limit: limitFlag(flags) });
         if (json) io.out(`${JSON.stringify(hits.map((h) => ({ ...summarize(h.capture), matchedIn: h.matchedIn, snippet: h.snippet })), null, 2)}\n`);
         else if (hits.length === 0) io.err(`No captures match "${query}" in ${root}\n`);
         else for (const hit of hits) io.out(`${line(hit.capture)}\n    ${hit.snippet}\n`);
@@ -127,7 +136,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }
 
       case 'recent': {
-        const captures = recent(root, { kind: kindFlag(flags), limit: limitFlag(flags) });
+        const captures = recent(root, { kind: kindFlag(flags), recordingType: recordingFlag(flags), limit: limitFlag(flags) });
         if (json) io.out(`${JSON.stringify(captures.map(summarize), null, 2)}\n`);
         else if (captures.length === 0) io.err(`No captures in ${root}\n`);
         else for (const capture of captures) io.out(`${line(capture)}\n`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appSettingsPath, getCapture, listCaptures, recent, resolveRoot, search } from '../src/store';
@@ -19,6 +19,20 @@ describe('listCaptures', () => {
       ['meeting-design-review', 'meeting'],
     ]);
   });
+
+  test('recent includes the newest capture past ten thousand folders', () => {
+    const root = mkdtempSync(join(tmpdir(), 'eavesy-large-'));
+    try {
+      for (let i = 0; i <= 10_000; i++) {
+        const dir = join(root, String(i).padStart(5, '0'));
+        mkdirSync(dir);
+        writeFileSync(join(dir, 'meeting.json'), JSON.stringify({ id: String(i), startedAt: i, source: 'mic' }));
+      }
+      expect(recent(root, { limit: 1 })[0]?.id).toBe('10000');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test('maps meeting metadata', () => {
     const meeting = listCaptures(FIXTURE).find((c) => c.id === 'meeting-design-review')!;
@@ -87,6 +101,7 @@ describe('search', () => {
   test('every term must match; title hits rank first', () => {
     expect(search(FIXTURE, 'checklist').map((h) => h.capture.id)).toEqual(['meeting-design-review', NOTE_ID]);
     expect(search(FIXTURE, 'checklist flag').map((h) => h.capture.id)).toEqual(['meeting-design-review']);
+    expect(search(FIXTURE, 'flag copy')[0]).toMatchObject({ matchedIn: 'summary.md' });
     expect(search(FIXTURE, 'design').map((h) => h.matchedIn)).toEqual(['summary.md']);
     expect(search(FIXTURE, 'nothing-matches-this')).toEqual([]);
     expect(search(FIXTURE, '   ')).toEqual([]);

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
-import { getCapture, isKind, KINDS, recent, search, type Capture } from './store';
+import { getCapture, isKind, KINDS, RECORDING_TYPES, recordingType, recent, search, type Capture } from './store';
 import { VERSION } from './version';
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
@@ -23,6 +23,10 @@ const IMAGE_TYPES: Record<string, string> = {
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
 const kindSchema = { type: 'string', enum: [...KINDS], description: 'Only captures of this kind.' };
+const recordingSchema = {
+  type: 'string', enum: [...RECORDING_TYPES],
+  description: 'Use meeting for calls with computer audio, voice for mic dictations, screen for screen recordings. Omit for all sources including imports.',
+};
 const limitSchema = { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum results (default 20).' };
 
 // Tool names are the canonical ones from docs/plans/agent-architecture.md
@@ -31,10 +35,10 @@ export const TOOLS = [
   {
     name: 'search',
     description:
-      'Search Eavesy captures stored on this Mac (meetings, clipboard notes, pasted images, screenshots, imported files), including ones that never upload. Every query word must appear in the title or a text file.',
+      'Look up past discussions, decisions and voice notes in Eavesy captures stored on this Mac (meetings, clipboard notes, pasted images, screenshots, imported files), including ones that never upload. Every query word must appear in the title or a text file. Try short keywords, then get by id. For dates or an empty search, check recent. This library excludes Ask Eavesy chat history.',
     inputSchema: {
       type: 'object',
-      properties: { query: { type: 'string', description: 'Words to look for.' }, kind: kindSchema, limit: limitSchema },
+      properties: { query: { type: 'string', description: 'Words to look for.' }, kind: kindSchema, recording_type: recordingSchema, limit: limitSchema },
       required: ['query'],
     },
     annotations: READ_ONLY,
@@ -56,7 +60,7 @@ export const TOOLS = [
   {
     name: 'recent',
     description: 'List the most recent local Eavesy captures, newest first.',
-    inputSchema: { type: 'object', properties: { kind: kindSchema, limit: limitSchema } },
+    inputSchema: { type: 'object', properties: { kind: kindSchema, recording_type: recordingSchema, limit: limitSchema } },
     annotations: READ_ONLY,
   },
 ] as const;
@@ -74,6 +78,7 @@ export function summarize(capture: Capture) {
   return {
     id: capture.id,
     kind: capture.kind,
+    recording_type: recordingType(capture),
     title: capture.title,
     date: capture.date,
     source: capture.source,
@@ -92,6 +97,13 @@ function kindArg(value: unknown) {
   return value;
 }
 
+function recordingArg(value: unknown) {
+  if (value == null) return undefined;
+  const type = RECORDING_TYPES.find((item) => item === value);
+  if (!type) throw new ToolError('Unknown recording_type');
+  return type;
+}
+
 function limitArg(value: unknown) {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'number') throw new ToolError('limit must be a number');
@@ -102,12 +114,12 @@ export function callTool(root: string, name: string, args: Record<string, unknow
   switch (name) {
     case 'search': {
       if (typeof args.query !== 'string' || !args.query.trim()) throw new ToolError('query is required');
-      const hits = search(root, args.query, { kind: kindArg(args.kind), limit: limitArg(args.limit) });
+      const hits = search(root, args.query, { kind: kindArg(args.kind), recordingType: recordingArg(args.recording_type), limit: limitArg(args.limit) });
       const results = hits.map((h) => ({ ...summarize(h.capture), matchedIn: h.matchedIn, snippet: h.snippet }));
       return [{ type: 'text', text: JSON.stringify({ root, results }, null, 2) }];
     }
     case 'recent': {
-      const results = recent(root, { kind: kindArg(args.kind), limit: limitArg(args.limit) }).map(summarize);
+      const results = recent(root, { kind: kindArg(args.kind), recordingType: recordingArg(args.recording_type), limit: limitArg(args.limit) }).map(summarize);
       return [{ type: 'text', text: JSON.stringify({ root, results }, null, 2) }];
     }
     case 'get': {

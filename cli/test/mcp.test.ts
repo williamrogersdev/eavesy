@@ -43,6 +43,14 @@ describe('handleMessage', () => {
     expect(body.results[0]).toMatchObject({ kind: 'note', matchedIn: 'note.md' });
   });
 
+  test('meeting searches exclude mic dictations without changing legacy kind', () => {
+    expect(parsed(call('recent', { kind: 'meeting' })).results).toHaveLength(2);
+    expect(parsed(call('recent', { recording_type: 'voice' })).results).toMatchObject([{ source: 'mic' }]);
+    expect(parsed(call('search', { query: 'design', recording_type: 'meeting' })).results).toMatchObject([{ source: 'mixed' }]);
+    expect(parsed(call('search', { query: 'design', recording_type: 'voice' })).results).toEqual([]);
+    expect(call('recent', { recording_type: 'invalid' }).result.isError).toBe(true);
+  });
+
   test('recent filters by kind', () => {
     const body = parsed(call('recent', { kind: 'screenshot' }));
     expect(body.results.map((r: { kind: string }) => r.kind)).toEqual(['screenshot']);

@@ -24,7 +24,7 @@ export const BUILT_IN_TERMS: readonly string[] = ['Eavesy'];
  * throw out every fix.
  */
 export const BUILT_IN_CONTEXT =
-  'The app the speaker is using is called Eavesy (said "EEV-zee"). Speech recognition often writes it as "EV", "EVs", "EVZ" or "Eavsy": spell it Eavesy only where the sentence is clearly about the app, and leave those words as they are where they mean something else, such as an electric vehicle or a ticker.';
+  'The app the speaker is using is called Eavesy (said "EEV-zee"). Speech recognition often writes it as "EV", "EVs", "EVZ", "EZ" or "Eavsy": spell it Eavesy only where the sentence is clearly about the app, and leave those words as they are where they mean something else, such as an electric vehicle or a ticker.';
 
 /**
  * How recognizers mishear the name. Only spellings that are no English word,

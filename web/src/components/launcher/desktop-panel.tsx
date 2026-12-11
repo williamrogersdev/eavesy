@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ChevronRight, Mic, Square, X } from 'lucide-react';
+import { Mic, Square, X } from 'lucide-react';
 import {
   captureScreenContext,
   completeSetup,
@@ -28,7 +28,6 @@ import {
   setPanelPinned,
   setupStepShown,
   setSetupLayout,
-  toggleOverview,
   type ImportResult,
   type PrivacyPane,
   type ScreenContextDraft,
@@ -42,7 +41,7 @@ import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
 import { EffortPicker, ModelPicker } from './model-picker';
 import { ScreenContextView } from './screen-context-view';
-import { ASK_CAPTURES, askMessage, peekLine, waitingLabel, type AskCapture } from './eavesy-model';
+import { ASK_CAPTURES, askMessage, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
 import { usesFnKey } from './permission-checklist';
 import { ResizeHandles } from './resize-handles';
@@ -93,6 +92,7 @@ export function DesktopPanel() {
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
   const [dictationHotkey, setDictationHotkey] = useState('');
   const [contextDraft, setContextDraft] = useState<ScreenContextDraft | null>(null);
+  const noteRef = useRef<ComposerHandle>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Search lives in the history's list bar, which owns its state; the panel only focuses it.
@@ -137,7 +137,7 @@ export function DesktopPanel() {
   }, []);
   const closeConversation = useCallback(() => {
     setConversation(false);
-    requestAnimationFrame(() => composerRef.current?.focus());
+    requestAnimationFrame(() => noteRef.current?.focus());
   }, []);
   // A talk turn left a card, or Open on the pill: show the conversation.
   useEffect(() => {
@@ -171,9 +171,9 @@ export function DesktopPanel() {
       const capture = await load();
       if (!capture.text.trim()) { flash('There are no words in that one to ask about', 4000, 'warn'); return; }
       setAttached((current) => (current.some((c) => c.id === id) || current.length >= ASK_CAPTURES ? current : [...current, capture]));
-      composerRef.current?.focus();
+      openConversation();
     }, 'Couldn’t read that capture');
-  }, [flash, runTask]);
+  }, [flash, runTask, openConversation]);
   // Cut to fit one message: said on the chip before you send.
   const trimmed = useMemo(() => new Set(askMessage('', attached).trimmed), [attached]);
 
@@ -298,7 +298,7 @@ export function DesktopPanel() {
     if (result && result.skipped.length) flash(result.skipped.join(' '), 5000, 'warn');
     if (!result || result.ids.length) {
       historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      composerRef.current?.confirm();
+      (conversationRef.current ? composerRef : noteRef).current?.confirm();
     }
   }, [flash]);
 
@@ -306,13 +306,11 @@ export function DesktopPanel() {
   const pasteFromClipboard = useCallback(() => {
     runTask(async () => {
       const outcome = await pasteToComposer();
-      if (outcome.kind === 'text') composerRef.current?.insertText(outcome.text);
+      if (outcome.kind === 'text') (conversationRef.current ? composerRef : noteRef).current?.insertText(outcome.text);
       else landed({ ids: Array.from({ length: outcome.count }, () => ''), skipped: outcome.skipped });
     }, 'Couldn’t paste that');
   }, [landed, runTask]);
 
-  /** A note pasted into search goes where Return saves it, with its line breaks. */
-  const pasteNote = useCallback((text: string) => composerRef.current?.insertText(text), []);
 
   const captureShown = useCallback(() => setCaptureRequest(null), []);
 
@@ -506,7 +504,7 @@ export function DesktopPanel() {
         requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
       } else if (!meta && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
-        composerRef.current?.focus();
+        closeConversation();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (conversation) closeConversation();
@@ -555,9 +553,6 @@ export function DesktopPanel() {
     notice.retry?.();
   }, [clearNotice, notice, openPrivacy]);
 
-  // Inside the ask bar, above the field: the captures going with the next question, or,
-  // on the captures, a line from the conversation that opens it (and what waits for a click).
-  const peek = conversation ? null : peekLine(eavesy.thread, eavesy.waiting);
   const askBarTop = attached.length ? (
     <div className="ev-ask-about" role="group" aria-label="Asking about">
       {attached.map((capture) => (
@@ -567,13 +562,6 @@ export function DesktopPanel() {
         </span>
       ))}
     </div>
-  ) : peek ? (
-    <button type="button" className="ev-ask-peek" title="Open the conversation (⌘J)" onClick={() => openConversation()}>
-      <span className="ev-ask-peek-name">Eavesy</span>
-      <span className="ev-ask-peek-text">{peek.text}</span>
-      {peek.waiting > 0 && <span className="ev-ask-peek-waiting">{waitingLabel(peek.waiting)}</span>}
-      <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
-    </button>
   ) : null;
 
   return (
@@ -599,9 +587,8 @@ export function DesktopPanel() {
           activeTab={conversation ? 'ask' : 'captures'}
           onTabChange={(tab) => (tab === 'ask' ? openConversation() : closeConversation())}
           waitingCount={eavesy.state?.cards.length ?? 0}
-          onOpenSessions={() => runTask(toggleOverview, 'Couldn’t open Sessions')}
         />
-        {view === 'list' && !conversation && !contextDraft && (
+        {view === 'list' && (!conversation || live) && !contextDraft && (
           <CaptureToolbar
             live={live}
             busy={capture.starting || capture.shooting}
@@ -674,7 +661,7 @@ export function DesktopPanel() {
             onCancel={() => setContextDraft(null)}
           />
         ) : (
-          <div className="ev-history" data-bar-top={!!askBarTop || undefined}>
+          <div className="ev-history" data-bar-top={conversation && !!askBarTop || undefined}>
             {conversation && <EavesyConversation eavesy={eavesy} flash={flash} onBack={closeConversation} />}
             {/* Kept mounted under the conversation, so search, filter and scroll are where you left them. */}
             <div className="ev-history-captures" hidden={conversation}>
@@ -684,8 +671,6 @@ export function DesktopPanel() {
               searchRequest={searchRequest}
               captureRequest={captureRequest}
               onCaptureShown={captureShown}
-              onKeepText={saveNote}
-              onPasteNote={pasteNote}
               onPasteFiles={pasteFromClipboard}
               prompts={savedPrompts.prompts}
               promptsError={savedPrompts.error}
@@ -703,13 +688,29 @@ export function DesktopPanel() {
               attachedIds={attachedIds}
               onAskAbout={askAbout}
             />
+            <Composer
+              ref={noteRef}
+              active={!conversation}
+              dragActive={dragging}
+              placeholder="Write a note"
+              onSaveNote={async (text) => {
+                await saveNote(text);
+                flash('Note saved');
+              }}
+              onSaveError={(error) => flash(errMsg(error, 'Couldn’t save that note'), 5000, 'warn')}
+              onFiles={pasteFromClipboard}
+              onPick={() => runTask(async () => landed(await pickAndImportFiles()), 'Couldn’t add those files')}
+              onEscapeEmpty={focusPanel}
+            />
             </div>
+            <div className="ev-history-captures" hidden={!conversation}>
             <Composer
               ref={composerRef}
+              active={conversation}
               dragActive={dragging}
-              placeholder={conversation ? 'Reply to Eavesy…' : attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy, jot a note, or drop an image…'}
+              placeholder={attached.length ? `Ask about ${attached.length === 1 ? 'this capture' : 'these captures'}…` : 'Ask Eavesy about your recordings'}
               onAsk={ask}
-              askAlways={conversation}
+              askAlways
               askBlocked={eavesy.thread.busy ? 'Eavesy is still answering' : eavesy.holding ? 'Finish clearing the conversation first' : undefined}
               top={askBarTop}
               footer={composerFooter}
@@ -741,6 +742,7 @@ export function DesktopPanel() {
                 else runTask(hidePanel);
               }}
             />
+            </div>
           </div>
         )}
         <LauncherToast toast={toast} />

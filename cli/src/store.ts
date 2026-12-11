@@ -38,7 +38,6 @@ export interface CaptureWithText extends Capture {
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
-const MAX_FOLDERS = 10_000;
 const TEXT_EXTENSIONS = new Set(['.md', '.txt']);
 const MEDIA_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.m4a', '.mp3', '.wav', '.mp4', '.mov', '.pdf']);
 const MANIFESTS = new Set(['meeting.json', 'capture.json']);
@@ -184,7 +183,6 @@ export function listCaptures(root: string): Capture[] {
   }
   const captures: Capture[] = [];
   for (const entry of entries) {
-    if (captures.length >= MAX_FOLDERS) break;
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     try {
       const capture = readCapture(join(root, entry.name));
@@ -228,7 +226,27 @@ export function getCapture(root: string, ref: string): CaptureWithText | null {
   return found ? { ...found, text: readText(found) } : null;
 }
 
+/** Keep kind=meeting compatible with older clients that expect all audio. */
+export const RECORDING_TYPES = ['voice', 'meeting', 'screen', 'other'] as const;
+export type RecordingType = typeof RECORDING_TYPES[number];
+
+export function recordingType(capture: Capture): RecordingType | undefined {
+  if (capture.kind !== 'meeting') return undefined;
+  switch (capture.source) {
+    case 'mic': case 'dictation': return 'voice';
+    case 'mixed': case 'both': case 'system': case 'desktop': return 'meeting';
+    case 'screen': return 'screen';
+    default: return 'other';
+  }
+}
+
+function matches(capture: Capture, opts: RecentOptions) {
+  return (!opts.kind || capture.kind === opts.kind)
+    && (!opts.recordingType || recordingType(capture) === opts.recordingType);
+}
+
 export interface RecentOptions {
+  recordingType?: RecordingType;
   kind?: Kind;
   limit?: number;
 }
@@ -236,7 +254,7 @@ export interface RecentOptions {
 export function recent(root: string, opts: RecentOptions = {}): Capture[] {
   const limit = clampLimit(opts.limit, 20);
   return listCaptures(root)
-    .filter((c) => !opts.kind || c.kind === opts.kind)
+    .filter((c) => matches(c, opts))
     .slice(0, limit);
 }
 
@@ -257,17 +275,39 @@ export function search(root: string, query: string, opts: SearchOptions = {}): S
   const limit = clampLimit(opts.limit, 20);
   const hits: SearchHit[] = [];
   for (const capture of listCaptures(root)) {
-    if (opts.kind && capture.kind !== opts.kind) continue;
-    const sources: [string, string][] = [['title', capture.title], ...Object.entries(readText(capture))];
+    if (!matches(capture, opts)) continue;
+    const files = readText(capture);
+    // The raw and cleaned transcripts often match byte for byte. Don't double their rank.
+    if (files['transcript.raw.md'] === files['transcript.md']) delete files['transcript.raw.md'];
+    const sources: [string, string][] = [['title', capture.title], ...Object.entries(files)];
     const lowered = sources.map(([name, body]) => [name, body.toLowerCase()] as const);
     if (!terms.every((term) => lowered.some(([, body]) => body.includes(term)))) continue;
     let score = 0;
     for (const [name, body] of lowered) {
       for (const term of terms) score += countOf(body, term) * (name === 'title' ? 5 : 1);
     }
-    const [matchedIn, body] =
-      sources.find(([name, text]) => name !== 'title' && text.toLowerCase().includes(terms[0])) ?? sources[0];
-    hits.push({ capture, score, matchedIn, snippet: snippetAround(body, terms[0]) });
+    // A notes file often contains only the recording title in its front matter.
+    // Prefer a passage covering more query words and anchor it on the rarest.
+    let best = 0;
+    let coverage = 0;
+    for (let i = 1; i < lowered.length; i++) {
+      const matched = terms.filter((term) => lowered[i][1].includes(term)).length;
+      if (matched > coverage) {
+        best = i;
+        coverage = matched;
+      }
+    }
+    const [matchedIn, body] = sources[best];
+    let anchor = terms[0];
+    let fewest = Infinity;
+    for (const term of terms) {
+      const count = countOf(lowered[best][1], term);
+      if (count && count <= fewest) {
+        anchor = term;
+        fewest = count;
+      }
+    }
+    hits.push({ capture, score, matchedIn, snippet: snippetAround(body, anchor) });
   }
   return hits
     .sort((a, b) => b.score - a.score || b.capture.startedAtMs - a.capture.startedAtMs)

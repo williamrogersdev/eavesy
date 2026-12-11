@@ -124,8 +124,8 @@ export function CaptureToolbar({
 
 const LIVE_LABEL: Record<CaptureKind, string> = { talk: 'Listening', meeting: 'Meeting', video: 'Recording screen' };
 
-/** Lines the live card keeps, the same count the pill shows, so nothing you were reading moves. */
-export const LIVE_CARD_LINES = 4;
+/** Keep the newest caption on the same row as Stop. */
+export const LIVE_CARD_LINES = 1;
 
 /**
  * The pill, carried into the panel: the same card, coral light and
@@ -158,7 +158,7 @@ function LiveBar({ live, stopKey, onStop, onCancel, onScreenshot }: { live: Live
         {!thinking && started && <span className="ev-livebar-dot" aria-hidden />}
         <span className="ev-livebar-label" role="status">{label}</span>
         {started && !thinking && <span className="ev-livebar-time">{clock(elapsed)}</span>}
-        <span className="ev-livebar-spacer" />
+        <span className="ev-livebar-spacer" aria-live="off" dir="auto">{lines.at(-1)?.text}</span>
         {!thinking && started && live.kind === 'meeting' && (
           <button type="button" className="ev-livebar-shot" onClick={onScreenshot} disabled={!onScreenshot} title="Add a screenshot to this meeting" aria-label="Add a screenshot to this meeting">
             <Camera size={14} aria-hidden />
@@ -177,13 +177,6 @@ function LiveBar({ live, stopKey, onStop, onCancel, onScreenshot }: { live: Live
           </button>
         )}
       </div>
-      {lines.length > 0 && (
-        <div className="ev-livebar-lines" aria-live="off">
-          {lines.map((line, i) => (
-            <p key={i} data-latest={i === lines.length - 1 || undefined}>{line.text}</p>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
