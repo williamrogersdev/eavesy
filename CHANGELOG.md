@@ -6,6 +6,23 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-11 - desktop
+
+### Added
+
+- Linux app: Eavesy for Linux, as a .deb and an AppImage ([#508](https://github.com/williamrogersdev/eavesy/pull/508))
+- Mac and Linux: one steady bar while recording, and paste to keep a note ([#506](https://github.com/williamrogersdev/eavesy/pull/506))
+
+### Changed
+
+- Mac and Linux: screenshot lists load small thumbnails instead of full pictures ([#509](https://github.com/williamrogersdev/eavesy/pull/509))
+- Mac and Linux: keep long recordings smooth, and stop repeating cloud lines ([#505](https://github.com/williamrogersdev/eavesy/pull/505))
+
+### Fixed
+
+- Mac and Linux: show the screenshot on its result, and make time stamps readable ([#507](https://github.com/williamrogersdev/eavesy/pull/507))
+- Mac and Linux: prune file state for recordings deleted from disk ([#493](https://github.com/williamrogersdev/eavesy/pull/493))
+
 ## [0.18.0] - 2026-12-07 - desktop
 
 ### Added
