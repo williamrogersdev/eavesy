@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
-import { captureMediaUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
+import { captureThumbnailUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { ON_LINUX } from '@/lib/launcher/platform';
 import {
@@ -114,10 +114,10 @@ function Thumb({ id, attempt }: { id: string; attempt: number }) {
     if (!seen || src) return;
     let live = true;
     setFailed(false);
-    void captureMediaUrl(id).then((url) => { if (live) setSrc(url); }).catch(() => { if (live) setFailed(true); });
+    void captureThumbnailUrl(id).then((url) => { if (live) setSrc(url); }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [id, seen, src, attempt]);
-  if (src) return <img src={src} alt="" draggable={false} onError={() => { setSrc(null); setFailed(true); }} />;
+  if (src) return <img src={src} alt="" decoding="async" draggable={false} onError={() => { setSrc(null); setFailed(true); }} />;
   return <span ref={tile} className="ev-clip-wait" data-failed={failed || undefined} aria-hidden>{failed && <ImageOff size={18} strokeWidth={1.75} />}</span>;
 }
 

@@ -174,6 +174,51 @@ fn imported_media(folder: &std::path::Path) -> Option<PathBuf> {
     })
 }
 
+/// Enough for a grid tile on a 2x display.
+const THUMBNAIL_SIDE: u32 = 480;
+
+/// A small copy of the picture at `source`, kept next to it so it goes when
+/// the capture is deleted. Made the first time, and again if the picture is
+/// newer. The picture itself when it is small already.
+fn thumbnail(source: &std::path::Path) -> Result<PathBuf, String> {
+    // Several full-size pictures decoded at once would take hundreds of MB.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let small = source.with_file_name("thumbnail.png");
+    let changed = |path: &std::path::Path| std::fs::metadata(path).and_then(|file| file.modified()).ok();
+    let current = || changed(&small).is_some_and(|made| changed(source).is_some_and(|picture| made >= picture));
+    if current() {
+        return Ok(small);
+    }
+    let _turn = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if current() {
+        return Ok(small);
+    }
+    let reader = image::ImageReader::open(source).and_then(|file| file.with_guessed_format()).map_err(|error| error.to_string())?;
+    let picture = reader.decode().map_err(|error| error.to_string())?;
+    if picture.width().max(picture.height()) <= THUMBNAIL_SIDE {
+        return Ok(source.to_path_buf());
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture.thumbnail(THUMBNAIL_SIDE, THUMBNAIL_SIDE).write_to(&mut bytes, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    // Renamed into place, so a half-written one is never shown.
+    let unfinished = source.with_file_name("thumbnail.part");
+    std::fs::write(&unfinished, bytes.into_inner()).and_then(|()| std::fs::rename(&unfinished, &small)).map_err(|error| error.to_string())?;
+    Ok(small)
+}
+
+/// A screenshot for a list or grid: small, so a page of them stays light.
+#[tauri::command(async)]
+pub fn capture_thumbnail(app: AppHandle, id: String) -> Result<String, String> {
+    let (path, image) = media_path(&app, &id)?;
+    if !image {
+        return Err("Only pictures have a thumbnail.".into());
+    }
+    // A format it can't read (HEIC) is left to the web view.
+    let path = thumbnail(&path).unwrap_or(path);
+    app.asset_protocol_scope().allow_file(&path).map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command(async)]
 pub fn capture_media(app: AppHandle, id: String) -> Result<String, String> {
     let (path, _) = media_path(&app, &id)?;
@@ -231,6 +276,29 @@ mod tests {
         assert_eq!(super::engine_error("{\"event\":\"error\",\"message\":\"Screenshot failed: denied\"}\n"), "Screenshot failed: denied");
         assert_eq!(super::engine_error("plain text"), "plain text");
         assert!(super::engine_error("").contains("Screen Recording"));
+    }
+
+    #[test]
+    fn a_thumbnail_is_small_kept_and_made_again_for_a_newer_picture() {
+        let folder = std::env::temp_dir().join(format!("eavesy-thumbnail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("screenshot.png");
+        let save = |width: u32, height: u32| std::fs::write(&source, super::encode_png(&vec![200; (width * height * 4) as usize], width, height).unwrap()).unwrap();
+        save(1600, 800);
+        let small = super::thumbnail(&source).unwrap();
+        assert_eq!(image::image_dimensions(&small).unwrap(), (480, 240));
+        let made = std::fs::metadata(&small).unwrap().modified().unwrap();
+        assert_eq!(super::thumbnail(&source).unwrap(), small);
+        assert_eq!(std::fs::metadata(&small).unwrap().modified().unwrap(), made);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        save(800, 1600);
+        assert_eq!(image::image_dimensions(super::thumbnail(&source).unwrap()).unwrap(), (240, 480));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        save(40, 30);
+        assert_eq!(super::thumbnail(&source).unwrap(), source);
+        std::fs::write(&source, b"not a picture").unwrap();
+        assert!(super::thumbnail(&source).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

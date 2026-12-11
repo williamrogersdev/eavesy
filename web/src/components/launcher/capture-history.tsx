@@ -31,6 +31,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { createPortal } from 'react-dom';
 import {
   captureMediaUrl,
+  captureThumbnailUrl,
   contextPending,
   copyCaptureMedia,
   copyText,
@@ -101,16 +102,16 @@ function kindOf(rec: Recording): { label: string; icon: LucideIcon } {
   return { label: kindLabel(rec), icon };
 }
 
-function useMediaUrl(id: string) {
+function useMediaUrl(id: string, small = false) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    void captureMediaUrl(id)
+    void (small ? captureThumbnailUrl : captureMediaUrl)(id)
       .then((value) => { if (!cancelled) setUrl(value); })
       .catch(() => { if (!cancelled) setError(true); });
     return () => { cancelled = true; };
-  }, [id]);
+  }, [id, small]);
   return { url, error };
 }
 
@@ -172,8 +173,14 @@ function ImageViewer({ url, label, host, onClose }: { url: string; label: string
   );
 }
 
+/** The full picture, with the list's small one in its place until it loads. */
+function ScreenshotViewer({ id, small, label, host, onClose }: { id: string; small: string; label: string; host: Element; onClose: () => void }) {
+  const { url } = useMediaUrl(id);
+  return <ImageViewer url={url ?? small} label={label} host={host} onClose={onClose} />;
+}
+
 function Thumb({ id, video, durationSec, label, compact = false }: { id: string; video: boolean; durationSec: number; label: string; compact?: boolean }) {
-  const { url, error } = useMediaUrl(id);
+  const { url, error } = useMediaUrl(id, !video);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [viewerHost, setViewerHost] = useState<Element | null>(null);
   // The frame keeps its loading height until the image has decoded, so the row resizes once.
@@ -194,7 +201,7 @@ function Thumb({ id, video, durationSec, label, compact = false }: { id: string;
       >
         <img src={url} alt={label} loading="lazy" decoding="async" onLoad={() => setDecoded(true)} onError={() => setDecoded(true)} />
       </button>
-      {viewerHost && <ImageViewer url={url} label={label} host={viewerHost} onClose={() => setViewerHost(null)} />}
+      {viewerHost && <ScreenshotViewer id={id} small={url} label={label} host={viewerHost} onClose={() => setViewerHost(null)} />}
     </>
   );
   return (

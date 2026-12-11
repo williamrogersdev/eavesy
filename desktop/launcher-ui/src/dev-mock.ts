@@ -187,6 +187,7 @@ export function installDevMock(): void {
     ...assistantMock(params.has('eavesy-empty'), (event, payload) => emit(event, payload)),
     get_app_info: { name: 'Eavesy', version, update: { state: 'upToDate', currentVersion: version } },
     capture_media: '/mock/shot.png',
+    capture_thumbnail: '/mock/shot.png',
     list_projects: params.has('noprojects') ? [] : [
       { id: 'p-eavesy', name: 'eavesy', about: 'Mac meeting recorder', vocabulary: ['Tauri', 'D1'], people: null, match: [], recordingCount: 12 },
       { id: 'p-acme', name: 'Acme redesign', about: null, vocabulary: [], people: 'Maya, Alex', match: ['acme'], recordingCount: 3 },

@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowLeftRight, Check, Clipboard, Pause, Pencil, Play, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LanguagePicker } from '@/components/translation/language-picker';
 import { isLanguage, type Language } from '@/lib/translation/languages';
 import { useMe } from '@/lib/api/use-me';
@@ -32,6 +32,67 @@ export interface Chapter {
 
 const NO_ATTACHMENTS: MeetingAttachment[] = [];
 
+/** The latest of `starts` (in order) at or before `ms`. Past the beginning it is never 0, which means not started. */
+export function lastStart(starts: number[], ms: number): number {
+  let low = 0;
+  let high = starts.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (starts[middle] <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return ms > 0 ? Math.max(1, low > 0 ? starts[low - 1] : 0) : 0;
+}
+
+/** The clock and the slider. It follows the audio itself, so only this renders while it plays. */
+function SeekBar({ audio, durationMs, chapters, onSeek }: { audio: RefObject<HTMLAudioElement | null>; durationMs: number; chapters: Chapter[]; onSeek: (ms: number) => void }) {
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => {
+    const el = audio.current;
+    if (!el) return;
+    const follow = () => setNowMs(el.currentTime * 1_000);
+    follow();
+    el.addEventListener('timeupdate', follow);
+    el.addEventListener('seeking', follow);
+    return () => {
+      el.removeEventListener('timeupdate', follow);
+      el.removeEventListener('seeking', follow);
+    };
+  }, [audio]);
+  return (
+    <>
+      <span className="w-24 shrink-0 font-round text-xs font-semibold tabular-nums text-ev-ink-2">
+        {clockLabel(nowMs)} / {durationMs ? clockLabel(durationMs) : '--:--'}
+      </span>
+      <div className="relative flex-1">
+        <input
+          type="range"
+          min={0}
+          max={Math.max(durationMs, 1)}
+          step={250}
+          value={Math.min(nowMs, durationMs || nowMs)}
+          onChange={(e) => {
+            setNowMs(Number(e.target.value));
+            onSeek(Number(e.target.value));
+          }}
+          className="w-full accent-[var(--ev-coat)]"
+          aria-label="Seek"
+        />
+        {durationMs
+          ? chapters.map((chapter) => (
+              <span
+                key={chapter.startMs}
+                title={chapter.title}
+                className="pointer-events-none absolute top-0 h-1.5 w-0.5 -translate-x-1/2 rounded bg-ev-ink-3"
+                style={{ left: `${(chapter.startMs / durationMs) * 100}%` }}
+              />
+            ))
+          : null}
+      </div>
+    </>
+  );
+}
+
 export function TranscriptPlayer({
   meetingId,
   audioUrl,
@@ -57,7 +118,9 @@ export function TranscriptPlayer({
 }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [nowMs, setNowMs] = useState(0);
+  // Where playback is, to the last line or chapter that began: the clock moves
+  // several times a second, and a long transcript needn't render for each.
+  const [reachedMs, setReachedMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [followPlayback, setFollowPlayback] = useState(true);
   const [viewing, setViewing] = useState<MeetingAttachment | null>(null);
@@ -88,30 +151,32 @@ export function TranscriptPlayer({
   const nameOf = (id: string | null | undefined) => (labelled && id ? speakerName(id, names) : null);
 
   const activeId = useMemo(() => {
-    if (!playing && nowMs === 0) return null;
+    if (!playing && reachedMs === 0) return null;
     let current: string | null = null;
     for (const line of shown) {
-      if (line.startMs <= nowMs) current = line.id;
+      if (line.startMs <= reachedMs) current = line.id;
       else break;
     }
     return current;
-  }, [shown, nowMs, playing]);
+  }, [shown, reachedMs, playing]);
   const activeChapter = useMemo(() => {
     let current: number | null = null;
     chapters.forEach((chapter, i) => {
-      if (chapter.startMs <= nowMs) current = i;
+      if (chapter.startMs <= reachedMs) current = i;
     });
     return current;
-  }, [chapters, nowMs]);
+  }, [chapters, reachedMs]);
+  const starts = useMemo(() => [...shown, ...chapters].map((item) => item.startMs).sort((a, b) => a - b), [shown, chapters]);
+  const reach = useCallback((ms: number) => setReachedMs(lastStart(starts, ms)), [starts]);
 
   const seek = useCallback((ms: number, play = true) => {
     const el = audio.current;
     if (!el) return;
     el.currentTime = ms / 1_000;
-    setNowMs(ms);
+    reach(ms);
     setFollowPlayback(true);
     if (play) void el.play();
-  }, []);
+  }, [reach]);
 
   const mutate = useCallback(
     async (id: string, init: RequestInit, optimistic: Partial<TranscriptLine> | 'deleted') => {
@@ -203,7 +268,7 @@ export function TranscriptPlayer({
             preload="metadata"
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
-            onTimeUpdate={(e) => setNowMs(e.currentTarget.currentTime * 1_000)}
+            onTimeUpdate={(e) => reach(e.currentTarget.currentTime * 1_000)}
             onLoadedMetadata={(e) => {
               const seconds = e.currentTarget.duration;
               if (Number.isFinite(seconds)) setDurationMs(seconds * 1_000);
@@ -211,7 +276,7 @@ export function TranscriptPlayer({
               if (Number.isFinite(requested) && requested > 0 && Number.isFinite(seconds)) {
                 const start = Math.min(requested, seconds);
                 e.currentTarget.currentTime = start;
-                setNowMs(start * 1000);
+                reach(start * 1000);
               }
             }}
           />
@@ -224,31 +289,7 @@ export function TranscriptPlayer({
             >
               {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
             </button>
-            <span className="w-24 shrink-0 font-round text-xs font-semibold tabular-nums text-ev-ink-2">
-              {clockLabel(nowMs)} / {durationMs ? clockLabel(durationMs) : '--:--'}
-            </span>
-            <div className="relative flex-1">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(durationMs, 1)}
-                step={250}
-                value={Math.min(nowMs, durationMs || nowMs)}
-                onChange={(e) => seek(Number(e.target.value), playing)}
-                className="w-full accent-[var(--ev-coat)]"
-                aria-label="Seek"
-              />
-              {durationMs
-                ? chapters.map((chapter) => (
-                    <span
-                      key={chapter.startMs}
-                      title={chapter.title}
-                      className="pointer-events-none absolute top-0 h-1.5 w-0.5 -translate-x-1/2 rounded bg-ev-ink-3"
-                      style={{ left: `${(chapter.startMs / durationMs) * 100}%` }}
-                    />
-                  ))
-                : null}
-            </div>
+            <SeekBar audio={audio} durationMs={durationMs} chapters={chapters} onSeek={(ms) => seek(ms, playing)} />
           </div>
         </div>
       ) : null}

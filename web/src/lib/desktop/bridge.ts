@@ -1286,7 +1286,13 @@ export async function onLauncherSetup(cb: () => void): Promise<UnlistenFn> {
   return t.event.listen<unknown>('launcher:setup', () => cb());
 }
 export async function captureMediaUrl(id: string): Promise<string> {
-  const path = await invoke<string>('capture_media', { id });
+  return fileUrl(await invoke<string>('capture_media', { id }));
+}
+/** A screenshot shrunk for a list: the full one can be several megabytes. */
+export async function captureThumbnailUrl(id: string): Promise<string> {
+  return fileUrl(await invoke<string>('capture_thumbnail', { id }));
+}
+function fileUrl(path: string): string {
   const core = tauri()?.core;
   if (!core?.convertFileSrc) throw new Error('Capture preview is unavailable.');
   return core.convertFileSrc(path);
