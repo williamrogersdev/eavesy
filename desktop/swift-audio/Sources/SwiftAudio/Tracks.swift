@@ -24,6 +24,21 @@ func splitChunk(system: [Float], mic: [Float]) -> SplitChunk {
     return SplitChunk(mix: mix, mic: micTrack, system: system)
 }
 
+struct SamplePower {
+    private var squares = 0.0
+    private var count = 0
+
+    mutating func add(_ value: Double) {
+        guard value.isFinite else { return }
+        squares += value * value
+        count += 1
+    }
+
+    var rms: Double? {
+        count == 0 ? nil : (squares / Double(count)).squareRoot()
+    }
+}
+
 struct TrackLevel {
     static let frameSamples = 1_440
     /// RMS above which a 30ms frame counts as active (about -48 dBFS). The
@@ -41,12 +56,11 @@ struct TrackLevel {
         partial.append(contentsOf: samples)
         var offset = 0
         while partial.count - offset >= Self.frameSamples {
-            var sum = 0.0
+            var power = SamplePower()
             for i in offset..<(offset + Self.frameSamples) {
-                let v = Double(partial[i])
-                if v.isFinite { sum += v * v }
+                power.add(Double(partial[i]))
             }
-            let rms = (sum / Double(Self.frameSamples)).squareRoot()
+            let rms = power.rms ?? 0
             peakRms = max(peakRms, rms)
             if rms >= Self.activeThreshold { activeFrames += 1 }
             offset += Self.frameSamples

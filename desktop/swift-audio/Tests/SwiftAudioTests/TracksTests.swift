@@ -1,3 +1,4 @@
+import CoreMedia
 import XCTest
 @testable import SwiftAudio
 
@@ -15,13 +16,36 @@ final class TracksTests: XCTestCase {
 
     func testInvalidSamplesDoNotMaskSpeechOrPoisonSegmentMetadata() {
         var level = TrackLevel()
-        var frame = [Float](repeating: 0.25, count: TrackLevel.frameSamples)
-        frame[0] = .nan
+        var frame = [Float](repeating: .nan, count: TrackLevel.frameSamples)
+        frame[0] = 0.25
         frame[1] = .infinity
         level.observe(frame)
         XCTAssertEqual(level.activeMs, 30)
         XCTAssertEqual(level.peakRms, 0.25, accuracy: 0.001)
         XCTAssertNotNil(EventEmitter.line(["peakRms": level.peakRms]))
+    }
+
+    func testPCMLevelAcrossMemoryBlocks() throws {
+        var buffer: CMBlockBuffer?
+        XCTAssertEqual(CMBlockBufferCreateEmpty(allocator: nil, capacity: 2, flags: 0,
+            blockBufferOut: &buffer), noErr)
+        let block = try XCTUnwrap(buffer)
+        func append(_ samples: [Float]) throws {
+            let offset = CMBlockBufferGetDataLength(block)
+            try samples.withUnsafeBytes { bytes in
+                XCTAssertEqual(CMBlockBufferAppendMemoryBlock(block, memoryBlock: nil,
+                    length: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+                    offsetToData: 0, dataLength: bytes.count, flags: 0), noErr)
+                let source = try XCTUnwrap(bytes.baseAddress)
+                XCTAssertEqual(CMBlockBufferReplaceDataBytes(with: source, blockBuffer: block,
+                    offsetIntoDestination: offset, dataLength: bytes.count), noErr)
+            }
+        }
+        try append([.nan, .infinity, -.infinity])
+        XCTAssertNil(AudioRecorder.pcmLevel(block, isFloat: true))
+        try append([0.25, -0.25])
+        XCTAssertFalse(CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: 20))
+        XCTAssertEqual(AudioRecorder.pcmLevel(block, isFloat: true), 0.25)
     }
 
     func testShortMicPullIsPaddedToSystemLength() {

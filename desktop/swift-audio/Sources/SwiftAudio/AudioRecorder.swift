@@ -444,6 +444,8 @@ final class AudioRecorder: NSObject, Recorder {
                     try? data.write(
                         to: URL(fileURLWithPath: path + ".json"),
                         options: .atomic)
+                } else {
+                    EventEmitter.segmentError("Could not encode segment metadata")
                 }
                 EventEmitter.segment(
                     path: path,
@@ -471,47 +473,51 @@ final class AudioRecorder: NSObject, Recorder {
 
     private func rmsLevel(_ sampleBuffer: CMSampleBuffer) -> Double? {
         guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
-        var lengthAtOffset = 0
-        var totalLength = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        guard
-            CMBlockBufferGetDataPointer(
-                blockBuffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
-                totalLengthOut: &totalLength, dataPointerOut: &dataPointer) == kCMBlockBufferNoErr,
-            let dataPointer, totalLength > 0, lengthAtOffset == totalLength
-        else { return nil }
-
         guard
             let fmt = CMSampleBufferGetFormatDescription(sampleBuffer),
-            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt)?.pointee
+            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt)?.pointee,
+            asbd.mFormatID == kAudioFormatLinearPCM
         else { return nil }
 
         let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-        let bytesPerSample = Int(asbd.mBitsPerChannel / 8)
-        guard bytesPerSample > 0 else { return nil }
-        let sampleCount = totalLength / bytesPerSample
-        guard sampleCount > 0 else { return nil }
+        guard asbd.mBitsPerChannel == (isFloat ? 32 : 16) else { return nil }
+        return Self.pcmLevel(blockBuffer, isFloat: isFloat)
+    }
 
-        var sumSquares = 0.0
-        if isFloat && bytesPerSample == 4 {
-            dataPointer.withMemoryRebound(to: Float32.self, capacity: sampleCount) { p in
-                for i in 0..<sampleCount {
-                    let v = Double(p[i])
-                    if v.isFinite { sumSquares += v * v }
+    static func pcmLevel(_ block: CMBlockBuffer, isFloat: Bool) -> Double? {
+        let size = CMBlockBufferGetDataLength(block)
+        let stride = isFloat ? 4 : 2
+        guard size > 0, size % stride == 0 else { return nil }
+
+        func measure(_ bytes: UnsafeRawBufferPointer) -> Double? {
+            var power = SamplePower()
+            for offset in Swift.stride(from: 0, to: size, by: stride) {
+                if isFloat {
+                    power.add(Double(bytes.loadUnaligned(fromByteOffset: offset, as: Float.self)))
+                } else {
+                    let sample = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                    power.add(Double(sample) / Double(Int16.max))
                 }
             }
-        } else if !isFloat && bytesPerSample == 2 {
-            dataPointer.withMemoryRebound(to: Int16.self, capacity: sampleCount) { p in
-                for i in 0..<sampleCount {
-                    let v = Double(p[i]) / Double(Int16.max)
-                    sumSquares += v * v
-                }
-            }
-        } else {
-            return nil
+            return power.rms
         }
 
-        return (sumSquares / Double(sampleCount)).squareRoot()
+        var contiguous = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &contiguous,
+            totalLengthOut: nil, dataPointerOut: &pointer) == kCMBlockBufferNoErr,
+            let pointer, contiguous == size {
+            return measure(UnsafeRawBufferPointer(start: pointer, count: size))
+        }
+        // Core Media can split a sample across non-adjacent memory blocks.
+        var copy = [UInt8](repeating: 0, count: size)
+        return copy.withUnsafeMutableBytes { bytes in
+            guard let start = bytes.baseAddress,
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size,
+                    destination: start) == kCMBlockBufferNoErr
+            else { return nil }
+            return measure(UnsafeRawBufferPointer(bytes))
+        }
     }
 
     /// Captions settle their last words while the files finish; `done` waits
