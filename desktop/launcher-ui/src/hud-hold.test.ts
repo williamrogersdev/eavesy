@@ -45,8 +45,10 @@ test('a save that says why the words were not typed stays long enough to read', 
 });
 
 test('a finished dictation stays long enough to read, then gets out of the way', () => {
-  expect(DONE_HOLD_MS).toBe(12_000);
-  expect(DRAWER_LEFT_HOLD_MS).toBe(10_000);
+  expect(DONE_HOLD_MS).toBe(6000);
+  expect(DRAWER_LEFT_HOLD_MS).toBe(4000);
+  // Under a pointer that isn't moving, which on a Mac may have left without a word.
+  expect(OVER_HOLD_MS).toBe(10_000);
   // A failure still gets out of the way quickly once the pointer leaves it.
   expect(holdMs('failed', 'left', 0, 0)).toBe(LEFT_HOLD_MS);
 });

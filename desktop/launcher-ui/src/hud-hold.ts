@@ -1,6 +1,6 @@
 /** How long a finished result stays open by itself: long enough to read the
  * words and reach for them. Pointing at it holds it longer. */
-export const DONE_HOLD_MS = 12_000;
+export const DONE_HOLD_MS = 6000;
 /** How long a plain saved pill stays. */
 export const SAVED_HOLD_MS = 3500;
 /** How long a failure, or a save that says why the words weren't typed,
@@ -8,18 +8,21 @@ export const SAVED_HOLD_MS = 3500;
 export const NOTICE_HOLD_MS = 6000;
 /** How long a result stays once the pointer has been over it and left. */
 export const LEFT_HOLD_MS = 2500;
-/** The same for a finished dictation's drawer: the pointer often leaves it to
- * go read or click something, and the words should still be there after. */
-export const DRAWER_LEFT_HOLD_MS = 10_000;
+/** The same for a finished dictation's drawer: a little longer, for a pointer
+ * that slips off the words on its way to a button. */
+export const DRAWER_LEFT_HOLD_MS = 4000;
 /** How long a result stays under a still pointer. macOS may never report the
  * pointer leaving a window that isn't key, so hovering can't hold it forever. */
-export const OVER_HOLD_MS = 30_000;
+export const OVER_HOLD_MS = 10_000;
 /** The longest a hover can hold a result, however the pointer moves. */
 export const OVER_MAX_MS = 120_000;
 /** How long "Pasted" shows on the pill: the words are already in the app. */
 export const PASTED_HOLD_MS = 1600;
-/** How long "Copied" shows: time to click into a field and press ⌘V. */
-export const COPIED_HOLD_MS = 6000;
+/** How long "Copied" shows: time to read it. The words stay on the clipboard after it goes. */
+export const COPIED_HOLD_MS = 4000;
+/** How long a result stays once its Copy was pressed: it has been used, so
+ * it goes whatever the pointer does, and the bar is free for the next thing. */
+export const USED_HOLD_MS = 2000;
 
 /** What a finished dictation's pill says happened to the words, before its drawer is opened. */
 export type Receipt = 'pasted' | 'copied' | 'kept' | 'blocked';

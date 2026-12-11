@@ -9,7 +9,7 @@ Repository: https://github.com/williamrogersdev/eavesy. Start from the latest
 Make dictation pleasant and dependable: readable wrapped live words, the same
 layout in the floating HUD and launcher, full-message paste rather than just
 the trailing phrase, fast stopping/pasting, and an unobtrusive result preview.
-The result should collapse to the resting pill after about 15 seconds. Users
+The result should collapse to the resting pill after about 6 seconds. Users
 can edit the preview; corrections must update the saved transcript and survive
 collapse/reload. Refresh the installed app icon rather than retaining the old
 house icon.
