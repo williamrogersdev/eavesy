@@ -440,7 +440,7 @@ final class AudioRecorder: NSObject, Recorder {
                     "peakRms": open.level.peakRms,
                     "activeMs": open.level.activeMs,
                 ]
-                if let data = try? JSONSerialization.data(withJSONObject: manifest) {
+                if let data = EventEmitter.line(manifest) {
                     try? data.write(
                         to: URL(fileURLWithPath: path + ".json"),
                         options: .atomic)
@@ -478,7 +478,7 @@ final class AudioRecorder: NSObject, Recorder {
             CMBlockBufferGetDataPointer(
                 blockBuffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
                 totalLengthOut: &totalLength, dataPointerOut: &dataPointer) == kCMBlockBufferNoErr,
-            let dataPointer, totalLength > 0
+            let dataPointer, totalLength > 0, lengthAtOffset == totalLength
         else { return nil }
 
         guard
@@ -497,7 +497,7 @@ final class AudioRecorder: NSObject, Recorder {
             dataPointer.withMemoryRebound(to: Float32.self, capacity: sampleCount) { p in
                 for i in 0..<sampleCount {
                     let v = Double(p[i])
-                    sumSquares += v * v
+                    if v.isFinite { sumSquares += v * v }
                 }
             }
         } else if !isFloat && bytesPerSample == 2 {

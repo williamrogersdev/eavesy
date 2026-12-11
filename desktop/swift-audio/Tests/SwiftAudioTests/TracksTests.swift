@@ -2,6 +2,28 @@ import XCTest
 @testable import SwiftAudio
 
 final class TracksTests: XCTestCase {
+    func testInvalidLevelsCannotTerminateTheRecorder() {
+        for invalid in [Double.nan, .infinity, -.infinity] {
+            XCTAssertNil(EventEmitter.line(["event": "level", "rms": invalid]))
+            XCTAssertEqual(EventEmitter.meterValue(invalid), 0)
+        }
+        XCTAssertEqual(EventEmitter.meterValue(-1), 0)
+        XCTAssertEqual(EventEmitter.meterValue(0.25), 0.25)
+        XCTAssertEqual(EventEmitter.meterValue(2), 1)
+        XCTAssertNotNil(EventEmitter.line(["event": "level", "rms": 0.25]))
+    }
+
+    func testInvalidSamplesDoNotMaskSpeechOrPoisonSegmentMetadata() {
+        var level = TrackLevel()
+        var frame = [Float](repeating: 0.25, count: TrackLevel.frameSamples)
+        frame[0] = .nan
+        frame[1] = .infinity
+        level.observe(frame)
+        XCTAssertEqual(level.activeMs, 30)
+        XCTAssertEqual(level.peakRms, 0.25, accuracy: 0.001)
+        XCTAssertNotNil(EventEmitter.line(["peakRms": level.peakRms]))
+    }
+
     func testShortMicPullIsPaddedToSystemLength() {
         let chunk = splitChunk(system: [0.1, 0.2, 0.3], mic: [0.5])
         XCTAssertEqual(chunk.mic, [0.5, 0, 0])

@@ -6,7 +6,7 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-11 - desktop
+## [0.20.1] - 2026-12-11 - desktop
 
 ### Changed
 
@@ -16,8 +16,13 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ### Fixed
 
+- Mac: A bad microphone level at startup could interrupt the first recording and leave an unreadable file.
 - Quick Note saves what you type, even during a recording. Return no longer stops the recording or sends your words to Ask.
 - Successful pastes dismiss sooner. Use Review to reopen the text. ([#514](https://github.com/williamrogersdev/eavesy/pull/514))
+
+## [0.20.0] - 2026-12-11 - desktop
+
+Withheld during testing. Its changes ship in 0.20.1.
 
 ## [0.19.1] - 2026-12-11 - desktop
 

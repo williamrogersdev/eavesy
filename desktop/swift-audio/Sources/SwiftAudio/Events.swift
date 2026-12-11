@@ -6,7 +6,9 @@ enum EventEmitter {
 
     /// One protocol line: sorted-key JSON and a newline.
     static func line(_ object: [String: Any]) -> Data? {
+        // Foundation can raise an Objective-C exception for NaN, bypassing try?.
         guard
+            JSONSerialization.isValidJSONObject(object),
             var data = try? JSONSerialization.data(
                 withJSONObject: object, options: [.sortedKeys])
         else { return nil }
@@ -48,9 +50,12 @@ enum EventEmitter {
         emit(["event": "warning", "message": message])
     }
 
+    static func meterValue(_ rms: Double) -> Double {
+        rms.isFinite ? min(max(rms, 0.0), 1.0) : 0
+    }
+
     static func level(_ rms: Double) {
-        let clamped = min(max(rms, 0.0), 1.0)
-        emit(["event": "level", "rms": clamped])
+        emit(["event": "level", "rms": meterValue(rms)])
     }
 
     static func error(_ message: String) {

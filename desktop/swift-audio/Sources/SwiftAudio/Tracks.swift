@@ -44,7 +44,7 @@ struct TrackLevel {
             var sum = 0.0
             for i in offset..<(offset + Self.frameSamples) {
                 let v = Double(partial[i])
-                sum += v * v
+                if v.isFinite { sum += v * v }
             }
             let rms = (sum / Double(Self.frameSamples)).squareRoot()
             peakRms = max(peakRms, rms)
