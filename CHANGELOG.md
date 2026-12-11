@@ -6,6 +6,19 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11 - desktop
+
+### Changed
+
+- Mac and Linux: Library has a dedicated note field. Switch to Ask Eavesy and back without losing either draft.
+- Open a voice note or typed note to read it, copy it or play available audio. Back returns to the list.
+- The recording toolbar keeps search in place as you speak. Quick Note replaces the Sessions badge on the expanded bar.
+
+### Fixed
+
+- Quick Note saves what you type, even during a recording. Return no longer stops the recording or sends your words to Ask.
+- Successful pastes dismiss sooner. Use Review to reopen the text. ([#514](https://github.com/williamrogersdev/eavesy/pull/514))
+
 ## [0.19.1] - 2026-12-11 - desktop
 
 ### Fixed
