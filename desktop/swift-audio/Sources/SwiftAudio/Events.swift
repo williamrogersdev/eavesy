@@ -6,7 +6,9 @@ enum EventEmitter {
 
     /// One protocol line: sorted-key JSON and a newline.
     static func line(_ object: [String: Any]) -> Data? {
+        // Foundation can raise an Objective-C exception for NaN, bypassing try?.
         guard
+            JSONSerialization.isValidJSONObject(object),
             var data = try? JSONSerialization.data(
                 withJSONObject: object, options: [.sortedKeys])
         else { return nil }
@@ -48,9 +50,12 @@ enum EventEmitter {
         emit(["event": "warning", "message": message])
     }
 
+    static func meterValue(_ rms: Double) -> Double {
+        rms.isFinite ? min(max(rms, 0.0), 1.0) : 0
+    }
+
     static func level(_ rms: Double) {
-        let clamped = min(max(rms, 0.0), 1.0)
-        emit(["event": "level", "rms": clamped])
+        emit(["event": "level", "rms": meterValue(rms)])
     }
 
     static func error(_ message: String) {
@@ -67,8 +72,7 @@ enum EventEmitter {
         path: String, index: Int, track: String, startMs: Int64, durationMs: Int64,
         bytes: Int64, peakRms: Double, activeMs: Int64
     ) {
-        emit([
-            "event": "segment",
+        let manifest: [String: Any] = [
             "path": path,
             "index": index,
             "track": track,
@@ -77,7 +81,25 @@ enum EventEmitter {
             "bytes": bytes,
             "peakRms": peakRms,
             "activeMs": activeMs,
-        ])
+        ]
+        emit(segmentEvent(manifest, sidecar: URL(fileURLWithPath: path + ".json"),
+            report: segmentError))
+    }
+
+    /// The host indexes the finished audio from the event. The sidecar is
+    /// for recovery, so even a failed write must leave the live event intact.
+    static func segmentEvent(_ manifest: [String: Any], sidecar: URL,
+        report: (String) -> Void) -> [String: Any] {
+        var event = manifest
+        event["event"] = "segment"
+        do {
+            guard let data = line(manifest) else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: sidecar, options: .atomic)
+        } catch {
+            report("Could not save segment metadata: \(error.localizedDescription)")
+            event["sidecarMissing"] = true
+        }
+        return event
     }
 
     static func done(path: String, durationSec: Double) {

@@ -24,6 +24,21 @@ func splitChunk(system: [Float], mic: [Float]) -> SplitChunk {
     return SplitChunk(mix: mix, mic: micTrack, system: system)
 }
 
+struct SamplePower {
+    private var squares = 0.0
+    private(set) var count = 0
+
+    mutating func add(_ value: Double) {
+        guard value.isFinite else { return }
+        squares += value * value
+        count += 1
+    }
+
+    var rms: Double {
+        count == 0 ? 0 : (squares / Double(count)).squareRoot()
+    }
+}
+
 struct TrackLevel {
     static let frameSamples = 1_440
     /// RMS above which a 30ms frame counts as active (about -48 dBFS). The
@@ -32,23 +47,24 @@ struct TrackLevel {
     static let activeThreshold = 0.004
 
     private(set) var peakRms = 0.0
-    private(set) var activeFrames = 0
+    private var activeSamples: Int64 = 0
     private var partial: [Float] = []
 
-    var activeMs: Int64 { Int64(activeFrames * 30) }
+    var activeMs: Int64 { activeSamples / 48 }
 
     mutating func observe(_ samples: [Float]) {
         partial.append(contentsOf: samples)
         var offset = 0
         while partial.count - offset >= Self.frameSamples {
-            var sum = 0.0
+            var power = SamplePower()
             for i in offset..<(offset + Self.frameSamples) {
-                let v = Double(partial[i])
-                sum += v * v
+                power.add(Double(partial[i]))
             }
-            let rms = (sum / Double(Self.frameSamples)).squareRoot()
-            peakRms = max(peakRms, rms)
-            if rms >= Self.activeThreshold { activeFrames += 1 }
+            let rms = power.rms
+            // A peak needs at least one millisecond of usable signal at 48 kHz.
+            if power.count >= 48 { peakRms = max(peakRms, rms) }
+            // Count only usable audio in an active frame (48 samples per ms).
+            if rms >= Self.activeThreshold { activeSamples += Int64(power.count) }
             offset += Self.frameSamples
         }
         if offset > 0 { partial.removeFirst(offset) }
