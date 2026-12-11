@@ -32,17 +32,19 @@ const QUIET: f64 = 0.012;
 const LOST_FOR: Duration = Duration::from_secs(30);
 const LEVEL_EVERY: Duration = Duration::from_millis(100);
 
+type Deliver = Arc<dyn Fn(&[f32]) + Send + Sync>;
+
 /// An input that is opened again when the sound server drops it.
 struct Line {
     input: Input,
     capture: Option<Capture>,
-    deliver: Arc<dyn Fn(&[f32]) + Send + Sync>,
+    deliver: Deliver,
     lost_since: Option<Instant>,
     retry_at: Instant,
 }
 
 impl Line {
-    fn open(input: Input, prepared: Option<Capture>, deliver: Arc<dyn Fn(&[f32]) + Send + Sync>) -> anyhow::Result<Line> {
+    fn open(input: Input, prepared: Option<Capture>, deliver: Deliver) -> anyhow::Result<Line> {
         let start = |capture: Capture| -> anyhow::Result<Capture> {
             let deliver = deliver.clone();
             capture.open(move |samples| deliver(samples))?;
@@ -290,7 +292,7 @@ fn record_microphone(writer: &mut Writer, prepared: Option<Capture>, control: &R
 
 /// Two sources with clocks of their own, mixed on the computer's clock.
 fn record_mixed(writer: &mut Writer, source: Source, prepared: Option<Capture>, control: &Receiver<Control>) {
-    let queue = |shared: &Shared| -> Arc<dyn Fn(&[f32]) + Send + Sync> {
+    let queue = |shared: &Shared| -> Deliver {
         let shared = shared.clone();
         Arc::new(move |samples: &[f32]| shared.lock().unwrap_or_else(|e| e.into_inner()).push(samples))
     };

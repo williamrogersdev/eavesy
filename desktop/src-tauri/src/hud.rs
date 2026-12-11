@@ -1479,7 +1479,7 @@ mod tests {
         assert!(!opens_by_itself(&pasted, false));
         let copied = HudState { notice: Some("Copied — press ⌘V to paste".into()), ..pasted.clone() };
         assert!(opens_by_itself(&copied, true));
-        let blocked = HudState { notice: Some("Copied — allow Accessibility to paste automatically".into()), ..pasted.clone() };
+        let blocked = HudState { notice: crate::dictation::Delivery::CopiedNoAccessibility.notice().map(str::to_string), ..pasted.clone() };
         assert!(!opens_by_itself(&blocked, true));
         assert_eq!(receipt(&pasted), Some("pasted"));
         assert_eq!(receipt(&copied), Some("copied"));

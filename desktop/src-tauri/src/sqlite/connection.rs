@@ -60,5 +60,5 @@ fn connect(path: &Path) -> Result<Connection, String> {
 /// Direct access to the local database for tests that set up or inspect state.
 #[cfg(test)]
 pub(crate) fn with_conn<R: Runtime, T>(app: &AppHandle<R>, f: impl FnOnce(&Connection) -> T) -> T {
-    f(&*open(app).unwrap())
+    f(&open(app).unwrap())
 }

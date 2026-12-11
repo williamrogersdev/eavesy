@@ -610,7 +610,7 @@ mod imp {
 
     pub fn show(_app: &AppHandle, window: &WebviewWindow) {
         #[cfg(target_os = "linux")]
-        let _ = crate::linux::windows::show_with_keyboard(&window);
+        let _ = crate::linux::windows::show_with_keyboard(window);
         #[cfg(not(target_os = "linux"))]
         {
             let _ = window.show();

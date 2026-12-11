@@ -224,7 +224,7 @@ impl Delivery {
     pub fn notice(self) -> Option<&'static str> {
         match self {
             Delivery::Pasted | Delivery::InEavesy => None,
-            Delivery::CopiedNoAccessibility => Some(crate::wording::per_os("Copied — allow Accessibility to paste automatically", "Copied — press Ctrl+V to paste")),
+            Delivery::CopiedNoAccessibility => Some(crate::wording::per_os("Copied — allow Accessibility to paste automatically", "Copied — allow Eavesy to paste automatically")),
             Delivery::CopiedNoTextBox => Some(crate::wording::per_os("Copied — press ⌘V to paste", "Copied — press Ctrl+V to paste")),
             Delivery::DraftKept => Some("Left as typed — the tidied version is on the clipboard"),
         }

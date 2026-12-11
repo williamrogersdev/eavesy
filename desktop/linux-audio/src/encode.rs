@@ -228,7 +228,7 @@ mod tests {
         let frame = gst::Sample::builder().caps(&caps).buffer(&gst::Buffer::from_slice(vec![90u8; 64 * 48 * 4])).build();
         for at in 0..30u64 {
             video.push_frame(&frame, gst::ClockTime::from_mseconds(at * 33), gst::ClockTime::from_mseconds(33)).unwrap();
-            video.push_sound(&vec![0.1; RATE as usize / 30]).unwrap();
+            video.push_sound(&vec![0.1; RATE / 30]).unwrap();
         }
         video.finish().unwrap();
         let written = std::fs::read(&path).unwrap();

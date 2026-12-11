@@ -159,7 +159,7 @@ fn cut_sound(video: &Path, folder: &Path) -> Result<Vec<serde_json::Value>> {
     };
     while let Ok(sample) = reader.sink.pull_sample() {
         let Some(map) = sample.buffer().and_then(|buffer| buffer.map_readable().ok()) else { continue };
-        let samples: Vec<f32> = map.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let samples: Vec<f32> = map.as_chunks().0.iter().map(|sample| f32::from_le_bytes(*sample)).collect();
         if open.as_ref().is_some_and(|(file, _, _)| file.samples() as usize >= CHUNK_SEC * RATE) {
             if let Some(full) = open.take() {
                 close(full)?;

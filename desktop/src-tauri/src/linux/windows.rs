@@ -48,7 +48,7 @@ pub fn front() -> Option<Front> {
     let window = number(display.root, display.active)?;
     let pid = number(window, display.pid)? as i32;
     // WM_CLASS holds two names, each ended by a zero: the second is the app's.
-    let app = text(window, AtomEnum::WM_CLASS.into()).and_then(|names| names.split('\0').filter(|name| !name.is_empty()).next_back().map(str::to_string));
+    let app = text(window, AtomEnum::WM_CLASS.into()).and_then(|names| names.split('\0').rfind(|name| !name.is_empty()).map(str::to_string));
     Some(Front { pid, app, title: text(window, display.name) })
 }
 

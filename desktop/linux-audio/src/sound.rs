@@ -130,7 +130,7 @@ impl Drop for Capture {
 }
 
 fn floats(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    bytes.as_chunks().0.iter().map(|sample| f32::from_le_bytes(*sample)).collect()
 }
 
 pub fn bytes(samples: &[f32]) -> Vec<u8> {
@@ -164,7 +164,7 @@ impl TrackLevel {
     pub fn observe(&mut self, samples: &[f32]) {
         self.partial.extend_from_slice(samples);
         let whole = self.partial.len() / Self::FRAME * Self::FRAME;
-        for frame in self.partial[..whole].chunks_exact(Self::FRAME) {
+        for frame in self.partial.as_chunks::<{ Self::FRAME }>().0 {
             let level = rms(frame);
             self.peak_rms = self.peak_rms.max(level);
             self.active_frames += u64::from(level >= Self::ACTIVE);
