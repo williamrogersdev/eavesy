@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-11 - desktop
+
+### Fixed
+
+- Mac and Linux: results leave the bar sooner, and the compact pill opens your clipboard, screenshots and downloads while recording ([#512](https://github.com/williamrogersdev/eavesy/pull/512))
+
 ## [0.19.0] - 2026-12-11 - desktop
 
 ### Added
