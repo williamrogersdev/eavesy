@@ -57,14 +57,17 @@ for file in "$DEB" "$APPIMAGE"; do
   fi
 done
 
-echo "▸ Making it the newest release"
-put eavesy-latest.deb "$DEB" application/vnd.debian.binary-package
-put eavesy-latest.AppImage "$APPIMAGE" application/vnd.appimage
-
 MANIFEST="$WORK/latest.json"
 PREVIOUS="$WORK/previous.json"
-# Absent before the first release.
-bunx wrangler r2 object get eavesy-audio/downloads/linux/latest.json --file "$PREVIOUS" --remote || rm -f "$PREVIOUS"
+if ! said="$(bunx wrangler r2 object get eavesy-audio/downloads/linux/latest.json --file "$PREVIOUS" --remote 2>&1)"; then
+  # Missing before the first release. Anything else, and there is nothing to go back to.
+  if [[ "$said" != *"key does not exist"* ]]; then
+    echo "$said" >&2
+    echo "Couldn't read the last manifest. The download page and the updater still offer the last release." >&2
+    exit 1
+  fi
+  rm -f "$PREVIOUS"
+fi
 jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg base "$SITE/api/downloads/linux" \
   --rawfile deb "$DEB.sig" --rawfile appimage "$APPIMAGE.sig" '{
     version: $version,
@@ -74,14 +77,23 @@ jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg
       "linux-appimage-x86_64": { url: "\($base)/Eavesy_\($version)_amd64.AppImage", signature: ($appimage | rtrimstr("\n")) }
     }
   }' >"$MANIFEST"
+echo "▸ Offering it to the updater"
 put latest.json "$MANIFEST" application/json
 
 for kind in deb appimage; do
-  offered="$(curl --fail --silent --show-error "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version || true)"
+  offered="$(curl --fail --silent --show-error --retry 3 --retry-all-errors "$SITE/api/updates/linux-$kind/x86_64/0.0.0" | jq -r .version || true)"
   if [[ "$offered" != "$VERSION" ]]; then
     echo "The updater offers '$offered' to a $kind install instead of $VERSION. Putting the last manifest back." >&2
-    if [[ -s "$PREVIOUS" ]]; then put latest.json "$PREVIOUS" application/json; fi
+    if [[ -s "$PREVIOUS" ]]; then
+      put latest.json "$PREVIOUS" application/json
+    else
+      bunx wrangler r2 object delete eavesy-audio/downloads/linux/latest.json --remote
+    fi
     exit 1
   fi
 done
+# Last, so the download page never offers a release that was taken back.
+echo "▸ Making it the download"
+put eavesy-latest.deb "$DEB" application/vnd.debian.binary-package
+put eavesy-latest.AppImage "$APPIMAGE" application/vnd.appimage
 echo "▸ Published: $SITE/download/linux"

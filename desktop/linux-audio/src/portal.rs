@@ -3,7 +3,7 @@
 
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType, StartCastOptions};
@@ -37,6 +37,7 @@ fn explain(error: Error, what: &str) -> anyhow::Error {
 
 /// A picture of the whole screen, as a PNG at `out`.
 pub fn screenshot(out: &Path) -> Result<()> {
+    let asked = SystemTime::now();
     let file = runtime()?.block_on(async {
         introduce().await;
         let take = |interactive: bool| async move { Screenshot::request().interactive(interactive).modal(false).send().await?.response() };
@@ -51,12 +52,21 @@ pub fn screenshot(out: &Path) -> Result<()> {
     // The portal made this file for this one request, and leaves it in Pictures.
     // The capture folder is where it belongs.
     std::fs::copy(&file, out).with_context(|| format!("could not read {}", file.display()))?;
-    let _ = std::fs::remove_file(&file);
+    if made_since(&file, asked) {
+        let _ = std::fs::remove_file(&file);
+    }
     Ok(())
 }
 
+/// Whether a file is this request's own: never remove a picture that was there before it.
+fn made_since(file: &Path, asked: SystemTime) -> bool {
+    // Some file systems keep times to the second.
+    std::fs::metadata(file).and_then(|file| file.modified()).is_ok_and(|made| made + Duration::from_secs(1) >= asked)
+}
+
 /// Written so that only this user can read it: it lets the screen be recorded
-/// without asking.
+/// without asking. A keyring wouldn't guard it better, since a program running
+/// as this user can read that too, and the desktop's settings can take it back.
 fn save_private(file: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -143,7 +153,21 @@ pub fn share_screen(remember: Option<&Path>, cancelled: impl Fn() -> bool) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::{file_path, save_private};
+    use super::{file_path, made_since, save_private};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_picture_older_than_the_request_is_not_ours_to_remove() {
+        let file = std::env::temp_dir().join(format!("eavesy-shot-{}", std::process::id()));
+        let picture = std::fs::File::create(&file).unwrap();
+        let now = SystemTime::now();
+        picture.set_modified(now).unwrap();
+        assert!(made_since(&file, now));
+        picture.set_modified(now - Duration::from_secs(60)).unwrap();
+        assert!(!made_since(&file, now));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!made_since(&file, now));
+    }
 
     #[test]
     fn a_kept_answer_is_readable_by_this_user_only() {
