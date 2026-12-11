@@ -962,7 +962,8 @@ function Hud() {
 
   useEffect(() => {
     if (!state || editing || finding || choosing || saving || saveError || rewriting || pendingEdit.current || !HELD_PHASES.includes(state.phase)) return;
-    const copy = copying ? 'waiting' : copied ? 'copied' : null;
+    // Only a screen recording makes Copy wait. One still waiting must not hold the next capture's result.
+    const copy = copying && state.phase === 'done' && state.mode === 'video' ? 'waiting' : copied ? 'copied' : null;
     const hold = holdMs(state.phase, pointer, overSince.current, Date.now(), receipt, state.phase === 'saved' && !!state.notice, copy);
     if (hold === null) return;
     const sessionId = state.sessionId;
