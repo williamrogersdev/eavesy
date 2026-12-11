@@ -109,7 +109,7 @@ function DownloadLinuxPage() {
 }
 
 const STEPS = [
-  { title: 'Install', body: 'Open the .deb with App Center or run sudo apt install ./Eavesy.deb. An AppImage needs no install: allow it to run as a program, then open it.' },
+  { title: 'Install', body: 'Open the .deb with App Center. An AppImage needs no install: allow it to run as a program, then open it.' },
   { title: 'Sign in', body: 'Setup opens eavesy.com to sign in or create an account, for cloud transcripts, briefs and sync.' },
   { title: 'Agree to the shortcuts', body: 'Your desktop shows the keys Eavesy would like and asks once. You can change any of them.' },
   { title: 'Press Super+Shift+E', body: 'Opens Eavesy from anywhere. Super+Shift+D starts Talk and types where your cursor is.' },

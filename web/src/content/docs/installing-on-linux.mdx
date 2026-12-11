@@ -17,20 +17,23 @@ Eavesy is tested on Ubuntu with GNOME and Wayland.
 
 Get either file from [eavesy.com/download/linux](/download/linux).
 
-**Ubuntu and Debian.** Open `Eavesy.deb` with App Center, or run:
+**Ubuntu and Debian.** Open the `.deb` with App Center. Or download and install
+it in a terminal:
 
 ```bash
-sudo apt install ./Eavesy.deb
+curl -fLo /tmp/eavesy.deb https://eavesy.com/api/downloads/linux/deb
+sudo apt install /tmp/eavesy.deb
 ```
 
-**Any other Linux.** An AppImage is one file that runs without installing:
+**Any other Linux.** An AppImage is one file that runs without installing. Keep
+it somewhere it can stay, because Eavesy adds itself to your app menu from there:
 
 ```bash
-chmod +x Eavesy.AppImage
-./Eavesy.AppImage
+mkdir -p ~/Applications
+curl -fLo ~/Applications/Eavesy.AppImage https://eavesy.com/api/downloads/linux/appimage
+chmod +x ~/Applications/Eavesy.AppImage
+~/Applications/Eavesy.AppImage
 ```
-
-Keep it somewhere it can stay. Eavesy adds itself to your app menu from there.
 
 Eavesy updates itself either way. Updating the `.deb` asks for your password.
 
