@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-12 - desktop
+
 ### Added
 
 - Choose Instant, Balanced or Polished in Settings → Recording → Dictation. Instant uses on-device words and local corrections for pasting. Recording sync stays as configured.
