@@ -74,3 +74,10 @@ test('on-device phrase offsets use milliseconds and UTF-16 positions', () => {
   expect(timedPhrases('Hi 👋 Next', [[0, 0], [2400, 6]], 3)).toEqual([{ at: 0, text: 'Hi 👋' }, { at: 2.4, text: 'Next' }]);
   expect(timedPhrases('Hi', [[0, 0], [200, 8]], 3)).toBeNull();
 });
+
+test('a rejected play request offers retry', async () => {
+  const audio = { currentTime: 0, play: async () => { throw new Error('decode failed'); } };
+  const player = new Playback(async () => 'clip', () => audio as unknown as HTMLAudioElement);
+  await player.toggle(track);
+  expect(player.snapshot()?.status).toBe('failed');
+});

@@ -448,10 +448,10 @@ impl History {
         // Common searches usually fill the first page immediately. Probe only a
         // bounded recent prefix so those never pay to enumerate all FTS hits.
         let mut probe = None;
-        if indexed && offset.saturating_add(limit) < 256 {
+        if !library && indexed && offset.saturating_add(limit) < 256 {
             let prefix = offset + limit + 1;
             let bounded = format!("{predicate} AND h.rowid IN (SELECT rowid FROM history_recordings ORDER BY started_at_ms DESC,id LIMIT {prefix})");
-            let rows = self.query_items(offset, limit, query, &bounded, values.clone(), false)?;
+            let rows = self.query_items(offset, limit, query, &bounded, values.clone(), category)?;
             if rows.len() > limit {
                 probe = Some(rows);
             }
@@ -467,7 +467,7 @@ impl History {
                 values.push(candidate.clone().into());
                 values.push(candidate.into());
             }
-            self.query_items(offset, limit, query, &predicate, values, library)?
+            self.query_items(offset, limit, query, &predicate, values, category)?
         };
         let next_offset = (items.len() > limit).then_some(offset + limit);
         items.truncate(limit);
@@ -502,15 +502,15 @@ impl History {
         query: &str,
         predicate: &str,
         mut values: Vec<rusqlite::types::Value>,
-        library: bool,
+        category: &str,
     ) -> Result<Vec<RecordingPreview>, String> {
         let join = if query.trim().is_empty() {
             ""
         } else {
             " JOIN history_content c USING(id)"
         };
-        let (index, order) = if library { ("history_pins", "h.pinned DESC,") }
-            else if predicate.contains("h.favorite=1") { ("history_favorites", "") }
+        let (index, order) = if category == "library" && query.trim().is_empty() { ("history_pins", "h.pinned DESC,") }
+            else if category == "favorites" { ("history_favorites", "") }
             else { ("history_order", "") };
         let sql=format!("SELECT h.id,h.title,h.started_at_ms,h.duration_sec,h.source,h.status,h.has_audio,h.has_video,h.preview,h.truncated,h.revision,
             CASE WHEN h.category='meetings' THEN (SELECT substr(s.summary,1,8000) FROM history_content s WHERE s.id=h.id) END,h.favorite,h.pinned
@@ -820,6 +820,24 @@ mod tests {
             has_video: false,
             folder_path: None,
         }
+    }
+
+    #[test]
+    fn an_old_pin_precedes_the_entire_recent_prefix() {
+        let fixture = Fixture::new();
+        let mut history = fixture.open().unwrap();
+        let mut rec = row("old");
+        rec.transcript = None;
+        history.put(&rec).unwrap();
+        history.mark("old", "pinned", true).unwrap();
+        for i in 1..=260 {
+            rec.started_at_ms += 1;
+            rec.id = format!("recent-{i}");
+            history.put(&rec).unwrap();
+        }
+        history.prepare_search().unwrap();
+        assert_eq!(history.page(0, 50, "", "library").unwrap().items[0].id, "old");
+        assert_eq!(history.page(0, 50, "", "all").unwrap().items[0].id, "recent-260");
     }
 
     #[test]
