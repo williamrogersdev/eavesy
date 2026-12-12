@@ -59,6 +59,7 @@ mod screen_context;
 mod screenshot_watcher;
 mod lazy_panel;
 mod sessions;
+mod performance;
 mod settings;
 mod settings_window;
 mod security;
@@ -133,6 +134,11 @@ pub fn run() {
             live_transcript::live_transcript,
             commands::set_live_captions,
             commands::set_snapshots,
+            store::mark_recording,
+            performance::set_delivery_mode,
+            performance::recording_bytes,
+            performance::original_transcript,
+            performance::note_offsets,
             commands::set_type_as_you_talk,
             agents::agents_state,
             agents::connect::claude_code_status,

@@ -67,7 +67,7 @@ pub async fn paste_to_frontmost(app: AppHandle, text: String, learn: Option<bool
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    paste_text_with_learning(&app, &text, learn.unwrap_or(true))
+    paste_text_with_learning(&app, &text, learn.unwrap_or(true), None)
 }
 
 /// A paste's pending restore of the user's own clipboard. A newer paste
@@ -139,7 +139,7 @@ fn restore() -> std::sync::MutexGuard<'static, Restore<clip::Snapshot>> {
 const RESTORE_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
 
 pub fn paste_text(app: &AppHandle, text: &str) -> Result<(), String> {
-    paste_text_with_learning(app, text, true)
+    paste_text_with_learning(app, text, true, None)
 }
 /// Pastes text Eavesy didn't hear, such as a form-fill value: edits to it
 /// teach nothing. `ready` is asked last, right before the clipboard is
@@ -150,9 +150,9 @@ pub fn paste_text(app: &AppHandle, text: &str) -> Result<(), String> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn paste_text_quietly(app: &AppHandle, text: &str, ready: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     ready()?;
-    paste_text_with_learning(app, text, false)
+    paste_text_with_learning(app, text, false, None)
 }
-fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool) -> Result<(), String> {
+pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool, _stopped: Option<std::time::Instant>) -> Result<(), String> {
     let generation = {
         let mut restore = restore();
         let generation = restore.begin(clip::change_count(), clip::snapshot);
@@ -197,7 +197,7 @@ fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool) -> Result<
         }
         // Text Eavesy didn't hear (a form-fill value) is not watched for fixes.
         if learn {
-            crate::paste_learning::observe(app.clone(), learning_target, text.to_string());
+            crate::paste_learning::observe(app.clone(), learning_target, text.to_string(), _stopped);
         }
     }
 
@@ -1049,7 +1049,7 @@ async fn pair_device_inner(app: &AppHandle, generation: u64) -> Result<(), Strin
 #[tauri::command(async)]
 pub fn list_recordings(app: AppHandle, offset: Option<usize>, limit: Option<usize>, query: Option<String>, filter: Option<String>, search: Option<crate::history_search::Request>) -> Result<store::HistoryPage, String> {
     let token=search.as_ref().map(crate::history_search::register).transpose()?;
-    let mut page = store::page(&app, offset.unwrap_or(0), limit.unwrap_or(50), query.as_deref().unwrap_or(""), filter.as_deref().unwrap_or("all"), token.as_ref())?;
+    let mut page = store::page(&app, offset.unwrap_or(0), limit.unwrap_or(50), query.as_deref().unwrap_or(""), match filter.as_deref() { None | Some("all") => "library", Some(name) => name }, token.as_ref())?;
     let mut origins = crate::cloud_pull::origins(&app);
     origins.extend(crate::capture_sync::origins(&app));
     for item in &mut page.items {

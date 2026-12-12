@@ -6,6 +6,22 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+### Added
+
+- Choose Instant, Balanced or Polished in Settings → Recording → Dictation. Instant uses on-device words and local corrections for pasting. Recording sync stays as configured.
+- Find words in voice notes, jump to timed passages, adjust playback speed and keep audio playing while browsing. Compare saved originals, edit and copy text from the reader.
+- Pin recordings to the top of the library or filter by favorites on this device.
+- Check recording storage and save battery by turning off faster previews.
+
+### Changed
+
+- Short notes open in a compact reader. New voice notes keep local phrase times where available. History refreshes fetch up to two pages at once.
+- Personal corrections recognize more technical spellings, including dotted product names.
+
+### Fixed
+
+- Closing a note while audio loads cancels playback. A quick pause no longer makes audio appear unavailable.
+
 ## [0.20.1] - 2026-12-11 - desktop
 
 ### Changed

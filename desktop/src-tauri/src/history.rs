@@ -30,6 +30,8 @@ pub struct StoredRecording {
 
 #[derive(Debug, Serialize)]
 pub struct RecordingPreview {
+    pub favorite: bool,
+    pub pinned: bool,
     pub id: String,
     pub title: String,
     pub started_at_ms: i64,
@@ -128,6 +130,18 @@ impl History {
         // marks the import complete; a retry can safely start again. Keep the
         // original JSON byte-for-byte as the pre-migration backup.
         let tx = conn.transaction().map_err(error)?;
+        // Device-only marks live outside cloud content and survive every transcript upsert.
+        for column in ["favorite", "pinned"] {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('history_recordings') WHERE name=?1)",
+                [column], |r| r.get(0),
+            ).map_err(error)?;
+            if !exists {
+                tx.execute_batch(&format!("ALTER TABLE history_recordings ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")).map_err(error)?;
+            }
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS history_pins ON history_recordings(pinned DESC,started_at_ms DESC,id);
+            CREATE INDEX IF NOT EXISTS history_favorites ON history_recordings(started_at_ms DESC,id) WHERE favorite=1;").map_err(error)?;
         let imported = tx
             .query_row(
                 "SELECT value FROM history_metadata WHERE key='legacy_imported'",
@@ -203,7 +217,7 @@ impl History {
         Ok(self
             .conn
             .query_row(
-                "SELECT value='1' FROM history_metadata WHERE key='legacy_imported'",
+                "SELECT value='1' AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='history_pins') FROM history_metadata WHERE key='legacy_imported'",
                 [],
                 |r| r.get(0),
             )
@@ -390,6 +404,18 @@ impl History {
             .map_err(error)
     }
 
+    pub fn mark(&self, id: &str, mark: &str, enabled: bool) -> Result<(), String> {
+        let sql = match mark {
+            "favorite" => "UPDATE history_recordings SET favorite=?2 WHERE id=?1",
+            "pinned" => "UPDATE history_recordings SET pinned=?2 WHERE id=?1",
+            _ => return Err("Unknown recording mark".into()),
+        };
+        if self.conn.execute(sql, params![id, enabled]).map_err(error)? == 0 {
+            return Err("Recording no longer available".into());
+        }
+        Ok(())
+    }
+
     pub fn page(
         &self,
         offset: usize,
@@ -400,7 +426,10 @@ impl History {
         let limit = limit.clamp(1, 100);
         let mut predicate = "1=1".to_string();
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
-        if category != "all" {
+        let library = category == "library" && query.trim().is_empty();
+        if category == "favorites" {
+            predicate.push_str(" AND h.favorite=1");
+        } else if category != "all" && category != "library" {
             if !["voice", "meetings", "screens", "notes"].contains(&category) {
                 return Err("Unknown history filter".into());
             }
@@ -422,7 +451,7 @@ impl History {
         if indexed && offset.saturating_add(limit) < 256 {
             let prefix = offset + limit + 1;
             let bounded = format!("{predicate} AND h.rowid IN (SELECT rowid FROM history_recordings ORDER BY started_at_ms DESC,id LIMIT {prefix})");
-            let rows = self.query_items(offset, limit, query, &bounded, values.clone())?;
+            let rows = self.query_items(offset, limit, query, &bounded, values.clone(), false)?;
             if rows.len() > limit {
                 probe = Some(rows);
             }
@@ -438,7 +467,7 @@ impl History {
                 values.push(candidate.clone().into());
                 values.push(candidate.into());
             }
-            self.query_items(offset, limit, query, &predicate, values)?
+            self.query_items(offset, limit, query, &predicate, values, library)?
         };
         let next_offset = (items.len() > limit).then_some(offset + limit);
         items.truncate(limit);
@@ -473,21 +502,26 @@ impl History {
         query: &str,
         predicate: &str,
         mut values: Vec<rusqlite::types::Value>,
+        library: bool,
     ) -> Result<Vec<RecordingPreview>, String> {
         let join = if query.trim().is_empty() {
             ""
         } else {
             " JOIN history_content c USING(id)"
         };
+        let (index, order) = if library { ("history_pins", "h.pinned DESC,") }
+            else if predicate.contains("h.favorite=1") { ("history_favorites", "") }
+            else { ("history_order", "") };
         let sql=format!("SELECT h.id,h.title,h.started_at_ms,h.duration_sec,h.source,h.status,h.has_audio,h.has_video,h.preview,h.truncated,h.revision,
-            CASE WHEN h.category='meetings' THEN (SELECT substr(s.summary,1,8000) FROM history_content s WHERE s.id=h.id) END
-            FROM history_recordings h INDEXED BY history_order{join} WHERE {predicate} ORDER BY h.started_at_ms DESC,h.id LIMIT ? OFFSET ?");
+            CASE WHEN h.category='meetings' THEN (SELECT substr(s.summary,1,8000) FROM history_content s WHERE s.id=h.id) END,h.favorite,h.pinned
+            FROM history_recordings h INDEXED BY {index}{join} WHERE {predicate} ORDER BY {order}h.started_at_ms DESC,h.id LIMIT ? OFFSET ?");
         values.push(((limit + 1) as i64).into());
         values.push(i64::try_from(offset).map_err(error)?.into());
         let mut stmt = self.conn.prepare(&sql).map_err(error)?;
         let rows = stmt
             .query_map(params_from_iter(values), |r| {
                 Ok(RecordingPreview {
+                    favorite: r.get(12)?, pinned: r.get(13)?,
                     id: r.get(0)?,
                     title: r.get(1)?,
                     started_at_ms: r.get(2)?,
@@ -786,6 +820,27 @@ mod tests {
             has_video: false,
             folder_path: None,
         }
+    }
+
+    #[test]
+    fn marks_survive_rewrites_and_reopen_without_reordering_agent_results() {
+        let fixture = Fixture::new();
+        let mut history = fixture.open().unwrap();
+        history.put(&row("first")).unwrap();
+        history.put(&row("second")).unwrap();
+        history.mark("second", "pinned", true).unwrap();
+        history.mark("second", "favorite", true).unwrap();
+        history.put(&row("second")).unwrap();
+        drop(history);
+        let history = fixture.open().unwrap();
+        assert_eq!(history.page(0, 1, "", "library").unwrap().items[0].id, "second");
+        assert_eq!(history.page(1, 1, "", "library").unwrap().items[0].id, "first");
+        assert_eq!(history.page(0, 1, "", "all").unwrap().items[0].id, "first");
+        let page = history.page(0, 50, "tailword", "favorites").unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert!(page.items[0].pinned && page.items[0].favorite);
+        history.mark("second", "favorite", false).unwrap();
+        assert!(history.page(0, 50, "", "favorites").unwrap().items.is_empty());
     }
 
     #[test]

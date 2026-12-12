@@ -83,3 +83,13 @@ test('a capture from another device carries that device’s name', async () => {
   expect(page.items[0]).toMatchObject({ source: 'mic', device: 'Studio Mac' });
   expect(page.items[1].device).toBeUndefined();
 });
+
+test('refresh batches pairs of pages and preserves an odd final boundary', async () => {
+  const calls: unknown[] = [];
+  install(async (_cmd, args) => {
+    calls.push([args?.offset, args?.limit]);
+    return { items: [], next_offset: Number(args?.offset) + Number(args?.limit), counts: {} };
+  });
+  expect((await reloadRecordingPages(5, '', 'all')).nextOffset).toBe(250);
+  expect(calls).toEqual([[0, 100], [100, 100], [200, 50]]);
+});

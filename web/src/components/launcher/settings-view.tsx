@@ -14,7 +14,7 @@ import {
   isDesktop,
   setLauncherPosition,
   setLiveCaptions,
-  setTypeAsYouTalk,
+  setTypeAsYouTalk, setDeliveryMode, recordingBytes, type DeliveryMode,
   setAutoRecordMeetings,
   setCaptureSounds,
   setSnapshots,
@@ -593,6 +593,19 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
       .finally(() => { setClipsBusy(false); setClipsConfirming(false); });
   };
 
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeError, setModeError] = useState('');
+  const [sizing, setSizing] = useState(false);
+  const [usage, setUsage] = useState('');
+  const delivery = settings?.delivery_mode ?? 'polished';
+  const changeDelivery = (mode: DeliveryMode) => {
+    setModeBusy(true);
+    setModeError('');
+    void setDeliveryMode(mode)
+      .then(() => setSettings(s => s ? { ...s, delivery_mode: mode } : s))
+      .catch(() => setModeError('Couldn’t save that preference. Try again.'))
+      .finally(() => setModeBusy(false));
+  };
   const typeLive = settings?.type_as_you_talk ?? false;
   const [typeLiveBusy, setTypeLiveBusy] = useState(false);
   const [typeLiveError, setTypeLiveError] = useState<string | null>(null);
@@ -789,7 +802,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
               size="sm"
               icon={FolderOpen}
               loading={folderBusy}
-              disabled={folderBusy}
+              disabled={folderBusy || sizing}
               onClick={() => {
                 setFolderBusy(true);
                 setFolderStatus(null);
@@ -797,6 +810,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   .then((root) => {
                     if (!root) return;
                     setSettings((current) => current ? { ...current, recordings_root: root } : current);
+                    setUsage('');
                     setFolderStatus('New recordings will be saved here. Existing ones stay put.');
                   })
                   .catch((error: unknown) => setFolderStatus(errMsg(error, 'Couldn’t change the recordings folder.')))
@@ -806,6 +820,15 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
               Change
             </Button>
           </div>
+          {isDesktop() && <Row label="Storage in this folder" hint={usage || 'Includes audio, video, transcripts and images.'}>
+            <Button variant="outline" size="sm" loading={sizing} disabled={folderBusy || sizing} onClick={() => {
+              setSizing(true);
+              void recordingBytes().then(bytes => setUsage(bytes >= 1e9
+                ? (bytes / 1e9).toFixed(2) + ' GB' : (bytes / 1e6).toFixed(2) + ' MB'))
+                .catch(() => setUsage('Couldn’t read this folder. Check its permissions.'))
+                .finally(() => setSizing(false));
+            }}>Check size</Button>
+          </Row>}
           {folderStatus ? <p role="status" className="ev-set-hint mt-2">{folderStatus}</p> : null}
         </Section>
 
@@ -918,6 +941,22 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         </div>
         )}
         <div id="settings-dictation" role="region" aria-label="Dictation" data-label="Dictation" hidden={!onPage('dictation')}>
+          {isDesktop() && <Section title="Performance">
+            <Row label="Dictation speed" hint={{
+              instant: 'Use on-device words and local corrections. If speech is unclear, save without pasting. Recording sync is unchanged.',
+              balanced: 'Allow up to 0.9 seconds for AI cleanup. Recognition may take longer.',
+              polished: 'Wait for your full writing style and formatting. Cleanup can take up to 8 seconds.',
+            }[delivery]}>
+              <Select label="Dictation speed" value={delivery} disabled={!settings || modeBusy} onChange={changeDelivery}
+                options={[{ value: 'instant', label: 'Instant' }, { value: 'balanced', label: 'Balanced' }, { value: 'polished', label: 'Polished' }]} />
+            </Row>
+            {delivery === 'instant' && (speech ?? permissions?.speech) === false &&
+              <p role="alert" className="ev-set-hint">Enable Speech Recognition to paste on-device words.</p>}
+            {modeError && <p role="alert" className="ev-set-hint">{modeError}</p>}
+            <Switch label="Save battery during transcription" checked={!fastWords} disabled={!settings}
+              hint="Turn off the faster preview. Live words may appear about a second later."
+              onCheckedChange={on => changeLook(previewLines, translucent, !on)} />
+          </Section>}
           {account
             ? <DictationCard account={accountPrefs} projects={projects} onOpenProject={(id) => { setOpenProject(id); setSection('projects'); }} />
             : signInFirst('choose how dictation is written')}

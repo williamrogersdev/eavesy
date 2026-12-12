@@ -7,7 +7,10 @@ export const CONFIRMING_SIGHTINGS = 2;
 /** Typed by hand, kept from a suggestion, or the same fix made more than once. */
 export const isConfirmed = (e: { origin?: string | null; seen?: number }) => e.origin === 'manual' || (e.seen ?? 1) >= CONFIRMING_SIGHTINGS;
 export const normalizeTerm = (text: string) => text.normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/g, ' ').trim();
-const words = (text: string) => [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu)].map(m => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
+// Keep dotted product names and language suffixes intact in the diff.
+// Otherwise "next js" → "Next.js" can lose the shared last word and
+// "C sharp" → "C#" can look like a deletion.
+const words = (text: string) => [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*(?:\.[\p{L}][\p{L}\p{M}\p{N}-]*)*(?:\+\+|#)?/gu)].map(m => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
 const protectedWords = (text: string) => text.toLowerCase().match(/\p{N}+|\b(?:no|not|never|cannot|without|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|\w+n['’]t)\b/gu) ?? [];
 
 export function validCorrection(from: string, to: string): boolean {
@@ -59,6 +62,9 @@ export function isLearnableSpelling(from: string, to: string): boolean {
   if (!/[\p{Lu}\p{N}.+#@&]/u.test(to)) return false;
   // Sentence-initial capitals pass the test above; everyday words are still prose ("Yeah" → "Yes").
   if (isPlainWords(to)) return false;
+  if (/^c(?: sharp| plus plus)$/i.test(from) && (to === 'C#' || to === 'C++')) {
+    return /sharp$/i.test(from) === (to === 'C#');
+  }
   const a = normalizeTerm(from).replace(/\s+/g, ''), b = normalizeTerm(to).replace(/\s+/g, '');
   const upper = (text: string) => /^\p{Lu}/u.test(text.trim());
   const sameShape = upper(from) === upper(to) && !/\p{Lu}/u.test(to.trim().slice(1));

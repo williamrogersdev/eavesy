@@ -72,6 +72,14 @@ fn recover_shared_history(
     Ok(guard)
 }
 
+#[tauri::command(async)]
+pub fn mark_recording(app: AppHandle, id: String, mark: String, enabled: bool) -> Result<(), String> {
+    use tauri::Emitter;
+    history(&app)?.mark(&id, &mark, enabled)?;
+    let _ = app.emit("recordings:updated", ());
+    Ok(())
+}
+
 pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     drop(history(app)?);
     Ok(())

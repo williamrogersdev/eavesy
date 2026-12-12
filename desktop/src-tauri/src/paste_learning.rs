@@ -926,11 +926,12 @@ mod mac {
     pub fn superseded() {
         GENERATION.fetch_add(1, Ordering::SeqCst);
     }
-    pub fn observe(app: AppHandle, target: Option<Target>, pasted: String) {
+    pub fn observe(app: AppHandle, target: Option<Target>, pasted: String, stopped: Option<std::time::Instant>) {
         let feedback_app = app.clone();
         observe_with(
             target,
             pasted,
+            stopped,
             move |original, corrected| {
                 crate::learning::feedback(&feedback_app, original, corrected)
             },
@@ -946,6 +947,7 @@ mod mac {
     fn observe_with(
         target: Option<Target>,
         pasted: String,
+        stopped: Option<std::time::Instant>,
         feedback: impl Fn(&str, &str) -> Result<serde_json::Value, String> + Send + 'static,
         notify: impl Fn(serde_json::Value) + Send + 'static,
     ) -> Option<std::thread::JoinHandle<()>> {
@@ -969,6 +971,9 @@ mod mac {
                 // Past the deadline the caret is no longer trusted to sit at the paste's end.
                 let late = std::time::Instant::now() >= landing;
                 if let Some(watch) = value.as_deref().and_then(|value| super::Watch::start(value, &pasted, if late { None } else { caret })) {
+                    if let Some(at) = stopped.filter(|_| GENERATION.load(Ordering::SeqCst) == generation) {
+                        tracing::info!(stop_to_visible_ms = at.elapsed().as_millis() as u64, "dictation observed in field");
+                    }
                     break watch;
                 }
                 if late {
@@ -1133,6 +1138,7 @@ mod mac {
         let handle = observe_with(
             Some(target),
             "Open a pool request.".into(),
+            None,
             move |original, corrected| {
                 assert_eq!(original, "Open a pool request.");
                 assert_eq!(corrected, "Open a pull request.");

@@ -1005,7 +1005,15 @@ export async function cancelCapture(sessionId: string): Promise<void> {
   await invoke('cancel_capture', { sessionId });
 }
 
+export type DeliveryMode = 'instant' | 'balanced' | 'polished';
+export const setDeliveryMode = (mode: DeliveryMode) => invoke<void>('set_delivery_mode', { mode });
+export const recordingBytes = () => invoke<number>('recording_bytes');
+export const originalTranscript = (id: string) => invoke<string | null>('original_transcript', { id });
+export const markRecording = (id: string, mark: 'pinned' | 'favorite', enabled: boolean) =>
+  invoke<void>('mark_recording', { id, mark, enabled });
+
 export interface Settings {
+  delivery_mode?: DeliveryMode;
   toggle_hotkey: string;
   spotlight_hotkey?: string;
   dictation_hotkey: string;
@@ -1691,3 +1699,6 @@ export async function getLocalMcpInfo(): Promise<LocalMcpInfo | null> {
   if (!isDesktop()) return null;
   return invoke<LocalMcpInfo>('get_local_mcp_info').catch(() => null);
 }
+
+export const noteOffsets = (id: string, revision: number) =>
+  invoke<[number, number][]>('note_offsets', { id, revision });

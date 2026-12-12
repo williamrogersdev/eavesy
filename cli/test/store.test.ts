@@ -128,3 +128,22 @@ describe('resolveRoot', () => {
     expect(resolveRoot({ env: { EAVESY_RECORDINGS: '/x' }, home, root: '/y' })).toBe('/y');
   });
 });
+
+test('deferred file selection retains all metadata and sees subsequent edits', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eavesy-refresh-'));
+  try {
+    const folder = join(root, 'note');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'meeting.json'), JSON.stringify({ id: 'item', startedAt: 100, source: 'mic' }));
+    writeFileSync(join(folder, 'audio.m4a'), 'media');
+    writeFileSync(join(folder, 'transcript.md'), 'earlier');
+    const [hit] = search(root, 'earlier');
+    expect(hit.capture.files.map(f => f.name)).toEqual(['audio.m4a', 'transcript.md']);
+    expect(recent(root)[0]).toEqual(hit.capture);
+    writeFileSync(join(folder, 'transcript.md'), 'changed');
+    expect(search(root, 'earlier')).toHaveLength(0);
+    expect(search(root, 'changed')).toHaveLength(1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

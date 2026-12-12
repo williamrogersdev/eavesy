@@ -197,6 +197,7 @@ fn released(app: &AppHandle) {
         OnRelease::Nothing => {}
         OnRelease::StopWhenReady => state.stop_when_ready = true,
         OnRelease::Stop(id) => {
+            crate::performance::stopping(&id);
             drop(state);
             let app = app.clone();
             std::thread::spawn(move || {
@@ -350,6 +351,7 @@ fn start(app: &AppHandle, pressed_at: Instant, for_eavesy: bool, can_hold: bool)
 }
 
 fn stop(app: &AppHandle, session_id: String) {
+    crate::performance::stopping(&session_id);
     // Failures are reported by the stop itself (HUD and telemetry).
     let _ = crate::audio::stop_capture(app.clone(), app.state::<Captures>(), session_id);
     crate::agents::dictation_ended(app);

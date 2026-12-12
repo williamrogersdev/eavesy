@@ -19,7 +19,8 @@ final class FixtureSink: CaptionSink {
         FileManager.default.createFile(atPath: path, contents: nil)
         output = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
     }
-    func recognized(text: String, isFinal: Bool, startMs: Int64, endMs: Int64) {
+    func recognized(text: String, isFinal: Bool, startMs: Int64, endMs: Int64, preview: Bool) {
+        guard !preview else { return }
         let event = CaptionEvent(track: "mic", text: text, isFinal: isFinal, startMs: startMs, endMs: endMs)
         lock.lock(); defer { lock.unlock() }
         if let data = try? JSONSerialization.data(withJSONObject: event.json) {
@@ -42,7 +43,7 @@ final class FixtureSink: CaptionSink {
             result = SFSpeechEngine.make(locale: Locale(identifier: "en_US"))
         } else {
             if #available(macOS 26.0, *) {
-                result = await AnalyzerEngine.make(locale: Locale(identifier: "en_US"), vocabulary: [])
+                result = await AnalyzerEngine.make(locale: Locale(identifier: "en_US"), vocabulary: [], preview: true)
             } else { fatalError("SpeechAnalyzer requires macOS 26") }
         }
         let engine = try result.get()
