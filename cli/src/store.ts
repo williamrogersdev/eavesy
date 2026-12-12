@@ -107,7 +107,7 @@ export function kindOf(source: string): Kind {
   }
 }
 
-function listFiles(folder: string): CaptureFile[] {
+function listFiles(folder: string, textOnly = false): CaptureFile[] {
   let names: string[];
   try {
     names = readdirSync(folder);
@@ -117,6 +117,7 @@ function listFiles(folder: string): CaptureFile[] {
   const files: CaptureFile[] = [];
   for (const name of names.sort()) {
     if (name.startsWith('.') || MANIFESTS.has(name)) continue;
+    if (textOnly && !TEXT_EXTENSIONS.has(extname(name).toLowerCase())) continue;
     const path = join(folder, name);
     let stat;
     try {
@@ -134,7 +135,18 @@ function listFiles(folder: string): CaptureFile[] {
 }
 
 /** Reads one capture folder, or null when it has no manifest Eavesy wrote. */
+type Manifest = Omit<Capture, 'files'>;
+
+function withFiles(meta: Manifest): Capture {
+  return { ...meta, files: listFiles(meta.folder) };
+}
+
 export function readCapture(folder: string): Capture | null {
+  const meta = readManifest(folder);
+  return meta && withFiles(meta);
+}
+
+function readManifest(folder: string): Manifest | null {
   const meeting = readJson(join(folder, 'meeting.json'));
   const capture = meeting ? null : readJson(join(folder, 'capture.json'));
   const manifest = meeting ?? capture;
@@ -168,12 +180,15 @@ export function readCapture(folder: string): Capture | null {
     status: str(manifest.status) ?? 'complete',
     durationSeconds: duration && duration > 0 ? duration : null,
     folder,
-    files: listFiles(folder),
   };
 }
 
 /** Every capture under `root`, newest first. A missing root is an empty list. */
 export function listCaptures(root: string): Capture[] {
+  return manifests(root).map(withFiles);
+}
+
+function manifests(root: string): Manifest[] {
   if (!existsSync(root)) return [];
   let entries;
   try {
@@ -181,11 +196,11 @@ export function listCaptures(root: string): Capture[] {
   } catch {
     return [];
   }
-  const captures: Capture[] = [];
+  const captures: Manifest[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     try {
-      const capture = readCapture(join(root, entry.name));
+      const capture = readManifest(join(root, entry.name));
       if (capture) captures.push(capture);
     } catch {
       // One unreadable folder must not hide the rest.
@@ -214,7 +229,7 @@ export function readText(capture: Capture): Record<string, string> {
 export function getCapture(root: string, ref: string): CaptureWithText | null {
   const key = ref.trim();
   if (!key) return null;
-  const all = listCaptures(root);
+  const all = manifests(root);
   const exact =
     all.find((c) => c.id === key) ??
     all.find((c) => c.folder.split(/[\\/]/).pop() === key);
@@ -223,14 +238,16 @@ export function getCapture(root: string, ref: string): CaptureWithText | null {
     const prefixed = all.filter((c) => c.id.startsWith(key));
     if (prefixed.length === 1) found = prefixed[0];
   }
-  return found ? { ...found, text: readText(found) } : null;
+  if (!found) return null;
+  const capture = withFiles(found);
+  return { ...capture, text: readText(capture) };
 }
 
 /** Keep kind=meeting compatible with older clients that expect all audio. */
 export const RECORDING_TYPES = ['voice', 'meeting', 'screen', 'other'] as const;
 export type RecordingType = typeof RECORDING_TYPES[number];
 
-export function recordingType(capture: Capture): RecordingType | undefined {
+export function recordingType(capture: Manifest): RecordingType | undefined {
   if (capture.kind !== 'meeting') return undefined;
   switch (capture.source) {
     case 'mic': case 'dictation': return 'voice';
@@ -240,7 +257,7 @@ export function recordingType(capture: Capture): RecordingType | undefined {
   }
 }
 
-function matches(capture: Capture, opts: RecentOptions) {
+function matches(capture: Manifest, opts: RecentOptions) {
   return (!opts.kind || capture.kind === opts.kind)
     && (!opts.recordingType || recordingType(capture) === opts.recordingType);
 }
@@ -253,9 +270,9 @@ export interface RecentOptions {
 
 export function recent(root: string, opts: RecentOptions = {}): Capture[] {
   const limit = clampLimit(opts.limit, 20);
-  return listCaptures(root)
+  return manifests(root)
     .filter((c) => matches(c, opts))
-    .slice(0, limit);
+    .slice(0, limit).map(withFiles);
 }
 
 export interface SearchHit {
@@ -273,45 +290,48 @@ export function search(root: string, query: string, opts: SearchOptions = {}): S
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return [];
   const limit = clampLimit(opts.limit, 20);
-  const hits: SearchHit[] = [];
-  for (const capture of listCaptures(root)) {
+  const hits: (Omit<SearchHit, 'capture'> & { capture: Manifest })[] = [];
+  for (const capture of manifests(root)) {
     if (!matches(capture, opts)) continue;
-    const files = readText(capture);
+    const files = readText({ ...capture, files: listFiles(capture.folder, true) });
     // The raw and cleaned transcripts often match byte for byte. Don't double their rank.
     if (files['transcript.raw.md'] === files['transcript.md']) delete files['transcript.raw.md'];
     const sources: [string, string][] = [['title', capture.title], ...Object.entries(files)];
     const lowered = sources.map(([name, body]) => [name, body.toLowerCase()] as const);
     if (!terms.every((term) => lowered.some(([, body]) => body.includes(term)))) continue;
+    // Count each term once per source for scoring, passage selection and anchoring.
     let score = 0;
-    for (const [name, body] of lowered) {
-      for (const term of terms) score += countOf(body, term) * (name === 'title' ? 5 : 1);
-    }
-    // A notes file often contains only the recording title in its front matter.
-    // Prefer a passage covering more query words and anchor it on the rarest.
     let best = 0;
     let coverage = 0;
-    for (let i = 1; i < lowered.length; i++) {
-      const matched = terms.filter((term) => lowered[i][1].includes(term)).length;
-      if (matched > coverage) {
-        best = i;
-        coverage = matched;
+    let anchor = terms[0];
+    for (const [index, [name, body]] of lowered.entries()) {
+      let matched = 0;
+      let rarest = terms[0];
+      let fewest = Infinity;
+      for (const term of terms) {
+        const count = countOf(body, term);
+        if (!count) continue;
+        matched++;
+        score += count * (name === 'title' ? 5 : 1);
+        if (count <= fewest) {
+          rarest = term;
+          fewest = count;
+        }
+      }
+      // Prefer a passage covering more query words; the title is the fallback.
+      if (index === 0 || matched > coverage) {
+        best = index;
+        if (index) coverage = matched;
+        anchor = rarest;
       }
     }
     const [matchedIn, body] = sources[best];
-    let anchor = terms[0];
-    let fewest = Infinity;
-    for (const term of terms) {
-      const count = countOf(lowered[best][1], term);
-      if (count && count <= fewest) {
-        anchor = term;
-        fewest = count;
-      }
-    }
     hits.push({ capture, score, matchedIn, snippet: snippetAround(body, anchor) });
   }
   return hits
     .sort((a, b) => b.score - a.score || b.capture.startedAtMs - a.capture.startedAtMs)
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(hit => ({ ...hit, capture: withFiles(hit.capture) }));
 }
 
 function countOf(haystack: string, needle: string): number {

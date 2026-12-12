@@ -114,10 +114,12 @@ pub async fn correct_recording(
             crate::walkthrough::update_correction(&app, &id, &corrected).err()
         } else { None };
         drop(walkthrough_guard);
-        let mut response = feedback(&app, &original, &corrected).unwrap_or_else(|_| json!({
+        let mut response = if crate::settings::device_credential(&app).is_none() {
+            json!({ "learned": 0 })
+        } else { feedback(&app, &original, &corrected).unwrap_or_else(|_| json!({
             "learned": 0,
             "warning": "Transcript saved. Dictionary could not connect. Retry learning when you are online."
-        }));
+        })) };
         if let Some(error) = context_warning {
             tracing::warn!("Could not synchronize corrected walkthrough: {error}");
             let previous = response["warning"].as_str().unwrap_or("");

@@ -31,6 +31,13 @@ const PASTE_BUDGET: Duration = Duration::from_secs(20);
 /// keeps out the stock phrases Whisper invents for silence.
 pub fn paste_with_whisper(app: AppHandle, id: String, audio: PathBuf, heard_on_device: bool) {
     std::thread::spawn(move || {
+        if settings::load(&app).delivery_mode == Some(crate::performance::Mode::Instant)
+            && crate::dictation::words_go_elsewhere(&id).is_none()
+        {
+            crate::dictation::disarm(&id);
+            no_paste(&app, &id, "Saved. No reliable on-device transcript to paste");
+            return;
+        }
         let Some(credential) = settings::device_credential(&app) else {
             no_paste(&app, &id, "Saved. Sign in to have it typed for you");
             return;
@@ -123,16 +130,19 @@ fn wait_within<T>(
 /// server can't help in time. `sending` says whether a Return is being held
 /// back for these words, which then get less time (`SENDING_POLISH_BUDGET`).
 /// `project` picks that project's tone and words over the account's.
-pub fn polish_dictation(app: &AppHandle, text: &str, project: Option<&str>, sending: impl Fn() -> bool) -> Polished {
+pub fn polish_dictation(app: &AppHandle, text: &str, project: Option<&str>, mode: crate::performance::Mode, sending: impl Fn() -> bool) -> Polished {
     let as_heard = || Polished {
         text: crate::vocabulary::apply_corrections(&strip_fillers(text), &crate::vocabulary::cached_corrections(app)),
         written: None,
     };
+    let timeout = mode.budget(polish_timeout(text));
+    if timeout.is_zero() {
+        return as_heard();
+    }
     let Some(credential) = settings::device_credential(app) else {
         return as_heard();
     };
     let started = std::time::Instant::now();
-    let timeout = polish_timeout(text);
     let (reply, answer) = std::sync::mpsc::channel();
     {
         let (text, project) = (text.to_string(), project.map(str::to_string));

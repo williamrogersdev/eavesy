@@ -32,6 +32,7 @@
   },
   "scripts": {
     "build": "bun build src/bin.ts --target node --outfile dist/eavesy.js",
+    "build:standalone": "bun build src/bin.ts --compile --bytecode --outfile dist/eavesy",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "prepublishOnly": "bun run typecheck && bun test && bun run build"

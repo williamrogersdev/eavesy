@@ -58,3 +58,10 @@ describe('human correction learning', () => {
       .toBe('You changed “cube cuddle” to “kubectl” twice, most recently on Oct 2.');
   });
 });
+
+test('technical corrections retain dotted names and programming language suffixes', () => {
+  for (const [from, to] of [['next js', 'Next.js'], ['node js', 'Node.js'], ['C sharp', 'C#'], ['C plus plus', 'C++']]) {
+    expect(learnCorrections('We use ' + from + ' for this project.', 'We use ' + to + ' for this project.')).toEqual([{from, to}]);
+  }
+  expect(learnCorrections('We use C sharp for this.', 'We use C++ for this.')).toEqual([]);
+});

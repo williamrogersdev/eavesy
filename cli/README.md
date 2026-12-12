@@ -53,3 +53,8 @@ bun run build
 The folder format is documented in
 `web/src/content/docs/session-folder-format.mdx`. The desktop app writes it from
 `desktop/src-tauri/src/fs_writer.rs`, `visual.rs` and `imports.rs`.
+
+For a standalone local executable, run `bun run build:standalone` and use
+`dist/eavesy` in place of `node dist/eavesy.js`, including for `mcp`. It
+embeds Bun and cached bytecode for the build machine. The npm distribution
+continues to contain only the portable Node bundle and documentation.

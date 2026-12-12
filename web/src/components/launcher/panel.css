@@ -1012,8 +1012,10 @@
   margin: auto;
   display: flex;
   flex-direction: column;
-  width: calc(100% - 32px);
-  height: calc(100% - 32px);
+  width: min(680px, calc(100% - 24px));
+  height: fit-content;
+  max-height: calc(100% - 24px);
+  overflow: auto;
   padding: 0;
   color: var(--ev-ink);
   background: var(--ev-paper);
@@ -1023,4 +1025,18 @@
 .ev-reader::backdrop { background: var(--ev-paper); }
 .ev-reader header { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid var(--ev-line); }
 .ev-reader strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ev-reader-text { overflow: auto; flex: 1; padding: 22px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ev-t-body); line-height: 1.65; user-select: text; -webkit-user-select: text; }
+.ev-reader-text { overflow: auto; flex: 1 1 auto; min-height: 48px; padding: 8px 18px 18px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--ev-t-body); line-height: 1.65; user-select: text; -webkit-user-select: text; }
+
+.ev-reader-info { padding: 16px 18px 8px; color: var(--ev-ink-2); font: var(--ev-t-small); }
+.ev-reader-info h2 { font: var(--ev-t-title); color: var(--ev-ink); margin: 0 0 4px; overflow-wrap: anywhere; }
+.ev-transport, .ev-find { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ev-transport { border-radius: var(--ev-r-pop); background: var(--ev-well); color: var(--ev-ink); font: var(--ev-t-small); padding: 8px; font-variant-numeric: tabular-nums; }
+.ev-transport strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ev-reader .ev-transport, .ev-find { margin-top: 12px; }
+.ev-transport input, .ev-find input { flex: 1; min-width: 0; accent-color: var(--ev-coat); }
+.ev-find input { padding: 6px 9px; color: var(--ev-ink); font: var(--ev-t-ui); border: 1px solid var(--ev-line); border-radius: var(--ev-r-pop); background: var(--ev-well); }
+.ev-mini-player { position: relative; z-index: 2; margin: 4px 14px; flex: none; box-shadow: var(--ev-e-2); border-radius: var(--ev-r-pop); }
+.ev-passage { display: flex; align-items: flex-start; gap: 8px; padding-block: 6px; }
+.ev-passage > span { min-width: 0; }
+.ev-passage[data-active=true] { color: var(--ev-voice); background: var(--ev-voice-soft); border-radius: var(--ev-r-pop); }
+.ev-passage mark[data-current=true] { outline: 1px solid currentColor; }

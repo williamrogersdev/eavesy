@@ -206,6 +206,8 @@ pub struct Settings {
     /// you stop (off unless turned on). Read as each dictation starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_as_you_talk: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_mode: Option<crate::performance::Mode>,
     /// Eavesy says when a Claude Code session finishes or needs you, and sends
     /// the reply you approve back into it (off unless turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -475,6 +477,7 @@ impl Default for Settings {
             fast_live_words: None,
             hud_result_preview: None,
             type_as_you_talk: None,
+            delivery_mode: None,
             agent_voice: None,
             agent_hold_secs: None,
             agent_messages: None,

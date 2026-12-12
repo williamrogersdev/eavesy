@@ -8,6 +8,8 @@ function normalize(value: unknown): Recording | null {
   const title = optionalString(value.title);
   return {
     id: value.id,
+    favorite: value.favorite === true,
+    pinned: value.pinned === true,
     title: title || 'Untitled recording',
     startedAt: numberValue(value.started_at_ms) ?? numberValue(value.startedAt) ?? 0,
     durationSec: numberValue(value.duration_sec) ?? numberValue(value.durationSec) ?? 0,
@@ -87,10 +89,10 @@ export async function cancelHistorySearch(search: HistorySearch): Promise<void> 
   await window.__TAURI__?.core.invoke('cancel_history_search', { search });
 }
 
-export async function loadRecordingPage(offset = 0, query = '', filter = 'all', search?: HistorySearch): Promise<RecordingPage> {
+export async function loadRecordingPage(offset = 0, query = '', filter = 'all', search?: HistorySearch, limit = 50): Promise<RecordingPage> {
   const t = window.__TAURI__;
   if (!t) throw new Error('Capture history is unavailable outside the desktop app');
-  const page = await t.core.invoke<NativePage>('list_recordings', { offset, limit: 50, query, filter, ...(search ? { search } : {}) });
+  const page = await t.core.invoke<NativePage>('list_recordings', { offset, limit, query, filter, ...(search ? { search } : {}) });
   return { items: normalizeRows(page.items), nextOffset: page.next_offset, counts: page.counts };
 }
 
@@ -105,11 +107,13 @@ export async function loadRecordingDetails(rec: Recording): Promise<Recording> {
 
 /** Refresh the loaded range in place, stopping early when deletions shorten it. */
 export async function reloadRecordingPages(pages: number, query: string, filter: string, search?: HistorySearch): Promise<RecordingPage> {
-  let next = await loadRecordingPage(0, query, filter, search);
+  // Native SQLite caps each call at 100. Keep interactive scrolling at 50.
+  const end = Math.max(1, pages) * 50;
+  let next = await loadRecordingPage(0, query, filter, search, Math.min(100, end));
   const items = [...next.items];
   const seen = new Set(items.map((row) => row.id));
-  for (let i = 1; i < pages && next.nextOffset !== null; i++) {
-    next = await loadRecordingPage(next.nextOffset, query, filter, search);
+  for (let i = 1; i < pages && next.nextOffset !== null && next.nextOffset < end; i++) {
+    next = await loadRecordingPage(next.nextOffset, query, filter, search, Math.min(100, end - next.nextOffset));
     for (const row of next.items) if (!seen.has(row.id)) { seen.add(row.id); items.push(row); }
   }
   return { ...next, items };

@@ -1,5 +1,7 @@
 export interface Recording {
   id: string;
+  favorite?: boolean;
+  pinned?: boolean;
   title: string;
   startedAt: number;
   durationSec: number;

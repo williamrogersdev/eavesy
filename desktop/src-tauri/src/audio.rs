@@ -796,6 +796,7 @@ fn spawn_capture(
     if mode == "screen" {
         args.extend(["--mic".into(), if mic { "true" } else { "false" }.into()]);
     } else {
+        let preferences = crate::settings::load(app);
         // Captions run in the account's transcription language, or with
         // `auto` start in the system's and follow what is spoken. Dictation
         // always runs them for its paste; meetings and voice notes only with
@@ -803,7 +804,7 @@ fn spawn_capture(
         if dictation {
             // `--dictation` also spells the account's words with a second recognizer.
             args.extend(["--captions".into(), "mic".into(), "--dictation".into()]);
-        } else if crate::settings::load(app).live_captions() {
+        } else if preferences.live_captions() {
             args.extend(["--captions".into(), "all".into()]);
         }
         if let Some(language) = crate::vocabulary::cached_language(app) {
@@ -819,14 +820,14 @@ fn spawn_capture(
             "--segment-dir".into(),
             segment_dir.clone().into(),
             "--segment-sec".into(),
-            crate::settings::load(app).segment_sec().to_string().into(),
+            preferences.segment_sec().to_string().into(),
         ]);
         // The words on disk, not a fetch: a capture never waits on the network.
         // The refresh below lands for the next one, so the first capture after
         // pairing, or after the words change on the web, runs without them.
         // Meetings keep Snapshots of the shared screen in their own folder. The
         // engine checks Screen Recording itself and does nothing without it.
-        if let Some(folder) = snapshots_folder(source, dictation, &out_path, &crate::settings::load(app)) {
+        if let Some(folder) = snapshots_folder(source, dictation, &out_path, &preferences) {
             args.extend(["--snapshots-dir".into(), folder.into()]);
         }
         if let Some(words) = crate::vocabulary::sidecar_arg(&crate::vocabulary::cached(app)) {
@@ -834,7 +835,7 @@ fn spawn_capture(
         }
         // Read per capture, spare engine included: it gets these args only
         // when it takes the capture.
-        if !crate::settings::load(app).fast_live_words() {
+        if !preferences.fast_live_words() {
             args.push("--no-preview".into());
         }
         crate::vocabulary::refresh(app);
@@ -1888,6 +1889,14 @@ fn finish_stopped_capture(
         }
     }
 
+    if !is_screen && (dictation || source == "mic") {
+        if let Some(text) = rec.transcript.as_deref() {
+            let offsets = captions.lock().unwrap_or_else(|e| e.into_inner()).offsets(text);
+            if let Err(error) = crate::performance::write_offsets(&folder, text, &offsets) {
+                tracing::warn!("Could not save note timestamps: {error}");
+            }
+        }
+    }
     store::append(&app, rec.clone())?;
     if let Some(text) = crate::live_edit::corrected(&rec.id, rec.transcript.as_deref().unwrap_or("")) {
         store::save_live_preview_transcript(&app, &rec.id, &text)?;

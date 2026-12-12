@@ -69,7 +69,7 @@ pub fn rearm_at_stop(session_id: &str) {
 
 /// The project read at stop, waiting briefly if that lookup is still going
 /// rather than doing it a second time. Never on the stop path.
-fn project_for(session_id: &str) -> Option<String> {
+fn project_for(session_id: &str, wait: Duration) -> Option<String> {
     let pending = {
         let mut stopped = PROJECT_AT_STOP.lock().unwrap_or_else(|e| e.into_inner());
         match stopped.take() {
@@ -81,8 +81,9 @@ fn project_for(session_id: &str) -> Option<String> {
         }
     };
     match pending {
-        Some(receiver) => receiver.recv_timeout(PROJECT_WAIT).unwrap_or_default(),
+        Some(receiver) => receiver.recv_timeout(wait).unwrap_or_default(),
         // Not read at stop: the window in front now is the best guess.
+        None if wait < PROJECT_WAIT => None,
         None => crate::projects::current_project(),
     }
 }
@@ -268,6 +269,7 @@ fn delivery(trusted: bool, target: Option<Target>, front: Option<Target>) -> Del
 pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
     let target = take_pending(session_id);
     // Taken even with no words, so the claim ends with its dictation.
+    let stopped = crate::performance::take_stop(session_id);
     let answering = crate::agents::take_answer(session_id);
     // Return was pressed to end it: held until this delivery is over, and
     // pressed again only once the finished words are in place.
@@ -298,7 +300,13 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         let started = Instant::now();
         // Words typed as they were heard are replaced with the finished ones.
         let live = crate::live_typing::finish(&session_id);
-        let project = project_for(&session_id);
+        use crate::performance::Mode;
+        let mode = crate::settings::load(&app).delivery_mode.unwrap_or_default();
+        let project = project_for(&session_id, match mode {
+            Mode::Instant => Duration::ZERO,
+            Mode::Balanced => Duration::from_millis(75),
+            Mode::Polished => PROJECT_WAIT,
+        });
         // Should the transcript box still have the keyboard, the paste (and
         // the focus check before it) must see the user's app, not Eavesy.
         crate::hud::release_editor_and_wait(&app);
@@ -324,7 +332,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             (Some(kept), _) => (kept, None),
             (None, Some(corrected)) => (crate::vocabulary::fix_built_in_terms(&crate::transcribe::drop_fillers(&corrected)), None),
             (None, None) => {
-                let polished = crate::transcribe::polish_dictation(&app, &text, project.as_deref(), || send.command().is_some());
+                let polished = crate::transcribe::polish_dictation(&app, &text, project.as_deref(), mode, || send.command().is_some());
                 // The server spells the app's name too, but not when it couldn't help.
                 (crate::vocabulary::fix_built_in_terms(&polished.text), polished.written)
             }
@@ -371,11 +379,11 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
                             // Fixes to them are learned, and a tone change
                             // replaces them, as for pasted words.
                             #[cfg(target_os = "macos")]
-                            crate::paste_learning::observe(app.clone(), crate::paste_learning::capture(), text.clone());
+                            crate::paste_learning::observe(app.clone(), crate::paste_learning::capture(), text.clone(), stopped);
                             Some(live)
                         }),
                     Typed::Unknown => Err("live typing didn't finish".to_string()),
-                    Typed::Nothing => crate::commands::paste_text(&app, &text).map(|()| None),
+                    Typed::Nothing => crate::commands::paste_text_with_learning(&app, &text, true, stopped).map(|()| None),
                 };
                 let not_replaced = delivered.as_ref().err().map(|why| not_replaced_because(why));
                 if typed_live {
@@ -420,6 +428,9 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             if let Err(error) = crate::commands::copy_to_clipboard(&app, &text) {
                 eprintln!("dictation: could not copy the text: {error}");
             }
+        }
+        if let Some(at) = stopped {
+            tracing::info!(?mode, stop_to_delivery_ms = at.elapsed().as_millis() as u64, "dictation delivery finished");
         }
         let delivery_ms = started.elapsed().as_millis() as u64;
         // A paste into a focus that didn't say it takes text may have gone

@@ -197,6 +197,28 @@ impl CaptionLog {
         self.finals.iter().chain(self.partials.values()).map(|c| c.end_ms).max().unwrap_or(0)
     }
 
+    /// Start and UTF-16 offset for each phrase in a single-track voice note.
+    /// Do not store a second copy of the words or guess alignment after edits.
+    pub fn offsets(&self, text: &str) -> Vec<(i64, usize)> {
+        let mut offset = 0;
+        let mut phrases = Vec::new();
+        let mut rest = text;
+        for caption in self.spoken_captions() {
+            let words = caption.text.trim();
+            if words.is_empty() { continue; }
+            if !phrases.is_empty() {
+                let Some(next) = rest.strip_prefix(' ') else { return vec![] };
+                rest = next;
+                offset += 1;
+            }
+            let Some(next) = rest.strip_prefix(words) else { return vec![] };
+            phrases.push((caption.start_ms.max(0), offset));
+            offset += words.encode_utf16().count();
+            rest = next;
+        }
+        if rest.is_empty() { phrases } else { vec![] }
+    }
+
     /// The on-device text, if every bit of the clip reached the recognizer and
     /// it finished; otherwise why Whisper should do it. With no final, the last
     /// partial is the text: it is what the recognizer had heard at the end.
@@ -327,6 +349,15 @@ mod tests {
             end_ms: start_ms + 500,
             preview: false,
         }
+    }
+
+    #[test]
+    fn phrase_offsets_follow_the_saved_words() {
+        let mut log = CaptionLog::default();
+        log.record(&caption("Next", true, 3000));
+        log.record(&caption("Hi 👋", true, 0));
+        assert_eq!(log.offsets("Hi 👋 Next"), vec![(0, 0), (3000, 6)]);
+        assert!(log.offsets("Rewritten").is_empty());
     }
 
     /// Opt-in integration check for actual CaptionEngines.swift output. The

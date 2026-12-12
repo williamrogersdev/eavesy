@@ -942,3 +942,12 @@ Every interactive primitive uses `box-shadow: var(--ev-focus)` on
 composers) use the quieter `--ev-focus-field`, a 1px ink-3 hairline with a
 soft glow: the caret already shows where you are, and a 2px cream ring there
 read as a box drawn round the field.
+
+### Reading a voice note
+
+Open a note to read it in a content-sized dialog. Keep playback and search
+above the scrolling text. Only show jumps with real timing. The active passage
+uses the voice colour. Back stops the note. Keep player in history explicitly
+moves playback into the persistent transport above the list. Editing reuses
+the correction dialog and returns to the reader. Pin and favorite actions
+live in More, with a star beside the filters for favorites.

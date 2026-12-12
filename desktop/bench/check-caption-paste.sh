@@ -30,6 +30,9 @@ with open(sys.argv[1], 'wb') as out:
 PY
 swiftc -parse-as-library -O "$ROOT/desktop/bench/caption-fixture.swift" \
   "$ROOT/desktop/swift-audio/Sources/SwiftAudio/Captions.swift" \
+  "$ROOT/desktop/swift-audio/Sources/SwiftAudio/LiveDraft.swift" \
+  "$ROOT/desktop/swift-audio/Sources/SwiftAudio/EnglishWords.swift" \
+  "$ROOT/desktop/swift-audio/Sources/SwiftAudio/Speller.swift" \
   "$ROOT/desktop/swift-audio/Sources/SwiftAudio/CaptionEngines.swift" \
   -o "$APP/Contents/MacOS/caption-fixture"
 codesign --force --sign "$APPLE_SIGNING_IDENTITY" "$APP"

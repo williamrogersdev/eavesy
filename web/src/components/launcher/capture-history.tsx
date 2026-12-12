@@ -1,4 +1,7 @@
 'use client';
+import { MiniPlayer, NoteReader } from './note-reader';
+import { Playback } from './playback';
+import { localTitle } from './note-model';
 import { LanguagePicker } from '@/components/translation/language-picker';
 import { useInlineTranslation } from '@/lib/translation/use-inline-translation';
 import { CorrectionEditor } from '@/components/dictionary/correction-editor';
@@ -16,7 +19,7 @@ import {
   Image as ImageIcon,
   MoreHorizontal,
   MousePointerClick,
-  Pause,
+  Pause, Pin, Star,
   Pencil,
   Play,
   ScanText,
@@ -27,10 +30,10 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  captureMediaUrl,
+  captureMediaUrl, markRecording,
   captureThumbnailUrl,
   contextPending,
   copyCaptureMedia,
@@ -114,35 +117,6 @@ function useMediaUrl(id: string, small = false) {
     return () => { cancelled = true; };
   }, [id, small]);
   return { url, error };
-}
-
-let nowPlaying: HTMLAudioElement | null = null;
-
-function usePlayer(id: string) {
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => () => { audio.current?.pause(); }, []);
-  const toggle = async () => {
-    try {
-      if (!audio.current) {
-        const el = new Audio(await captureMediaUrl(id));
-        el.onplay = () => setPlaying(true);
-        el.onpause = () => setPlaying(false);
-        el.onended = () => setPlaying(false);
-        audio.current = el;
-      }
-      const el = audio.current;
-      if (el.paused) {
-        if (nowPlaying && nowPlaying !== el) nowPlaying.pause();
-        nowPlaying = el;
-        await el.play();
-      } else el.pause();
-    } catch {
-      setFailed(true);
-    }
-  };
-  return { playing, failed, toggle, pause: () => audio.current?.pause() };
 }
 
 /** The full image over the panel. Esc, the close button or a click outside the image closes it. */
@@ -280,53 +254,6 @@ function Highlighted({ text, query }: { text: string; query: string }) {
         part.hit ? <mark key={i} className="ev-hl">{part.text}</mark> : part.text,
       )}
     </>
-  );
-}
-
-/** Modal reader for one voice or typed note. */
-function NoteReader({ rec, heading, text, query, onBack, children }: {
-  rec: Recording;
-  heading: string;
-  text: string;
-  query: string;
-  onBack: () => void;
-  children: ReactNode;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const latest = useRef(rec);
-  latest.current = rec;
-  const [full, setFull] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  useEffect(() => {
-    if (!rec.transcriptTruncated) return;
-    let active = true;
-    setFailed(false);
-    void loadRecordingDetails(latest.current).then((result) => {
-      if (active) setFull(plainTranscript(result.transcript ?? ''));
-    }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, [rec.id, rec.revision, rec.transcriptTruncated]);
-  return (
-    <dialog ref={dialog} role="dialog" data-state="open" aria-label={heading} className="ev-reader"
-      onCancel={onBack} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <header>
-        <Button size="sm" variant="quiet" onClick={onBack}>Back</Button>
-        <strong>{heading}</strong>
-        <span>{timeOfDay(rec.startedAt)}</span>
-        {children}
-      </header>
-      {failed && full !== null && <span role="alert">Couldn’t refresh. Showing the previous version.</span>}
-      <div tabIndex={0} className="ev-reader-text" dir="auto">
-        {rec.transcriptTruncated && full === null
-          ? <span role="status">{failed ? 'Couldn’t load the full note. Go back and try again.' : 'Loading note…'}</span>
-          : <Highlighted text={rec.transcriptTruncated ? full ?? '' : text} query={query} />}
-      </div>
-    </dialog>
   );
 }
 
@@ -482,6 +409,7 @@ type ResolveFlags = (ids: string[], how: 'dismissed' | 'fixed') => void;
  * (kept as the same object across refreshes when unchanged) or the query changes.
  */
 const CaptureRow = memo(function CaptureRow({
+  player,
   rec,
   query,
   signedIn,
@@ -498,6 +426,7 @@ const CaptureRow = memo(function CaptureRow({
   onResolveFlags,
 }: {
   rec: Recording;
+  player: Playback;
   query: string;
   /** Undefined while the account is still being looked up. */
   signedIn: boolean | undefined;
@@ -550,12 +479,16 @@ const CaptureRow = memo(function CaptureRow({
   const video = !!rec.hasVideo;
   const playable = rec.hasAudio && !video && rec.status !== 'recording';
   const timed = rec.durationSec > 0 && !image && rec.source !== 'note';
-  const player = usePlayer(rec.id);
+  const playing = useSyncExternalStore(player.subscribe, () => {
+    const state = player.snapshot();
+    return state?.id === rec.id && (state.status === 'playing' || state.status === 'loading');
+  }, () => false);
   const spoken = rec.source !== 'note' && !image && rec.source !== 'upload';
   // A meeting leads with its name and what it was about; the transcript waits behind a click.
   const meeting = filterOf(rec) === 'meetings' && !video;
   const readable = !meeting && !image && !video && !!text;
   const title = meeting ? meetingTitle(current) : readable ? noteTitle(current, text) : null;
+  const track = { id: rec.id, duration: playable ? rec.durationSec : 0, title: title || localTitle(text.slice(0, 180)) || kind.label };
   const brief = useMemo(() => (meeting ? meetingBrief(current.summary) : null), [meeting, current.summary]);
   const [transcriptChosen, setTranscriptChosen] = useState<boolean | null>(null);
   useEffect(() => setTranscriptChosen(null), [query]);
@@ -666,15 +599,18 @@ const CaptureRow = memo(function CaptureRow({
         onOpenChange={setMenuOpen}
         trigger={<IconButton ref={moreButton} size={24} label="More" icon={MoreHorizontal} />}
         items={[
-          ...(text && !changed && signedIn && spoken && rec.status !== 'processing'
+          { label: rec.favorite ? 'Remove from favorites' : 'Add to favorites', icon: Star,
+            onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
+          { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
+            onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
+          ...(text && !changed && spoken && rec.status !== 'processing'
             ? [{ label: 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
             : []),
           ...(playable
             ? [{
-                label: player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio',
-                icon: player.playing ? Pause : Play,
-                disabled: player.failed,
-                onSelect: () => void player.toggle(),
+                label: playing ? 'Pause' : 'Play audio',
+                icon: playing ? Pause : Play,
+                onSelect: () => void player.toggle(track),
               }]
             : []),
           ...(brief && current.summary
@@ -691,6 +627,7 @@ const CaptureRow = memo(function CaptureRow({
             tone: 'warn',
             onSelect: () => runTask(async () => {
               await deleteCapture(rec.id);
+              if (player.snapshot()?.id === rec.id) player.close();
               flash('Moved to Trash');
             }, 'Couldn’t delete that'),
           },
@@ -735,6 +672,8 @@ const CaptureRow = memo(function CaptureRow({
             <header className="ev-rh">
               <span className="ev-rh-tab" aria-hidden><Icon size={12} strokeWidth={2} /></span>
               <span className="ev-rh-kind">{kind.label}</span>
+              {rec.pinned && <Pin size={12} aria-label="Pinned" />}
+              {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
               {rec.device && <span className="ev-rh-device" title={`Captured on ${rec.device}`}>· {rec.device}</span>}
               <span className="ev-rh-end">
                 <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
@@ -750,6 +689,8 @@ const CaptureRow = memo(function CaptureRow({
           <header className="ev-rh">
             <span className="ev-rh-tab" aria-hidden><Icon size={12} strokeWidth={2} /></span>
             <span className="ev-rh-kind">{kind.label}</span>
+              {rec.pinned && <Pin size={12} aria-label="Pinned" />}
+              {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
             {timed && <span>· {clock(rec.durationSec)}</span>}
             {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
             <span className="ev-rh-end">
@@ -767,13 +708,10 @@ const CaptureRow = memo(function CaptureRow({
           {body}
         </>
       )}
-      {readable && expanded && (
-        <NoteReader key={current.id} rec={current} heading={title || kind.label} text={shownText} query={query} onBack={() => { player.pause(); toggleSelf(false); }}>
-          {playable && <Button size="sm" variant="quiet" disabled={player.failed} onClick={() => void player.toggle()}>
-            {player.failed ? 'Audio unavailable' : player.playing ? 'Pause' : 'Play audio'}
-          </Button>}
-          <IconButton label={copyLabel} icon={Copy} onClick={copy} />
-        </NoteReader>
+      {readable && expanded && !editing && (
+        <NoteReader key={current.id} rec={current} heading={kind.label} text={shownText} changed={changed}
+          player={player} track={track} query={query} onBack={() => toggleSelf(false)}
+          onEdit={!changed && spoken && rec.status !== 'processing' ? () => setEditing(true) : undefined} />
       )}
       {onResolveFlags && <ItemFlags items={flags} onDismiss={(ids) => onResolveFlags(ids, 'dismissed')} onFixed={(ids) => onResolveFlags(ids, 'fixed')} />}
       {trayOpen && (
@@ -940,7 +878,9 @@ export const CaptureHistory = memo(function CaptureHistory({
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [player] = useState(() => new Playback(captureMediaUrl));
+  useEffect(() => player.close, [player]);
+  const [filter, setFilter] = useState<HistoryFilter | 'favorites'>('all');
   const [now, setNow] = useState(() => Date.now());
   const [mountedAt] = useState(() => Date.now());
   // What agents flagged in captures, read again each time the panel opens.
@@ -1013,7 +953,12 @@ export const CaptureHistory = memo(function CaptureHistory({
     [onlyPrompts, rows, liveId],
   );
   const counts = history.page?.counts ?? NO_COUNTS;
-  const groups = useMemo(() => groupByDay(visible, now), [visible, now]);
+  const groups = useMemo(() => {
+    if (filter !== 'all' || query.trim()) return groupByDay(visible, now);
+    const pinned = visible.filter(row => row.pinned);
+    if (!pinned.length) return groupByDay(visible, now);
+    return [{ label: 'Pinned', items: pinned }, ...groupByDay(visible.filter(row => !row.pinned), now)];
+  }, [visible, now, filter, query]);
 
   const view = historyView(history.page, history.error, hasLive);
   const typed = query.trim() !== '';
@@ -1136,6 +1081,8 @@ export const CaptureHistory = memo(function CaptureHistory({
             )}
           </label>
           <div className="ev-filters" role="group" aria-label="Show">
+            <IconButton label="Favorites" size={24} icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
+              onClick={() => { setFilter(filter === 'favorites' ? 'all' : 'favorites'); onCaptureShown(); }} />
             {FILTERS.map((f) => (
               <Chip
                 key={f.value}
@@ -1152,6 +1099,7 @@ export const CaptureHistory = memo(function CaptureHistory({
           </div>
         </div>
       )}
+      <MiniPlayer player={player} />
       {view === 'empty' ? (
         <div className="ev-empty">
           <Mascot size={72} state="idle" />
@@ -1188,6 +1136,7 @@ export const CaptureHistory = memo(function CaptureHistory({
               {group.items.map((rec) => (
                 <div key={rec.id} className={rec.startedAt >= mountedAt ? 'ev-grow' : undefined}>
                   <CaptureRow
+                    player={player}
                     rec={rec}
                     query={query}
                     signedIn={signedIn}
@@ -1227,7 +1176,7 @@ export const CaptureHistory = memo(function CaptureHistory({
           )}
           {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && !history.loading && (
             <p className="ev-empty-search">
-              {query.trim() ? `No captures match “${query.trim()}”.` : 'Nothing here yet.'}
+              {query.trim() ? `No captures match “${query.trim()}”.` : filter === 'favorites' ? 'Choose Add to favorites from a recording’s More menu.' : 'Nothing here yet.'}
             </p>
           )}
         </div>

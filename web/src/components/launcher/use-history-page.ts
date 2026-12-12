@@ -44,7 +44,7 @@ function hidden(): boolean {
  * debounced and wait while the panel is hidden. `openKey` bumps each time the
  * panel opens, which catches up on anything skipped meanwhile.
  */
-export function useHistoryPage(refresh: number, query: string, filter: HistoryFilter, openKey: unknown = null) {
+export function useHistoryPage(refresh: number, query: string, filter: HistoryFilter | 'favorites', openKey: unknown = null) {
   const [searchClient] = useState(() => crypto.randomUUID());
   const [page, setPage] = useState<RecordingPage | null>(null);
   const [error, setError] = useState<string | null>(null);
