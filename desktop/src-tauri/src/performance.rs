@@ -124,16 +124,37 @@ pub fn note_offsets(
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let (hash, offsets): (String, Vec<(i64, usize)>) =
         serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-    Ok(if fingerprint(&text) == hash {
-        offsets
-    } else {
-        vec![]
-    })
+    Ok(
+        if fingerprint(&text) == hash && offsets_valid(&text, rec.duration_sec, &offsets) {
+            offsets
+        } else {
+            vec![]
+        },
+    )
+}
+
+fn offsets_valid(text: &str, seconds: i64, offsets: &[(i64, usize)]) -> bool {
+    let len = text.encode_utf16().count();
+    let end = seconds.saturating_mul(1000).saturating_add(500);
+    offsets.first().is_some_and(|&(_, start)| start == 0)
+        && offsets
+            .iter()
+            .all(|&(ms, pos)| ms >= 0 && ms <= end && pos < len)
+        && offsets
+            .windows(2)
+            .all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 < pair[1].1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offset_bounds_use_the_actual_recording() {
+        assert!(offsets_valid("a b", 3, &[(0, 0), (3300, 2)]));
+        assert!(!offsets_valid("a b", 3, &[(0, 0), (3600, 2)]));
+        assert!(!offsets_valid("a b", 3, &[(0, 0), (3000, 3)]));
+        assert!(!offsets_valid("a b", 3, &[(100, 0), (50, 2)]));
+    }
     #[test]
     fn delivery_policy_and_timing() {
         let full = Duration::from_secs(8);

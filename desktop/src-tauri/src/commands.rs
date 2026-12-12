@@ -152,7 +152,9 @@ pub fn paste_text_quietly(app: &AppHandle, text: &str, ready: impl FnOnce() -> R
     ready()?;
     paste_text_with_learning(app, text, false, None)
 }
-pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool, _stopped: Option<std::time::Instant>) -> Result<(), String> {
+pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool, stopped: Option<std::time::Instant>) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = stopped;
     let generation = {
         let mut restore = restore();
         let generation = restore.begin(clip::change_count(), clip::snapshot);
@@ -197,7 +199,7 @@ pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool,
         }
         // Text Eavesy didn't hear (a form-fill value) is not watched for fixes.
         if learn {
-            crate::paste_learning::observe(app.clone(), learning_target, text.to_string(), _stopped);
+            crate::paste_learning::observe(app.clone(), learning_target, text.to_string(), stopped);
         }
     }
 

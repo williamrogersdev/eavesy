@@ -31,6 +31,9 @@ const PASTE_BUDGET: Duration = Duration::from_secs(20);
 /// keeps out the stock phrases Whisper invents for silence.
 pub fn paste_with_whisper(app: AppHandle, id: String, audio: PathBuf, heard_on_device: bool) {
     std::thread::spawn(move || {
+        // Only reached after CaptionLog rejected the on-device paste.
+        // heard_on_device guides Whisper silence filtering, not completeness.
+        // Preserve the separate assistant and agent reply routes.
         if settings::load(&app).delivery_mode == Some(crate::performance::Mode::Instant)
             && crate::dictation::words_go_elsewhere(&id).is_none()
         {
