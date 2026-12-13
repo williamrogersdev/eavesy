@@ -12,7 +12,7 @@ document.body.style.background = 'transparent';
 const preview = !(window as unknown as { __TAURI__?: unknown }).__TAURI__;
 const PREVIEW: UpcomingMeeting | null = preview ? {
   id: 'preview', title: 'William & Ben | Numeral Intro', startsAt: Date.now() + 11 * 60_000, endsAt: Date.now() + 41 * 60_000,
-  meetingUrl: 'https://meet.google.com/abc-defg-hij', recordChoice: null,
+  meetingUrl: 'https://meet.google.com/abc-defg-hij', recordChoice: null, captureMode: null, mode: 'mac', notetakerCanJoin: true,
   attendees: [{ email: 'ben@numeral.com', name: 'Ben Carter' }, { email: 'william@eavesy.com', name: null }],
 } : null;
 

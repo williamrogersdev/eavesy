@@ -39,6 +39,7 @@ interface HudState {
   /** What happened to a finished dictation's words, and whether it opens
    * straight into its drawer. Rust decides both, as it sizes the window. */
   receipt?: Receipt | null;
+  destination?: string | null;
   opensItself?: boolean;
   /** The tone in force for a finished dictation's words, when the server said. */
   written?: WrittenAs | null;
@@ -1714,7 +1715,7 @@ function Hud() {
         </button>
       </div>
     );
-    else if (!video && look.lines) below = transcriptEditor(opening ? 'Opening the mic…' : noLiveWords ? `Live words are off on this Mac. Talk, then ${doneHint}` : `${eavesy ? 'Ask Eavesy anything' : replying ? `Answering ${replying.name || 'Claude'}` : 'Listening'}… ${doneHint}`);
+    else if (!video && look.lines) below = transcriptEditor(opening ? 'Opening the mic…' : noLiveWords ? `Live words are off on this Mac. Talk, then ${doneHint}` : elapsedSec >= 2 ? `Recording. Waiting for live words… ${doneHint}` : `${eavesy ? 'Ask Eavesy anything' : replying ? `Answering ${replying.name || 'Claude'}` : 'Listening'}… ${doneHint}`);
   } else if (state.phase === 'transcribing') {
     top = <>{errorSay ?? <span className="ctl-say">{video ? 'Saving' : state.mode === 'meeting' ? 'Saving the meeting' : eavesy ? 'Eavesy’s thinking' : 'Writing it down'}<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>}<span className="ctl-fill" /></>;
     if (!video && look.lines) below = transcriptEditor(eavesy ? 'Sending what you said…' : 'Turning your words into text…');
@@ -1771,7 +1772,7 @@ function Hud() {
     const stamp = receipt === 'blocked' ? <Stamp tone="warn">Not pasted</Stamp>
       : receipt === 'copied' ? <><Stamp tone="manila">Copied</Stamp><span className="ctl-say ctl-quiet">{PASTE_KEYS} to paste</span></>
       : receipt === 'kept' ? <><Stamp tone="manila">As typed</Stamp><span className="ctl-say ctl-quiet" title={notice ?? undefined}>Tidied on clipboard</span></>
-      : <Stamp tone="leaf">Pasted<span className="ctl-stamp-sub"> · {wordCount(words)}</span></Stamp>;
+      : <Stamp tone="leaf" title={state.destination ? `Sent to ${state.destination} · ${wordCount(words)}` : undefined}>{state.destination ? 'Sent to' : 'Pasted'}<span className="ctl-stamp-sub">{state.destination ? ' ' + (state.destination.length > 14 ? state.destination.slice(0, 13) + '…' : state.destination) : ' · ' + wordCount(words)}</span></Stamp>;
     top = (
       <>
         {errorSay ?? learnedStamp ?? stamp}
@@ -1782,7 +1783,7 @@ function Hud() {
       </>
     );
   } else if (state.phase === 'done' && (size === 'wide' || size === 'result')) {
-    const stamp = learnedStamp ?? (notPasted ? <Stamp tone="warn">Not pasted</Stamp> : draftKept ? <Stamp tone="manila">As typed</Stamp> : notice ? <Stamp tone="manila">Copied</Stamp> : <Stamp tone="leaf">Pasted<span className="ctl-stamp-sub"> · {wordCount(words)}</span></Stamp>);
+    const stamp = learnedStamp ?? (notPasted ? <Stamp tone="warn">Not pasted</Stamp> : draftKept ? <Stamp tone="manila">As typed</Stamp> : notice ? <Stamp tone="manila">Copied</Stamp> : <Stamp tone="leaf" title={state.destination ? `Sent to ${state.destination} · ${wordCount(words)}` : undefined}>{state.destination ? 'Sent to' : 'Pasted'}<span className="ctl-stamp-sub">{state.destination ? ' ' + (state.destination.length > 14 ? state.destination.slice(0, 13) + '…' : state.destination) : ' · ' + wordCount(words)}</span></Stamp>);
     // A rewrite's own stamp outranks the save it starts, so "Updated" doesn't flicker through "Saving…".
     const status = saveError ? <span role="alert"><span className="ctl-say ctl-warn">Save failed </span><button ref={retrySaveButton} className="ctl-btn ctl-warn" title={saveError} onClick={() => void flushEdit()}>Retry save</button></span>
       : errorSay ?? toneStamp ?? (saving ? <span className="ctl-say ctl-quiet">Saving…</span> : stamp);

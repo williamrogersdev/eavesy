@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ChevronsDown, Copy, Pause, Pencil, Play, RotateCcw, X } from 'lucide-react';
-import { copyText, originalTranscript, noteOffsets } from '@/lib/desktop/bridge';
+import { copyText, dictationDraft, originalTranscript, noteOffsets } from '@/lib/desktop/bridge';
 import type { Recording } from '@/lib/launcher/types';
 import { loadRecordingDetails } from '@/lib/launcher/data';
 import { clock, highlightParts, plainTranscript, timeOfDay } from './history-model';
@@ -52,6 +52,14 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const [original, setOriginal] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<{ id: string; words: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (rec.hasAudio) void dictationDraft(rec.id).then(words => {
+      if (active && words) setRecovery({ id: rec.id, words });
+    }).catch(() => { /* Older builds do not save delivery drafts. */ });
+    return () => { active = false; };
+  }, [rec.id, rec.hasAudio, rec.revision]);
   const [raw, setRaw] = useState(false);
   const [find, setFind] = useState(query);
   const [notice, setNotice] = useState('');
@@ -152,6 +160,12 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     <div className="ev-reader-info">
       <h2 dir="auto">{track.title}</h2>
       <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}</div>
+      {recovery?.id === rec.id && <div>
+        Paste unconfirmed · Saved on this device
+        <Button variant="quiet" size="sm" icon={Copy} onClick={() => {
+          void copyText(recovery.words).then(() => setNotice('Copied dictation'), () => setNotice('Couldn’t copy dictation.'));
+        }}>Copy finished dictation</Button>
+      </div>}
       {rec.hasAudio && <Transport player={player} track={track} />}
       <div className="ev-find">
         <input type="search" aria-label="Find in note" placeholder="Find in note" value={find}

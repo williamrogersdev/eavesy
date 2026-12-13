@@ -121,6 +121,9 @@ impl History {
             CREATE INDEX IF NOT EXISTS history_order ON history_recordings(started_at_ms DESC, id);
             CREATE INDEX IF NOT EXISTS history_folder ON history_recordings(folder_path);
             CREATE INDEX IF NOT EXISTS history_folder_key ON history_recordings(folder_key);
+            CREATE TABLE IF NOT EXISTS dictation_drafts(
+                id TEXT PRIMARY KEY REFERENCES history_recordings(id) ON DELETE CASCADE,
+                words TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS history_content(
                 id TEXT PRIMARY KEY REFERENCES history_recordings(id) ON DELETE CASCADE,
                 summary TEXT, transcript TEXT, notes TEXT, search_text TEXT NOT NULL);",
@@ -279,6 +282,18 @@ impl History {
         let tx = self.conn.transaction().map_err(error)?;
         save(&tx, row)?;
         tx.commit().map_err(error)
+    }
+
+    pub fn save_draft(&self, id: &str, words: &str) -> Result<bool, String> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO dictation_drafts(id, words) SELECT id, ?2 FROM history_recordings WHERE id = ?1",
+            params![id, words],
+        ).map(|n| n == 1).map_err(error)
+    }
+
+    pub fn draft(&self, id: &str) -> Result<Option<String>, String> {
+        self.conn.query_row("SELECT words FROM dictation_drafts WHERE id = ?1", [id], |row| row.get(0))
+            .optional().map_err(error)
     }
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
@@ -838,6 +853,21 @@ mod tests {
         history.prepare_search().unwrap();
         assert_eq!(history.page(0, 50, "", "library").unwrap().items[0].id, "old");
         assert_eq!(history.page(0, 50, "", "all").unwrap().items[0].id, "recent-260");
+    }
+
+    #[test]
+    fn drafts_follow_their_recording_across_restart_and_deletion() {
+        let fixture = Fixture::new();
+        let mut history = fixture.open().unwrap();
+        assert!(!history.save_draft("later", "not stored").unwrap());
+        history.put(&row("voice")).unwrap();
+        assert!(history.save_draft("voice", "My finished words").unwrap());
+        history.put(&row("voice")).unwrap();
+        drop(history);
+        let history = fixture.open().unwrap();
+        assert_eq!(history.draft("voice").unwrap().as_deref(), Some("My finished words"));
+        history.remove("voice").unwrap();
+        assert_eq!(history.draft("voice").unwrap(), None);
     }
 
     #[test]

@@ -124,6 +124,10 @@ pub struct Settings {
     pub meeting_hotkey: String,
     #[serde(default = "default_voice_note_hotkey")]
     pub voice_note_hotkey: String,
+    #[serde(default = "default_paste_last_hotkey")]
+    pub paste_last_hotkey: String,
+    #[serde(default = "default_undo_last_hotkey")]
+    pub undo_last_hotkey: String,
     #[serde(default = "new_device_id")]
     pub device_id: String,
     #[serde(default = "new_local_mcp_token")]
@@ -248,6 +252,8 @@ pub struct Settings {
     /// others and other apps (`hotkeys::settle_capture_defaults`).
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub capture_hotkeys_settled: Option<bool>,
+    #[serde(default)]
+    pub recovery_hotkeys_settled: Option<bool>,
     /// "action:accelerator:app" for each shortcut another app also uses that
     /// Eavesy has already said so about at startup, so it says so once.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
@@ -422,6 +428,9 @@ fn default_meeting_hotkey() -> String {
     DEFAULT_MEETING_HOTKEY.to_string()
 }
 
+fn default_paste_last_hotkey() -> String { "Alt+Shift+P".into() }
+fn default_undo_last_hotkey() -> String { crate::hotkeys::UNDO_DEFAULT.into() }
+
 fn default_voice_note_hotkey() -> String {
     DEFAULT_VOICE_NOTE_HOTKEY.to_string()
 }
@@ -454,6 +463,8 @@ impl Default for Settings {
             screenshot_hotkey: DEFAULT_SCREENSHOT_HOTKEY.to_string(),
             meeting_hotkey: DEFAULT_MEETING_HOTKEY.to_string(),
             voice_note_hotkey: DEFAULT_VOICE_NOTE_HOTKEY.to_string(),
+            paste_last_hotkey: default_paste_last_hotkey(),
+            undo_last_hotkey: default_undo_last_hotkey(),
             device_id: new_device_id(),
             local_mcp_token: new_local_mcp_token(),
             setup_completed: false,
@@ -491,6 +502,7 @@ impl Default for Settings {
             assistant_memory: None,
             assistant_hotkey_settled: None,
             capture_hotkeys_settled: None,
+            recovery_hotkeys_settled: None,
             shortcut_conflicts_noted: None,
         }
     }

@@ -301,6 +301,7 @@ pub fn run() {
             commands::complete_setup,
             commands::setup_step_shown,
             commands::set_hotkey,
+            store::dictation_draft,
             hotkeys::save_app_shortcut,
             hotkeys::test_shortcut,
             hotkeys::shortcut_errors,

@@ -204,7 +204,18 @@ pub fn append<R: Runtime>(app: &AppHandle<R>, rec: StoredRecording) -> Result<()
     history(app)?.put(&rec)
 }
 pub fn remove<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
-    history(app)?.remove(id)
+    history(app)?.remove(id)?;
+    crate::dictation::forget_delivery(id);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn dictation_draft(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    history(&app)?.draft(&id)
+}
+
+pub fn save_draft(app: &AppHandle, id: &str, words: &str) -> Result<bool, String> {
+    history(app)?.save_draft(id, words)
 }
 
 fn mutate<R: Runtime, T>(
