@@ -133,13 +133,13 @@ fn wait_within<T>(
 /// server can't help in time. `sending` says whether a Return is being held
 /// back for these words, which then get less time (`SENDING_POLISH_BUDGET`).
 /// `project` picks that project's tone and words over the account's.
-pub fn polish_dictation(app: &AppHandle, text: &str, project: Option<&str>, mode: crate::performance::Mode, sending: impl Fn() -> bool) -> Polished {
+pub fn polish_dictation(app: &AppHandle, text: &str, project: Option<&str>, mode: crate::performance::Mode, style: Option<crate::writing::Style>, sending: impl Fn() -> bool) -> Polished {
     let as_heard = || Polished {
         text: crate::vocabulary::apply_corrections(&strip_fillers(text), &crate::vocabulary::cached_corrections(app)),
         written: None,
     };
     let timeout = mode.budget(polish_timeout(text));
-    if timeout.is_zero() {
+    if timeout.is_zero() || matches!(style, Some(crate::writing::Style::Technical)) {
         return as_heard();
     }
     let Some(credential) = settings::device_credential(app) else {
@@ -153,7 +153,15 @@ pub fn polish_dictation(app: &AppHandle, text: &str, project: Option<&str>, mode
         // up on is left to end by its own timeout, and its reply dropped:
         // one short request, not worth a way to cancel it.
         std::thread::spawn(move || {
-            let _ = reply.send(polish_with(&credential, &text, project.as_deref(), timeout));
+            let result = if let Some(style) = style {
+                let mut body = polish_body(&text, project.as_deref());
+                body["style"] = serde_json::json!(style);
+                body["forAgents"] = serde_json::json!(false);
+                post_polish(&credential, &body, timeout).map(|reply| Polished { text: reply.text, written: reply.written })
+            } else {
+                polish_with(&credential, &text, project.as_deref(), timeout)
+            };
+            let _ = reply.send(result);
         });
     }
     let result = wait_within(&answer, timeout, SENDING_POLISH_BUDGET, sending).unwrap_or_else(|why| {

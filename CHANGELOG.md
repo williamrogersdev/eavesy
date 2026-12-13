@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- Choose a writing style per app and add local spellings. Optionally review repeated edits, adapt message length and correct weekdays by voice.
+
 - Paste the last dictation again with ⌥⇧P. On Mac, ⌃⌥⇧Z removes the unchanged
   insertion from its original field when the app supports it. Both shortcuts
   can be changed in Settings.

@@ -1013,7 +1013,25 @@ export const originalTranscript = (id: string) => invoke<string | null>('origina
 export const markRecording = (id: string, mark: 'pinned' | 'favorite', enabled: boolean) =>
   invoke<void>('mark_recording', { id, mark, enabled });
 
+export type WritingStyle = 'verbatim' | 'natural' | 'concise' | 'technical' | 'professional' | 'friendly';
+export interface WritingPreferences {
+  apps: Record<string, WritingStyle>;
+  learn: boolean;
+  automatic: boolean;
+  spoken: boolean;
+  terms: { from: string; to: string; count: number; approved: boolean }[];
+  shorter: number;
+  longer: number;
+}
+export type WritingChange =
+  | { kind: 'app'; name: string; style: WritingStyle | null }
+  | { kind: 'learn' | 'automatic' | 'spoken'; enabled: boolean }
+  | { kind: 'approve' | 'forget'; from: string; to: string }
+  | { kind: 'resetCounts' };
+export const changeWriting = (change: WritingChange) => invoke<WritingPreferences>('change_writing', { change });
+
 export interface Settings {
+  writing?: WritingPreferences;
   delivery_mode?: DeliveryMode;
   toggle_hotkey: string;
   spotlight_hotkey?: string;

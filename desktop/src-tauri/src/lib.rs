@@ -81,6 +81,7 @@ mod tray;
 mod ui;
 mod updates;
 mod vocabulary;
+mod writing;
 mod snippets;
 mod form_fill;
 
@@ -136,6 +137,7 @@ pub fn run() {
             commands::set_snapshots,
             store::mark_recording,
             performance::set_delivery_mode,
+            writing::change_writing,
             performance::recording_bytes,
             performance::original_transcript,
             performance::note_offsets,

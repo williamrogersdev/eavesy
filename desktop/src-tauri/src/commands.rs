@@ -1245,6 +1245,7 @@ pub async fn save_preview_transcript(app: AppHandle, session_id: String, text: S
                     let corrected = text.clone();
                     // Durable local edits work offline; dictionary feedback follows separately.
                     std::thread::spawn(move || {
+                        crate::writing::observe(&learning_app, &original, &corrected);
                         if crate::settings::device_credential(&learning_app).is_none() { return; }
                         match crate::learning::feedback(&learning_app, &original, &corrected) {
                             Ok(value) => crate::learning::notify(&learning_app, serde_json::json!({ "status": "saved", "learned": value["learned"], "words": value["words"] })),

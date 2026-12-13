@@ -830,7 +830,9 @@ fn spawn_capture(
         if let Some(folder) = snapshots_folder(source, dictation, &out_path, &preferences) {
             args.extend(["--snapshots-dir".into(), folder.into()]);
         }
-        if let Some(words) = crate::vocabulary::sidecar_arg(&crate::vocabulary::cached(app)) {
+        let mut vocabulary = crate::vocabulary::cached(app);
+        vocabulary.extend(crate::settings::load(app).writing.fixes().into_iter().map(|entry| entry.to));
+        if let Some(words) = crate::vocabulary::sidecar_arg(&vocabulary) {
             args.extend(["--vocabulary".into(), words.into()]);
         }
         // Read per capture, spare engine included: it gets these args only

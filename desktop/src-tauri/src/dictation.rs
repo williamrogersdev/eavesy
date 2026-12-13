@@ -363,7 +363,8 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         // Words typed as they were heard are replaced with the finished ones.
         let live = crate::live_typing::finish(&session_id);
         use crate::performance::Mode;
-        let mode = crate::settings::load(&app).delivery_mode.unwrap_or_default();
+        let settings = crate::settings::load(&app);
+        let mode = settings.delivery_mode.unwrap_or_default();
         let project = project_for(&session_id, match mode {
             Mode::Instant => Duration::ZERO,
             Mode::Balanced => Duration::from_millis(75),
@@ -394,7 +395,13 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             (Some(kept), _) => (kept, None),
             (None, Some(corrected)) => (crate::vocabulary::fix_built_in_terms(&crate::transcribe::drop_fillers(&corrected)), None),
             (None, None) => {
-                let polished = crate::transcribe::polish_dictation(&app, &text, project.as_deref(), mode, || send.command().is_some());
+                let input = if settings.writing.spoken { crate::writing::spoken(&text) } else { text.clone() };
+                let style = settings.writing.current_style();
+                let mut polished = crate::transcribe::polish_dictation(&app, &input, project.as_deref(), mode, style, || send.command().is_some());
+                let fixes = settings.writing.fixes();
+                if !fixes.is_empty() {
+                    polished.text = crate::vocabulary::apply_corrections(&polished.text, &fixes);
+                }
                 // The server spells the app's name too, but not when it couldn't help.
                 (crate::vocabulary::fix_built_in_terms(&polished.text), polished.written)
             }
