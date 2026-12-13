@@ -301,6 +301,9 @@ pub fn run() {
             commands::complete_setup,
             commands::setup_step_shown,
             commands::set_hotkey,
+            hotkeys::save_app_shortcut,
+            hotkeys::test_shortcut,
+            hotkeys::shortcut_errors,
             commands::check_hotkey,
             commands::check_all_hotkeys,
             commands::release_system_shortcut,
@@ -486,6 +489,8 @@ pub fn run() {
             audio::prepare_speech_model(&handle);
             let (settings, moved) = hotkeys::migrate_defaults(&handle, settings);
             let failures = hotkeys::register_all(&handle, &settings);
+            #[cfg(target_os = "macos")]
+            hotkeys::watch_apps(&handle);
             let notes = moved;
             if let Some(body) = hotkeys::startup_notice(&failures, &notes) {
                 if !failures.is_empty() { telemetry::capture("hotkeys.register", &body); }

@@ -87,6 +87,11 @@ fn on_release(started_by: Option<Instant>, now: Instant, active: Option<String>,
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn holding_shortcut() -> bool {
+    KEY_DOWN.load(Ordering::SeqCst) || TALK_KEY_DOWN.load(Ordering::SeqCst)
+}
+
 /// Forgets a key that is down: the shortcut was re-registered or suspended,
 /// so its release may never arrive and must not leave the hotkey stuck.
 pub fn reset_key() {

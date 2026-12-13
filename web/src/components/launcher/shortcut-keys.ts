@@ -131,7 +131,7 @@ export function conflictText(conflict: HotkeyConflict, accelerator: string): str
     case 'globe':
       return `${keys} is also ${conflict.name} in macOS. Only one of them will get it.`;
     case 'common':
-      return `${keys} is ${conflict.name} in most apps. Eavesy would take it over everywhere.`;
+      return `${keys} is ${conflict.name} in most apps. Test it in the app where you plan to use it.`;
   }
 }
 

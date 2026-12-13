@@ -526,10 +526,29 @@ fn registry() -> std::sync::MutexGuard<'static, bool> {
 
 /// Registers every shortcut. Returns each one that failed and why.
 pub fn register_all(app: &AppHandle, settings: &Settings) -> Vec<(Action, String, HotkeyError)> {
+    #[cfg(target_os = "macos")]
+    refresh_profiles(settings);
     register_bindings(app, &Bindings::of(settings))
 }
 
 fn register_bindings(app: &AppHandle, bindings: &Bindings) -> Vec<(Action, String, HotkeyError)> {
+    #[cfg(target_os = "macos")]
+    { *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(bindings.clone()); }
+    let failures = bind_actions(app, bindings);
+    *REGISTRATION_ERRORS.lock().unwrap_or_else(|e| e.into_inner()) = failures.iter()
+        .map(|(a, key, error)| (a.key(), error.describe(*a, key))).collect();
+    failures
+}
+
+type Errors = std::collections::BTreeMap<&'static str, String>;
+static REGISTRATION_ERRORS: Mutex<Errors> = Mutex::new(Errors::new());
+
+#[tauri::command]
+pub fn shortcut_errors() -> Errors {
+    REGISTRATION_ERRORS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn bind_actions(app: &AppHandle, bindings: &Bindings) -> Vec<(Action, String, HotkeyError)> {
     // On Wayland the desktop takes them all at once, after asking the user.
     #[cfg(target_os = "linux")]
     if crate::linux::wayland() {
@@ -605,6 +624,7 @@ fn register(app: &AppHandle, action: Action, accelerator: &str) -> Result<(), Ho
 
 /// What pressing a shortcut does, and for the ones that are held, letting go.
 pub fn fire(app: &AppHandle, action: Action, pressed: bool) {
+    if test_event(action, pressed) { return; }
     match action {
         Action::Dictation if pressed => crate::dictate::key_down(app),
         Action::Dictation => crate::dictate::key_up(app),
@@ -782,6 +802,9 @@ pub fn reset_all(app: &AppHandle) -> Result<(), HotkeyError> {
 }
 
 fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bindings) -> Result<(), HotkeyError> {
+    for (name, rules) in &settings.app_shortcuts {
+        profile(next, rules).map_err(|e| HotkeyError::invalid(format!("{name}: {e}")))?;
+    }
     unregister_everything(app);
     let failures = register_bindings(app, next);
     // fn without Input Monitoring (or fn with a key without Accessibility) is
@@ -817,6 +840,8 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
     });
     match saved {
         Ok(config) => {
+            #[cfg(target_os = "macos")]
+            refresh_profiles(&config);
             *settings = config;
             Ok(())
         }
@@ -1205,5 +1230,190 @@ mod tests {
         taken.meeting_hotkey = DEFAULT_MEETING_HOTKEY.into();
         assert_eq!(settle_capture_defaults(&mut taken, zoom), None);
         assert_eq!(taken.meeting_hotkey, DEFAULT_MEETING_HOTKEY);
+    }
+}
+
+// A test observes the registered callback, even outside Settings. Never
+// intercept unrelated keys or start dictation as a side effect of a test.
+#[derive(Default)]
+struct Probe {
+    waiting: Option<(Action, std::time::Instant, std::sync::mpsc::Sender<()>)>,
+    held: Option<(Action, std::time::Instant)>,
+}
+
+impl Probe {
+    fn observe(&mut self, action: Action, pressed: bool, now: std::time::Instant) -> bool {
+        if let Some((held, until)) = self.held {
+            if now >= until { self.held = None; }
+            else if held == action {
+                if !pressed { self.held = None; }
+                return true;
+            }
+        }
+        if !pressed || !self.waiting.as_ref().is_some_and(|(target, end, _)| action == *target && now < *end) {
+            return false;
+        }
+        let (_, _, tx) = self.waiting.take().unwrap();
+        if tx.send(()).is_err() { return false; }
+        self.held = Some((action, now + std::time::Duration::from_secs(3)));
+        true
+    }
+}
+
+static PROBE: Mutex<Probe> = Mutex::new(Probe { waiting: None, held: None });
+
+pub fn test_event(action: Action, pressed: bool) -> bool {
+    PROBE.lock().unwrap_or_else(|e| e.into_inner()).observe(action, pressed, std::time::Instant::now())
+}
+
+#[tauri::command]
+pub async fn test_shortcut(action: String) -> Result<bool, String> {
+    let action = Action::parse(&action).map_err(|_| "Unknown shortcut".to_owned())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let timeout = std::time::Duration::from_secs(10);
+        PROBE.lock().unwrap_or_else(|e| e.into_inner()).waiting = Some((action, std::time::Instant::now() + timeout, tx));
+        rx.recv_timeout(timeout).is_ok()
+    }).await.map_err(|e| e.to_string())
+}
+
+#[test]
+fn probe_is_bounded_and_consumes_only_the_tested_press_and_release() {
+    let now = std::time::Instant::now();
+    for action in Action::ALL {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut probe = Probe { waiting: Some((action, now + std::time::Duration::from_secs(10), tx)), held: None };
+        for other in Action::ALL {
+            if action != other { assert!(!probe.observe(other, true, now)); }
+        }
+        assert!(!probe.observe(action, false, now));
+        assert!(probe.observe(action, true, now));
+        assert!(rx.try_recv().is_ok());
+        assert!(probe.observe(action, true, now));
+        assert!(probe.observe(action, false, now));
+        assert!(!probe.observe(action, true, now));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        probe.waiting = Some((action, now, tx));
+        assert!(!probe.observe(action, true, now));
+    }
+}
+
+
+type Rules = std::collections::BTreeMap<String, String>;
+pub type Profiles = std::collections::BTreeMap<String, Rules>;
+
+// An absent action inherits the global binding. Empty releases it to the app.
+// Clear all overridden keys before assigning so swaps are order independent.
+fn profile(base: &Bindings, rules: &Rules) -> Result<Bindings, String> {
+    let mut result = base.clone();
+    for key in rules.keys() {
+        result.set(Action::parse(key).map_err(|e| e.to_string())?, String::new());
+    }
+    for (key, value) in rules {
+        let action = Action::parse(key).map_err(|e| e.to_string())?;
+        result = plan(&result, action, value, false).map_err(|e| e.describe(action, value))?;
+    }
+    Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn save_app_shortcut(app: AppHandle, name: String, action: String, accelerator: Option<String>) -> Result<Profiles, String> {
+    if !cfg!(target_os = "macos") { return Err("App shortcuts require macOS.".into()); }
+    let _lock = registry();
+    let settings = settings::load(&app);
+    let mut profiles = settings.app_shortcuts.clone();
+    let name = name.trim().to_owned();
+    if name.is_empty() || name.len() > 180 { return Err("Enter the app name as shown in the menu bar.".into()); }
+    let action = Action::parse(&action).map_err(|e| e.to_string())?;
+    let name = profiles.keys().find(|n| n.eq_ignore_ascii_case(&name)).cloned().unwrap_or(name);
+    let rules = profiles.entry(name.clone()).or_default();
+    if let Some(value) = accelerator {
+        rules.insert(action.key().into(), value);
+        profile(&Bindings::of(&settings), rules)?;
+    } else {
+        rules.remove(action.key());
+        if rules.is_empty() { profiles.remove(&name); }
+    }
+    let updated = settings::update(&app, |s| s.app_shortcuts = profiles.clone())?;
+    #[cfg(target_os = "macos")]
+    refresh_profiles(&updated);
+    #[cfg(not(target_os = "macos"))]
+    let _ = updated;
+    Ok(profiles)
+}
+
+#[cfg(target_os = "macos")]
+static PROFILES: Mutex<Option<(Bindings, Profiles)>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn refresh_profiles(settings: &Settings) {
+    *PROFILES.lock().unwrap_or_else(|e| e.into_inner()) = Some((Bindings::of(settings), settings.app_shortcuts.clone()));
+}
+
+#[cfg(target_os = "macos")]
+static ACTIVE: Mutex<Option<Bindings>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated, unexpected_cfgs)]
+pub fn watch_apps(app: &AppHandle) {
+    use tauri_nspanel::{cocoa::{base::{id, nil}, foundation::NSString}, objc::{class, msg_send, sel, sel_impl}};
+    // Never hold the registration lock on the workspace notification thread.
+    // Registering global shortcuts can itself require the main thread.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _ = tx.try_send(());
+    let block = block2::RcBlock::new(move |_: *mut objc2::runtime::AnyObject| { let _ = tx.try_send(()); });
+    unsafe {
+        let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let center: id = msg_send![workspace, notificationCenter];
+        let event = NSString::alloc(nil).init_str("NSWorkspaceDidActivateApplicationNotification");
+        let _: id = msg_send![center, addObserverForName:event object:nil queue:nil usingBlock:(&*block as *const _ as id)];
+        let _: () = msg_send![event, release];
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            if PROFILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|(_, rules)| rules.is_empty()) { continue; }
+            while crate::dictate::holding_shortcut() { std::thread::sleep(std::time::Duration::from_millis(40)); }
+            let suspended = registry();
+            if *suspended { continue; }
+            let Some((base, profiles)) = PROFILES.lock().unwrap_or_else(|e| e.into_inner()).clone() else { continue };
+            let name = objc2::rc::autoreleasepool(|_| crate::app_menu::frontmost().and_then(|(_, name)| name));
+            let rules = profiles.iter().find(|(app, _)| name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(app)));
+            let next = rules.and_then(|(_, rules)| profile(&base, rules).ok()).unwrap_or(base);
+            let Some(previous) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone() else { continue };
+            if previous == next { continue; }
+            // Temporary shortcuts (e.g. Escape to cancel) belong to other
+            // features. Leave those registered when foreground apps change.
+            for action in Action::ALL {
+                if let Ok(shortcut) = parse_accelerator(previous.get(action)) {
+                    let _ = handle.global_shortcut().unregister(shortcut);
+                }
+            }
+            crate::fn_key::unbind();
+            let failures = register_bindings(&handle, &next);
+            if let Some(body) = startup_notice(&failures, &[]) {
+                use tauri_plugin_notification::NotificationExt;
+                let _ = handle.notification().builder().title("Shortcut unavailable in this app").body(body).show();
+            }
+        }
+    });
+}
+
+#[test]
+fn app_rules_release_replace_and_reject_collisions_for_every_action() {
+    let base = Bindings::defaults();
+    for action in Action::ALL {
+        let mut rules = Rules::from([(action.key().to_string(), String::new())]);
+        let released = profile(&base, &rules).unwrap();
+        assert_eq!(released.get(action), "");
+        rules.insert(action.key().into(), "Ctrl+Alt+Shift+9".into());
+        let custom = profile(&base, &rules).unwrap();
+        assert_eq!(custom.get(action), "Ctrl+Alt+Shift+9");
+        for other in Action::ALL {
+            if other == action { continue; }
+            assert_eq!(custom.get(other), base.get(other));
+            rules.insert(action.key().into(), base.get(other).into());
+            assert!(profile(&base, &rules).is_err());
+        }
     }
 }
