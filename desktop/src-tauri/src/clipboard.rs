@@ -106,6 +106,7 @@ pub struct Row {
     id: i64,
     kind: String,
     title: String,
+    source: Option<String>,
     last_ms: i64,
 }
 
@@ -243,31 +244,48 @@ fn list(conn: &Connection, query: &str) -> Result<Listing, String> {
 }
 
 fn list_limited(conn: &Connection, query: &str, limit: i64) -> Result<Listing, String> {
+    // Keep literal searches intact, including symbols and quoted phrases.
+    static PHRASE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:show me |find )?(?:the |my |all )?(links?|urls?|images?|screenshots?|photos?|files?|text|items?|clips?)(?: i copied)?(?: (today|yesterday|this week))?(?: from (.+?))?(?: (today|yesterday|this week))?(?: (?:about|containing|with) (.+))?$").unwrap()
+    });
     let query = query.trim();
-    let limit = limit.clamp(1, LIST_LIMIT);
-    let filter = if query.is_empty() { "1=1" } else { "(text LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' OR source LIKE ?1 ESCAPE '\\')" };
-    let pattern = like(query);
-    let total: i64 = (if query.is_empty() {
-        conn.query_row("SELECT count(*) FROM clips", [], |row| row.get(0))
-    } else {
-        conn.query_row(&format!("SELECT count(*) FROM clips WHERE {filter}"), params![pattern], |row| row.get(0))
-    })
-    .map_err(error)?;
-    let (sql, has_pattern) = if query.is_empty() {
-        (format!("SELECT id,kind,title,last_ms FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT ?1"), false)
-    } else {
-        (format!("SELECT id,kind,title,last_ms FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT ?2"), true)
-    };
+    let mut kind = "%";
+    let mut source = "%".to_string();
+    let mut words = query;
+    let mut start = 0;
+    let mut end = i64::MAX;
+    if let Some(parts) = PHRASE.captures(query) {
+        kind = match parts[1].to_ascii_lowercase().as_str() {
+            "link" | "links" | "url" | "urls" => "link",
+            "file" | "files" => "file",
+            "text" => "text",
+            "clip" | "clips" | "item" | "items" => "%",
+            _ => "image",
+        };
+        if let Some(app) = parts.get(3) { source = like(app.as_str()); }
+        words = parts.get(5).map_or("", |m| m.as_str());
+        if let Some(day) = parts.get(2).or(parts.get(4)) {
+            use chrono::{Datelike, Local, TimeZone};
+            let today = Local::now().date_naive();
+            let midnight = |d: chrono::NaiveDate| Local.from_local_datetime(&d.and_hms_opt(0,0,0).unwrap()).earliest().map_or(0, |t| t.timestamp_millis());
+            start = match day.as_str().to_ascii_lowercase().as_str() {
+                "yesterday" => { end = midnight(today); midnight(today - chrono::Days::new(1)) }
+                "this week" => midnight(today - chrono::Days::new(today.weekday().num_days_from_monday().into())),
+                _ => midnight(today),
+            };
+        }
+    } else if query.len() >= 2 && query.starts_with('"') && query.ends_with('"') {
+        words = &query[1..query.len()-1];
+    }
+    let filter = r"last_ms >= ?1 AND last_ms < ?2 AND kind LIKE ?3 AND coalesce(source,'') LIKE ?4 ESCAPE '\' AND
+        (?5='%' OR text LIKE ?5 ESCAPE '\' OR title LIKE ?5 ESCAPE '\' OR source LIKE ?5 ESCAPE '\')";
+    let pattern = like(words);
+    let total = conn.query_row(&format!("SELECT count(*) FROM clips WHERE {filter}"), params![start,end,kind,source,pattern], |row| row.get(0)).map_err(error)?;
+    let sql = format!("SELECT id,kind,title,last_ms,source FROM clips WHERE {filter} ORDER BY last_ms DESC, id DESC LIMIT ?6");
     let mut statement = conn.prepare(&sql).map_err(error)?;
-    let map = |row: &rusqlite::Row<'_>| Ok(Row { id: row.get(0)?, kind: row.get(1)?, title: row.get(2)?, last_ms: row.get(3)? });
-    let items = (if has_pattern {
-        statement.query_map(params![pattern, limit], map)
-    } else {
-        statement.query_map(params![limit], map)
-    })
-    .map_err(error)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(error)?;
+    let items = statement.query_map(params![start,end,kind,source,pattern,limit.clamp(1,LIST_LIMIT)], |row|
+        Ok(Row { id: row.get(0)?, kind: row.get(1)?, title: row.get(2)?, last_ms: row.get(3)?, source: row.get(4)? })
+    ).map_err(error)?.collect::<Result<Vec<_>, _>>().map_err(error)?;
     Ok(Listing { items, total })
 }
 
@@ -368,7 +386,8 @@ fn watch(app: &AppHandle, enabled: bool) {
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("eavesy-clipboard".into()).spawn(move || {
         // What is on the clipboard as Eavesy starts is the first item.
-        let mut seen = None;
+        let exclusions = crate::settings::load(&app).clipboard_exclusions;
+        let mut seen = if exclusions.is_empty() { None } else { pasteboard::change_count() };
         let mut deferred = false;
         while WATCHER.load(Ordering::SeqCst) == generation {
             let count = pasteboard::change_count();
@@ -379,7 +398,7 @@ fn watch(app: &AppHandle, enabled: bool) {
                 // once that is over, in case the words stayed.
                 deferred = crate::commands::paste_in_flight();
                 if !deferred && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
-                    keep(&app);
+                    keep(&app, &exclusions, count, generation);
                 }
             }
             std::thread::sleep(POLL);
@@ -390,17 +409,87 @@ fn watch(app: &AppHandle, enabled: bool) {
     }
 }
 
-fn keep(app: &AppHandle) {
-    let Some(copied) = pasteboard::read() else { return };
+fn keep(app: &AppHandle, exclusions: &[String], count: Option<isize>, generation: u64) {
     let source = match crate::app_menu::frontmost() {
         Some((_, name)) => name,
         None => crate::app_menu::is_active().then(|| "Eavesy".to_string()),
     };
+    if !exclusions.is_empty() && source.as_ref().is_none_or(|name| exclusions.iter().any(|e| name.eq_ignore_ascii_case(e))) { return; }
+    let Some(copied) = pasteboard::read() else { return };
+    if WATCHER.load(Ordering::SeqCst) != generation || count != pasteboard::change_count() { return; }
     match with_db(app, |conn, images| record(conn, images, &copied, source.as_deref(), now_ms())) {
         Ok(true) => { let _ = app.emit_to(LABEL, "clipboard:changed", ()); }
         Ok(false) => {}
         Err(error) => crate::telemetry::capture("clipboard.record", &error),
     }
+}
+
+#[tauri::command]
+pub fn set_clipboard_exclusions(app: AppHandle, names: String) -> Result<Vec<String>, String> {
+    let names = names.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    let config = crate::settings::update(&app, |s| s.clipboard_exclusions = names)?;
+    watch(&app, config.clipboard_history());
+    Ok(config.clipboard_exclusions)
+}
+
+#[cfg(target_os = "macos")]
+fn extract(app: &AppHandle, path: &str) -> Option<String> {
+    let output = std::process::Command::new(crate::audio::capture_bin(app).ok()?)
+        .arg("--clipboard-text").arg(path).output().ok()?;
+    if !output.status.success() { return None; }
+    String::from_utf8(output.stdout).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn extract(_: &AppHandle, _: &str) -> Option<String> { None }
+
+#[tauri::command(async)]
+pub fn clipboard_extract(app: AppHandle, id: i64) -> Result<String, String> {
+    let stored = with_db(&app, |conn, images| get(conn, images, id))?.ok_or("Image removed.")?;
+    let path = stored.detail.image.ok_or("Choose an image.")?;
+    let text = extract(&app, &path).filter(|s| !s.trim().is_empty()).ok_or("Couldn’t read any text. Image text requires Mac.")?;
+    with_db(&app, |conn, _| {
+        if conn.execute("UPDATE clips SET text=?1 WHERE id=?2 AND hash=?3", params![text,id,stored.hash]).map_err(error)? == 0 {
+            return Err("Image removed.".into());
+        }
+        Ok(())
+    })?;
+    Ok(text)
+}
+
+fn render(parts: &[String], format: &str) -> (String, Option<String>) {
+    if format == "markdown" {
+        return (parts.iter().map(|s| format!("- {}", s.replace('\n', "\n  "))).collect::<Vec<_>>().join("\n"), None);
+    }
+    let html = (format == "formatted").then(|| parts.iter().map(|s| format!("<p>{}</p>",
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\n', "<br>"))).collect());
+    (parts.join("\n\n"), html)
+}
+
+#[tauri::command(async)]
+pub fn clipboard_combine(app: AppHandle, ids: Vec<i64>, format: String, paste: bool) -> Result<&'static str, String> {
+    if ids.is_empty() || ids.len() > 30 { return Err("Choose between 1 and 30 items.".into()); }
+    let parts = with_db(&app, |conn, images| {
+        let mut parts = Vec::new();
+        let mut bytes = 0;
+        for id in ids {
+            let item = get(conn, images, id)?.ok_or("An item was removed. Clear your selection and try again.")?;
+            let text = item.detail.text;
+            if text.is_empty() { return Err("Extract image text first.".into()); }
+            bytes += text.len();
+            if bytes > 4_000_000 { return Err("Select less text to combine.".into()); }
+            parts.push(text);
+        }
+        Ok(parts)
+    })?;
+    let (text, html) = render(&parts, &format);
+    crate::commands::cancel_clipboard_restore();
+    if let Some(html) = html {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())?;
+    } else { crate::commands::copy_to_clipboard(&app, &text)?; }
+    OWN_WRITE.store(pasteboard::change_count().unwrap_or(-1), Ordering::SeqCst);
+    Ok(deliver(&app, paste))
 }
 
 #[tauri::command]
@@ -446,12 +535,50 @@ pub fn clipboard_item(app: AppHandle, id: i64) -> Result<Option<Detail>, String>
 
 #[tauri::command(async)]
 pub fn clipboard_delete(app: AppHandle, id: i64) -> Result<(), String> {
-    with_db(&app, |conn, images| remove(conn, images, id))
+    with_db(&app, |conn, images| {
+        let stored = get(conn, images, id)?.ok_or("Item already removed.")?;
+        let png = stored.detail.image.as_ref().and_then(|path| std::fs::read(path).ok()).unwrap_or_default();
+        remove(conn, images, id)?;
+        let when = std::time::Instant::now();
+        *REMOVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Removed { stored, png, when });
+        std::thread::spawn(move || {
+            std::thread::sleep(UNDO);
+            let mut slot = REMOVED.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|item| item.when == when) { *slot = None; }
+        });
+        Ok(())
+    })
+}
+
+const UNDO: Duration = Duration::from_secs(10);
+struct Removed { stored: Stored, png: Vec<u8>, when: std::time::Instant }
+static REMOVED: Mutex<Option<Removed>> = Mutex::new(None);
+
+#[tauri::command(async)]
+pub fn clipboard_restore(app: AppHandle, id: i64) -> Result<(), String> {
+    with_db(&app, |conn, images| {
+        let mut slot = REMOVED.lock().unwrap_or_else(|e| e.into_inner());
+        let removed = slot.as_ref().filter(|item| item.stored.detail.id == id && item.when.elapsed() < UNDO).ok_or("Undo expired.")?;
+        let d = &removed.stored.detail;
+        let mut copy = match d.kind.as_str() {
+            "image" if removed.png.is_empty() => return Err("Image unavailable.".into()),
+            "image" => Copied::image(removed.png.clone(), d.width, d.height),
+            "file" => Copied::file(d.text.clone()),
+            _ => Copied::text(d.text.clone()),
+        };
+        copy.text.clone_from(&d.text);
+        record(conn, images, &copy, d.source.as_deref(), now_ms())?;
+        *slot = None;
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
 pub fn clipboard_clear(app: AppHandle) -> Result<(), String> {
-    with_db(&app, clear)
+    with_db(&app, |conn, images| {
+        *REMOVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        clear(conn, images)
+    })
 }
 
 /// Puts an item from the history back on the clipboard and closes the
@@ -1133,6 +1260,25 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
         (conn, std::env::temp_dir().join(format!("eavesy-clipboard-{}", uuid::Uuid::new_v4())))
+    }
+
+    #[test]
+    fn search_by_app_day_kind_and_phrase() {
+        let (conn, images) = db();
+        record(&conn, &images, &Copied::text("https://example.com/demo".into()), Some("Safari"), now_ms()).unwrap();
+        assert_eq!(titles(&conn, "links from Safari today containing demo").len(), 1);
+        assert_eq!(titles(&conn, "links from Safari yesterday").len(), 0);
+        assert_eq!(titles(&conn, "images from Safari").len(), 0);
+        assert_eq!(titles(&conn, "links from Mail").len(), 0);
+    }
+
+    #[test]
+    fn formats_keep_order_and_escape_markup() {
+        let items = ["<two>".into(), "a&b\nc".into()];
+        assert_eq!(render(&items, "markdown").0, "- <two>\n- a&b\n  c");
+        let (plain, html) = render(&items, "formatted");
+        assert_eq!(plain, "<two>\n\na&b\nc");
+        assert_eq!(html.unwrap(), "<p>&lt;two&gt;</p><p>a&amp;b<br>c</p>");
     }
 
     fn titles(conn: &Connection, query: &str) -> Vec<String> {

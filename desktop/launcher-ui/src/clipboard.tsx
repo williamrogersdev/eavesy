@@ -31,6 +31,7 @@ import {
   keep,
   nextView,
   pasteLabel,
+  clipGroups,
   size,
   step,
   when,
@@ -125,6 +126,10 @@ function Thumb({ id, attempt }: { id: string; attempt: number }) {
 function ClipboardPanel() {
   const [view, setView] = useState<View>(startView);
   const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<number[]>([]);
+  const [format, setFormat] = useState('plain');
+  const [reading, setReading] = useState(false);
+  const toggle = (id: number) => setPicked(ids => ids.includes(id) ? ids.filter(n => n !== id) : ids.length < 30 ? [...ids, id] : ids);
   const [clips, setClips] = useState<Clip[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
   const [downloads, setDownloads] = useState<DownloadRow[]>([]);
@@ -242,6 +247,8 @@ function ClipboardPanel() {
       });
     }).catch(() => {});
     if (opened?.fresh) {
+      setPicked([]);
+      setFormat('plain');
       setOpens((count) => count + 1);
       fresh.current = true;
       body.current?.querySelectorAll('.ev-clip-scroll').forEach((pane) => { pane.scrollTop = 0; });
@@ -282,20 +289,35 @@ function ClipboardPanel() {
     body.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [clipId, shotId, downloadPath, view]);
 
-  const chosen = view === 'clipboard' ? clipId !== null : view === 'screenshots' ? shotId !== null : downloadPath !== null;
+  const chosen = view === 'clipboard' ? picked.length > 0 || clipId !== null : view === 'screenshots' ? shotId !== null : downloadPath !== null;
   // `id` is the item just double-clicked; without it, the selected one.
   const use = useCallback((paste: boolean, id?: number | string) => {
     const clip = typeof id === 'number' ? id : selection.current.clipId;
     const shot = typeof id === 'string' ? id : selection.current.shotId;
     const download = typeof id === 'string' ? id : selection.current.downloadPath;
+    if (view === 'clipboard' && picked.length && id === undefined) {
+      void invoke('clipboard_combine', { ids: picked, paste, format }).catch(error => setNotice(errMsg(error)));
+      return;
+    }
     const sent = view === 'clipboard'
       ? clip === null ? null : invoke('clipboard_use', { id: clip, paste })
       : view === 'screenshots'
         ? shot === null ? null : invoke('clipboard_use_capture', { id: shot, paste })
         : download === null ? null : invoke('clipboard_use_download', { path: download, paste });
     void sent?.catch((error) => setNotice(errMsg(error)));
-  }, [view]);
+  }, [view, format, picked]);
 
+  const [removed, setRemoved] = useState<number | null>(null);
+  useEffect(() => {
+    if (removed === null) return;
+    const timer = window.setTimeout(() => setRemoved(null), 9500);
+    return () => window.clearTimeout(timer);
+  }, [removed]);
+  const undo = useCallback(() => {
+    if (removed === null) return;
+    setRemoved(null);
+    void invoke('clipboard_restore', { id: removed }).then(() => latest.current(), error => setNotice(errMsg(error)));
+  }, [removed]);
   const remove = useCallback(() => {
     const { clipId: clip, clips: rows } = selection.current;
     if (view !== 'clipboard' || clip === null) return;
@@ -303,11 +325,12 @@ function ClipboardPanel() {
     const left = rows.filter((row) => row.id !== clip);
     const next = keep(left.map((row) => row.id), null, rows.findIndex((row) => row.id === clip)) as number | null;
     selection.current = { ...selection.current, clips: left, clipId: next };
+    setPicked(ids => ids.filter(id => id !== clip));
     setClips(left);
     setClipId(next);
     // If it couldn't be removed, the row comes back and the reason stays up.
-    void invoke('clipboard_delete', { id: clip }).then(() => load(query), (error) => { setClips(rows); setClipId(clip); setNotice(errMsg(error)); });
-  }, [view, load, query]);
+    void invoke('clipboard_delete', { id: clip }).then(() => { setRemoved(clip); latest.current(); }, (error) => { setClips(rows); setClipId(clip); setNotice(errMsg(error)); });
+  }, [view]);
 
   /**
    * Starts a native OS file drag once the pointer moves past a tiny threshold,
@@ -343,7 +366,16 @@ function ClipboardPanel() {
       // After a click in the preview (to select some of it), typing goes back to the search field.
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && document.activeElement !== input.current) input.current?.focus();
       const { clips: clipRows, shots: shotRows, downloads: downloadRows, clipId: clip, shotId: shot, downloadPath: dl } = selection.current;
-      if (event.key === 'Tab') {
+      if (view === 'clipboard' && removed !== null && !query && (event.metaKey || event.ctrlKey) && event.key === 'z') {
+        event.preventDefault();
+        undo();
+      } else if (view === 'clipboard' && event.shiftKey && event.key === 'Enter' && clip !== null) {
+        event.preventDefault();
+        toggle(clip);
+      } else if (view === 'clipboard' && picked.length && event.key === 'Escape') {
+        event.preventDefault();
+        setPicked([]);
+      } else if (event.key === 'Tab') {
         event.preventDefault();
         setView((current) => nextView(current, event.shiftKey));
       } else if (event.key === 'Escape') {
@@ -386,7 +418,7 @@ function ClipboardPanel() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, query, use, remove]);
+  }, [view, query, use, remove, picked, removed, undo]);
 
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
@@ -398,7 +430,7 @@ function ClipboardPanel() {
     : null;
   const searching = query.trim().length > 0;
   const searchPlaceholder = view === 'clipboard'
-    ? 'Search what you copied'
+    ? 'Try “links from Safari today”'
     : view === 'screenshots'
       ? 'Search screenshots'
       : 'Search downloads';
@@ -440,9 +472,9 @@ function ClipboardPanel() {
           ) : (
             <>
               <div className="ev-clip-list ev-clip-scroll" role="listbox" aria-label="Clipboard history">
-                {groupByDay(clips, (clip) => clip.lastMs, now).map((group) => (
-                  <section key={group.label}>
-                    <h2 className="ev-clip-day">{group.label}</h2>
+                {clipGroups(clips, now).map((group) => (
+                  <section key={group.rows[0].id}>
+                    {group.label && <h2 className="ev-clip-day">{group.label}</h2>}
                     {group.rows.map((clip) => {
                       const Icon = KIND_ICON[clip.kind] ?? Text;
                       const draggable = clip.kind === 'file' || clip.kind === 'image';
@@ -455,11 +487,11 @@ function ClipboardPanel() {
                           tabIndex={-1}
                           className={`ev-clip-row${draggable ? ' ev-clip-draggable' : ''}`}
                           onMouseDown={(event) => draggable ? beginDrag(event, () => invoke('clipboard_drag_clip', { id: clip.id })) : stay(event)}
-                          onClick={() => setClipId(clip.id)}
+                          onClick={event => { setClipId(clip.id); if (event.shiftKey) toggle(clip.id); }}
                           onDoubleClick={() => { setClipId(clip.id); use(true, clip.id); }}
                         >
                           <Icon size={16} strokeWidth={1.75} aria-hidden />
-                          <span className="ev-clip-row-title">{clip.title}</span>
+                          <span className="ev-clip-row-title">{picked.includes(clip.id) && <strong>{picked.indexOf(clip.id) + 1} · </strong>}{clip.title}</span>
                         </button>
                       );
                     })}
@@ -474,11 +506,25 @@ function ClipboardPanel() {
                         ? clipImage ? <img src={clipImage} alt="Copied image" draggable={false} /> : null
                         : <pre>{detail.text}</pre>}
                     </div>
+                    <div>
+                    <div className="ev-clip-compose">
+                      <button className="ev-clip-act" onClick={() => toggle(detail.id)} disabled={!detail.text || (picked.length >= 30 && !picked.includes(detail.id))}>
+                        {picked.includes(detail.id) ? 'Remove from selection' : 'Add to paste'} <Kbd keys="⇧↵" />
+                      </button>
+                      {detail.kind === 'image' && !detail.text && !ON_LINUX &&
+                        <button className="ev-clip-act" disabled={reading} onClick={() => {
+                          setReading(true);
+                          void invoke('clipboard_extract', { id: detail.id }).then(text => {
+                            setDetail(current => current?.id === detail.id ? { ...current, text: String(text) } : current);
+                          }).catch(error => setNotice(errMsg(error))).finally(() => setReading(false));
+                        }}>{reading ? 'Reading…' : 'Extract text'}</button>}
+                    </div>
+                    {detail.kind === 'image' && detail.text && <div className="ev-clip-ocr ev-clip-scroll">{detail.text}</div>}
                     <dl className="ev-clip-facts">
                       {facts(detail, now).map(([label, value]) => (
                         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
                       ))}
-                    </dl>
+                    </dl></div>
                   </>
                 )}
               </section>
@@ -579,8 +625,11 @@ function ClipboardPanel() {
       </div>
 
       <footer className="ev-clip-foot">
-        {notice ? <span className="ev-clip-notice" role="alert">{notice}</span> : (
-          <span className="ev-clip-hints">
+        {view === 'clipboard' && removed !== null ? <button className="ev-clip-act" onClick={undo}>Undo removal {!query && <Kbd keys="⌘Z" />}</button> : notice ? <span className="ev-clip-notice" role="alert">{notice}</span> : (
+          view === 'clipboard' && picked.length ? <div className="ev-clip-compose">
+            <button className="ev-clip-act" onClick={() => setPicked([])}>Clear {picked.length} ×</button>
+            {['plain', 'markdown', 'formatted'].map(mode => <button key={mode} className="ev-clip-act" aria-pressed={format === mode} onClick={() => setFormat(mode)}>{mode === 'markdown' ? 'Markdown' : mode === 'plain' ? 'Plain text' : 'Formatted'}</button>)}
+          </div> : <span className="ev-clip-hints">
             <span><Kbd keys={view === 'screenshots' && !searching ? ['←', '↑', '↓', '→'] : ['↑', '↓']} /> Move</span>
             <span><Kbd keys={['tab']} /> {VIEW_LABEL[nextView(view)]}</span>
             <span><Kbd keys={keys[view]} /> Open anytime</span>

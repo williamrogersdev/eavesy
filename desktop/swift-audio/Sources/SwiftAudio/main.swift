@@ -1,4 +1,16 @@
 import Foundation
+import ImageIO
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--clipboard-text" {
+    let url = URL(fileURLWithPath: CommandLine.arguments[2])
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 4096
+          ] as CFDictionary) else { exit(1) }
+    print(MomentCrops.recognizedText(image), terminator: "")
+    exit(0)
+}
 
 setvbuf(stdout, nil, _IONBF, 0)
 StartClock.mark()

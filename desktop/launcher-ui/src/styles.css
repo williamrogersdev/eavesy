@@ -2101,3 +2101,7 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 @media (max-width: 420px) {
   .eavesy-control[data-command][data-size="meeting"] .ctl-mid > .ctl-say { display: none; }
 }
+
+.ev-clip-compose { display: flex; align-items: center; gap: 4px; padding: 4px 8px; }
+.ev-clip-compose [aria-pressed=true] { background: var(--ev-line); color: var(--ev-ink); }
+.ev-clip-ocr { padding: 4px 16px; max-height: 72px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

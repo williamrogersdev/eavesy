@@ -35,6 +35,7 @@ import {
   installUpdate,
   setAutoImportScreenshots,
   setClipboardHistory,
+  setClipboardExclusions,
   clearClipboardHistory,
   type AccountInfo,
   type LocalMcpInfo,
@@ -571,6 +572,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
       .finally(() => setShotsBusy(false));
   };
 
+  const [excluded, setExcluded] = useState<string | null>(null);
   const clipsOn = settings?.clipboard_history ?? true;
   const [clipsBusy, setClipsBusy] = useState(false);
   const [clipsError, setClipsError] = useState<string | null>(null);
@@ -857,6 +859,18 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
               label="Keep clipboard history"
               hint="What you copy is kept on this Mac for 90 days, so you can paste it again. It never leaves this Mac, and passwords copied from a password manager are skipped."
             />
+            {settings && <Row label="Skip copies while these apps are active" hint="Enter app names separated by commas. Based on focus when Eavesy checks the clipboard, so fast switches can be missed. Turn history off for sensitive work.">
+              <label className="ev-kb-search"><input aria-label="Excluded clipboard apps" placeholder="Mail, Messages"
+                value={excluded ?? settings.clipboard_exclusions?.join(', ') ?? ''} onChange={event => setExcluded(event.target.value)} disabled={clipsBusy} /></label>
+              <Button size="sm" disabled={excluded === null || clipsBusy} onClick={() => {
+                setClipsBusy(true);
+                void setClipboardExclusions(excluded ?? '').then(names => {
+                  setSettings(current => current && { ...current, clipboard_exclusions: names });
+                  setExcluded(null);
+                  setClipsNote('Clipboard exclusions saved.');
+                }).catch(() => setClipsNote('Couldn’t save clipboard exclusions.')).finally(() => setClipsBusy(false));
+              }}>Save</Button>
+            </Row>}
             <div className="mt-2 flex items-center gap-3">
               {clipsConfirming ? (
                 <>

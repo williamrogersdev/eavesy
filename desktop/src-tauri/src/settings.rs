@@ -166,6 +166,8 @@ pub struct Settings {
     /// unless turned off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipboard_history: Option<bool>,
+    #[serde(default)]
+    pub clipboard_exclusions: Vec<String>,
     /// Snapshots of the shared screen while a meeting records (on unless turned off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshots: Option<bool>,
@@ -481,6 +483,7 @@ impl Default for Settings {
             live_captions: None,
             add_screenshots: None,
             clipboard_history: None,
+            clipboard_exclusions: vec![],
             snapshots: None,
             capture_sounds: None,
             auto_record_meetings: None,
