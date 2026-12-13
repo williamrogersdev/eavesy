@@ -8,6 +8,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use crate::panel;
 use crate::settings::{self, Settings, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_CLIPBOARD_HOTKEY, DEFAULT_CONTROL_HOTKEY, DEFAULT_DICTATION_HOTKEY, DEFAULT_DOWNLOADS_HOTKEY, DEFAULT_FILL_HOTKEY, DEFAULT_NOTE_HOTKEY, DEFAULT_OVERVIEW_HOTKEY, DEFAULT_SCREENSHOTS_HOTKEY, DEFAULT_MEETING_HOTKEY, DEFAULT_SCREENSHOT_HOTKEY, DEFAULT_SCREEN_CONTEXT_HOTKEY, DEFAULT_SCREEN_HOTKEY, DEFAULT_VOICE_NOTE_HOTKEY, DEFAULT_SPOTLIGHT_HOTKEY, DEFAULT_TOGGLE_HOTKEY, OLD_ASSISTANT_HOTKEY};
 
+pub const UNDO_DEFAULT: &str = if cfg!(target_os = "macos") { "Ctrl+Alt+Shift+Z" } else { "" };
 pub const EVENT_LAUNCHER_OPENED: &str = "launcher:opened";
 /// Emitted when the screen-context shortcut captures the focused window.
 pub const EVENT_SCREEN_CONTEXT: &str = "launcher:screen-context";
@@ -53,10 +54,12 @@ pub enum Action {
     Meeting,
     /// Record a voice note (mic only, kept, not pasted): press to start, press again to stop.
     VoiceNote,
+    PasteLast,
+    UndoLast,
 }
 
 impl Action {
-    pub const ALL: [Action; 16] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Downloads, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext, Action::Screenshot, Action::Meeting, Action::VoiceNote];
+    pub const ALL: [Action; 18] = [Action::Toggle, Action::Spotlight, Action::Dictation, Action::Assistant, Action::Screen, Action::Control, Action::Clipboard, Action::Screenshots, Action::Downloads, Action::Fill, Action::Note, Action::Overview, Action::ScreenContext, Action::Screenshot, Action::Meeting, Action::VoiceNote, Action::PasteLast, Action::UndoLast];
 
     pub fn parse(s: &str) -> Result<Self, HotkeyError> {
         match s {
@@ -76,6 +79,8 @@ impl Action {
             "screenshot" => Ok(Action::Screenshot),
             "meeting" => Ok(Action::Meeting),
             "voice_note" => Ok(Action::VoiceNote),
+            "paste_last" => Ok(Action::PasteLast),
+            "undo_last" => Ok(Action::UndoLast),
             other => Err(HotkeyError::invalid(format!("unknown shortcut action '{other}'"))),
         }
     }
@@ -99,6 +104,8 @@ impl Action {
             Action::Screenshot => "Take screenshot",
             Action::Meeting => "Record meeting",
             Action::VoiceNote => "Record voice note",
+            Action::PasteLast => "Paste last dictation",
+            Action::UndoLast => "Undo last dictation",
         }
     }
 
@@ -121,12 +128,14 @@ impl Action {
             Action::Screenshot => "screenshot",
             Action::Meeting => "meeting",
             Action::VoiceNote => "voice_note",
+            Action::PasteLast => "paste_last",
+            Action::UndoLast => "undo_last",
         }
     }
 
     /// Pressed, not held: fn belongs to talking, so these never take it.
     fn press_only(self) -> bool {
-        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Downloads | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote)
+        matches!(self, Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Downloads | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote | Action::PasteLast | Action::UndoLast)
     }
 
     /// What Settings says when one of those is given fn.
@@ -152,6 +161,8 @@ impl Action {
             Action::Screenshot => DEFAULT_SCREENSHOT_HOTKEY,
             Action::Meeting => DEFAULT_MEETING_HOTKEY,
             Action::VoiceNote => DEFAULT_VOICE_NOTE_HOTKEY,
+            Action::PasteLast => "Alt+Shift+P",
+            Action::UndoLast => UNDO_DEFAULT,
         }
     }
 }
@@ -176,6 +187,8 @@ pub enum TakenBy {
     Screenshot,
     Meeting,
     VoiceNote,
+    PasteLast,
+    UndoLast,
     /// Another app or macOS registered it first.
     Other,
 }
@@ -199,6 +212,8 @@ impl From<Action> for TakenBy {
             Action::Screenshot => TakenBy::Screenshot,
             Action::Meeting => TakenBy::Meeting,
             Action::VoiceNote => TakenBy::VoiceNote,
+            Action::PasteLast => TakenBy::PasteLast,
+            Action::UndoLast => TakenBy::UndoLast,
         }
     }
 }
@@ -223,6 +238,8 @@ impl TakenBy {
             TakenBy::Screenshot => Some(Action::Screenshot),
             TakenBy::Meeting => Some(Action::Meeting),
             TakenBy::VoiceNote => Some(Action::VoiceNote),
+            TakenBy::PasteLast => Some(Action::PasteLast),
+            TakenBy::UndoLast => Some(Action::UndoLast),
             TakenBy::Other => None,
         }
     }
@@ -407,6 +424,8 @@ pub struct Bindings {
     pub screenshot: String,
     pub meeting: String,
     pub voice_note: String,
+    pub paste_last: String,
+    pub undo_last: String,
 }
 
 impl Bindings {
@@ -428,6 +447,8 @@ impl Bindings {
             screenshot: DEFAULT_SCREENSHOT_HOTKEY.into(),
             meeting: DEFAULT_MEETING_HOTKEY.into(),
             voice_note: DEFAULT_VOICE_NOTE_HOTKEY.into(),
+            paste_last: "Alt+Shift+P".into(),
+            undo_last: UNDO_DEFAULT.into(),
         }
     }
 
@@ -449,6 +470,8 @@ impl Bindings {
             screenshot: settings.screenshot_hotkey.clone(),
             meeting: settings.meeting_hotkey.clone(),
             voice_note: settings.voice_note_hotkey.clone(),
+            paste_last: settings.paste_last_hotkey.clone(),
+            undo_last: settings.undo_last_hotkey.clone(),
         }
     }
 
@@ -470,6 +493,8 @@ impl Bindings {
             Action::Screenshot => &self.screenshot,
             Action::Meeting => &self.meeting,
             Action::VoiceNote => &self.voice_note,
+            Action::PasteLast => &self.paste_last,
+            Action::UndoLast => &self.undo_last,
         }
     }
 
@@ -491,6 +516,8 @@ impl Bindings {
             Action::Screenshot => self.screenshot = accelerator,
             Action::Meeting => self.meeting = accelerator,
             Action::VoiceNote => self.voice_note = accelerator,
+            Action::PasteLast => self.paste_last = accelerator,
+            Action::UndoLast => self.undo_last = accelerator,
         }
     }
 }
@@ -664,6 +691,8 @@ pub fn fire(app: &AppHandle, action: Action, pressed: bool) {
         Action::Screenshot => crate::visual::take_screenshot_from_shortcut(app),
         Action::Meeting => crate::audio::toggle_meeting(app),
         Action::VoiceNote => crate::audio::toggle_voice_note(app),
+        Action::PasteLast => crate::dictation::recover(app, false),
+        Action::UndoLast => crate::dictation::recover(app, true),
         Action::Control => {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || crate::hud::toggle_visible_on_main(&handle));
@@ -835,6 +864,8 @@ fn apply(app: &AppHandle, settings: &mut Settings, current: &Bindings, next: &Bi
         config.screenshot_hotkey = next.screenshot.clone();
         config.meeting_hotkey = next.meeting.clone();
         config.voice_note_hotkey = next.voice_note.clone();
+        config.paste_last_hotkey = next.paste_last.clone();
+        config.undo_last_hotkey = next.undo_last.clone();
         // Someone who chose their Talk to Eavesy shortcut keeps it.
         if next.assistant != current.assistant { config.assistant_hotkey_settled = Some(true); }
     });
@@ -887,10 +918,16 @@ pub fn migrate_assistant_default(settings: &mut Settings, holder: impl FnOnce(&s
 /// unset instead of failing at every launch. Returns `None` once settled,
 /// else a sentence for each shortcut left unset, saying why.
 pub fn settle_capture_defaults(settings: &mut Settings, holder: impl Fn(&str) -> Option<String>) -> Option<Vec<String>> {
-    if settings.capture_hotkeys_settled == Some(true) { return None; }
+    let recovery = settings.recovery_hotkeys_settled != Some(true);
+    let capture = settings.capture_hotkeys_settled != Some(true);
+    if !recovery && !capture { return None; }
     let mut bindings = Bindings::of(settings);
     let mut lines = Vec::new();
-    for action in [Action::Screenshot, Action::Meeting, Action::VoiceNote] {
+    let actions = [Action::PasteLast, Action::UndoLast, Action::Screenshot, Action::Meeting, Action::VoiceNote];
+    for action in actions {
+        if matches!(action, Action::PasteLast | Action::UndoLast) {
+            if !recovery { continue; }
+        } else if !capture { continue; }
         let accelerator = bindings.get(action).to_string();
         if accelerator.is_empty() { continue; }
         let owner = Action::ALL
@@ -907,6 +944,9 @@ pub fn settle_capture_defaults(settings: &mut Settings, holder: impl Fn(&str) ->
     settings.meeting_hotkey = bindings.meeting;
     settings.voice_note_hotkey = bindings.voice_note;
     settings.capture_hotkeys_settled = Some(true);
+    settings.paste_last_hotkey = bindings.paste_last;
+    settings.undo_last_hotkey = bindings.undo_last;
+    settings.recovery_hotkeys_settled = Some(true);
     Some(lines)
 }
 
@@ -926,6 +966,9 @@ pub fn migrate_defaults(app: &AppHandle, settings: Settings) -> (Settings, Vec<S
         config.meeting_hotkey = moved.meeting_hotkey.clone();
         config.voice_note_hotkey = moved.voice_note_hotkey.clone();
         config.capture_hotkeys_settled = moved.capture_hotkeys_settled;
+        config.recovery_hotkeys_settled = moved.recovery_hotkeys_settled;
+        config.paste_last_hotkey = moved.paste_last_hotkey.clone();
+        config.undo_last_hotkey = moved.undo_last_hotkey.clone();
     });
     match saved {
         Ok(saved) => (saved, notes),
@@ -1412,8 +1455,24 @@ fn app_rules_release_replace_and_reject_collisions_for_every_action() {
         for other in Action::ALL {
             if other == action { continue; }
             assert_eq!(custom.get(other), base.get(other));
+            if base.get(other).is_empty() { continue; }
             rules.insert(action.key().into(), base.get(other).into());
             assert!(profile(&base, &rules).is_err());
         }
     }
+}
+
+
+#[test]
+fn new_recovery_defaults_leave_existing_user_keys_alone() {
+    let mut settings = Settings {
+        capture_hotkeys_settled: Some(true),
+        clipboard_hotkey: "Alt+Shift+P".into(),
+        ..Settings::default()
+    };
+    let notes = settle_capture_defaults(&mut settings, |_| None).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(settings.paste_last_hotkey.is_empty());
+    assert_eq!(settings.clipboard_hotkey, "Alt+Shift+P");
+    assert!(settle_capture_defaults(&mut settings, |_| None).is_none());
 }

@@ -87,6 +87,8 @@ const FALLBACK_DEFAULTS: HotkeyBindings = {
   screenshot: 'Alt+Shift+4',
   meeting: 'Alt+Shift+M',
   voice_note: 'Alt+Shift+A',
+  paste_last: 'Alt+Shift+P',
+  undo_last: 'Ctrl+Alt+Shift+Z',
 };
 
 const NOTHING_HELD: HeldModifiers = { meta: false, ctrl: false, alt: false, shift: false };
@@ -146,6 +148,8 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
           screenshot: settings.screenshot_hotkey ?? '',
           meeting: settings.meeting_hotkey ?? '',
           voice_note: settings.voice_note_hotkey ?? '',
+          paste_last: settings.paste_last_hotkey ?? '',
+          undo_last: settings.undo_last_hotkey ?? '',
         }
       : FALLBACK_DEFAULTS;
     bindingsRef.current = next;
@@ -643,6 +647,8 @@ const SHORTCUT_GROUPS: { id: string; title: string; items: ShortcutSpec[] }[] = 
       { action: 'dictation', label: 'Talk', tooltip: 'Hold or tap to dictate into the app you are in', keywords: 'talk dictate voice mic type speech', icon: Mic },
       { action: 'assistant', label: 'Talk to Eavesy', tooltip: 'Ask Eavesy by voice', keywords: 'assistant ask ai voice talk to eavesy', icon: AudioLines },
       { action: 'note', label: 'Quick note', tooltip: 'Jump to the note box in the floating bar', keywords: 'quick note jot text capture', icon: StickyNote },
+      { action: 'paste_last', label: 'Paste last dictation', tooltip: 'Insert your most recent dictation into the current text box', keywords: 'recover retry insert previous paste', icon: ClipboardList },
+      { action: 'undo_last', label: 'Undo last dictation', tooltip: 'Remove unchanged dictated words in the original Mac text box', keywords: 'remove undo previous paste', icon: RotateCcw },
       { action: 'fill', label: 'Fill field', tooltip: 'Paste a saved value into the form field you are in', keywords: 'fill form snippet autofill paste email', icon: TextCursorInput },
     ],
   },
@@ -680,10 +686,11 @@ export function ShortcutsPanel({ shortcuts }: { shortcuts: Shortcuts }) {
 
   const filteredGroups = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return SHORTCUT_GROUPS;
+
     return SHORTCUT_GROUPS.map((group) => ({
       ...group,
       items: group.items.filter((item) => {
+        if (item.action === 'undo_last' && !navigator.platform.startsWith('Mac')) return false;
         const keys = keysText(shortcuts.bindings?.[item.action] ?? '').toLowerCase();
         return (
           item.label.toLowerCase().includes(q) ||

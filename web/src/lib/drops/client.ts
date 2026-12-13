@@ -71,7 +71,7 @@ async function errorFrom(res: Response): Promise<Error> {
 export async function fetchDrops(): Promise<Drop[]> {
   const res = await fetch('/api/drops', { cache: 'no-store' });
   if (!res.ok) throw await errorFrom(res);
-  const body = await res.json<{ items: Drop[] }>();
+  const body: { items: Drop[] } = await res.json();
   return body.items;
 }
 
@@ -82,7 +82,8 @@ export async function sendText(text: string): Promise<Drop> {
     body: JSON.stringify({ text }),
   });
   if (!res.ok) throw await errorFrom(res);
-  return (await res.json<{ drop: Drop }>()).drop;
+  const response: { drop: Drop } = await res.json();
+  return response.drop;
 }
 
 /** XHR rather than fetch so large files can report upload progress. */
@@ -123,7 +124,7 @@ export async function deleteDrop(id: string): Promise<void> {
 export async function liveTicket(): Promise<{ userId: string; ticket: string }> {
   const res = await fetch('/api/drops/ticket', { method: 'POST' });
   if (!res.ok) throw await errorFrom(res);
-  return await res.json<{ userId: string; ticket: string }>();
+  return await res.json();
 }
 
 /**

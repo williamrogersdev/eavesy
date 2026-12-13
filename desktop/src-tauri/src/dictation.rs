@@ -9,6 +9,63 @@ pub struct Target {
     pid: i32,
 }
 
+#[cfg(target_os = "macos")]
+static STOP_FIELD: Mutex<Option<(String, crate::paste_learning::Target)>> = Mutex::new(None);
+
+struct LastDelivery {
+    id: String,
+    words: String,
+    destination: Option<String>,
+    inserted: bool,
+}
+
+static LAST_DELIVERY: Mutex<Option<LastDelivery>> = Mutex::new(None);
+
+pub fn forget_delivery(id: &str) {
+    let mut last = LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_some_and(|d| d.id == id) { *last = None; }
+}
+
+pub fn destination(id: &str) -> Option<String> {
+    LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        .filter(|d| d.id == id).and_then(|d| d.destination.clone())
+}
+
+pub fn recover(app: &AppHandle, undo: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = recover_inner(&app, undo);
+        let (title, body) = match result {
+            Ok(()) => return,
+            Err(why) if undo => ("Couldn’t undo dictation", why),
+            Err(why) => ("Couldn’t paste dictation", why),
+        };
+        let _ = app.notification().builder().title(title).body(body).show();
+    });
+}
+
+fn recover_inner(app: &AppHandle, undo: bool) -> Result<(), String> {
+    let (id, words, inserted) = LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        .map(|d| (d.id.clone(), d.words.clone(), d.inserted))
+        .ok_or("No dictation yet in this session. Open a voice note in Library to copy it.")?;
+    if undo {
+        if !inserted { return Err("The last dictation wasn’t inserted into another app.".into()); }
+        crate::paste_learning::replace(app, &words, "")?;
+        let mut pasted = PASTED.lock().unwrap_or_else(|e| e.into_inner());
+        if pasted.as_ref().is_some_and(|(key, _, _)| key == &id) { *pasted = None; }
+    } else {
+        if front_app().is_none() || !accessibility_trusted() {
+            crate::commands::copy_to_clipboard(app, &words)?;
+            return Err("Copied instead. Focus a text field and paste.".into());
+        }
+        crate::commands::paste_text(app, &words)?;
+    }
+    if let Some(last) = LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|d| d.id == id) {
+        last.inserted = !undo;
+    }
+    Ok(())
+}
+
 static PRESSED: Mutex<Option<(Instant, Target)>> = Mutex::new(None);
 static PENDING: Mutex<Option<(String, Instant, Target)>> = Mutex::new(None);
 /// The project a recording belongs to, read as it stops: the window the user
@@ -47,6 +104,11 @@ pub fn arm(session_id: &str) {
 /// paste follows the user. With no such app it keeps the one it started in.
 /// Either way the paste window runs from now.
 pub fn rearm_at_stop(session_id: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let field = crate::paste_learning::capture();
+        *STOP_FIELD.lock().unwrap_or_else(|e| e.into_inner()) = field.map(|f| (session_id.to_owned(), f));
+    }
     let pressed = PRESSED.lock().unwrap_or_else(|e| e.into_inner()).take();
     let now = pick_target(pressed, front_app);
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -358,6 +420,22 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         let (front, role) = target.and_then(|_| front_app_and_role()).map_or((None, None), |(front, role)| (Some(front), role));
         let mut how = if in_eavesy { Delivery::InEavesy } else { delivery(accessibility_trusted(), target, front) };
         let mut reason = None;
+        #[cfg(target_os = "macos")]
+        if how == Delivery::Pasted {
+            let field = {
+                let mut pending = STOP_FIELD.lock().unwrap_or_else(|e| e.into_inner());
+                pending.take_if(|(id, _)| id == &session_id)
+            };
+            if field.is_some_and(|(_, field)| crate::paste_learning::has_focus(&field) != Some(true)) {
+                how = Delivery::CopiedNoTextBox;
+                reason = Some("field_changed");
+            }
+        }
+        let destination = match how {
+            Delivery::Pasted => crate::app_menu::frontmost().filter(|(pid, _)| Some(*pid) == front.map(|t| t.pid)).and_then(|(_, name)| name),
+            Delivery::InEavesy => Some("Eavesy".to_owned()),
+            _ => None,
+        };
         match how {
             // The box acknowledges delivery; otherwise the clipboard remains available.
             Delivery::InEavesy if !hand_to_panel(&app, &session_id, &text) => {
@@ -442,6 +520,26 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             "dictation delivered"
         );
         crate::telemetry::track(how.event(), serde_json::json!({ "delivery": label, "delivery_ms": delivery_ms, "reason": reason }));
+        let fallback = !matches!(how, Delivery::Pasted | Delivery::InEavesy);
+        *LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner()) = Some(LastDelivery {
+            id: session_id.clone(), words: text.clone(), inserted: how == Delivery::Pasted,
+            destination: if fallback { None } else { destination },
+        });
+        if fallback || label == "pasted_unverified" {
+            // Quick delivery can precede the history insert. Retry only while
+            // the parent row is absent. Deleting the note cascades to this draft.
+            let (handle, id, words) = (app.clone(), session_id.clone(), text.clone());
+            std::thread::spawn(move || {
+                for _ in 0..60 {
+                    match crate::store::save_draft(&handle, &id, &words) {
+                        Ok(true) => return,
+                        Ok(false) => std::thread::sleep(Duration::from_millis(250)),
+                        Err(error) => { tracing::warn!(%error, "could not save dictation draft"); return; }
+                    }
+                }
+                tracing::warn!("dictation draft has no recording");
+            });
+        }
         // Never over a newer recording that is running or being written down.
         let current = crate::hud::current();
         let busy_elsewhere = matches!(current.phase, crate::hud::Phase::Recording | crate::hud::Phase::Transcribing)
@@ -488,6 +586,9 @@ pub fn deliver_rewrite(app: &AppHandle, session_id: &str, text: &str) -> Result<
         match crate::paste_learning::replace(app, &previous, text) {
             Ok(()) => {
                 *PASTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((session_id.to_string(), text.to_string(), project));
+                if let Some(last) = LAST_DELIVERY.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|d| d.id == session_id) {
+                    last.words = text.to_owned();
+                }
                 return Ok("replaced");
             }
             Err(why) => tracing::info!(session_id, "rewrite copied instead of replaced: {why}"),

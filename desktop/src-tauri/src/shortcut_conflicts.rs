@@ -555,7 +555,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn startup_says_once_which_saved_shortcut_another_app_uses() {
-        let now = Bindings { toggle: "Cmd+Shift+Space".into(), spotlight: String::new(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), downloads: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new(), screenshot: String::new(), meeting: String::new(), voice_note: String::new() };
+        let now = Bindings { toggle: "Cmd+Shift+Space".into(), spotlight: String::new(), dictation: "".into(), assistant: "Alt+Space".into(), screen: String::new(), control: String::new(), clipboard: String::new(), screenshots: String::new(), downloads: String::new(), fill: String::new(), note: String::new(), overview: String::new(), screen_context: String::new(), screenshot: String::new(), meeting: String::new(), voice_note: String::new(), paste_last: String::new(), undo_last: String::new() };
         let raycast = |accelerator: &str| (accelerator == "Alt+Space").then(|| "Raycast".to_string());
         let mut noted = Vec::new();
         let first = new_app_conflicts(&now, &mut noted, raycast);

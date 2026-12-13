@@ -19,7 +19,7 @@ final class ScreenRecorder: NSObject, Recorder {
     private var audioInput: AVAssetWriterInput?
 
     private var stream: SCStream?
-    private var captureSession: AVCaptureSession?
+    private let microphone = MicrophoneRoute()
 
     private var sessionStarted = false
     private var firstPTS: CMTime = .zero
@@ -97,22 +97,7 @@ final class ScreenRecorder: NSObject, Recorder {
     // MARK: - Microphone
 
     private func startMicCapture() {
-        guard let device = AVCaptureDevice.default(for: .audio),
-            let input = try? AVCaptureDeviceInput(device: device)
-        else { fail("Could not open the microphone. Check the selected input device.") }
-
-        let session = AVCaptureSession()
-        session.beginConfiguration()
-        guard session.canAddInput(input) else { fail("Could not attach microphone input") }
-        session.addInput(input)
-        let output = AVCaptureAudioDataOutput()
-        output.setSampleBufferDelegate(self, queue: micOutputQueue)
-        guard session.canAddOutput(output) else { fail("Could not attach microphone output") }
-        session.addOutput(output)
-        session.commitConfiguration()
-        session.startRunning()
-        guard session.isRunning else { fail("Microphone did not start") }
-        self.captureSession = session
+        microphone.start(delegate: self, outputQueue: micOutputQueue)
     }
 
     // MARK: - Screen + system audio
@@ -338,10 +323,7 @@ final class ScreenRecorder: NSObject, Recorder {
             stream.stopCapture { _ in }
             self.stream = nil
         }
-        if let captureSession {
-            captureSession.stopRunning()
-            self.captureSession = nil
-        }
+        microphone.stop()
 
         writerQueue.async { [weak self] in
             guard let self else {

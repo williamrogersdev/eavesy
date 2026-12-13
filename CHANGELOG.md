@@ -6,6 +6,15 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- Paste the last dictation again with ⌥⇧P. On Mac, ⌃⌥⇧Z removes the unchanged
+  insertion from its original field when the app supports it. Both shortcuts
+  can be changed in Settings.
+- Open a voice note to copy the local draft when insertion failed or was
+  uncertain. Removing the recording also removes its recovery draft.
+- The recording bar names the destination and flags slow live captions.
+  When the default microphone changes, recording follows it. Check for a
+  gap if the microphone disconnected.
+
 - Test a saved shortcut in Settings or another app without running its action.
   Settings shows failed registrations, keeps common shortcut warnings visible
   and suggests alternatives for conflicts.

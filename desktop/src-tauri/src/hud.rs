@@ -684,6 +684,9 @@ pub fn shown(app: &AppHandle, state: &HudState) -> serde_json::Value {
     };
     if let Some(object) = value.as_object_mut() {
         object.insert("receipt".into(), receipt(state).into());
+        if let Some(name) = state.session_id.as_deref().and_then(crate::dictation::destination) {
+            object.insert("destination".into(), name.into());
+        }
         object.insert("opensItself".into(), opens_by_itself(state, prefs(app).preview).into());
         object.insert("low".into(), is_low(app).into());
         let paused = PAUSED.lock().unwrap_or_else(|error| error.into_inner());

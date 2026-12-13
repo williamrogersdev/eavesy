@@ -200,6 +200,28 @@ mod mac {
             last().get_or_insert(paste);
             return Err("the app didn't select the pasted words".into());
         }
+        if !still_focused(&paste.field) {
+            unsafe { put_caret(paste.field.0 as Ref, start + length) };
+            return Err("the field lost focus".into());
+        }
+        if text.is_empty() {
+            // Target the verified selection directly. A synthetic Cmd+Z or
+            // Delete could land in another window after a focus change.
+            let field = paste.field.0 as Ref;
+            unsafe {
+                let key = crate::cf::cf_str("AXSelectedText");
+                let empty = crate::cf::cf_str("");
+                if selection(field) != Some((start, length))
+                    || string(field, "AXSelectedText").as_deref() != Some(previous)
+                    || AXUIElementSetAttributeValue(field, key.0, empty.0) != 0
+                {
+                    put_caret(field, start + length);
+                    last().get_or_insert(paste);
+                    return Err("the app couldn’t remove those exact words".into());
+                }
+            }
+            return Ok(());
+        }
         crate::commands::paste_text(app, text)
     }
 
@@ -1534,7 +1556,7 @@ pub fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{capture, field_hints, has_focus, observe, replace, superseded, LiveField};
+pub use mac::{Target, capture, field_hints, has_focus, observe, replace, superseded, LiveField};
 #[cfg(not(target_os = "macos"))]
 pub fn replace(_app: &tauri::AppHandle, _previous: &str, _text: &str) -> Result<(), String> {
     Err("replacing pasted words is only supported on macOS".into())

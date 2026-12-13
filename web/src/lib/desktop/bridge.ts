@@ -1008,6 +1008,7 @@ export async function cancelCapture(sessionId: string): Promise<void> {
 export type DeliveryMode = 'instant' | 'balanced' | 'polished';
 export const setDeliveryMode = (mode: DeliveryMode) => invoke<void>('set_delivery_mode', { mode });
 export const recordingBytes = () => invoke<number>('recording_bytes');
+export const dictationDraft = (id: string) => invoke<string | null>('dictation_draft', { id });
 export const originalTranscript = (id: string) => invoke<string | null>('original_transcript', { id });
 export const markRecording = (id: string, mark: 'pinned' | 'favorite', enabled: boolean) =>
   invoke<void>('mark_recording', { id, mark, enabled });
@@ -1034,6 +1035,8 @@ export interface Settings {
   screenshot_hotkey?: string;
   meeting_hotkey?: string;
   voice_note_hotkey?: string;
+  paste_last_hotkey?: string;
+  undo_last_hotkey?: string;
   device_id: string;
   local_mcp_token?: string;
   setup_completed: boolean;
@@ -1163,7 +1166,7 @@ export async function setupStepShown(step: number): Promise<void> {
   await invoke('setup_step_shown', { step }).catch(() => undefined);
 }
 
-export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'downloads' | 'fill' | 'note' | 'overview' | 'screen_context' | 'screenshot' | 'meeting' | 'voice_note';
+export type HotkeyAction = 'toggle' | 'spotlight' | 'dictation' | 'assistant' | 'screen' | 'control' | 'clipboard' | 'screenshots' | 'downloads' | 'fill' | 'note' | 'overview' | 'screen_context' | 'screenshot' | 'meeting' | 'voice_note' | 'paste_last' | 'undo_last';
 /** Every shortcut; "" means unbound, "Fn" the fn / 🌐 key on its own, "Fn+Space" fn held with a key. */
 export type HotkeyBindings = Record<HotkeyAction, string>;
 /** Why the Mac app refused a shortcut (Rust `HotkeyError`). */
@@ -1221,7 +1224,7 @@ export function testShortcut(action: HotkeyAction): Promise<boolean> {
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {
-  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', downloads: 'Alt+Shift+D', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C', screenshot: 'Alt+Shift+4', meeting: 'Alt+Shift+M', voice_note: 'Alt+Shift+A' };
+  const fallback = { toggle: 'Cmd+Shift+Space', spotlight: 'Cmd+Space', dictation: 'Cmd+Shift+D', assistant: 'Alt+Shift+Space', screen: 'Alt+Shift+R', control: 'Alt+Shift+H', clipboard: 'Alt+Shift+V', screenshots: 'Alt+Shift+S', downloads: 'Alt+Shift+D', fill: 'Alt+Shift+F', note: 'Alt+Shift+N', overview: 'Alt+Shift+O', screen_context: 'Alt+Shift+C', screenshot: 'Alt+Shift+4', meeting: 'Alt+Shift+M', voice_note: 'Alt+Shift+A', paste_last: 'Alt+Shift+P', undo_last: 'Ctrl+Alt+Shift+Z' };
   if (!isDesktop()) return fallback;
   return (await invoke<HotkeyBindings | null>('get_hotkey_defaults').catch(() => null)) ?? fallback;
 }

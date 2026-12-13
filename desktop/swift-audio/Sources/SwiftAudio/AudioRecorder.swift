@@ -33,7 +33,7 @@ final class AudioRecorder: NSObject, Recorder {
     private var stream: SCStream?
     private let scOutputQueue = DispatchQueue(label: "com.eavesy.swiftaudio.sc")
 
-    private var captureSession: AVCaptureSession?
+    private let microphone = MicrophoneRoute()
     private let micOutputQueue = DispatchQueue(label: "com.eavesy.swiftaudio.mic")
 
     private var sessionStarted = false
@@ -192,7 +192,7 @@ final class AudioRecorder: NSObject, Recorder {
         guard !finished, !sleeping else { return }
         sleeping = true
         writerQueue.async { [weak self] in self?.rotateSegment() }
-        stopCaptureSources()
+        stopCaptureSources(forSleep: true)
     }
 
     private func resumeAfterWake() {
@@ -201,15 +201,12 @@ final class AudioRecorder: NSObject, Recorder {
         startCaptureSources()
     }
 
-    private func stopCaptureSources() {
+    private func stopCaptureSources(forSleep: Bool = false) {
         if let stream {
             stream.stopCapture { _ in }
             self.stream = nil
         }
-        if let captureSession {
-            captureSession.stopRunning()
-            self.captureSession = nil
-        }
+        microphone.stop(forSleep: forSleep)
     }
 
     private func requestMicAccessThen(_ next: @escaping () -> Void) {
@@ -223,46 +220,8 @@ final class AudioRecorder: NSObject, Recorder {
     }
 
     private func startMicCapture() {
-        guard let device = AVCaptureDevice.default(for: .audio) else {
-            fail("no default audio input device available")
-        }
-        let warm = micWarmup
+        microphone.start(delegate: self, outputQueue: micOutputQueue, prepared: micWarmup)
         micWarmup = nil
-        // Access was confirmed just before this (requestMicAccessThen). A
-        // session that does not come up, say its device went away while it
-        // waited, is dropped for a fresh one.
-        if let warm, warm.matches(device) {
-            warm.output.setSampleBufferDelegate(self, queue: micOutputQueue)
-            warm.session.startRunning()
-            if warm.session.isRunning {
-                captureSession = warm.session
-                return
-            }
-            warm.output.setSampleBufferDelegate(nil, queue: nil)
-            warm.release()
-            FileHandle.standardError.write(Data("prepared mic session did not start; building a fresh one\n".utf8))
-        }
-        guard let input = try? AVCaptureDeviceInput(device: device) else {
-            fail("could not open microphone input")
-        }
-
-        let session = AVCaptureSession()
-        session.beginConfiguration()
-        guard session.canAddInput(input) else {
-            fail("capture session cannot add microphone input")
-        }
-        session.addInput(input)
-
-        let output = AVCaptureAudioDataOutput()
-        output.setSampleBufferDelegate(self, queue: micOutputQueue)
-        guard session.canAddOutput(output) else {
-            fail("capture session cannot add audio output")
-        }
-        session.addOutput(output)
-        session.commitConfiguration()
-        session.startRunning()
-
-        self.captureSession = session
     }
 
     private func startSystemCapture() {

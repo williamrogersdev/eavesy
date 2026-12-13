@@ -1311,6 +1311,13 @@ fn stream_events(
                         crate::telemetry::capture("capture.segment_failed", &message);
                         continue;
                     }
+                    if ev.event == "mic_route" {
+                        use tauri_plugin_notification::NotificationExt;
+                        if let Some(message) = ev.message {
+                            let _ = app.notification().builder().title("Recording microphone").body(message).show();
+                        }
+                        continue;
+                    }
                     if ev.event == "warning" {
                         let message = ev.message.unwrap_or_else(|| "capture stopped".to_string());
                         tracing::warn!(session_id = %session_id, "capture engine: {message}");

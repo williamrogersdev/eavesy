@@ -175,7 +175,7 @@ fn slot(action: Action) -> usize {
         Action::Toggle => 0,
         Action::Dictation => 1,
         Action::Assistant => 2,
-        Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Downloads | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote => unreachable!("only the open and talk shortcuts are ever bound to fn"),
+        Action::Spotlight | Action::Screen | Action::Control | Action::Clipboard | Action::Screenshots | Action::Downloads | Action::Fill | Action::Note | Action::Overview | Action::ScreenContext | Action::Screenshot | Action::Meeting | Action::VoiceNote | Action::PasteLast | Action::UndoLast => unreachable!("only the open and talk shortcuts are ever bound to fn"),
     }
 }
 
