@@ -102,6 +102,8 @@ pub struct Settings {
     pub screen_hotkey: String,
     #[serde(default = "default_control_hotkey")]
     pub control_hotkey: String,
+    #[serde(default)]
+    pub app_shortcuts: crate::hotkeys::Profiles,
     #[serde(default = "default_clipboard_hotkey")]
     pub clipboard_hotkey: String,
     #[serde(default = "default_screenshots_hotkey")]
@@ -441,6 +443,7 @@ impl Default for Settings {
             assistant_hotkey: DEFAULT_ASSISTANT_HOTKEY.to_string(),
             screen_hotkey: DEFAULT_SCREEN_HOTKEY.to_string(),
             control_hotkey: DEFAULT_CONTROL_HOTKEY.to_string(),
+            app_shortcuts: Default::default(),
             clipboard_hotkey: DEFAULT_CLIPBOARD_HOTKEY.to_string(),
             screenshots_hotkey: DEFAULT_SCREENSHOTS_HOTKEY.to_string(),
             downloads_hotkey: DEFAULT_DOWNLOADS_HOTKEY.to_string(),

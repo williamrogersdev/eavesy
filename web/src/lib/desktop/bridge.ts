@@ -1022,6 +1022,7 @@ export interface Settings {
   screen_hotkey?: string;
   /** Shows or hides the pill, so a recording can run out of sight while you share your screen. */
   control_hotkey?: string;
+  app_shortcuts?: AppShortcuts;
   clipboard_hotkey?: string;
   screenshots_hotkey?: string;
   downloads_hotkey?: string;
@@ -1202,6 +1203,21 @@ export async function checkHotkey(action: HotkeyAction, accelerator: string): Pr
 export async function checkAllHotkeys(): Promise<Partial<Record<HotkeyAction, HotkeyConflict | null>>> {
   if (!isDesktop()) return {};
   return (await invoke<Partial<Record<HotkeyAction, HotkeyConflict | null>> | null>('check_all_hotkeys').catch(() => null)) ?? {};
+}
+
+export type AppShortcuts = Record<string, Partial<HotkeyBindings>>;
+
+export function saveAppShortcut(name: string, action: HotkeyAction, accelerator: string | null) {
+  return invoke<AppShortcuts>('save_app_shortcut', { name, action, accelerator });
+}
+
+export async function shortcutErrors(): Promise<Partial<Record<HotkeyAction, string>>> {
+  if (!isDesktop()) return {};
+  return (await invoke<Partial<Record<HotkeyAction, string>>>('shortcut_errors').catch(() => null)) ?? {};
+}
+
+export function testShortcut(action: HotkeyAction): Promise<boolean> {
+  return invoke<boolean>('test_shortcut', { action });
 }
 
 export async function getHotkeyDefaults(): Promise<HotkeyBindings> {

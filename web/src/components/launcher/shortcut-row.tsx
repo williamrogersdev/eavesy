@@ -23,10 +23,14 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, IconButton, Kbd, StatusDisc } from '@/components/launcher/ui';
+import { Button, IconButton, Kbd, Select, StatusDisc } from '@/components/launcher/ui';
 import {
   checkAllHotkeys,
   checkHotkey,
+  shortcutErrors,
+  saveAppShortcut,
+  type AppShortcuts,
+  testShortcut,
   errMsg,
   fnStatus,
   getHotkeyDefaults,
@@ -91,6 +95,7 @@ const FN_CHORD_GRACE_MS = 150;
 export type Shortcuts = {
   bindings: HotkeyBindings | null;
   defaults: HotkeyBindings;
+  failures: Partial<Record<HotkeyAction, string>>;
   saved: Partial<Record<HotkeyAction, HotkeyConflict | null>>;
   fn: FnStatus | null;
   recording: HotkeyAction | null;
@@ -110,6 +115,7 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
   const [bindings, setBindings] = useState<HotkeyBindings | null>(null);
   const [defaults, setDefaults] = useState<HotkeyBindings>(FALLBACK_DEFAULTS);
   const [saved, setSaved] = useState<Partial<Record<HotkeyAction, HotkeyConflict | null>>>({});
+  const [failures, setFailures] = useState<Shortcuts['failures']>({});
   const savedCheck = useRef(0);
   const [fn, setFn] = useState<FnStatus | null>(null);
   const [recording, setRecording] = useState<HotkeyAction | null>(null);
@@ -146,6 +152,9 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
     setBindings(next);
     const check = ++savedCheck.current;
     setSaved({});
+    void shortcutErrors().then((errors) => {
+      if (check === savedCheck.current) setFailures(errors);
+    });
     void checkAllHotkeys().then((conflicts) => {
       if (check === savedCheck.current) setSaved(conflicts);
     });
@@ -195,7 +204,7 @@ export function useShortcuts(onChanged?: () => void): Shortcuts {
 
   const changed = useCallback(() => changedRef.current?.(), []);
 
-  return { bindings, defaults, saved, fn, recording, fnArmed, startRecording, stopRecording, reload, recheckFn, changed };
+  return { bindings, defaults, saved, failures, fn, recording, fnArmed, startRecording, stopRecording, reload, recheckFn, changed };
 }
 
 type Notice =
@@ -386,6 +395,47 @@ export function ShortcutRow({
     };
   }, [recording]);
 
+  const [testing, setTesting] = useState(false);
+  const test = async () => {
+    setTesting(true);
+    setBusy(true);
+    setNotice(null);
+    try {
+      const received = await testShortcut(action);
+      setNotice(received
+        ? { kind: 'info', keys: value, text: `Eavesy received ${keysText(value)}. The action didn’t run.` }
+        : { kind: 'error', text: 'No press received in 10 seconds. Try another shortcut or check the other app’s settings.' });
+    } catch {
+      setNotice({ kind: 'error', text: 'Couldn’t start the shortcut test.' });
+    } finally {
+      setTesting(false);
+      setBusy(false);
+    }
+  };
+
+  const conflictKeys = notice?.kind === 'conflict' || notice?.kind === 'taken' ? notice.accelerator : '';
+  const [suggestion, setSuggestion] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setSuggestion('');
+    if (!conflictKeys) return;
+    const key = conflictKeys.split('+').pop();
+    const choices = [fallback, `Alt+Shift+${key}`, `Ctrl+Alt+${key}`, `Cmd+Alt+Shift+${key}`];
+    void (async () => {
+      for (const choice of new Set(choices)) {
+        if (cancelled) return;
+        if (!choice || choice === conflictKeys || choice === value) continue;
+        try {
+          if (await checkHotkey(action, choice) === null) {
+            if (!cancelled) setSuggestion(choice);
+            return;
+          }
+        } catch { /* Already assigned or invalid. */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [action, conflictKeys, fallback, value]);
+
   const liveCaps = heldCaps(held);
   const savedConflict = value ? shortcuts.saved[action] ?? null : null;
   const isCustom = value !== fallback;
@@ -422,6 +472,9 @@ export function ShortcutRow({
 
         <div className="ev-kb-right">
           <div className="ev-kb-tools" data-visible={(isCustom && !recording) || undefined}>
+            {value && !recording && desktop ? (
+              <Button variant="quiet" size="sm" disabled={busy || !!shortcuts.recording} onClick={() => void test()}>Test</Button>
+            ) : null}
             {isCustom && !recording ? (
               <IconButton
                 label={`Reset ${label} to ${keysText(fallback)}`}
@@ -479,6 +532,20 @@ export function ShortcutRow({
         </div>
       ) : null}
 
+      {testing ? (
+        <div className="ev-kb-inline-bar" role="status">
+          Press {keysText(value)} here or in another app within 10 seconds. Eavesy will skip this action once.
+        </div>
+      ) : null}
+      {!recording && !testing && shortcuts.failures[action] ? (
+        <div className="ev-kb-inline-bar" data-tone="error" role="alert">{shortcuts.failures[action]}</div>
+      ) : null}
+      {suggestion && conflictKeys ? (
+        <div className="ev-kb-inline-bar">
+          <span>Suggested alternative with no known conflict</span>
+          <Button variant="quiet" size="sm" disabled={busy} onClick={() => void propose(suggestion)}>Use {keysText(suggestion)}</Button>
+        </div>
+      ) : null}
       {notice?.kind === 'info' ? (
         <div className="ev-kb-inline-bar" data-tone="warn" role="status">
           <span>{notice.text}</span>
@@ -678,6 +745,7 @@ export function ShortcutsPanel({ shortcuts }: { shortcuts: Shortcuts }) {
         ) : null}
       </div>
 
+      {isDesktop() && navigator.platform.startsWith('Mac') ? <AppShortcutRules shortcuts={shortcuts} /> : null}
       {resetError ? <p role="alert" className="ev-shortcut-error">{resetError}</p> : null}
 
       {filteredGroups.length === 0 ? (
@@ -798,5 +866,110 @@ export function RestoreDefaultShortcuts({ shortcuts }: { shortcuts: Shortcuts })
       )}
       {error ? <p role="alert" className="ev-shortcut-error w-full">{error}</p> : null}
     </div>
+  );
+}
+
+
+function AppShortcutRules({ shortcuts }: { shortcuts: Shortcuts }) {
+  const [rules, setRules] = useState<AppShortcuts>({});
+  const [app, setApp] = useState('');
+  const [action, setAction] = useState<HotkeyAction>('clipboard');
+  const [keys, setKeys] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [warning, setWarning] = useState('');
+  const available = shortcuts.recording === null;
+  const [listening, setListening] = useState(false);
+
+
+  useEffect(() => {
+    void getSettings().then((settings) => setRules(settings?.app_shortcuts ?? {}));
+  }, []);
+
+  useEffect(() => {
+    if (!listening || !available) return;
+    void suspendHotkeys(true).catch(() => {
+      setListening(false);
+      setError('Couldn’t record keys.');
+    });
+    const finish = () => {
+      setListening(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') return finish();
+      const combo = acceleratorFromEvent(event);
+      if (!combo) return;
+      setKeys(combo);
+      setWarning('');
+      setError('');
+      finish();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', finish);
+    window.addEventListener('pointerdown', finish);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', finish);
+      window.removeEventListener('pointerdown', finish);
+      void suspendHotkeys(false).catch(() => {});
+    };
+  }, [listening, available]);
+
+  const save = async (name: string, target: HotkeyAction, value: string | null) => {
+    setBusy(true);
+    setError('');
+    try {
+      if (value && !warning) {
+        const conflict = await checkHotkey(target, value);
+        if (conflict) {
+          setWarning(`Also used by ${shortConflictLabel(conflict)}. The app may still handle it.`);
+          return;
+        }
+      }
+      setRules(await saveAppShortcut(name, target, value));
+      setWarning('');
+      setKeys('');
+      shortcuts.changed();
+    } catch (e) {
+      setError(isHotkeyError(e) ? hotkeyErrorText(e, value ?? '') : errMsg(e, 'Couldn’t save app shortcut.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="ev-kb-group">
+      <summary className="ev-kb-group-head">App shortcuts ({Object.keys(rules).length})</summary>
+      <p className="ev-set-hint">Use the app’s menu bar name. Leave the keys to that app or choose different keys for Eavesy. Remove a rule to restore the global shortcut.</p>
+      <div className="ev-kb-inline-bar">
+        <label className="ev-kb-search">
+          <input aria-label="App name" placeholder="ChatGPT" value={app} disabled={busy}
+            onChange={e => { setApp(e.target.value); setWarning(''); }} />
+        </label>
+        <Select label="Action" value={action} disabled={busy}
+          options={SHORTCUT_GROUPS.flatMap(group => group.items.map(item => ({ value: item.action, label: item.label })))}
+          onChange={next => { setAction(next); setKeys(''); setWarning(''); }} />
+      </div>
+      <div className="ev-kb-inline-bar">
+        <Button size="sm" variant="quiet" disabled={busy || !app.trim() || listening}
+          onClick={() => void save(app, action, '')}>Let app handle keys</Button>
+        <Button size="sm" variant="outline" disabled={busy || !!shortcuts.recording}
+          onClick={() => { setListening(true); }}>
+          {listening ? 'Press keys…' : keys ? keysText(keys) : 'Choose Eavesy keys'}
+        </Button>
+        {keys ? <Button size="sm" variant="primary" disabled={busy || !app.trim() || listening}
+          onClick={() => void save(app, action, keys)}>{warning ? 'Use anyway' : 'Save'}</Button> : null}
+      </div>
+      {warning ? <div role="alert" className="ev-kb-inline-bar" data-tone="warn">{warning}</div> : null}
+      {error ? <div role="alert" className="ev-kb-inline-bar" data-tone="error">{error}</div> : null}
+      {Object.entries(rules).map(([name, actions]) => Object.entries(actions).map(([key, value]) => (
+        <div key={name + '/' + key} className="ev-kb-inline-bar">
+          <span>{name} · {SHORTCUT_LABELS[key as HotkeyAction]} · {value ? keysText(value) : 'App handles keys'}</span>
+          <Button size="sm" variant="quiet" disabled={busy} onClick={() => void save(name, key as HotkeyAction, null)}>Remove</Button>
+        </div>
+      )))}
+    </details>
   );
 }

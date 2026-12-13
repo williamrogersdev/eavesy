@@ -103,7 +103,17 @@ extern "C" fn receive(_: *mut c_void, kind: u32, event: *mut c_void, info: *mut 
         if kind == FLAGS_CHANGED {
             if CHORD_FIRED.swap(false, Ordering::SeqCst) { context.gesture.cancelled = true; }
             if context.gesture.flags(CGEventGetFlags(event), Instant::now()) {
-                match ACTION.load(Ordering::SeqCst) {
+                let mode = ACTION.load(Ordering::SeqCst);
+                let target = match mode {
+                    1 => Some(Action::Toggle), 2 => Some(Action::Dictation), TALK => Some(Action::Assistant), _ => None,
+                };
+                if let Some(action) = target {
+                    if crate::hotkeys::test_event(action, true) {
+                        crate::hotkeys::test_event(action, false);
+                        return;
+                    }
+                }
+                match mode {
                     1 => crate::hotkeys::toggle_launcher(&context.app),
                     2 => crate::hotkeys::trigger_dictation(&context.app),
                     TALK => crate::dictate::toggle_talk(&context.app),
@@ -172,19 +182,11 @@ fn slot(action: Action) -> usize {
 /// The same handlers a registered shortcut uses: open Eavesy on press, and
 /// hold-or-tap for the two talk shortcuts.
 fn chord_down(app: &AppHandle, slot: usize) {
-    match slot {
-        0 => crate::hotkeys::toggle_launcher(app),
-        1 => crate::dictate::key_down(app),
-        _ => crate::dictate::talk_key_down(app),
-    }
+    crate::hotkeys::fire(app, [Action::Toggle, Action::Dictation, Action::Assistant][slot], true);
 }
 
 fn chord_up(app: &AppHandle, slot: usize) {
-    match slot {
-        0 => {}
-        1 => crate::dictate::key_up(app),
-        _ => crate::dictate::talk_key_up(app),
-    }
+    crate::hotkeys::fire(app, [Action::Toggle, Action::Dictation, Action::Assistant][slot], false);
 }
 
 fn any_chord() -> bool {

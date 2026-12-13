@@ -76,46 +76,12 @@ pub fn lookup(accelerator: &str, common: bool) -> Option<Conflict> {
     }
 }
 
-/// What else uses each saved shortcut, for the notes Settings keeps under
-/// them. ⌘ combinations most apps use are left out: choosing one meant
-/// clicking "Use anyway".
-pub fn check_saved(current: &Bindings) -> SavedConflicts {
-    SavedConflicts {
-        toggle: lookup(current.get(Action::Toggle), false),
-        spotlight: lookup(current.get(Action::Spotlight), false),
-        dictation: lookup(current.get(Action::Dictation), false),
-        assistant: lookup(current.get(Action::Assistant), false),
-        screen: lookup(current.get(Action::Screen), false),
-        clipboard: lookup(current.get(Action::Clipboard), false),
-        screenshots: lookup(current.get(Action::Screenshots), false),
-        downloads: lookup(current.get(Action::Downloads), false),
-        fill: lookup(current.get(Action::Fill), false),
-        note: lookup(current.get(Action::Note), false),
-        overview: lookup(current.get(Action::Overview), false),
-        screen_context: lookup(current.get(Action::ScreenContext), false),
-        screenshot: lookup(current.get(Action::Screenshot), false),
-        meeting: lookup(current.get(Action::Meeting), false),
-        voice_note: lookup(current.get(Action::VoiceNote), false),
-    }
-}
+/// Keep common shortcuts visible after saving. Acceptance is not evidence
+/// that a focused app has stopped using those keys.
+pub type SavedConflicts = std::collections::BTreeMap<&'static str, Option<Conflict>>;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SavedConflicts {
-    pub toggle: Option<Conflict>,
-    pub spotlight: Option<Conflict>,
-    pub dictation: Option<Conflict>,
-    pub assistant: Option<Conflict>,
-    pub screen: Option<Conflict>,
-    pub clipboard: Option<Conflict>,
-    pub screenshots: Option<Conflict>,
-    pub downloads: Option<Conflict>,
-    pub fill: Option<Conflict>,
-    pub note: Option<Conflict>,
-    pub overview: Option<Conflict>,
-    pub screen_context: Option<Conflict>,
-    pub screenshot: Option<Conflict>,
-    pub meeting: Option<Conflict>,
-    pub voice_note: Option<Conflict>,
+pub fn check_saved(current: &Bindings) -> SavedConflicts {
+    Action::ALL.into_iter().map(|action| (action.key(), lookup(current.get(action), true))).collect()
 }
 
 /// Sentences for the startup notice about saved shortcuts another app also
@@ -426,6 +392,9 @@ fn common_name(mods: Modifiers, key: Code) -> Option<&'static str> {
     if mods != Modifiers::SUPER { return None; }
     use Code::*;
     Some(match key {
+        KeyB => "Bold", KeyG => "Find Next", KeyI => "Italic", KeyU => "Underline",
+        KeyK => "Insert Link", KeyL => "Address Bar", KeyE => "Use Selection for Find",
+        KeyJ => "Jump to Selection", KeyY => "History",
         KeyC => "Copy", KeyV => "Paste", KeyX => "Cut", KeyA => "Select All", KeyZ => "Undo",
         KeyS => "Save", KeyQ => "Quit", KeyW => "Close", KeyN => "New", KeyO => "Open",
         KeyP => "Print", KeyF => "Find", KeyT => "New Tab", KeyH => "Hide", KeyM => "Minimize",
@@ -533,6 +502,20 @@ mod tests {
             assert_eq!(globe_name(mods, key), None);
         }
         assert_eq!(common_name(Modifiers::SUPER, Code::KeyV), Some("Paste"));
+    }
+
+    #[test]
+    fn saved_shortcuts_include_every_action_and_keep_editor_warnings() {
+        let bindings = Bindings { clipboard: "Cmd+B".into(), screenshots: "Cmd+G".into(), ..Bindings::defaults() };
+        let saved = check_saved(&bindings);
+        for action in Action::ALL {
+            assert!(saved.contains_key(action.key()));
+        }
+        for (action, name) in [(Action::Clipboard, "Bold"), (Action::Screenshots, "Find Next")] {
+            let Ok(Some(Keys::Plain { mods, key })) = keys(bindings.get(action)) else { panic!() };
+            assert_eq!(common_name(mods, key), Some(name));
+            assert!(saved[action.key()].is_some());
+        }
     }
 
     #[test]

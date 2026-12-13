@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- Test a saved shortcut in Settings or another app without running its action.
+  Settings shows failed registrations, keeps common shortcut warnings visible
+  and suggests alternatives for conflicts.
+- On Mac, let a specific app keep its own keys or choose another shortcut for
+  Eavesy in that app under Settings → Shortcuts → App shortcuts.
+
 ## [0.21.0] - 2026-12-12 - desktop
 
 ### Added
