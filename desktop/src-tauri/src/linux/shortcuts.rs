@@ -133,6 +133,13 @@ mod tests {
     #[test]
     fn every_default_shortcut_can_be_asked_for() {
         for action in Action::ALL {
+            // Undo uses the Mac accessibility API to verify the previous
+            // insertion. It must leave desktop shortcuts alone on Linux.
+            if action == Action::UndoLast {
+                assert_eq!(action.default_accelerator(), "");
+                assert_eq!(crate::hotkeys::keys(action.default_accelerator()), Ok(None));
+                continue;
+            }
             assert!(trigger(&crate::hotkeys::parse_accelerator(action.default_accelerator()).unwrap()).is_some(), "{action:?}");
         }
     }
