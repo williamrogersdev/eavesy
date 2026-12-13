@@ -955,6 +955,7 @@ mod mac {
             pasted,
             stopped,
             move |original, corrected| {
+                crate::writing::observe(&feedback_app, original, corrected);
                 crate::learning::feedback(&feedback_app, original, corrected)
             },
             move |value| crate::learning::notify(&app, value),

@@ -53,6 +53,7 @@ import { AGENT_INSTRUCTIONS } from '@/lib/agent-instructions';
 import type { SetupPermissionKind } from './use-setup-permissions';
 import { DictionarySettings } from '@/components/dictionary/dictionary-settings';
 import { SnippetsSettings } from '@/components/snippets/snippets-settings';
+import { WritingSettings } from './writing-settings';
 import { DictationCard, LanguagesCard, ModelsCard, ProjectsSettings, useAccountPrefs, useProjects, WordsCard } from './account-settings';
 import { AiProvidersCard } from './ai-providers-settings';
 import { AssistantSettings } from './assistant-settings';
@@ -956,6 +957,9 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
             <Switch label="Save battery during transcription" checked={!fastWords} disabled={!settings}
               hint="Turn off the faster preview. Live words may appear about a second later."
               onCheckedChange={on => changeLook(previewLines, translucent, !on)} />
+          </Section>}
+          {isDesktop() && settings?.writing && <Section title="Writing on this device">
+            <WritingSettings initial={settings.writing} instant={delivery === 'instant'} />
           </Section>}
           {account
             ? <DictationCard account={accountPrefs} projects={projects} onOpenProject={(id) => { setOpenProject(id); setSection('projects'); }} />

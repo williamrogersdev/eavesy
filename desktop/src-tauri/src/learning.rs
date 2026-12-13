@@ -108,6 +108,7 @@ pub async fn correct_recording(
         // the exact corrected text is still current, without rewriting the files.
         if current == Some(original.as_str()) {
             crate::store::correct_transcript(&app, &id, &original, &corrected)?;
+            crate::writing::observe(&app, &original, &corrected);
             let _ = app.emit("recordings:updated", ());
         }
         let context_warning = if recording.has_video && recording.source == "screen" {

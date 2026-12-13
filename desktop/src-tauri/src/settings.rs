@@ -214,6 +214,8 @@ pub struct Settings {
     pub type_as_you_talk: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_mode: Option<crate::performance::Mode>,
+    #[serde(default)]
+    pub writing: crate::writing::Preferences,
     /// Eavesy says when a Claude Code session finishes or needs you, and sends
     /// the reply you approve back into it (off unless turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -492,6 +494,7 @@ impl Default for Settings {
             hud_result_preview: None,
             type_as_you_talk: None,
             delivery_mode: None,
+            writing: Default::default(),
             agent_voice: None,
             agent_hold_secs: None,
             agent_messages: None,
