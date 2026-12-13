@@ -1064,6 +1064,7 @@ export interface Settings {
   live_captions?: boolean;
   /** Keep what's copied, on this Mac, for the clipboard panel. Absent means on. */
   clipboard_history?: boolean;
+  clipboard_exclusions?: string[];
   /** Copy new macOS screenshots into the history. Absent means on. */
   add_screenshots?: boolean;
   /** Snapshots of shared screens in meetings. Absent means on. */
@@ -1416,6 +1417,10 @@ export async function setAutoImportScreenshots(enabled: boolean): Promise<void> 
 }
 
 /** Starts or stops keeping what's copied (clipboard.rs). What was already kept stays until cleared. */
+export async function setClipboardExclusions(names: string): Promise<string[]> {
+  return await invoke<string[]>('set_clipboard_exclusions', { names });
+}
+
 export async function setClipboardHistory(enabled: boolean): Promise<void> {
   await invoke('set_clipboard_history', { enabled });
 }

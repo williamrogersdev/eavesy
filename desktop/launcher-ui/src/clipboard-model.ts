@@ -6,7 +6,7 @@ export const VIEW_ORDER: readonly View[] = ['clipboard', 'screenshots', 'downloa
 export type ClipKind = 'text' | 'link' | 'image' | 'file';
 export type DownloadKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'document' | 'text' | 'app' | 'folder' | 'file';
 
-export interface Clip { id: number; kind: ClipKind; title: string; lastMs: number }
+export interface Clip { source?: string | null; id: number; kind: ClipKind; title: string; lastMs: number }
 export interface ClipDetail {
   id: number; kind: ClipKind; text: string; source: string | null;
   firstMs: number; lastMs: number; times: number;
@@ -143,4 +143,21 @@ export function downloadFacts(detail: DownloadDetail, now: number): [string, str
 /** The footer's main action: "Paste to Claude", or just "Paste" when the app isn't known. */
 export function pasteLabel(target: string | null): string {
   return target ? `Paste to ${target}` : 'Paste';
+}
+
+// Keep keyboard order and split sessions after a ten-minute gap.
+export function clipGroups(rows: Clip[], now: number) {
+  const groups: { label: string; rows: Clip[] }[] = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    const prev = last?.rows.at(-1);
+    if (last && prev && row.source && row.source === prev.source && prev.lastMs - row.lastMs < 600000
+        && startOfDay(row.lastMs) === startOfDay(prev.lastMs)) last.rows.push(row);
+    else groups.push({ label: dayLabel(row.lastMs, now), rows: [row] });
+  }
+  return groups.map((group, index) => ({
+    ...group,
+    label: group.rows.length > 1 ? group.label + ' · ' + group.rows[0].source + ' · ' + group.rows.length
+      : groups[index - 1]?.label === group.label && groups[index - 1].rows.length === 1 ? '' : group.label,
+  }));
 }

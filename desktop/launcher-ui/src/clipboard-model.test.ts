@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dayLabel, downloadFacts, downloadKindLabel, facts, groupByDay, keep, nextView, pasteLabel, size, step, type ClipDetail, type DownloadDetail } from './clipboard-model';
+import { clipGroups, dayLabel, downloadFacts, downloadKindLabel, facts, groupByDay, keep, nextView, pasteLabel, size, step, type ClipDetail, type DownloadDetail } from './clipboard-model';
 
 const NOON = new Date(2026, 10, 12, 12, 0).getTime();
 const HOUR = 3_600_000;
@@ -105,4 +105,11 @@ test('download facts describe kind, when it arrived, and file size', () => {
   expect(downloadFacts(pdf, NOON).map(([label]) => label)).toEqual(['Kind', 'Added', 'Size']);
   expect(downloadFacts(pdf, NOON)[0][1]).toBe('PDF document');
   expect(downloadFacts({ ...pdf, kind: 'folder', ext: '', isDir: true, bytes: 0 }, NOON).map(([label]) => label)).toEqual(['Kind', 'Added']);
+});
+
+test('session groups keep selection order across app and time changes', () => {
+  const rows = ['Mail', 'Mail', 'Mail', 'Safari'].map((source, id) => ({
+    id, source, kind: 'text' as const, title: 'sample', lastMs: NOON - id * 1000 - (id > 1 ? HOUR : 0),
+  }));
+  expect(clipGroups(rows, NOON).map(group => group.rows.map(row => row.id))).toEqual([[0, 1], [2], [3]]);
 });

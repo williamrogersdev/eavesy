@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- Find “links from Safari today” or quote a literal search. Shift-Return
+  queues items for one paste in plain text, Markdown or formatted paragraphs.
+  Undo a removal for ten seconds. On Mac, extract and search image text locally.
+- Skip clipboard history while selected apps are frontmost. Rapid app switches
+  can affect detection. Disable history for sensitive work.
+
 - Choose a writing style per app and add local spellings. Optionally review repeated edits, adapt message length and correct weekdays by voice.
 
 - Paste the last dictation again with ⌥⇧P. On Mac, ⌃⌥⇧Z removes the unchanged
