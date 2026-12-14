@@ -52,7 +52,7 @@ costs before publishing an adapter. Preserve raw text for recovery.
 ## Results on December 14, 2026
 
 The first 24 sentences were used for development. The other 24 in
-`holdout.json` were withheld from training. The same single synthetic voice
+`holdout.json` were withheld from training. The guard and desktop rules were revised after inspecting those results, so only the raw adapter score reflects a held-out evaluation. The same single synthetic voice
 was used for both recognition engines on the development set. This small
 English sample does not represent accents, background noise or live capture.
 
@@ -87,7 +87,7 @@ python report.py
 ```
 
 The preview scripts use a temporary loopback Vite server on port 15748 and
-Playwright Chromium. Check the port is free first. Run `node review.mjs` to
+Playwright Chromium. Check the port is free first or set VOICE_PREVIEW_PORT. Run `node review.mjs` to
 exercise settings and reference selection. Run `node demo.mjs` with ffmpeg
 available to render a staged 30-second walkthrough to `out/demo/voice.mp4`.
 Set CHROMIUM_BIN and FFMPEG for alternate executable locations. The sample

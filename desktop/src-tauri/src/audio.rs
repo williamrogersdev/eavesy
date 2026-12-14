@@ -1490,6 +1490,7 @@ pub fn stop_capture(
     if let Err(error) = &result {
         crate::telemetry::capture("capture.stop", error);
         if error != NO_ACTIVE_CAPTURE {
+            crate::dictation::disarm(&session_id);
             if !show_stop_failed(&app, &session_id, error) {
                 // The words were already pasted (Done), or the user moved on:
                 // say what went wrong without taking that back. Whether the

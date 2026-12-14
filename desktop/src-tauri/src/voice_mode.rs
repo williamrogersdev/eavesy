@@ -30,10 +30,9 @@ fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
 
 pub fn begin(id: &str, mode: VoiceMode) {
     let mut pending = sessions();
-    // Silent, cancelled and assistant captures may never have a delivery.
-    if pending.len() >= 32 {
-        pending.remove(0);
-    }
+    // A pending transcript owns its choice until delivery or disarm.
+    // A burst of other captures cannot evict an active review.
+    pending.retain(|s| s.id != id);
     pending.push(Session {
         id: id.to_owned(),
         mode,
@@ -193,23 +192,41 @@ fn history(app: &AppHandle, id: &str, text: &str) -> Vec<serde_json::Value> {
     if terms.is_empty() && !yesterday {
         return Vec::new();
     }
+    let roots = [
+        crate::fs_writer::recordings_root(app),
+        crate::screen_context::captures_root_folder(app),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| p.canonicalize().ok())
+    .collect::<Vec<_>>();
     let query = (!terms.is_empty()).then_some(terms.as_str());
     crate::store::query_for_assistant(app, query, since, until, &[], 6)
         .unwrap_or_default().into_iter().filter(|hit| hit.id != id).take(4)
         .map(|hit| {
             let screenshot = crate::store::get(app, &hit.id).ok().flatten()
                 .and_then(|row| row.folder_path)
-                 .and_then(|dir| {
-                    ["screenshot.jpg", "screenshot.png", "image.png"].into_iter()
-                        .map(|name| std::path::Path::new(&dir).join(name))
-                        .find(|path| path.is_file())
-                });
+                .and_then(|dir| reference_image(std::path::Path::new(&dir), &roots));
             serde_json::json!({
                 "title": hit.title, "date": hit.started_at_ms,
                 "excerpt": hit.excerpt.or(hit.summary).unwrap_or_default().chars().take(400).collect::<String>(),
                 "screenshot": screenshot,
             })
         }).collect()
+}
+
+fn reference_image(
+    dir: &std::path::Path,
+    roots: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    if !roots.iter().any(|root| dir.starts_with(root)) {
+        return None;
+    }
+    ["screenshot.jpg", "screenshot.png", "image.png"]
+        .into_iter()
+        .filter_map(|name| dir.join(name).canonicalize().ok())
+        .find(|path| path.starts_with(&dir) && path.is_file())
 }
 
 pub fn review(
@@ -293,6 +310,12 @@ mod tests {
     #[test]
     fn choices_are_bound_to_one_capture() {
         begin("first", VoiceMode::ShowAndTell);
+        for n in 0..64 {
+            begin(&format!("burst-{n}"), VoiceMode::Clean);
+        }
+        for n in 0..64 {
+            assert_eq!(finish(&format!("burst-{n}")).0, VoiceMode::Clean);
+        }
         begin("second", VoiceMode::Developer);
         assert!(mode_for("first").review());
         assert_ne!(mode_for("second"), VoiceMode::Dictate);
@@ -302,6 +325,26 @@ mod tests {
         assert!(mode_for("first").review());
         assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
         assert_eq!(finish("first"), (VoiceMode::Dictate, None));
+    }
+    #[test]
+    fn references_stay_in_capture_folders() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let allowed = root.join("captures");
+        std::fs::create_dir_all(&allowed).unwrap();
+        let allowed = allowed.canonicalize().unwrap();
+        let roots = std::slice::from_ref(&allowed);
+        let outside = root.join("image.png");
+        std::fs::write(&outside, b"fixture").unwrap();
+        assert_eq!(reference_image(&root, roots), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, allowed.join("screenshot.jpg")).unwrap();
+            assert_eq!(reference_image(&allowed, roots), None);
+        }
+        let inside = allowed.join("screenshot.png");
+        std::fs::write(&inside, b"fixture").unwrap();
+        assert_eq!(reference_image(&allowed, roots), Some(inside));
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn defaults_and_review() {

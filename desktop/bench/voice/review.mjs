@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from '../../launcher-ui/node_modules/vite/dist/node/index.js';
 const { chromium } = createRequire(new URL('../../../web/package.json', import.meta.url))('@playwright/test');
 const root = fileURLToPath(new URL('../../launcher-ui/', import.meta.url));
-const server = await createServer({ root, server: { host: '127.0.0.1', port: 15748, strictPort: true } });
+const server = await createServer({ root, server: { host: '127.0.0.1', port: Number(process.env.VOICE_PREVIEW_PORT || 15748), strictPort: true } });
 let browser;
 try {
   await server.listen();
@@ -31,7 +31,7 @@ try {
     id, voice_mode: 'recall', voice_only: true, app_name: 'Eavesy Voice', voice_note: note,
     permissions: { screen: false, accessibility: false },
     references: [
-      { title: 'Design review', date: 1700000000000, excerpt: 'Keep mobile unchanged.', screenshot: '/tmp/design.jpg' },
+      { title: 'Design review', date: 1700000000000, excerpt: 'Keep mobile unchanged.\n' + String.fromCharCode(96).repeat(3) + '\n# A title', screenshot: '/tmp/design.jpg' },
       { title: 'Other notes', date: 1700000000000, excerpt: 'Never include this.' },
     ],
   }), { id, note });
@@ -49,10 +49,21 @@ try {
   await page.waitForFunction(() => window.__evMock.copiedText);
   const copied = await page.evaluate(() => window.__evMock.copiedText);
   assert.match(copied, /^Move Settings down\./);
-  assert.match(copied, /> Keep mobile unchanged\./);
-  assert.match(copied, /> \/tmp\/design.jpg/);
+  assert.match(copied, /Keep mobile unchanged\./);
+  assert.match(copied, /\/tmp\/design.jpg/);
   assert.doesNotMatch(copied, /Never include|Original note/);
-  console.log('Passed all six settings choices, draft isolation and reference opt-in');
+  assert.ok(copied.includes(String.fromCharCode(96).repeat(4)));
+  await page.goto(base + '?mock');
+  await page.waitForSelector('.ev-history');
+  await review('three', 'Review desktop.');
+  await ref.click();
+  await page.getByRole('switch', { name: /Sync to Eavesy Cloud/ }).click();
+  await page.getByRole('button', { name: /Copy for Agent/ }).click();
+  await page.waitForFunction(() => window.__evMock.copiedText);
+  const synced = await page.evaluate(() => window.__evMock.copiedText);
+  assert.match(synced, /Keep mobile unchanged/);
+  assert.doesNotMatch(synced, /design.jpg|Never include/);
+  console.log('Passed mode choices, draft isolation, reference opt-in, Markdown fencing and synced path omission');
 } finally {
   await browser?.close();
   await server.close();

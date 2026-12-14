@@ -981,10 +981,18 @@ async fn poll_result<R: Runtime>(
             let armed = crate::dictation::is_armed(&session.id);
             // Words for Eavesy: it shows its own answer on the pill.
             let for_eavesy = crate::assistant::voice::is_for(&session.id);
-            crate::dictation::deliver(app, &session.id, &spoken);
+            // Non-default Voice modes own their target through local recognition
+            // or the bounded Whisper request. Sync still saves the transcript.
+            // Their delivery takes the target, and every error disarms it.
+            let voice_pending = !for_eavesy && crate::voice_mode::mode_for(&session.id) != crate::voice_mode::VoiceMode::Dictate;
+            if voice_pending {
+                tracing::debug!("synced transcript saved while Voice delivery is pending");
+            } else {
+                crate::dictation::deliver(app, &session.id, &spoken);
+            }
             // Check-and-set under the HUD's own lock: a dismissal or a new
             // recording that lands in between must win.
-            if !for_eavesy {
+            if !for_eavesy && !voice_pending {
                 let finished = finished_state(&session.id, armed, &spoken);
                 crate::hud::set_state_if(app, finished, |now| {
                     now.session_id.as_deref() == Some(session.id.as_str())

@@ -42,6 +42,7 @@ pub fn paste_with_whisper(app: AppHandle, id: String, audio: PathBuf, heard_on_d
             return;
         }
         let Some(credential) = settings::device_credential(&app) else {
+            crate::dictation::disarm(&id);
             no_paste(&app, &id, "Saved. Sign in to have it typed for you");
             return;
         };

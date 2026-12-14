@@ -9,7 +9,7 @@ const { chromium } = createRequire(new URL('../../../web/package.json', import.m
 const root = fileURLToPath(new URL('../../launcher-ui/', import.meta.url));
 const out = fileURLToPath(new URL('./out/demo/', import.meta.url));
 mkdirSync(out, {recursive:true});
-const server = await createServer({ root, server: { host: '127.0.0.1', port: 15748, strictPort: true } });
+const server = await createServer({ root, server: { host: '127.0.0.1', port: Number(process.env.VOICE_PREVIEW_PORT || 15748), strictPort: true } });
 const mascot = readFileSync(new URL('../../src-tauri/icons/mascot.svg', import.meta.url)).toString('base64');
 const speech = [
   [0.3, 'Hold the shortcut and describe the change.'],
