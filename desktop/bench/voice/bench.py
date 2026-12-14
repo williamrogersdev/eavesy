@@ -1,6 +1,8 @@
 """Synthetic-only Mac benchmark. Never searches a user's capture library."""
 import argparse
+from unittest.mock import patch
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -53,7 +55,14 @@ def main():
     args = parser.parse_args()
     raw, clean, groups = map(list, zip(*(HOLDOUT if args.holdout else CASES)))
     if args.engine == "desktop":
-        rows = json.loads((ROOT / "desktop-results.json").read_text())
+        results = ROOT / "desktop-results.json"
+        sources = [ROOT / "cases.json", ROOT / "holdout.json",
+                   *(ROOT.parent.parent / "src-tauri" / "src" / f for f in ("voice_mode.rs", "transcribe.rs", "writing.rs", "dictation.rs", "vocabulary.rs", "snippets.rs"))]
+        export = json.loads(results.read_text()) if results.exists() else {}
+        digest = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()
+        if not isinstance(export, dict) or export.get("sha256") != digest:
+            parser.error("Missing or stale desktop output. Run cargo test --locked export_voice_bench -- --ignored in desktop/src-tauri.")
+        rows = export["rows"]
         rows = [r for r in rows if r[0] in raw]
         assert [r[0] for r in rows] == raw
         run("desktop", {r[0]: r[1] for r in rows}.__getitem__, raw, clean, groups, [r[2] for r in rows])
@@ -69,7 +78,7 @@ def main():
         run("refine" if args.adapter else BASE, predict, raw, clean, groups)
     else:
         import imageio_ffmpeg
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ):
             path = Path(folder)
             (path / "ffmpeg").symlink_to(imageio_ffmpeg.get_ffmpeg_exe())
             os.environ["PATH"] = folder + os.pathsep + os.environ["PATH"]

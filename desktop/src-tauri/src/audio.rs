@@ -1457,6 +1457,7 @@ fn stopped_on_its_own(app: &AppHandle, session_id: &str, warning: Option<String>
         ),
         Err(error) if error == NO_ACTIVE_CAPTURE => return,
         Err(error) => {
+            crate::dictation::disarm(session_id);
             show_stop_failed(app, session_id, &error);
             ("Recording failed", error)
         }
@@ -1490,6 +1491,7 @@ pub fn stop_capture(
     if let Err(error) = &result {
         crate::telemetry::capture("capture.stop", error);
         if error != NO_ACTIVE_CAPTURE {
+            crate::dictation::disarm(&session_id);
             if !show_stop_failed(&app, &session_id, error) {
                 // The words were already pasted (Done), or the user moved on:
                 // say what went wrong without taking that back. Whether the

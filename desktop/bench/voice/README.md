@@ -56,6 +56,10 @@ The first 24 sentences were used for development. The other 24 in
 was used for both recognition engines on the development set. This small
 English sample does not represent accents, background noise or live capture.
 
+The raw adapter and base model were evaluated before inspecting the holdout outputs.
+The desktop formatter and guard were revised after seeing them. Their scores
+are regression results on known examples.
+
 | Local recognition | Word error rate | Median | p90 |
 | --- | ---: | ---: | ---: |
 | Whisper tiny.en MLX | 16.06% | 43 ms | 68 ms |
@@ -87,7 +91,7 @@ python report.py
 ```
 
 The preview scripts use a temporary loopback Vite server on port 15748 and
-Playwright Chromium. Check the port is free first. Run `node review.mjs` to
+Playwright Chromium. Check the port is free first or set VOICE_PREVIEW_PORT. Run `node review.mjs` to
 exercise settings and reference selection. Run `node demo.mjs` with ffmpeg
 available to render a staged 30-second walkthrough to `out/demo/voice.mp4`.
 Set CHROMIUM_BIN and FFMPEG for alternate executable locations. The sample

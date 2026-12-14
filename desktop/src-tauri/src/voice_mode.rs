@@ -20,6 +20,15 @@ struct Session {
     id: String,
     mode: VoiceMode,
     pid: Option<i32>,
+    stopped: Option<std::time::Instant>,
+}
+
+impl Session {
+    fn expired(&self, now: std::time::Instant) -> bool {
+        self.stopped.is_some_and(|stop| {
+            now.saturating_duration_since(stop) >= crate::dictation::DELIVER_WINDOW
+        })
+    }
 }
 
 static SESSIONS: std::sync::Mutex<Vec<Session>> = std::sync::Mutex::new(Vec::new());
@@ -30,14 +39,21 @@ fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
 
 pub fn begin(id: &str, mode: VoiceMode) {
     let mut pending = sessions();
-    // Silent, cancelled and assistant captures may never have a delivery.
-    if pending.len() >= 32 {
-        pending.remove(0);
-    }
+    // A pending transcript owns its choice until delivery or disarm.
+    // A burst of other captures cannot evict an active review.
+    let now = std::time::Instant::now();
+    pending.retain(|s| {
+        if s.expired(now) {
+            tracing::warn!("expired abandoned Voice delivery");
+            return false;
+        }
+        s.id != id
+    });
     pending.push(Session {
         id: id.to_owned(),
         mode,
         pid: None,
+        stopped: None,
     });
 }
 
@@ -49,14 +65,21 @@ pub fn mode_for(id: &str) -> VoiceMode {
         .unwrap_or_default()
 }
 
+pub fn owns_delivery(id: &str) -> bool {
+    mode_for(id) != VoiceMode::Dictate
+}
+
 pub fn at_stop(id: &str) {
     // A design canvas may have no text field, so use its app independently
     // of the normal paste target. Never capture a different app after a wait.
-    if mode_for(id) == VoiceMode::ShowAndTell {
-        let pid = crate::app_menu::frontmost().map(|(pid, _)| pid);
-        if let Some(s) = sessions().iter_mut().find(|s| s.id == id) {
-            s.pid = pid;
-        }
+    let pid = if mode_for(id) == VoiceMode::ShowAndTell {
+        crate::app_menu::frontmost().map(|(pid, _)| pid)
+    } else {
+        None
+    };
+    if let Some(s) = sessions().iter_mut().find(|s| s.id == id) {
+        s.pid = pid;
+        s.stopped = Some(std::time::Instant::now());
     }
 }
 
@@ -193,23 +216,41 @@ fn history(app: &AppHandle, id: &str, text: &str) -> Vec<serde_json::Value> {
     if terms.is_empty() && !yesterday {
         return Vec::new();
     }
+    let roots = [
+        crate::fs_writer::recordings_root(app),
+        crate::screen_context::captures_root_folder(app),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| p.canonicalize().ok())
+    .collect::<Vec<_>>();
     let query = (!terms.is_empty()).then_some(terms.as_str());
     crate::store::query_for_assistant(app, query, since, until, &[], 6)
         .unwrap_or_default().into_iter().filter(|hit| hit.id != id).take(4)
         .map(|hit| {
             let screenshot = crate::store::get(app, &hit.id).ok().flatten()
                 .and_then(|row| row.folder_path)
-                 .and_then(|dir| {
-                    ["screenshot.jpg", "screenshot.png", "image.png"].into_iter()
-                        .map(|name| std::path::Path::new(&dir).join(name))
-                        .find(|path| path.is_file())
-                });
+                .and_then(|dir| reference_image(std::path::Path::new(&dir), &roots));
             serde_json::json!({
                 "title": hit.title, "date": hit.started_at_ms,
                 "excerpt": hit.excerpt.or(hit.summary).unwrap_or_default().chars().take(400).collect::<String>(),
                 "screenshot": screenshot,
             })
         }).collect()
+}
+
+fn reference_image(
+    dir: &std::path::Path,
+    roots: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    if !roots.iter().any(|root| dir.starts_with(root)) {
+        return None;
+    }
+    ["screenshot.jpg", "screenshot.png", "image.png"]
+        .into_iter()
+        .filter_map(|name| dir.join(name).canonicalize().ok())
+        .find(|path| path.starts_with(&dir) && path.is_file())
 }
 
 pub fn review(
@@ -293,6 +334,12 @@ mod tests {
     #[test]
     fn choices_are_bound_to_one_capture() {
         begin("first", VoiceMode::ShowAndTell);
+        for n in 0..64 {
+            begin(&format!("burst-{n}"), VoiceMode::Clean);
+        }
+        for n in 0..64 {
+            assert_eq!(finish(&format!("burst-{n}")).0, VoiceMode::Clean);
+        }
         begin("second", VoiceMode::Developer);
         assert!(mode_for("first").review());
         assert_ne!(mode_for("second"), VoiceMode::Dictate);
@@ -302,6 +349,55 @@ mod tests {
         assert!(mode_for("first").review());
         assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
         assert_eq!(finish("first"), (VoiceMode::Dictate, None));
+    }
+    #[test]
+    fn sync_defers_until_delivery_or_disarm() {
+        let id = "sync-waits";
+        begin(id, VoiceMode::Recall);
+        at_stop(id);
+        assert!(owns_delivery(id));
+        crate::dictation::disarm(id);
+        assert!(!owns_delivery(id));
+        begin(id, VoiceMode::Clean);
+        at_stop(id);
+        assert!(owns_delivery(id));
+        assert_eq!(finish(id).0, VoiceMode::Clean);
+        assert!(!owns_delivery(id));
+    }
+    #[test]
+    fn expiry_starts_only_when_capture_stops() {
+        let mut session = Session {
+            id: "long".into(),
+            pid: None,
+            mode: VoiceMode::Recall,
+            stopped: None,
+        };
+        let now = std::time::Instant::now();
+        let deadline = now + crate::dictation::DELIVER_WINDOW;
+        assert!(!session.expired(deadline));
+        session.stopped = Some(now);
+        assert!(!session.expired(now));
+        assert!(session.expired(deadline));
+    }
+    #[test]
+    fn references_stay_in_capture_folders() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let allowed = root.join("captures");
+        std::fs::create_dir_all(&allowed).unwrap();
+        let allowed = allowed.canonicalize().unwrap();
+        let roots = std::slice::from_ref(&allowed);
+        let outside = root.join("image.png");
+        std::fs::write(&outside, b"fixture").unwrap();
+        assert_eq!(reference_image(&root, roots), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, allowed.join("screenshot.jpg")).unwrap();
+            assert_eq!(reference_image(&allowed, roots), None);
+        }
+        let inside = allowed.join("screenshot.png");
+        std::fs::write(&inside, b"fixture").unwrap();
+        assert_eq!(reference_image(&allowed, roots), Some(inside));
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn defaults_and_review() {
@@ -331,12 +427,27 @@ fn export_voice_bench() {
             (input, output, start.elapsed().as_secs_f64() * 1000.0)
         })
         .collect();
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for source in [
+        include_str!("../../bench/voice/cases.json"),
+        include_str!("../../bench/voice/holdout.json"),
+        include_str!("voice_mode.rs"),
+        include_str!("transcribe.rs"),
+        include_str!("writing.rs"),
+        include_str!("dictation.rs"),
+        include_str!("vocabulary.rs"),
+        include_str!("snippets.rs"),
+    ] {
+        digest.update(source.as_bytes());
+    }
+    let export = serde_json::json!({ "sha256": hex::encode(digest.finalize()), "rows": rows });
     std::fs::write(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../bench/voice/desktop-results.json"
         ),
-        serde_json::to_string_pretty(&rows).unwrap(),
+        serde_json::to_string_pretty(&export).unwrap(),
     )
     .unwrap();
 }

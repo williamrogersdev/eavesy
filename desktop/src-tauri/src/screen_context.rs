@@ -247,8 +247,6 @@ pub fn capture_screen_context(app: AppHandle) -> Result<ScreenContextDraft, Stri
     result
 }
 
-/// Save a captured screen context bundle to `~/Eavesy/Captures/`, update
-/// `latest.md`, add it to the local history, and upload to cloud/MCP when signed in.
 /// Discard only our own temporary snapshot. Saved bundles are never touched.
 #[tauri::command(async)]
 pub fn discard_screen_context(id: String) {
@@ -257,6 +255,8 @@ pub fn discard_screen_context(id: String) {
     }
 }
 
+/// Save a bundle, update latest.md and local history, and sync to cloud/MCP
+/// only when signed in and explicitly requested.
 #[tauri::command(async)]
 pub fn save_screen_context(
     app: AppHandle,
@@ -585,7 +585,7 @@ pub fn build_snapshot_markdown(input: &SnapshotMarkdownInput<'_>) -> String {
     md
 }
 
-fn captures_root_folder(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn captures_root_folder(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(recordings) = fs_writer::recordings_root(app) {
         if let Some(parent) = recordings.parent() {
             return Ok(parent.join("Captures"));
