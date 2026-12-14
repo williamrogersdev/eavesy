@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-14 - desktop
+
+### Added
+
+- Mac app: control Mac buttons from Eavesy with live highlights and review ([#532](https://github.com/williamrogersdev/eavesy/pull/532))
+
 ## [0.22.0] - 2026-12-14 - desktop
 
 - In Talk to Eavesy, ask for a prompt from a copied screenshot and the last
