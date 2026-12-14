@@ -559,9 +559,9 @@ pub fn register_all(app: &AppHandle, settings: &Settings) -> Vec<(Action, String
 }
 
 fn register_bindings(app: &AppHandle, bindings: &Bindings) -> Vec<(Action, String, HotkeyError)> {
-    #[cfg(target_os = "macos")]
-    { *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(bindings.clone()); }
     let failures = bind_actions(app, bindings);
+    #[cfg(target_os = "macos")]
+    remember_active(bindings, &failures);
     *REGISTRATION_ERRORS.lock().unwrap_or_else(|e| e.into_inner()) = failures.iter()
         .map(|(a, key, error)| (a.key(), error.describe(*a, key))).collect();
     failures
@@ -1310,13 +1310,21 @@ pub fn test_event(action: Action, pressed: bool) -> bool {
 }
 
 #[tauri::command]
-pub async fn test_shortcut(action: String) -> Result<bool, String> {
+pub async fn test_shortcut(window: tauri::WebviewWindow, action: String) -> Result<bool, String> {
     let action = Action::parse(&action).map_err(|_| "Unknown shortcut".to_owned())?;
     tauri::async_runtime::spawn_blocking(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let timeout = std::time::Duration::from_secs(10);
         PROBE.lock().unwrap_or_else(|e| e.into_inner()).waiting = Some((action, std::time::Instant::now() + timeout, tx));
-        rx.recv_timeout(timeout).is_ok()
+        let start = std::time::Instant::now();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(150)) {
+                Ok(()) => return true,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+                Err(_) if start.elapsed() >= timeout || !window.is_visible().unwrap_or(false) => return false,
+                Err(_) => {}
+            }
+        }
     }).await.map_err(|e| e.to_string())
 }
 
@@ -1391,10 +1399,43 @@ static PROFILES: Mutex<Option<(Bindings, Profiles)>> = Mutex::new(None);
 #[cfg(target_os = "macos")]
 fn refresh_profiles(settings: &Settings) {
     *PROFILES.lock().unwrap_or_else(|e| e.into_inner()) = Some((Bindings::of(settings), settings.app_shortcuts.clone()));
+    request_profile_refresh();
 }
 
 #[cfg(target_os = "macos")]
+pub fn request_profile_refresh() {
+    if let Some(tx) = PROFILE_REFRESH.get() { let _ = tx.try_send(()); }
+}
+
+#[cfg(target_os = "macos")]
+static PROFILE_REFRESH: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
 static ACTIVE: Mutex<Option<Bindings>> = Mutex::new(None);
+
+#[cfg(any(target_os = "macos", test))]
+fn acquired(bindings: &Bindings, failures: &[(Action, String, HotkeyError)]) -> Bindings {
+    let mut result = bindings.clone();
+    for (action, _, _) in failures { result.set(*action, String::new()); }
+    result
+}
+
+#[test]
+fn failed_keys_are_not_counted_as_registered() {
+    let base = Bindings::of(&Settings::default());
+    let missing = acquired(&base, &[(Action::Clipboard, base.clipboard.clone(), HotkeyError::Taken { by: TakenBy::Other })]);
+    assert_eq!(missing.clipboard, "");
+    assert_eq!(missing.toggle, base.toggle);
+    assert_ne!(missing, base);
+    assert_eq!(acquired(&base, &[]), base);
+}
+
+#[cfg(target_os = "macos")]
+fn remember_active(bindings: &Bindings, failures: &[(Action, String, HotkeyError)]) {
+    // Track only keys actually acquired, so a failed action retries on the
+    // next activation and we never unregister another feature's shortcut.
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(acquired(bindings, failures));
+}
 
 #[cfg(target_os = "macos")]
 #[allow(deprecated, unexpected_cfgs)]
@@ -1403,6 +1444,7 @@ pub fn watch_apps(app: &AppHandle) {
     // Never hold the registration lock on the workspace notification thread.
     // Registering global shortcuts can itself require the main thread.
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _ = PROFILE_REFRESH.set(tx.clone());
     let _ = tx.try_send(());
     let block = block2::RcBlock::new(move |_: *mut objc2::runtime::AnyObject| { let _ = tx.try_send(()); });
     unsafe {
@@ -1415,8 +1457,16 @@ pub fn watch_apps(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
         while rx.recv().is_ok() {
-            if PROFILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|(_, rules)| rules.is_empty()) { continue; }
-            while crate::dictate::holding_shortcut() { std::thread::sleep(std::time::Duration::from_millis(40)); }
+            let waiting = std::time::Instant::now();
+            while crate::dictate::holding_shortcut() && waiting.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            // The key-up requests a fresh check for a genuine long hold.
+            // After a missed release, recover once capture has ended.
+            if crate::dictate::holding_shortcut() {
+                if crate::dictate::capture_busy(&handle) { continue; }
+                crate::dictate::reset_key();
+            }
             let suspended = registry();
             if *suspended { continue; }
             let Some((base, profiles)) = PROFILES.lock().unwrap_or_else(|e| e.into_inner()).clone() else { continue };
@@ -1433,7 +1483,15 @@ pub fn watch_apps(app: &AppHandle) {
                 }
             }
             crate::fn_key::unbind();
-            let failures = register_bindings(&handle, &next);
+            let before = shortcut_errors();
+            let failures = if rules.is_some() {
+                let failed = bind_actions(&handle, &next);
+                remember_active(&next, &failed);
+                failed
+            } else {
+                register_bindings(&handle, &next)
+            };
+            if rules.is_none() && before == shortcut_errors() { continue; }
             if let Some(body) = startup_notice(&failures, &[]) {
                 use tauri_plugin_notification::NotificationExt;
                 let _ = handle.notification().builder().title("Shortcut unavailable in this app").body(body).show();

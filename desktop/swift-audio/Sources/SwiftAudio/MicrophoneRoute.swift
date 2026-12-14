@@ -9,6 +9,7 @@ final class MicrophoneRoute {
     private var active: MicWarmup?
     private var waiting = false
     private var stopped = false
+    private var warnedAboutSwitch = false
 
     enum Decision { case keep, wait, reopen }
 
@@ -26,6 +27,8 @@ final class MicrophoneRoute {
             }
             if let prepared, prepared.matches(device) {
                 attach(prepared, delegate, outputQueue)
+            } else {
+                prepared?.release()
             }
             if active == nil, let fresh = MicWarmup.prepare() { attach(fresh, delegate, outputQueue) }
             guard active != nil else { fail("Could not start the microphone. Check the selected input device.") }
@@ -62,7 +65,7 @@ final class MicrophoneRoute {
         let device = AVCaptureDevice.default(for: .audio)
         let next = device?.isConnected == true ? device?.uniqueID : nil
         switch Self.decide(current: active?.deviceID, running: active?.session.isRunning == true, next: next) {
-        case .keep: return
+        case .keep: warnedAboutSwitch = false; return
         case .wait: detach()
         case .reopen:
             // Prepare the replacement before releasing a still usable input.
@@ -72,9 +75,14 @@ final class MicrophoneRoute {
             } else if active?.session.isRunning != true {
                 detach()
             } else {
+                if !warnedAboutSwitch {
+                    EventEmitter.emit(["event": "mic_route", "message": "Couldn’t switch microphones. Still recording from the previous input."])
+                    warnedAboutSwitch = true
+                }
                 return
             }
         }
+        warnedAboutSwitch = false
         if active != nil {
             EventEmitter.emit(["event": "mic_route", "message": waiting
                 ? "Microphone reconnected. Check the recording for a gap."

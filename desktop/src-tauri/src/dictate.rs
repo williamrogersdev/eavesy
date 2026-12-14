@@ -100,6 +100,12 @@ pub fn reset_key() {
     *press() = Press::default();
 }
 
+#[cfg(target_os = "macos")]
+pub fn capture_busy(app: &AppHandle) -> bool {
+    let (active, starting) = active_session(app);
+    active.is_some() || starting
+}
+
 fn active_session(app: &AppHandle) -> (Option<String>, bool) {
     let captures = app.state::<Captures>();
     let active = captures.0.lock().unwrap_or_else(|e| e.into_inner()).keys().next().cloned();
@@ -161,12 +167,16 @@ fn accept_press(was_down: bool, gap_since_accepted_ms: u64, busy: bool) -> bool 
 pub fn talk_key_up(app: &AppHandle) {
     TALK_KEY_DOWN.store(false, Ordering::SeqCst);
     released(app);
+    #[cfg(target_os = "macos")]
+    crate::hotkeys::request_profile_refresh();
 }
 
 /// The dictation hotkey came up.
 pub fn key_up(app: &AppHandle) {
     KEY_DOWN.store(false, Ordering::SeqCst);
     released(app);
+    #[cfg(target_os = "macos")]
+    crate::hotkeys::request_profile_refresh();
 }
 
 /// `can_hold`: a real key press, whose release can end a push-to-talk. `for_eavesy`:

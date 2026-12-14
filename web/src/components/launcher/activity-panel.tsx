@@ -63,14 +63,19 @@ async function prepare(kind: 'codex' | 'meeting' | 'device', draft: string, excl
   const page = await loadRecordingPage(0, '', kind === 'codex' ? 'voice' : kind === 'meeting' ? 'meetings' : 'all', undefined, 100);
   const rows = newest(page.items.filter(rec => rec.id !== exclude).filter(rec => kind !== 'device' || rec.device), kind === 'codex' ? 3 : 1);
   if (!rows.length) throw new Error(kind === 'device' ? 'No synced captures from another device among the latest 100.' : 'No matching capture yet.');
-  const excerpts = await Promise.all(rows.map(async row => {
+  const results = await Promise.allSettled(rows.map(async row => {
     const text = await words(row);
     if (kind === 'meeting' && count(text) > 3600 && row.summary) return 'Meeting summary\n' + row.summary;
     return text;
   }));
+  const excerpts = results.map((result, index) => {
+    if (result.status === 'fulfilled') return result.value;
+    if (kind !== 'codex') throw result.reason;
+    return '[Voice note ' + (index + 1) + ' unavailable]';
+  });
   if (kind === 'device') return excerpts[0];
   if (kind === 'codex') {
-    const image = (await findClips('images'))[0];
+    const image = (await findClips('show me images'))[0];
     if (!image) throw new Error('Copy an image first. Ask uses the text recognized on this device.');
     excerpts.unshift('Copied image text\n' + await readClip(image));
   }
@@ -89,6 +94,11 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
     return () => { mounted.current = false; };
   }, []);
   const setDraft: typeof updateDraft = value => { if (mounted.current) updateDraft(value); };
+  const [previous, setPrevious] = useState<string | null>(null);
+  const replaceDraft = (text: string) => {
+    if (draft && draft !== text) setPrevious(draft);
+    setDraft(text);
+  };
   const [preview, setPreview] = useState(false);
   const [query, setQuery] = useState(activity === 'Find' ? initial : '');
   const [items, setItems] = useState<Result[] | null>(null);
@@ -175,7 +185,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       setDraft(text => text + (text ? '\n\n' : '') + content);
       return;
     }
-    setDraft(await prepare(kind, draft, voicePrompt?.exclude));
+    replaceDraft(await prepare(kind, draft, voicePrompt?.exclude));
   };
 
   return <div className="ev-activity min-h-0 flex-1 overflow-y-auto p-4" ref={first} onKeyDown={event => {
@@ -212,7 +222,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('History', () => leave(showLauncher))}
       </div>
       {!preview && <div className="mt-2 grid">
-        {items === null ? 'Searching…' : items.length ? items.map(item => <button className={chip + ' flex items-center justify-between gap-2 text-left'} key={item.id} data-find-row disabled={busy} onClick={() => run(async () => { setDraft(await item.read()); setPreview(true); })}>
+        {items === null ? 'Searching…' : items.length ? items.map(item => <button className={chip + ' flex items-center justify-between gap-2 text-left'} key={item.id} data-find-row disabled={busy} onClick={() => run(async () => { replaceDraft(await item.read()); setPreview(true); })}>
           <span className="truncate">{item.title}</span><small className="shrink-0">{item.label} · {new Date(item.startedAt).toLocaleDateString()}</small>
         </button>) : 'No matches. Try fewer words or “links from Safari today”.'}
       </div>}
@@ -232,6 +242,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
     {(activity === 'Ask' || activity === 'Act' || (activity === 'Find' && preview)) && <>
       <textarea className={field} rows={6} aria-label="Review text" placeholder="Write or paste text here" disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />
       <div className="flex flex-wrap items-center gap-1">
+        {previous !== null && button('Restore draft', () => replaceDraft(previous))}
         {button('Copy', () => run(() => copyText(draft), 'Copied.'), empty)}
         {button('Paste', () => leave(() => pasteToFrontmost(draft, false)), empty)}
         {button('Save note', () => run(() => saveNote(draft), 'Saved. Notes follow account sync settings.'), empty)}
@@ -246,7 +257,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       {activity === 'Act' && <details className="mt-2"><summary>Reusable template · local</summary>
         <textarea className={field} aria-label="Template" placeholder="Use {{date}} for today and {{text}} for your draft" value={snippet} onChange={e => setSnippet(e.target.value)} />
         {button('Save template', () => run(() => localStorage.setItem(saved, snippet), 'Saved on this device.'))}
-        {button('Apply', () => setDraft(template(snippet, draft, new Date())), !snippet)}
+        {button('Apply', () => replaceDraft(template(snippet, draft, new Date())), !snippet)}
       </details>}
     </>}
     {(activity === 'Setup' || activity === 'What’s new') && <>

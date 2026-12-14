@@ -89,11 +89,12 @@ fn report(outcome: &'static str) {
 // A narrow spoken shortcut to review, only in Talk to Eavesy. Ordinary
 // dictation and unrelated requests keep their original destination.
 fn prompt_request(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let has = |options: &[&str]| options.iter().any(|part| lower.contains(part));
-    has(&["copied", "clipboard"]) && has(&["screenshot", "screen shot", "image"])
-        && has(&["three", "3"]) && has(&["dictation", "dictated", "voice note"])
-        && has(&["prompt"]) && !has(&["don't", "don’t", "do not"])
+    let lower = text.to_lowercase().replace('’', "'");
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|s| !s.is_empty()).collect();
+    let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
+    has(&["copied", "clipboard"]) && (has(&["screenshot", "image"]) || words.windows(2).any(|pair| pair == ["screen", "shot"]))
+        && has(&["three", "3"]) && (has(&["dictations", "dictation", "dictated"]) || words.windows(2).any(|pair| pair == ["voice", "notes"]))
+        && has(&["prompt"]) && !has(&["don't", "not", "never"])
 }
 
 pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
@@ -337,6 +338,9 @@ mod tests {
         assert!(prompt_request("Make a prompt from my clipboard image and 3 voice notes."));
         assert!(!prompt_request("Do not make a prompt from my clipboard image and 3 voice notes."));
         assert!(!prompt_request("Write a prompt about screenshots."));
+        assert!(!prompt_request("Make a prompt from my clipboard image and 30 voice notes."));
+        assert!(!prompt_request("Check my copied screenshot and three voice notes promptly."));
+        assert!(!prompt_request("Imagine a clipboard prompt for 3 voice notes."));
     }
 
     #[test]

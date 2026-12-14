@@ -296,7 +296,7 @@ function ClipboardPanel() {
     const shot = typeof id === 'string' ? id : selection.current.shotId;
     const download = typeof id === 'string' ? id : selection.current.downloadPath;
     if (view === 'clipboard' && picked.length && id === undefined) {
-      void invoke('clipboard_combine', { ids: picked, paste, format }).catch(error => setNotice(errMsg(error)));
+      void invoke('clipboard_combine', { ids: picked, paste, format }).then(() => setPicked([])).catch(error => setNotice(errMsg(error)));
       return;
     }
     const sent = view === 'clipboard'
@@ -640,7 +640,7 @@ function ClipboardPanel() {
         <span className="ev-clip-actions">
           <button type="button" className="ev-clip-act" disabled={!chosen} onMouseDown={stay} onClick={() => use(false)}>Copy <Kbd keys="⌘↵" /></button>
           <button type="button" className="ev-clip-act ev-clip-main" disabled={!chosen} onMouseDown={stay} onClick={() => use(true)}>
-            {pasteLabel(target)} <CornerDownLeft size={13} strokeWidth={2} aria-hidden />
+            {view === 'clipboard' && picked.length ? 'Paste ' + picked.length + ' selected' : pasteLabel(target)} <CornerDownLeft size={13} strokeWidth={2} aria-hidden />
           </button>
         </span>
       </footer>

@@ -254,7 +254,7 @@ fn list_limited(conn: &Connection, query: &str, limit: i64) -> Result<Listing, S
     let mut words = query;
     let mut start = 0;
     let mut end = i64::MAX;
-    if let Some(parts) = PHRASE.captures(query) {
+    if let Some(parts) = PHRASE.captures(query).filter(|_| query.contains(char::is_whitespace)) {
         kind = match parts[1].to_ascii_lowercase().as_str() {
             "link" | "links" | "url" | "urls" => "link",
             "file" | "files" => "file",
@@ -373,6 +373,7 @@ fn now_ms() -> i64 {
 static WATCHER: AtomicU64 = AtomicU64::new(0);
 /// The pasteboard's change count after the panel's own write, which is not
 /// something newly copied (`use_item` has already moved it to the top).
+static COMBINING: Mutex<()> = Mutex::new(());
 static OWN_WRITE: AtomicIsize = AtomicIsize::new(-1);
 
 pub fn start(app: &AppHandle) {
@@ -388,8 +389,12 @@ fn watch(app: &AppHandle, enabled: bool) {
         // What is on the clipboard as Eavesy starts is the first item.
         let exclusions = crate::settings::load(&app).clipboard_exclusions;
         let mut seen = if exclusions.is_empty() { None } else { pasteboard::change_count() };
+        let mut previous = None;
         let mut deferred = false;
         while WATCHER.load(Ordering::SeqCst) == generation {
+            let source = if exclusions.is_empty() { None } else { active_source() };
+            let stable = exclusions.is_empty() || (source.is_some() && source == previous);
+            previous = source;
             let count = pasteboard::change_count();
             if count != seen || deferred {
                 seen = count;
@@ -397,8 +402,9 @@ fn watch(app: &AppHandle, enabled: bool) {
                 // for a moment and the old contents come back. Look again
                 // once that is over, in case the words stayed.
                 deferred = crate::commands::paste_in_flight();
-                if !deferred && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
-                    keep(&app, &exclusions, count, generation);
+                let _guard = COMBINING.lock().unwrap_or_else(|e| e.into_inner());
+                if stable && !deferred && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
+                    keep(&app, &exclusions, count, generation, previous.as_deref());
                 }
             }
             std::thread::sleep(POLL);
@@ -409,12 +415,20 @@ fn watch(app: &AppHandle, enabled: bool) {
     }
 }
 
-fn keep(app: &AppHandle, exclusions: &[String], count: Option<isize>, generation: u64) {
-    let source = match crate::app_menu::frontmost() {
+fn active_source() -> Option<String> {
+    let read = || match crate::app_menu::frontmost() {
         Some((_, name)) => name,
         None => crate::app_menu::is_active().then(|| "Eavesy".to_string()),
     };
-    if !exclusions.is_empty() && source.as_ref().is_none_or(|name| exclusions.iter().any(|e| name.eq_ignore_ascii_case(e))) { return; }
+    #[cfg(target_os = "macos")]
+    { objc2::rc::autoreleasepool(|_| read()) }
+    #[cfg(not(target_os = "macos"))]
+    { read() }
+}
+
+fn keep(app: &AppHandle, exclusions: &[String], count: Option<isize>, generation: u64, previous: Option<&str>) {
+    let source = active_source();
+    if !exclusions.is_empty() && (source.as_deref() != previous || source.as_ref().is_none_or(|name| exclusions.iter().any(|e| name.eq_ignore_ascii_case(e)))) { return; }
     let Some(copied) = pasteboard::read() else { return };
     if WATCHER.load(Ordering::SeqCst) != generation || count != pasteboard::change_count() { return; }
     match with_db(app, |conn, images| record(conn, images, &copied, source.as_deref(), now_ms())) {
@@ -483,12 +497,14 @@ pub fn clipboard_combine(app: AppHandle, ids: Vec<i64>, format: String, paste: b
         Ok(parts)
     })?;
     let (text, html) = render(&parts, &format);
+    let guard = COMBINING.lock().unwrap_or_else(|e| e.into_inner());
     crate::commands::cancel_clipboard_restore();
     if let Some(html) = html {
         use tauri_plugin_clipboard_manager::ClipboardExt;
         app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())?;
     } else { crate::commands::copy_to_clipboard(&app, &text)?; }
     OWN_WRITE.store(pasteboard::change_count().unwrap_or(-1), Ordering::SeqCst);
+    drop(guard);
     Ok(deliver(&app, paste))
 }
 
@@ -1271,6 +1287,8 @@ mod tests {
         assert_eq!(titles(&conn, "links from Safari yesterday").len(), 0);
         assert_eq!(titles(&conn, "images from Safari").len(), 0);
         assert_eq!(titles(&conn, "links from Mail").len(), 0);
+        assert!(titles(&conn, "link").is_empty());
+        assert_eq!(titles(&conn, "show me links").len(), 1);
     }
 
     #[test]

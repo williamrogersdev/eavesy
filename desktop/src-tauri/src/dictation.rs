@@ -533,19 +533,10 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             destination: if fallback { None } else { destination },
         });
         if fallback || label == "pasted_unverified" {
-            // Quick delivery can precede the history insert. Retry only while
-            // the parent row is absent. Deleting the note cascades to this draft.
-            let (handle, id, words) = (app.clone(), session_id.clone(), text.clone());
-            std::thread::spawn(move || {
-                for _ in 0..60 {
-                    match crate::store::save_draft(&handle, &id, &words) {
-                        Ok(true) => return,
-                        Ok(false) => std::thread::sleep(Duration::from_millis(250)),
-                        Err(error) => { tracing::warn!(%error, "could not save dictation draft"); return; }
-                    }
-                }
-                tracing::warn!("dictation draft has no recording");
-            });
+            // Persist even when history has yet to insert this session.
+            if let Err(error) = crate::store::save_draft(&app, &session_id, &text) {
+                tracing::warn!(%error, "could not save dictation draft");
+            }
         }
         // Never over a newer recording that is running or being written down.
         let current = crate::hud::current();

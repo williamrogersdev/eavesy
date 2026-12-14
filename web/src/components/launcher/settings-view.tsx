@@ -859,7 +859,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
               label="Keep clipboard history"
               hint="What you copy is kept on this Mac for 90 days, so you can paste it again. It never leaves this Mac, and passwords copied from a password manager are skipped."
             />
-            {settings && <Row label="Skip copies while these apps are active" hint="Enter app names separated by commas. Based on focus when Eavesy checks the clipboard, so fast switches can be missed. Turn history off for sensitive work.">
+            {settings && <Row label="Skip copies while these apps are active" hint="Enter app names separated by commas. Unknown or changing focus can skip copies. Rapid switches can still be missed. Turn history off for sensitive work.">
               <label className="ev-kb-search"><input aria-label="Excluded clipboard apps" placeholder="Mail, Messages"
                 value={excluded ?? settings.clipboard_exclusions?.join(', ') ?? ''} onChange={event => setExcluded(event.target.value)} disabled={clipsBusy} /></label>
               <Button size="sm" disabled={excluded === null || clipsBusy} onClick={() => {

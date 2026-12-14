@@ -214,7 +214,7 @@ pub fn dictation_draft(app: AppHandle, id: String) -> Result<Option<String>, Str
     history(&app)?.draft(&id)
 }
 
-pub fn save_draft(app: &AppHandle, id: &str, words: &str) -> Result<bool, String> {
+pub fn save_draft(app: &AppHandle, id: &str, words: &str) -> Result<(), String> {
     history(app)?.save_draft(id, words)
 }
 
