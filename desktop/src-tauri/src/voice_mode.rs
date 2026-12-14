@@ -294,7 +294,12 @@ mod tests {
     fn choices_are_bound_to_one_capture() {
         begin("first", VoiceMode::ShowAndTell);
         begin("second", VoiceMode::Developer);
+        assert!(mode_for("first").review());
+        assert_ne!(mode_for("second"), VoiceMode::Dictate);
+        assert_eq!(mode_for("unrelated"), VoiceMode::Dictate);
         assert_eq!(finish("second"), (VoiceMode::Developer, None));
+        assert_eq!(mode_for("second"), VoiceMode::Dictate);
+        assert!(mode_for("first").review());
         assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
         assert_eq!(finish("first"), (VoiceMode::Dictate, None));
     }

@@ -688,6 +688,11 @@ fn deliver_then(app: &AppHandle, session_id: &str, text: &str, launcher_on_fallb
         }
         return;
     }
+    // Background sync can finish before the short transcription request.
+    // Leave delivery to the capture's chosen formatter or review panel.
+    if crate::voice_mode::mode_for(session_id) != crate::voice_mode::VoiceMode::Dictate {
+        return;
+    }
     let Some(target) = take_pending(session_id) else { return };
     if text.trim().is_empty() {
         return;
