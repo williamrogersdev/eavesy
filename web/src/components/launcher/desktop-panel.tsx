@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Mic, Square, X } from 'lucide-react';
 import {
   captureScreenContext,
+  discardScreenContext,
   completeSetup,
   errMsg,
   getSettings,
@@ -313,6 +314,19 @@ export function DesktopPanel() {
 
 
   const captureShown = useCallback(() => setCaptureRequest(null), []);
+
+  // Defer cleanup so a Strict Mode remount can reclaim the same preview.
+  const activeDraft = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = contextDraft?.id;
+    activeDraft.current = id;
+    return () => {
+      activeDraft.current = undefined;
+      if (id) queueMicrotask(() => {
+        if (activeDraft.current !== id) void discardScreenContext(id).catch(() => {});
+      });
+    };
+  }, [contextDraft?.id]);
 
   const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
   useEffect(() => {
@@ -650,6 +664,7 @@ export function DesktopPanel() {
           />
         ) : contextDraft ? (
           <ScreenContextView
+            key={contextDraft.id}
             draft={contextDraft}
             signedIn={account === undefined ? undefined : account !== null}
             onSaved={(_saved, mode) => {

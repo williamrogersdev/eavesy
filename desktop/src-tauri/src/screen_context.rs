@@ -249,6 +249,14 @@ pub fn capture_screen_context(app: AppHandle) -> Result<ScreenContextDraft, Stri
 
 /// Save a captured screen context bundle to `~/Eavesy/Captures/`, update
 /// `latest.md`, add it to the local history, and upload to cloud/MCP when signed in.
+/// Discard only our own temporary snapshot. Saved bundles are never touched.
+#[tauri::command(async)]
+pub fn discard_screen_context(id: String) {
+    if let Ok(id) = uuid::Uuid::parse_str(&id) {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("eavesy-snap-{id}.jpg")));
+    }
+}
+
 #[tauri::command(async)]
 pub fn save_screen_context(
     app: AppHandle,

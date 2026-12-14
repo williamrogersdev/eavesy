@@ -200,15 +200,15 @@ export const FEATURE_PAGES: FeaturePage[] = [
     slug: 'dictation',
     icon: Mic,
     eyebrow: 'Dictation',
-    name: 'Dictation',
-    title: 'Talk, and the words land where your cursor is',
+    name: 'Eavesy Voice',
+    title: 'Dictate a message or show your agent what to change',
     description:
-      'Press ⌘⇧D, speak, and Eavesy pastes on-device text where your cursor is. No account needed. Signed in, a cleaned-up copy is kept in the cloud too.',
+      'Hold ⌘⇧D to dictate on your Mac. Format a coding prompt, review a screenshot or bring in a decision from a previous recording.',
     intro:
       'Tap ⌘⇧D to start and again to stop, or hold it to talk. Eavesy turns your words into text on your Mac and pastes it into the app you’re using. When you’re signed in, the audio also gets a cloud transcript, and that copy is lightly cleaned up with filler removed and punctuation added.',
     highlights: [
-      { title: 'On-device first', body: 'The text pasted on your Mac is made on your Mac, with or without an account.' },
-      { title: 'Cleanup in the cloud copy', body: 'Filler words and false starts are removed only in the cloud copy, never in the text pasted on your Mac.' },
+      { title: 'On-device first', body: 'Use supported macOS speech recognition without an account. Signed-in transcription and sync settings still apply.' },
+      { title: 'Review before sharing', body: 'Show & Tell pairs your words with a window. Recall suggests local excerpts. Choose which references your agent gets.' },
       { title: 'Tap or hold', body: 'Tap to toggle, or hold for push-to-talk. Set Talk to fn if you like.' },
     ],
     related: ['transcription', 'semantic-search'],

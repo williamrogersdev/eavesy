@@ -1,0 +1,20 @@
+---
+title: "Local speech-to-text on Apple silicon"
+description: "Check speech availability, measure delivery time and separate recognition errors from formatting errors."
+date: "2026-12-14"
+modified: "2026-12-14"
+author: "Eavesy"
+related: [{"title": "Talk and dictation", "path": "/docs/talk-and-dictation"}, {"title": "Voice on Mac", "path": "/features/dictation"}, {"title": "Local files and agents", "path": "/guides/local-recording-context"}]
+---
+
+[Install Eavesy for Mac](/download/mac) and start signed out. Grant microphone and Speech Recognition access. Accessibility allows the app to paste into another window. Speech availability depends on the Mac and selected language.
+
+## Isolate the slow step
+
+First dictate a short sentence in **Developer** mode. Compare the words you see while talking with the final text. If the words are correct but stay on the clipboard, check focus and Accessibility. If no words appear, check the microphone and speech availability.
+
+Next try **Clean** with the same sentence. Include a filler and an explicit correction. Compare what changed after release. Local formatting skips the network polish request. Signed-in transcription and uploads have separate settings.
+
+## Measure a useful latency
+
+Measure from releasing the shortcut to seeing finished text. Repeat with short and long utterances separately and record typical and slow results. The repository’s `desktop/scripts/dictation-scorecard.sh` summarizes delivery logs without printing dictated text. Offline model benchmarks exclude the shortcut, capture and paste, so they answer a different question.

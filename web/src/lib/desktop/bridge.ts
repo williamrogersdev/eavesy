@@ -1014,7 +1014,9 @@ export const markRecording = (id: string, mark: 'pinned' | 'favorite', enabled: 
   invoke<void>('mark_recording', { id, mark, enabled });
 
 export type WritingStyle = 'verbatim' | 'natural' | 'concise' | 'technical' | 'professional' | 'friendly';
+export type VoiceMode = 'dictate' | 'clean' | 'prompt' | 'developer' | 'showAndTell' | 'recall';
 export interface WritingPreferences {
+  voice?: VoiceMode;
   apps: Record<string, WritingStyle>;
   learn: boolean;
   automatic: boolean;
@@ -1024,6 +1026,7 @@ export interface WritingPreferences {
   longer: number;
 }
 export type WritingChange =
+  | { kind: 'voice'; mode: VoiceMode }
   | { kind: 'app'; name: string; style: WritingStyle | null }
   | { kind: 'learn' | 'automatic' | 'spoken'; enabled: boolean }
   | { kind: 'approve' | 'forget'; from: string; to: string }
@@ -1511,6 +1514,10 @@ export interface SnapshotPermissions {
 }
 
 export interface ScreenContextDraft {
+  voice_note?: string;
+  voice_mode?: 'showAndTell' | 'recall';
+  voice_only?: boolean;
+  references?: { title: string; date: number; excerpt: string; screenshot: string | null }[];
   id: string;
   captured_at_ms: number;
   app_name: string;
@@ -1559,6 +1566,8 @@ export interface SavedScreenContext {
 export async function captureScreenContext(): Promise<ScreenContextDraft> {
   return invoke<ScreenContextDraft>('capture_screen_context');
 }
+
+export const discardScreenContext = (id: string) => invoke<void>('discard_screen_context', { id });
 
 export async function saveScreenContext(args: SaveScreenContextArgs): Promise<SavedScreenContext> {
   return invoke<SavedScreenContext>('save_screen_context', { args });

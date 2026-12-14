@@ -9,6 +9,7 @@ import {
   PageHero,
 } from '@/components/marketing/page-chrome';
 import { JsonLd, faqSchema } from '@/components/seo/json-ld';
+import { siteConfig } from '@/lib/site';
 import { seoHead } from '@/lib/seo-head';
 import { ContentSupplement } from '@/components/marketing/content-supplement';
 
@@ -42,6 +43,39 @@ function FeatureDetailPage() {
 
   return (
     <main className="flex flex-1 flex-col">
+      {slug === 'dictation' && (
+        <section className="border-t border-ev-line px-6 py-12">
+          <Container className="max-w-3xl">
+            <h2 className="text-2xl font-extrabold tracking-tight text-ev-ink">Try a change by voice</h2>
+            <p className="mt-3 leading-relaxed text-ev-ink-2">
+              Hold ⌘⇧D and say “Move Settings to the bottom of the sidebar. Leave mobile unchanged.”
+              Try it with <Link className="underline" href="/guides/voice-typing-for-codex">Codex</Link> or{' '}
+              <Link className="underline" href="/guides/voice-dictation-for-claude-code">Claude Code</Link>.
+            </p>
+            <figure className="mt-6">
+              <video controls playsInline preload="metadata" width={1440} height={900}
+                className="w-full rounded-2xl border border-ev-line" aria-label="Eavesy Voice example with Codex">
+                <source src="/resources/examples/eavesy-voice.mp4" type="video/mp4" />
+                <track kind="captions" srcLang="en" label="English" src="/resources/examples/eavesy-voice.vtt" />
+              </video>
+              <figcaption className="mt-2 text-sm text-ev-ink-2">
+                30-second walkthrough with a sample project, the Eavesy review panel and an illustrated Codex edit.
+              </figcaption>
+            </figure>
+            <h3 className="mt-8 font-semibold text-ev-ink">Would you pay $10 a month for Voice Pro?</h3>
+            <p className="mt-2 leading-relaxed text-ev-ink-2">
+              Local dictation, spellings and prompt formatting are free. We’re exploring an optional
+              plan for premium cloud transcription, cross-device writing preferences and advanced agent workflows.
+              There’s no subscription to start today.
+            </p>
+            <a className="mt-3 inline-block font-semibold text-ev-coat underline"
+              href={`mailto:${siteConfig.contactEmail}?subject=Eavesy%20Voice%20Pro%20at%20%2410%20per%20month`}>
+              Tell us what would make it worthwhile
+            </a>
+          </Container>
+        </section>
+      )}
+
       {feature.faqs && feature.faqs.length > 0 && (
         <JsonLd schema={faqSchema(feature.faqs)} />
       )}

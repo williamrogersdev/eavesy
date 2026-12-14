@@ -26,13 +26,26 @@ When you stop, Eavesy writes the words down on your Mac using macOS speech
 recognition. If your cursor is in a text field, Eavesy pastes the text there.
 Pasting needs the Accessibility permission.
 
-This on-device text is what gets pasted, with or without an account. If
-on-device recognition isn't available and you're signed in, Eavesy pastes the
-cloud transcript instead.
+On-device recognition works without an account when available. When signed in,
+you can also get a cloud transcript. Instant delivery skips cloud fallback
+for pasting. Local formatting does not disable account uploads or sync.
 
-When you're signed in, the audio is also uploaded and gets a cloud transcript
-you can find on the web. Any cleanup, such as removing filler words, happens
-only in that cloud copy, never in the text pasted on your Mac.
+## Eavesy Voice
+
+Under **Settings → Recording → Dictation → Writing on this device**, choose how to finish your next dictation.
+
+- **Dictate** keeps your delivery speed and per-app writing style. Depending on settings, it can request cloud cleanup.
+- **Clean** removes fillers and tidies punctuation locally. Try “Delete the file, actually no, rename it.” Check the final wording before sending.
+- **Prompt** formats sentences as a Markdown task list. Say each constraint separately.
+- **Developer** preserves recognition casing and punctuation. Add approved local spellings for product names. Check identifiers before submitting.
+- **Show & Tell** opens a review with a focused-window capture when available. Screen Recording permission lets you include an image. Check the window title, URL, selection and image before sharing.
+- **Recall** opens the same review without taking a screenshot. Mention a distinctive word and say “yesterday” to narrow the search to the previous local calendar day.
+
+Both review modes pause live typing. Choose which local excerpts and image paths
+to include, edit the instruction, then choose **Copy for Agent** or **Save & Paste**.
+An image path is useful only to an agent with access to that file. Copying also
+saves a local context bundle. Uploading that bundle is a separate opt-in.
+Cancel closes the review without sending a prompt. Your voice memo follows your normal recording settings.
 
 ## Use fn as the Talk key
 

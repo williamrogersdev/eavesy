@@ -1,0 +1,342 @@
+//! Local formatting and explicit handoff to the launcher's context editor.
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceMode {
+    #[default]
+    Dictate,
+    Clean,
+    Prompt,
+    Developer,
+    ShowAndTell,
+    Recall,
+}
+
+// Freeze the choice at capture start. Changing a preference while a
+// transcript is pending must never start a screenshot or bypass a review.
+struct Session {
+    id: String,
+    mode: VoiceMode,
+    pid: Option<i32>,
+}
+
+static SESSIONS: std::sync::Mutex<Vec<Session>> = std::sync::Mutex::new(Vec::new());
+
+fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
+    SESSIONS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn begin(id: &str, mode: VoiceMode) {
+    let mut pending = sessions();
+    // Silent, cancelled and assistant captures may never have a delivery.
+    if pending.len() >= 32 {
+        pending.remove(0);
+    }
+    pending.push(Session {
+        id: id.to_owned(),
+        mode,
+        pid: None,
+    });
+}
+
+pub fn mode_for(id: &str) -> VoiceMode {
+    sessions()
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| s.mode)
+        .unwrap_or_default()
+}
+
+pub fn at_stop(id: &str) {
+    // A design canvas may have no text field, so use its app independently
+    // of the normal paste target. Never capture a different app after a wait.
+    if mode_for(id) == VoiceMode::ShowAndTell {
+        let pid = crate::app_menu::frontmost().map(|(pid, _)| pid);
+        if let Some(s) = sessions().iter_mut().find(|s| s.id == id) {
+            s.pid = pid;
+        }
+    }
+}
+
+pub fn finish(id: &str) -> (VoiceMode, Option<i32>) {
+    let mut pending = sessions();
+    if let Some(i) = pending.iter().position(|s| s.id == id) {
+        let s = pending.swap_remove(i);
+        return (s.mode, s.pid);
+    }
+    (VoiceMode::Dictate, None)
+}
+
+impl VoiceMode {
+    pub fn review(self) -> bool {
+        matches!(self, Self::Recall | Self::ShowAndTell)
+    }
+
+    pub fn format(self, input: &str) -> String {
+        if matches!(self, Self::Developer | Self::Dictate) || input.trim().is_empty() {
+            return input.to_owned();
+        }
+        let text = refine(input);
+        if self == Self::Clean {
+            return text;
+        }
+        // Preserve sentence order and quoted text. Only break at explicit
+        // boundaries, never infer requirements or split filenames at dots.
+        let mut task = String::from("## Task\n");
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            for sentence in line.split_inclusive(". ") {
+                task.push_str("- ");
+                task.push_str(sentence.trim());
+                task.push('\n');
+            }
+        }
+        task.trim_end().to_owned()
+    }
+}
+
+fn refine(input: &str) -> String {
+    use std::sync::LazyLock;
+    // Restrict cancellation to a complete, unquoted utterance with a shared
+    // object. A mention in a longer sentence must not become an instruction.
+    static REPAIR: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:delete|remove|move|copy|rename|open|close) (the (?:file|folder|document|tab|window|branch))[, ]+actually[, ]+no[, ]+(rename|open|close|copy|move|keep|save|archive) it[.!]?$").unwrap()
+    });
+    static RECIPIENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^send it to [a-z]+, no, send it to ([a-z]+)[.!]?$").unwrap()
+    });
+    static AMOUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let n = "(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
+        regex::Regex::new(&format!(r"(?i)^we need {n}, sorry, ({n}) ([a-z]+)[.!]?$")).unwrap()
+    });
+    let mut text = REPAIR.replace(input, "$2 $1").into_owned();
+    if let Some(m) = RECIPIENT.captures(input) {
+        text = format!("Send it to {}", &m[1]);
+    } else if let Some(m) = AMOUNT.captures(input) {
+        text = format!("We need {} {}", &m[1], &m[2]);
+    }
+    // A few unambiguous English agreement repairs. Leave quotations, code,
+    // subordinate clauses and other languages alone.
+    for (from, to) in [
+        ("We was ", "We were "),
+        ("They was ", "They were "),
+        ("She have ", "She has "),
+        ("He have ", "He has "),
+    ] {
+        if let Some(tail) = text.strip_prefix(from) {
+            text = format!("{to}{tail}");
+            break;
+        }
+    }
+    if let Some(first) = text.get_mut(..1) {
+        if first.as_bytes()[0].is_ascii_lowercase()
+            && (REPAIR.is_match(input)
+                || !input.split_whitespace().next().is_some_and(|word| {
+                    word.contains(['.', '_', '/']) || word.chars().any(char::is_uppercase)
+                }))
+        {
+            first.make_ascii_uppercase();
+        }
+    }
+    if text.ends_with(char::is_alphanumeric) {
+        text.push('.');
+    }
+    text
+}
+
+fn history(app: &AppHandle, id: &str, text: &str) -> Vec<serde_json::Value> {
+    let terms = crate::history::tokenize_assistant_query(text)
+        .into_iter()
+        .filter(|w| {
+            w.len() >= 4
+                && !matches!(
+                    w.as_str(),
+                    "yesterday"
+                        | "please"
+                        | "that"
+                        | "this"
+                        | "from"
+                        | "what"
+                        | "with"
+                        | "about"
+                        | "like"
+                        | "make"
+                        | "want"
+                        | "change"
+                        | "have"
+                        | "don't"
+                )
+        })
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let yesterday = text
+        .to_lowercase()
+        .split_whitespace()
+        .any(|w| w.trim_matches(|c: char| !c.is_alphabetic()) == "yesterday");
+    let today = chrono::Local::now().date_naive();
+    let midnight = |day: chrono::NaiveDate| {
+        day.and_hms_opt(0, 0, 0)?
+            .and_local_timezone(chrono::Local)
+            .earliest()
+            .map(|t| t.timestamp_millis())
+    };
+    let (since, until) = if yesterday {
+        (
+            today.pred_opt().and_then(midnight),
+            midnight(today).map(|t| t - 1),
+        )
+    } else {
+        (None, None)
+    };
+    if terms.is_empty() && !yesterday {
+        return Vec::new();
+    }
+    let query = (!terms.is_empty()).then_some(terms.as_str());
+    crate::store::query_for_assistant(app, query, since, until, &[], 6)
+        .unwrap_or_default().into_iter().filter(|hit| hit.id != id).take(4)
+        .map(|hit| {
+            let screenshot = crate::store::get(app, &hit.id).ok().flatten()
+                .and_then(|row| row.folder_path)
+                 .and_then(|dir| {
+                    ["screenshot.jpg", "screenshot.png", "image.png"].into_iter()
+                        .map(|name| std::path::Path::new(&dir).join(name))
+                        .find(|path| path.is_file())
+                });
+            serde_json::json!({
+                "title": hit.title, "date": hit.started_at_ms,
+                "excerpt": hit.excerpt.or(hit.summary).unwrap_or_default().chars().take(400).collect::<String>(),
+                "screenshot": screenshot,
+            })
+        }).collect()
+}
+
+pub fn review(
+    app: &AppHandle,
+    id: &str,
+    mode: VoiceMode,
+    note: &str,
+    words: &str,
+    same_target: bool,
+) {
+    use crate::screen_context::{capture_screen_context_inner, CaptureFlightGuard};
+    let screen = cfg!(target_os = "macos") && mode == VoiceMode::ShowAndTell && same_target;
+    let snapshot = screen
+        .then(|| {
+            let _guard = CaptureFlightGuard::try_acquire()?;
+            capture_screen_context_inner(app).ok()
+        })
+        .flatten();
+    let mut draft = snapshot.and_then(|snap| serde_json::to_value(snap).ok()).unwrap_or_else(|| {
+        serde_json::json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "captured_at_ms": chrono::Utc::now().timestamp_millis(),
+            "app_name": "Eavesy Voice", "permissions": {"screen": false, "accessibility": false},
+            "redacted": false, "voice_only": true
+        })
+    });
+    draft["voice_note"] = note.into();
+    draft["voice_mode"] = serde_json::json!(mode);
+    draft["references"] = history(app, id, words).into();
+    crate::hotkeys::show_launcher_and_emit_payload(
+        app,
+        crate::hotkeys::EVENT_SCREEN_CONTEXT,
+        draft,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn explicit_repairs_only() {
+        assert_eq!(
+            VoiceMode::Clean.format("delete the file, actually no, rename it"),
+            "Rename the file."
+        );
+        assert_eq!(
+            VoiceMode::Clean.format("do not delete the file, actually no, rename it"),
+            "Do not delete the file, actually no, rename it."
+        );
+        assert_eq!(
+            VoiceMode::Developer.format("useState src/a.ts --dry-run"),
+            "useState src/a.ts --dry-run"
+        );
+        assert_eq!(
+            VoiceMode::Prompt.format("edit src/a.ts. Don't change mobile."),
+            "## Task\n- Edit src/a.ts.\n- Don't change mobile."
+        );
+        assert_eq!(VoiceMode::Prompt.format(""), "");
+        assert_eq!(
+            VoiceMode::Clean.format("Send it to Ella, no, send it to Theo"),
+            "Send it to Theo."
+        );
+        assert_eq!(
+            VoiceMode::Clean.format("We need six, sorry, seven passes"),
+            "We need seven passes."
+        );
+        assert_eq!(
+            VoiceMode::Clean.format("We need help, sorry, no thanks"),
+            "We need help, sorry, no thanks."
+        );
+        assert_eq!(VoiceMode::Clean.format("We was ready"), "We were ready.");
+        assert_eq!(
+            VoiceMode::Clean.format("Delete the file, actually no, rename it."),
+            "Rename the file."
+        );
+        assert_eq!(
+            VoiceMode::Clean.format("They said “delete the file, actually no, rename it”"),
+            "They said “delete the file, actually no, rename it”"
+        );
+    }
+    #[test]
+    fn choices_are_bound_to_one_capture() {
+        begin("first", VoiceMode::ShowAndTell);
+        begin("second", VoiceMode::Developer);
+        assert!(mode_for("first").review());
+        assert_ne!(mode_for("second"), VoiceMode::Dictate);
+        assert_eq!(mode_for("unrelated"), VoiceMode::Dictate);
+        assert_eq!(finish("second"), (VoiceMode::Developer, None));
+        assert_eq!(mode_for("second"), VoiceMode::Dictate);
+        assert!(mode_for("first").review());
+        assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
+        assert_eq!(finish("first"), (VoiceMode::Dictate, None));
+    }
+    #[test]
+    fn defaults_and_review() {
+        let prefs: crate::writing::Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.voice, VoiceMode::Dictate);
+        assert!(VoiceMode::Recall.review() && VoiceMode::ShowAndTell.review());
+        assert!(!VoiceMode::Prompt.review());
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "writes the local Eavesy Bench report"]
+fn export_voice_bench() {
+    let cases: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("../../bench/voice/cases.json")).unwrap();
+    let holdout: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("../../bench/voice/holdout.json")).unwrap();
+    let rows: Vec<_> = cases
+        .into_iter()
+        .chain(holdout)
+        .map(|(input, _, _)| {
+            let start = std::time::Instant::now();
+            let output = VoiceMode::Clean.format(&crate::transcribe::strip_fillers(
+                &crate::writing::spoken(&input),
+            ));
+            (input, output, start.elapsed().as_secs_f64() * 1000.0)
+        })
+        .collect();
+    std::fs::write(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../bench/voice/desktop-results.json"
+        ),
+        serde_json::to_string_pretty(&rows).unwrap(),
+    )
+    .unwrap();
+}

@@ -1,0 +1,95 @@
+# Eavesy Bench · Voice
+
+Use a Mac with Apple silicon, the Samantha system voice, Python 3.12 and the
+[desktop build prerequisites](../../../CONTRIBUTING.md). The runner synthesizes
+the English examples in cases.json. It never scans personal recordings, logs
+or dictionaries. Downloads from Hugging Face are needed on the first run.
+
+## Reproduce
+
+From this directory, after building the desktop sidecar and launcher:
+
+```sh
+uv venv --python 3.12 out/env
+source out/env/bin/activate
+uv pip install -r requirements.txt
+(cd ../../src-tauri && cargo test --locked export_voice_bench -- --ignored)
+for engine in raw desktop whisper parakeet qwen; do
+  python bench.py "$engine" > "out/$engine.json"
+done
+python train.py
+python bench.py qwen --adapter out/refine-v2 > out/refine-v2.json
+```
+
+The base model is [Qwen3 0.6B MLX 4-bit](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit).
+The adapter is an experiment. Training uses generated examples with exact
+benchmark inputs excluded. The benchmark informs training design, so it is a
+development set. Check generalization on independent examples before release.
+Do not use customer recordings for training without explicit consent.
+
+## Read the scores
+
+* Speech recognition compares the same synthetic utterances to their spoken
+  scripts. Word error rate lowercases and counts Unicode word tokens. Digits
+  and spoken numbers can differ. Timings include file decoding and model
+  inference after one warm-up, excluding synthesis and initial model load.
+* Text cleanup compares the raw script to a target sentence. Exact match
+  counts capitalization, punctuation and every identifier. Inspect individual
+  outputs too. A small wording change can reverse a request. The desktop
+  baseline uses the Rust filler filter, spoken day corrections and Clean
+  formatter without user spellings or snippets. Its first sample includes
+  regex initialization. No benchmark invokes a paste.
+* For release-to-delivery latency separately, use
+  `../../scripts/dictation-scorecard.sh` with isolated test logs. A model-only
+  measurement cannot establish the 500 ms experience in an app.
+
+Keep generated data and weights under ignored `out/`. Compare the adapter
+against the desktop baseline on negation, self-corrections, technical tokens,
+names, amounts and multi-sentence constraints. Any observed intent reversal
+blocks automatic application. Review licensing, held-out results and resource
+costs before publishing an adapter. Preserve raw text for recovery.
+
+## Results on December 14, 2026
+
+The first 24 sentences were used for development. The other 24 in
+`holdout.json` were withheld from training. The same single synthetic voice
+was used for both recognition engines on the development set. This small
+English sample does not represent accents, background noise or live capture.
+
+| Local recognition | Word error rate | Median | p90 |
+| --- | ---: | ---: | ---: |
+| Whisper tiny.en MLX | 16.06% | 43 ms | 68 ms |
+| Parakeet TDT 0.6B v3 MLX | 9.49% | 56 ms | 75 ms |
+
+| Cleanup | Development exact | Holdout exact | Holdout median | Holdout p90 |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3 0.6B 4-bit | 3/24 | 3/24 | 39 ms | 50 ms |
+| Refine v2 adapter | 24/24 | 20/24 | 50 ms | 68 ms |
+| Desktop Clean with day changes | 22/24 | 23/24 | <1 ms | <1 ms |
+| Refine with local fallback | 22/24 | 23/24 | — | — |
+
+Refine v2 uses 2,048 synthetic training pairs with 48 additional validation
+pairs. The adapter produced an unrelated sentence, lost two initial clauses
+and retained a canceled room count on the holdout set. The conservative
+guard rejects those edits. The desktop formatter still leaves both possible
+room counts in the original sentence. Review quantities before sending.
+The model adds no measured accuracy over the guarded baseline here. The app
+therefore keeps its local rule-based path and does not download weights.
+
+Run these checks after the commands above:
+
+```sh
+python bench.py desktop --holdout > out/desktop-test.json
+python bench.py qwen --holdout > out/base-test.json
+python bench.py qwen --adapter out/refine-v2 --holdout > out/refine-test.json
+python -m unittest test_guard
+python report.py
+```
+
+The preview scripts use a temporary loopback Vite server on port 15748 and
+Playwright Chromium. Check the port is free first. Run `node review.mjs` to
+exercise settings and reference selection. Run `node demo.mjs` with ffmpeg
+available to render a staged 30-second walkthrough to `out/demo/voice.mp4`.
+Set CHROMIUM_BIN and FFMPEG for alternate executable locations. The sample
+uses the actual review UI with synthetic bridge data and illustrates a CSS
+edit. It does not record a live coding session.

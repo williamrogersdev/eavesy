@@ -23,7 +23,9 @@ export function ScreenContextView({
   onSaved: (saved: SavedScreenContext, mode: 'copied' | 'pasted' | 'saved') => void;
   onCancel: () => void;
 }) {
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(draft.voice_note ?? '');
+  const [included, setIncluded] = useState<number[]>([]);
+  const references = draft.references ?? [];
   const [includeScreenshot, setIncludeScreenshot] = useState(Boolean(draft.screenshot_path) && !draft.redacted);
   const [includeSelection, setIncludeSelection] = useState(Boolean(draft.selected_text?.trim()) && !draft.redacted);
   const [includeAxText, setIncludeAxText] = useState(false);
@@ -54,7 +56,12 @@ export function ScreenContextView({
           url: draft.url,
           selected_text: draft.selected_text,
           ax_text: draft.ax_text,
-          user_note: note.trim() || null,
+          user_note: [note.trim(), ...references.flatMap((ref, i) => {
+            if (!included.includes(i)) return [];
+            const quote = [ref.title, new Date(ref.date).toISOString(), ref.excerpt, ref.screenshot]
+              .filter(Boolean).join('\n').replace(/^/gm, '> ');
+            return ['### Reference material\n' + quote];
+          })].filter(Boolean).join('\n\n') || null,
           screenshot_path: draft.screenshot_path,
           width: draft.width,
           height: draft.height,
@@ -125,7 +132,10 @@ export function ScreenContextView({
         <IconButton label="Cancel" title="Cancel (Esc)" icon={X} onClick={onCancel} />
       </div>
 
-      {(!draft.permissions.screen || !draft.permissions.accessibility) && (
+      {draft.voice_only && draft.voice_mode === 'showAndTell' && (
+        <p role="status" className="ev-set-hint">No window captured. Check the focused app and Screen Recording permission.</p>
+      )}
+      {!draft.voice_only && (!draft.permissions.screen || !draft.permissions.accessibility) && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-200">
           {!draft.permissions.screen && !draft.permissions.accessibility
             ? 'Grant Screen Recording & Accessibility in macOS Privacy settings to include window screenshots and UI text.'
@@ -152,7 +162,7 @@ export function ScreenContextView({
         <textarea
           id="ev-screen-context-note"
           ref={noteRef}
-          rows={2}
+          rows={draft.voice_note ? 5 : 2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Add a note or question for your AI agent (optional)…"
@@ -161,6 +171,13 @@ export function ScreenContextView({
       </div>
 
       <div className="flex flex-col divide-y divide-border/60 rounded-lg border border-border bg-muted/20 px-3 py-1">
+        {draft.voice_note && <p className="ev-set-hint">
+          {references.length ? 'Choose any local references to include. Only checked items are added.' : 'No matching local references found.'}
+        </p>}
+        {references.map((ref, i) => <Switch key={i} checked={included.includes(i)} disabled={!!saving}
+          label={ref.title + ' · ' + new Date(ref.date).toLocaleDateString()}
+          hint={[ref.excerpt, ref.screenshot].filter(Boolean).join(' · ')}
+          onCheckedChange={checked => setIncluded(prev => checked ? [...prev, i] : prev.filter(item => item !== i))} />)}
         {draft.screenshot_path && (
           <Switch
             checked={includeScreenshot}

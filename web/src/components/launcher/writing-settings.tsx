@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
-import { changeWriting, errMsg, getSettings, type WritingChange, type WritingPreferences, type WritingStyle } from '@/lib/desktop/bridge';
+import { changeWriting, errMsg, getSettings, type VoiceMode, type WritingChange, type WritingPreferences, type WritingStyle } from '@/lib/desktop/bridge';
 import { Button, Row, Select, Switch } from './ui';
+
+const modes: { value: VoiceMode; label: string; hint: string }[] = [
+  { value: 'dictate', label: 'Dictate', hint: 'Use your delivery speed, app styles and personal spellings.' },
+  { value: 'clean', label: 'Clean', hint: 'Remove fillers and tidy punctuation on this device.' },
+  { value: 'prompt', label: 'Prompt', hint: 'Turn sentences into a Markdown task list for your agent.' },
+  { value: 'developer', label: 'Developer', hint: 'Keep casing and punctuation as heard. Apply your approved spellings.' },
+  { value: 'showAndTell', label: 'Show & Tell', hint: 'Capture the focused window when you stop. Review the screenshot and related history before sharing.' },
+  { value: 'recall', label: 'Recall', hint: 'Review matching local captures with your prompt. No screenshot is taken.' },
+];
 
 const styles: { value: WritingStyle; label: string }[] = [
   { value: 'natural', label: 'Keep detail' },
@@ -53,6 +62,14 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
     : prefs.longer >= 3 && prefs.longer > 2 * prefs.shorter ? 'Keep detail' : null;
   const reviewed = prefs.terms.filter(entry => entry.approved || entry.count >= 2);
   return <>
+    <Row label="Eavesy Voice" hint={modes.find(m => m.value === (prefs.voice ?? 'dictate'))?.hint}>
+      <Select label="Eavesy Voice mode" value={prefs.voice ?? 'dictate'} options={modes} disabled={busy}
+        onChange={mode => void change({ kind: 'voice', mode })} />
+    </Row>
+    {prefs.voice && prefs.voice !== 'dictate' && <p className="ev-set-hint">
+      Local formatting overrides app styles. Transcription and sync settings stay the same.
+      {(prefs.voice === 'showAndTell' || prefs.voice === 'recall') && ' Live typing pauses for review.'}
+    </p>}
     <Switch checked={prefs.spoken} disabled={busy} label="Follow spoken day changes"
       hint="Say “Monday, actually change that to Thursday” to keep Thursday. Works offline."
       onCheckedChange={enabled => void change({ kind: 'spoken', enabled })} />
