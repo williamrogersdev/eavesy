@@ -1677,6 +1677,17 @@ describe('MCP long text', () => {
     expect((legacy.transcript as string).length).toBeLessThanOrEqual(1_000);
   });
 
+  it('respect edits on raw and summary-only reads of an already cleaned recording', async () => {
+    const { token } = await mint();
+    const raw = { id: 'm_long', transcript_format: 'raw' };
+    expect((await get(token, 'get', raw)).transcript).toContain('raw words');
+    await testEnv.DB.prepare(
+      "UPDATE meetings SET transcript_override_md = 'Edited transcript', summary_override_md = 'Edited summary' WHERE id = 'm_long'",
+    ).run();
+    expect(await get(token, 'get', raw)).toMatchObject({ transcript: 'Edited transcript', summary: 'Edited summary' });
+    expect(await get(token, 'get', { ...raw, include_transcript: false })).toMatchObject({ transcript: null, summary: 'Edited summary' });
+  });
+
   it('leave the transcript out, and not read the segments, when asked', async () => {
     const { token } = await mint();
     const meeting = await get(token, 'get', { id: 'm_long', include_transcript: false });

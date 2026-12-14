@@ -1805,7 +1805,7 @@ type CaptureRow = Pick<
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
   // Own projects first, so a name shared with a team project picks the user's own.
-  const projects = (await projectsRepo.listForUser(db, userId)).map(({ id, name }) => ({ id, name }));
+  const projects = await projectsRepo.listLabelsForUser(db, userId);
   const name = stringArg(value);
   if (!name) return { projects };
   const project = projects.find((p) => p.name.toLowerCase() === name.toLowerCase());
@@ -2012,30 +2012,39 @@ function sideText(text: string | null, args: ToolArgs): string | null {
 
 async function folderName(db: Db, userId: string, folderId: string | null): Promise<string | null> {
   if (!folderId) return null;
-  const row = (
-    await db
-      .select({ name: schema.folders.name })
-      .from(schema.folders)
-      .where(eq(schema.folders.id, folderId))
-      .limit(1)
-  )[0];
-  // Their own project or their team's: whichever it is, only if they can still use it.
-  return row && (await projectsRepo.canUseProject(db, userId, folderId)) ? row.name : null;
+  return (await projectsRepo.getForUser(db, { id: folderId, userId }))?.name ?? null;
 }
 
 async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: ToolArgs) {
+  const wanted = args.include_transcript !== false;
+  const raw = args.transcript_format === 'raw';
+  const meeting = schema.meetings;
+  // Keep transcript blobs out of summary reads. An edited transcript wins even in raw mode.
   const m = (
     await db
-      .select()
+      .select({
+        id: meeting.id,
+        title: meeting.title,
+        description: meeting.description,
+        startedAt: meeting.startedAt,
+        durationSec: meeting.durationSec,
+        folderId: meeting.folderId,
+        summaryOverrideMd: meeting.summaryOverrideMd,
+        transcriptKind: meeting.transcriptKind,
+        speakerNamesJson: wanted ? meeting.speakerNamesJson : sql<null>`null`,
+        transcriptOverrideMd: wanted ? meeting.transcriptOverrideMd : sql<null>`null`,
+        agentTranscriptMd: wanted && !raw ? meeting.agentTranscriptMd : sql<null>`null`,
+      })
       .from(schema.meetings)
       .where(and(eq(schema.meetings.id, id), eq(schema.meetings.userId, userId), isNull(schema.meetings.deletedAt), visibleMeeting()))
       .limit(1)
   )[0];
   if (!m) return null;
-  const wanted = args.include_transcript !== false;
-  const ready = m.transcriptOverrideMd ?? (args.transcript_format !== 'raw' && m.agentTranscriptMd ? m.agentTranscriptMd : null);
+  const ready = m.transcriptOverrideMd ?? (m.agentTranscriptMd || null);
   const [summary, segments, notes, project] = await Promise.all([
-    db.select().from(schema.summaries).where(eq(schema.summaries.meetingId, id)).limit(1).then((rows) => rows[0]),
+    m.summaryOverrideMd === null
+      ? db.select().from(schema.summaries).where(eq(schema.summaries.meetingId, id)).limit(1).then((rows) => rows[0])
+      : undefined,
     // Thousands of rows for a long call: read only when the transcript is wanted and isn't already written out.
     wanted && ready === null
       ? db
