@@ -8,6 +8,8 @@
 //! trusting agents).
 
 pub mod activity;
+#[cfg(target_os = "macos")]
+pub mod desktop_control;
 pub mod brief;
 pub mod cards;
 mod check;
