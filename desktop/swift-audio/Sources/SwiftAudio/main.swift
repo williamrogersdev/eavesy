@@ -15,6 +15,10 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--clipboard-te
 setvbuf(stdout, nil, _IONBF, 0)
 StartClock.mark()
 
+if CommandLine.arguments.dropFirst().elementsEqual(["--do"]) {
+    MainActor.assumeIsolated { DoWindow.run() }
+}
+
 if CommandLine.arguments.contains("--preflight") {
     Preflight.run(arguments: CommandLine.arguments)
 }

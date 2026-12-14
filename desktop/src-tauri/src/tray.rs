@@ -75,6 +75,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let record_item = MenuItem::with_id(app, "record", "Start or Stop Recording", true, menu_accel(&settings.dictation_hotkey))?;
     let meeting_item = MenuItem::with_id(app, "record_meeting", "Record a Meeting", true, None::<&str>)?;
     let open_item = MenuItem::with_id(app, "open", "Open Eavesy", true, menu_accel(&settings.toggle_hotkey))?;
+    #[cfg(target_os = "macos")]
+    let do_item = MenuItem::with_id(app, "eavesy_do", "Eavesy Do…", true, None::<&str>)?;
     let control_item = MenuItem::with_id(app, "show_control", "Show Capture Control", true, None::<&str>)?;
     // No key equivalents: the shortcuts are global hotkeys that close the
     // panel when pressed again, and a menu's would fire as well while it is open.
@@ -98,6 +100,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &record_item,
             &meeting_item,
             &open_item,
+            #[cfg(target_os = "macos")]
+            &do_item,
             &control_item,
             &separator()?,
             &clipboard_item,
@@ -180,6 +184,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "record" => hotkeys::trigger_dictation(app),
             "record_meeting" => crate::meeting_watch::record_now(app),
             "open" => hotkeys::show_launcher(app),
+            #[cfg(target_os = "macos")]
+            "eavesy_do" => crate::assistant::desktop_control::show(app),
             "show_control" => crate::hud::set_hidden_on_main(app, false),
             "clipboard" => crate::clipboard::open(app, crate::clipboard::View::Clipboard),
             "screenshots" => crate::clipboard::open(app, crate::clipboard::View::Screenshots),
