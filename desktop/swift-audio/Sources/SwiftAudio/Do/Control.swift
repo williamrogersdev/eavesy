@@ -7,6 +7,15 @@ private func attr(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
     return result
 }
 
+// An unavailable value alone is never proof that the field is empty.
+private func matchesText(_ field: AXUIElement, _ expected: String) -> Bool {
+    var value: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(field, "AXValue" as CFString, &value)
+    if let value { return status == .success && value as? String == expected }
+    return expected.isEmpty && (status == .noValue || status == .success)
+        && attr(field, "AXNumberOfCharacters") as? Int == 0
+}
+
 private func window(_ root: AXUIElement) throws -> AXUIElement {
     guard let value = attr(root, "AXFocusedWindow"), CFGetTypeID(value) == AXUIElementGetTypeID() else {
         throw DoError("No focused window. Open a window and retry.")
@@ -87,8 +96,9 @@ private struct Screen {
     var buttons: [ButtonTarget] = []
     var display: String?
     var editor: AXUIElement?
+    var truncated = false
     var searches: [AXUIElement] = []
-    init(_ window: AXUIElement) async throws {
+    init(_ window: AXUIElement, toolbarOnly: Bool = false) async throws {
         var queue = [window]
         for i in 0..<400 {
             if i >= queue.count { break }
@@ -113,7 +123,13 @@ private struct Screen {
                     display = calculatorDisplay(value)
                 }
             }
-            if queue.count < 400, let children = attr(node, "AXChildren") as? [AXUIElement] {
+            if let children = attr(node, "AXChildren") as? [AXUIElement] {
+                // Only toolbar search fields are eligible. Don't enumerate message
+                // lists, folders or document contents when checking uniqueness.
+                let children = toolbarOnly && i == 0
+                    ? children.filter { attr($0, "AXRole") as? String == "AXToolbar" }
+                    : children
+                if children.count > 400 - queue.count { truncated = true }
                 queue.append(contentsOf: children.prefix(400 - queue.count))
             }
         }
@@ -297,8 +313,8 @@ private struct Screen {
         for _ in 0..<25 {
             try await Task.sleep(for: .milliseconds(130))
             guard app.isActive, let win = try? window(root) else { continue }
-            let fields = try await Screen(win).searches
-            guard fields.count == 1, let field = fields.first else { break }
+            let screen = try await Screen(win, toolbarOnly: true)
+            guard !screen.truncated, screen.searches.count == 1, let field = screen.searches.first else { break }
             guard let position = attr(field, "AXPosition"), let size = attr(field, "AXSize"),
                   CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { break }
             var point = CGPoint.zero
@@ -310,7 +326,7 @@ private struct Screen {
             try await Task.sleep(for: .milliseconds(650))
             guard app.isActive, CFEqual(try window(root), win),
                   attr(field, "AXSubrole") as? String == "AXSearchField",
-                  attr(field, "AXValue") as? String == "",
+                  matchesText(field, ""),
                   AXUIElementSetAttributeValue(field, "AXValue" as CFString, text as CFString) == .success else { break }
             try await Task.sleep(for: .milliseconds(300))
             guard app.isActive, CFEqual(try window(root), win), attr(field, "AXValue") as? String == text else {
@@ -319,7 +335,7 @@ private struct Screen {
             report("typed")
             return
         }
-        throw DoError("Show one empty search field in " + name + " first.")
+        throw DoError("Show one empty toolbar search field in " + name + " first.")
     }
 
     private func writeNote(_ text: String) async throws {
@@ -355,7 +371,7 @@ private struct Screen {
             while offset < text.endIndex {
                 try Task.checkCancellation()
                 let end = text.index(offset, offsetBy: 16, limitedBy: text.endIndex) ?? text.endIndex
-                guard owns(win), CFEqual(try window(root), win), attr(field, "AXValue") as? String == String(text[..<offset]),
+                guard owns(win), CFEqual(try window(root), win), matchesText(field, String(text[..<offset])),
                       AXUIElementSetAttributeValue(field, "AXValue" as CFString, String(text[..<end]) as CFString) == .success else {
                     throw DoError("Draft or focus changed. Check TextEdit.")
                 }

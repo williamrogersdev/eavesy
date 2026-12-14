@@ -1,6 +1,18 @@
 import XCTest
 @testable import SwiftAudio
 final class DoTests: XCTestCase {
+    func testWorkflowHosts() {
+        XCTAssertTrue(mentionsHost("www.example.org", in: "Visit https://example.org/about"))
+        XCTAssertFalse(mentionsHost("x.com", in: "Visit ax.com"))
+        XCTAssertFalse(mentionsHost("x.com", in: "Visit x.com.example.org"))
+        XCTAssertTrue(permitsNavigation(URL(string: "https://www.example.org/")!, host: "example.org"))
+        XCTAssertTrue(permitsNavigation(URL(string: "https://example.org/")!, host: "www.example.org"))
+        XCTAssertFalse(permitsNavigation(URL(string: "https://account.example.org/")!, host: "www.example.org"))
+        XCTAssertFalse(permitsNavigation(URL(string: "https://other.org/")!, host: "example.org"))
+        XCTAssertFalse(permitsNavigation(URL(string: "http://example.org/")!, host: "example.org"))
+        XCTAssertFalse(permitsNavigation(URL(string: "https://example.org/")!, host: nil))
+    }
+
     func testCalculatorDisplay() {
         XCTAssertEqual(calculatorDisplay("\u{200e}168"), "168")
         XCTAssertEqual(calculatorDisplay("\u{200e}24\u{200e}×7"), "24×7")

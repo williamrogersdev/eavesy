@@ -60,14 +60,15 @@ it contains “then” or “the result”. Try these commands.
   Use two whole numbers of up to seven digits. Clearing a nonzero or unreadable
   Calculator display requires a click. Save the document in TextEdit to keep edits.
 - **In Calendar, click next month then click Today** runs both navigation
-  actions automatically. Selected navigation buttons in Finder and Calculator
-  also run automatically. Other native buttons require review before a press.
-- **Search Calendar for lunch** enters text in a single empty search field.
-  Finder, Notes and Mail also need their search field visible. This does not
+  actions automatically. Selected Finder navigation buttons and Calculator
+  digits, operators, Equals, Percent and Change sign also run automatically. Other native buttons require review before a press.
+- **Search Calendar for lunch** enters text in a single empty toolbar search field.
+  Show the field first (Command-F in Calendar). Finder, Notes and Mail also need their search field visible. This does not
   press Return or select a result.
 - **Visit www.python.org then type asyncio into Search** fills a visible empty
   field. **Visit example.com then write the page title and link into TextEdit**
-  puts a reference to the page in a new draft.
+  puts a reference to the page in a new draft. Do blocks cross-host frames,
+  so some embedded content may be unavailable.
 - **Search Wikipedia for pallets** or **Search the web for pallets** opens
   the results in a separate WebKit window. The latter sends the query to Google.
 

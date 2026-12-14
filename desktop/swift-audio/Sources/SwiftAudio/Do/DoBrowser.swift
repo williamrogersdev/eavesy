@@ -8,6 +8,7 @@ import WebKit
     let panel: NSWindow
     private var error: Error?
     private var page: URL?
+    private var allowedHost: String?
     private var lastLoad: WKNavigation?
 
     override init() {
@@ -24,10 +25,27 @@ import WebKit
         view.navigationDelegate = self
     }
 
+    // Apply the same policy to embedded documents. Third-party frames
+    // deliberately stay unloaded, even when that disables an embedded widget.
+    private func rejectNavigation(mainFrame: Bool) {
+        if mainFrame { error = DoError("Blocked navigation outside the permitted website.") }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, action.targetFrame != nil,
-              !action.shouldPerformDownload, (try? DoWorkflow.website(url.absoluteString)) != nil else {
+              !action.shouldPerformDownload, permitsNavigation(url, host: allowedHost) else {
+            rejectNavigation(mainFrame: action.targetFrame?.isMainFrame == true)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let url = response.response.url, permitsNavigation(url, host: allowedHost) else {
+            rejectNavigation(mainFrame: response.isForMainFrame)
             decisionHandler(.cancel)
             return
         }
@@ -35,11 +53,11 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError failure: Error) {
-        if navigation === lastLoad { error = failure }
+        if navigation === lastLoad, error == nil { error = failure }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError failure: Error) {
-        if navigation === lastLoad { error = failure }
+        if navigation === lastLoad, error == nil { error = failure }
     }
 
     func pageReference() throws -> String {
@@ -55,6 +73,7 @@ import WebKit
 
     func visit(_ address: URL) async throws {
         try Task.checkCancellation()
+        allowedHost = address.host
         error = nil
         page = nil
         panel.title = "Eavesy Do · " + (address.host ?? "")
@@ -63,9 +82,11 @@ import WebKit
         lastLoad = view.load(URLRequest(url: address))
         guard lastLoad != nil else { throw DoError("Couldn’t start navigation.") }
         try await settle()
-        guard let loaded = view.url, loaded.host == address.host || loaded.host == "www." + (address.host ?? "") else {
+        guard let loaded = view.url, permitsNavigation(loaded, host: allowedHost) else {
             throw DoError("The site redirected to another host. Check the page before continuing.")
         }
+        // Retain the requested host across a redirect to www so that a
+        // return to the original host remains within the approved scope.
         page = loaded
     }
 
@@ -138,6 +159,9 @@ import WebKit
 
     func act(label: String, text: String?, runner: Controller) async throws {
         try checkFocus()
+        // Start a fresh observation for each action. If navigation is blocked
+        // after dispatch, report that separately from the completed input.
+        error = nil
         guard let page, page == view.url, !view.isLoading else { throw DoError("Page changed. Stopped.") }
         func evaluate(_ commit: Bool, _ rect: [Double], _ link: Bool) async throws -> Any? {
             let args: [String: Any] = [
@@ -181,12 +205,23 @@ import WebKit
             try await visit(link)
         } else {
             try await Task.sleep(for: .milliseconds(300))
-            try await settle()
-            guard view.url?.host == page.host else { throw DoError("Website changed. Check the new page.") }
-            self.page = view.url
+            do { try await settle() }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw DoError("Input dispatched. Check the page before repeating it. " + error.localizedDescription) }
+            guard let current = view.url, permitsNavigation(current, host: allowedHost) else {
+                throw DoError("Website changed. Check the new page.")
+            }
+            self.page = current
         }
         runner.report(text == nil ? "pressed" : "typed")
     }
+}
+
+func permitsNavigation(_ url: URL, host: String?) -> Bool {
+    guard let host = host?.lowercased(), let target = url.host?.lowercased(), (try? DoWorkflow.website(url.absoluteString)) != nil else { return false }
+    if target == host { return true }
+    if host.hasPrefix("www.") { return target == String(host.dropFirst(4)) }
+    return target == "www." + host
 }
 
 func automaticLink(from page: URL, to link: URL, label: String) -> Bool {

@@ -149,6 +149,16 @@ struct DoWorkflow {
     }
 }
 
+func mentionsHost(_ host: String, in prompt: String) -> Bool {
+    let name = host.lowercased()
+    let bare = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
+    return prompt.lowercased().split { !$0.isLetter && !$0.isNumber && !".-_".contains($0) }
+        .contains { token in
+            let word = token.last == "." ? token.dropLast() : token
+            return word == bare || word == "www." + bare
+        }
+}
+
 #if canImport(FoundationModels)
 @available(macOS 26, *)
 func planRequest(_ prompt: String) async throws -> String {
@@ -171,7 +181,7 @@ func planRequest(_ prompt: String) async throws -> String {
     for step in workflow.steps {
         if case .visit(let url) = step, let host = url.host,
            !["www.google.com", "en.wikipedia.org"].contains(host),
-           !prompt.localizedCaseInsensitiveContains(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) {
+           !mentionsHost(host, in: prompt) {
             throw DoError("Include the exact website address in your request.")
         }
     }

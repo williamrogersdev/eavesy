@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+### Changed
+
+- Eavesy Do checks website navigation before loading pages, supports redirects
+  between a site and its www address, and checks for one empty toolbar search
+  field before typing ([#540](https://github.com/williamrogersdev/eavesy/pull/540)).
+
 ## [0.24.0] - 2026-12-14 - desktop
 
 ### Added
