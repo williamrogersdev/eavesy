@@ -1,6 +1,11 @@
 import XCTest
 @testable import SwiftAudio
 final class DoTests: XCTestCase {
+    func testCalculatorDisplay() {
+        XCTAssertEqual(calculatorDisplay("\u{200e}168"), "168")
+        XCTAssertEqual(calculatorDisplay("\u{200e}24\u{200e}×7"), "24×7")
+    }
+
     func testRouting() throws {
         let math = try Plan.parse("Calculate 24 times 7.")
         XCTAssertTrue(math?.expected == 168)

@@ -8,6 +8,9 @@ use tauri::AppHandle;
 static PANEL: Mutex<Option<ChildStdin>> = Mutex::new(None);
 
 pub fn show(app: &AppHandle) {
+    if crate::panel::is_visible(app) {
+        let _ = crate::panel::hide(app);
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(error) = open(&app) {

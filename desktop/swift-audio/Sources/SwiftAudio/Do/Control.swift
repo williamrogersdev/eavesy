@@ -51,6 +51,11 @@ private struct ButtonTarget {
     }
 }
 
+func calculatorDisplay(_ value: String) -> String {
+    value.filter { !["\u{200e}", "\u{200f}", "\u{061c}"].contains($0) }
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 private struct Screen {
     var buttons: [ButtonTarget] = []
     var display: String?
@@ -63,10 +68,17 @@ private struct Screen {
             let role = attr(node, "AXRole") as? String
             if role == "AXButton", let target = ButtonTarget(node) { buttons.append(target) }
             if role == "AXStaticText", attr(node, "AXDescription") as? String == "Edit field" {
-                display = attr(node, "AXValue") as? String
+                display = (attr(node, "AXValue") as? String).map(calculatorDisplay) ?? display
             }
-            if role == "AXScrollArea", let id = attr(node, "AXIdentifier") as? String, id.hasPrefix("StandardInputView;value:") {
-                display = String(id.dropFirst("StandardInputView;value:".count))
+            if role == "AXScrollArea", let id = attr(node, "AXIdentifier") as? String {
+                if id.hasPrefix("StandardInputView;value:") {
+                    display = calculatorDisplay(String(id.dropFirst("StandardInputView;value:".count)))
+                } else if id == "StandardInputView",
+                          let items = attr(node, "AXChildren") as? [AXUIElement],
+                          let field = items.first(where: { attr($0, "AXRole") as? String == "AXStaticText" }),
+                          let value = attr(field, "AXValue") as? String {
+                    display = calculatorDisplay(value)
+                }
             }
             if queue.count < 400, let children = attr(node, "AXChildren") as? [AXUIElement] {
                 queue.append(contentsOf: children.prefix(400 - queue.count))
