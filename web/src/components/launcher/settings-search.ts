@@ -5,12 +5,12 @@ import type { SettingsSection } from '@/lib/desktop/bridge';
  * sidebar finds a setting by the words people use for it ("mcp", "hotkey").
  */
 const SECTION_KEYWORDS: Record<SettingsSection, string> = {
-  capture: 'sounds meetings record automatically auto-record calls zoom teams meet live captions recordings folder screenshots',
+  capture: 'clipboard history exclusions excluded apps privacy sounds meetings record automatically auto-record calls zoom teams meet live captions recordings folder screenshots',
   pill: 'recording control capture control hud bar appearance look colour color theme tint see-through translucent transparent transparency opacity hide hidden show visible never position place live words lines type as i talk result preview',
-  dictation: 'tone style format for agents dictate typing paste',
+  dictation: 'writing preferences local spelling vocabulary learn edits corrections review app style spoken day tone style format for agents dictate typing paste',
   transcription: 'languages language notes translate ai models model claude sonnet opus haiku gpt openai gemini assistant',
   dictionary: 'custom words vocabulary spelling replacements swap snippets text expansion autofill form fill email address',
-  shortcuts: 'hotkey keybind keybinding keyboard keys spotlight search cmd space fn talk push to talk toggle panel screenshot meeting voice note record conflict',
+  shortcuts: 'health registration override test conflict priority hotkey keybind keybinding keyboard keys spotlight search cmd space fn talk push to talk toggle panel screenshot meeting voice note record conflict',
   prompts: 'snippets templates slash commands saved text',
   projects: 'codebase client topic folder group',
   connections: 'mcp claude code chatgpt connector integration plugin token oauth api key keys openai gemini anthropic openrouter model models provider providers gateway cursor codex calendar',

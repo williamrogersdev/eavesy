@@ -83,6 +83,8 @@ import {
 import { holdsPaste, pastedNote, withPaste, wordsOverFiles, type PastedNote } from './pasted-note';
 import { plainTranscript } from '@/components/launcher/history-model';
 import { evaluateCalculation, type CalcResult } from '@/lib/launcher/calculator';
+import { ActivityPanel, ActivityBar } from './activity-panel';
+import type { Activity } from './activity-model';
 import { loadRecordingPage, loadRecordings } from '@/lib/launcher/data';
 import { EAVESY_ACTIONS } from '@/lib/launcher/eavesy-actions';
 import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
@@ -397,6 +399,8 @@ export function Spotlight() {
   const [files, setFiles] = useState<FileResult[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
 
+  const [workText, setWorkText] = useState('');
+  const [activity, setActivity] = useState<Activity | null>(null);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -468,6 +472,8 @@ export function Spotlight() {
           // Already open with nothing new to show: keep what's typed.
           const keep = opened.wasVisible && !opened.query && !opened.mode;
           if (!keep) {
+            setWorkText('');
+            setActivity(null);
             setQuery(opened.query ?? '');
             setOpenMode(opened.mode ?? null);
             setFiles([]);
@@ -1511,8 +1517,16 @@ export function Spotlight() {
             ? 'h-full w-full rounded-[16px]'
             : 'h-[min(480px,90vh)] w-[min(92vw,750px)] rounded-[16px] shadow-2xl',
         )}
-        onKeyDown={onKeyDown}
+        onKeyDown={activity ? undefined : onKeyDown}
       >
+        {desktop && !openMode && <ActivityBar current={activity} choose={next => {
+          setActionsOpen(false);
+          if (!activity && !workText && (next === 'Ask' || next === 'Act' || next === 'Capture')) setWorkText(withPaste(query, pasted));
+          setActivity(next);
+          if (!next) focusSearch();
+        }} />}
+        {activity && !openMode ? <ActivityPanel key={activity} activity={activity} initial={query} draft={workText} setDraft={setWorkText}
+          back={() => { setActivity(null); focusSearch(); }} /> : <>
         {/* Top Search Bar */}
         <header
           data-tauri-drag-region
@@ -1789,6 +1803,7 @@ export function Spotlight() {
             </div>
           </>
         )}
+        </>}
       </div>
     </div>
   );

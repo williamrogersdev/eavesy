@@ -6,6 +6,12 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- Use Capture, Find, Ask and Act in the launcher. Review local clipboard text
+  and voice notes together, prepare a meeting follow-up, continue a synced
+  capture, reuse a local template or export Markdown to Downloads.
+- Check setup, diagnostics and what’s new from the launcher. Resize the
+  launcher and clipboard panels and reopen them on the current display.
+
 - Find “links from Safari today” or quote a literal search. Shift-Return
   queues items for one paste in plain text, Markdown or formatted paragraphs.
   Undo a removal for ten seconds. On Mac, extract and search image text locally.

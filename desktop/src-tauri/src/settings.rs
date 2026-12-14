@@ -168,6 +168,8 @@ pub struct Settings {
     pub clipboard_history: Option<bool>,
     #[serde(default)]
     pub clipboard_exclusions: Vec<String>,
+    #[serde(default)]
+    pub activity_frames: std::collections::BTreeMap<String, crate::frame::Frame>,
     /// Snapshots of the shared screen while a meeting records (on unless turned off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshots: Option<bool>,
@@ -484,6 +486,7 @@ impl Default for Settings {
             add_screenshots: None,
             clipboard_history: None,
             clipboard_exclusions: vec![],
+            activity_frames: Default::default(),
             snapshots: None,
             capture_sounds: None,
             auto_record_meetings: None,

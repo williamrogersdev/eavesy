@@ -2105,3 +2105,9 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .ev-clip-compose { display: flex; align-items: center; gap: 4px; padding: 4px 8px; }
 .ev-clip-compose [aria-pressed=true] { background: var(--ev-line); color: var(--ev-ink); }
 .ev-clip-ocr { padding: 4px 16px; max-height: 72px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ev-activity, .ev-clip-preview { animation: ev-activity-show 125ms ease-out; }
+  .ev-activity button, .spotlight-panel nav button, .ev-clip-act { transition: background-color 100ms ease-out; }
+}
+@keyframes ev-activity-show { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }

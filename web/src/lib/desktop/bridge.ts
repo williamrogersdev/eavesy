@@ -1744,3 +1744,17 @@ export async function getLocalMcpInfo(): Promise<LocalMcpInfo | null> {
 
 export const noteOffsets = (id: string, revision: number) =>
   invoke<[number, number][]>('note_offsets', { id, revision });
+
+export type ActivityClip = { id: number; title: string; lastMs: number; kind: string; source?: string };
+export async function findClips(query: string): Promise<ActivityClip[]> {
+  const result = await invoke<{ items: ActivityClip[] }>('clipboard_list', { query });
+  return result.items;
+}
+export async function readClip(clip: ActivityClip): Promise<string> {
+  const item = await invoke<{ text: string } | null>('clipboard_item', { id: clip.id });
+  if (!item) throw new Error('This item was removed.');
+  if (item.text || clip.kind !== 'image') return item.text;
+  return invoke<string>('clipboard_extract', { id: clip.id });
+}
+
+export const exportActivity = (text: string) => invoke<string>('export_activity', { text });
