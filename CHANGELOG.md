@@ -14,6 +14,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
   typing behavior with Dictate, use Clean, Prompt or Developer for local
   formatting, or review a screenshot and selected library excerpts with
   Show & Tell and Recall. Recording and sync preferences still apply.
+- Eavesy Do can now run multiple steps across Mac apps and websites.
+  Review the steps and destinations before choosing Run.
 
 ## [0.23.0] - 2026-12-14 - desktop
 
