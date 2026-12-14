@@ -6,6 +6,26 @@ final class DoTests: XCTestCase {
         XCTAssertEqual(calculatorDisplay("\u{200e}24\u{200e}×7"), "24×7")
     }
 
+    func testRoundedAndLocalizedResults() {
+        let us = Locale(identifier: "en_US")
+        XCTAssertTrue(calculatorMatches("10.66666667", expected: 32.0 / 3, locale: us))
+        XCTAssertFalse(calculatorMatches("10.6", expected: 32.0 / 3, locale: us))
+        XCTAssertTrue(calculatorMatches("1.234,5", expected: 1234.5, locale: Locale(identifier: "de_DE")))
+        XCTAssertFalse(calculatorMatches("100000000001", expected: 100000000000, locale: us))
+        XCTAssertFalse(calculatorMatches("0", expected: 1.0 / 9999999, locale: us))
+    }
+
+    func testReview() throws {
+        let math = try XCTUnwrap(Plan.parse("Calculate 2 times 7"))
+        XCTAssertTrue(reviewNeeded(plan: math, step: 0, display: nil))
+        XCTAssertTrue(reviewNeeded(plan: math, step: 0, display: "123"))
+        XCTAssertFalse(reviewNeeded(plan: math, step: 0, display: "0"))
+        let manual = try XCTUnwrap(Plan.parse("In Calculator, click Add"))
+        XCTAssertTrue(reviewNeeded(plan: manual, step: 0, display: "0"))
+        let long = "In Calculator, " + Array(repeating: "click Add", count: 13).joined(separator: " then ")
+        XCTAssertThrowsError(try Plan.parse(long))
+    }
+
     func testRouting() throws {
         let math = try Plan.parse("Calculate 24 times 7.")
         XCTAssertTrue(math?.expected == 168)

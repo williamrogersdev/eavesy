@@ -56,6 +56,27 @@ func calculatorDisplay(_ value: String) -> String {
         .trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// Compare integer results exactly. For fractions allow the rounding of
+/// the displayed last decimal place, capped at eight significant digits.
+func calculatorMatches(_ text: String, expected: Double, locale: Locale = .current) -> Bool {
+    let decimal = locale.decimalSeparator ?? "."
+    var normalized = calculatorDisplay(text).replacingOccurrences(of: "−", with: "-")
+    if let grouping = locale.groupingSeparator, grouping != decimal {
+        normalized = normalized.replacingOccurrences(of: grouping, with: "")
+    }
+    normalized = normalized.replacingOccurrences(of: decimal, with: ".")
+    guard let actual = Double(normalized), actual.isFinite else { return false }
+    if expected.rounded() == expected || actual == expected { return actual == expected }
+    guard let dot = normalized.firstIndex(of: ".") else { return false }
+    let digits = normalized[normalized.index(after: dot)...].count
+    let rounding = 0.5 * pow(10.0, -Double(digits))
+    return abs(actual - expected) <= min(rounding + expected.ulp, abs(expected) * 5e-8)
+}
+
+func reviewNeeded(plan: Plan, step: Int, display: String?) -> Bool {
+    plan.expected == nil || (step == 0 && display != "0")
+}
+
 private struct Screen {
     var buttons: [ButtonTarget] = []
     var display: String?
@@ -180,6 +201,7 @@ private struct Screen {
         hud.center()
         hud.orderFrontRegardless()
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.cancel() }
+        guard monitor != nil else { throw DoError("Couldn’t monitor the stop key. Check Accessibility access.") }
         for _ in 0..<50 {
             try await Task.sleep(for: .milliseconds(100))
             if app.isActive, (try? window(root)) != nil { break }
@@ -209,7 +231,7 @@ private struct Screen {
             try button.check(app, root, original)
             try highlight(button.frame)
             detail.stringValue = "\(index + 1) / \(count)    \(button.name)"
-            let needsReview = !isMath || (index == 0 && screen.display != "0")
+            let needsReview = reviewNeeded(plan: plan, step: index, display: screen.display)
             if needsReview {
                 approved = false
                 approve.isHidden = false
@@ -221,8 +243,9 @@ private struct Screen {
                 guard approved else { throw DoError("Review timed out.") }
             } else { try await Task.sleep(for: .milliseconds(550)) }
             try button.check(app, root, original)
-            guard AXUIElementPerformAction(button.node, kAXPressAction as CFString) == .success else { throw DoError("Couldn’t press \(name).") }
-            print("pressed")
+            let status = AXUIElementPerformAction(button.node, kAXPressAction as CFString)
+            guard status == .success else { throw DoError("Couldn’t press \(name) (Accessibility \(status.rawValue)).") }
+            FileHandle.standardOutput.write(Data("pressed\n".utf8))
             history.append(name)
             try await Task.sleep(for: .milliseconds(280))
             ring.orderOut(nil)
@@ -230,8 +253,7 @@ private struct Screen {
         if let expected = plan.expected {
             guard app.isActive, CFEqual(try window(root), original) else { throw DoError("Focus changed before verification.") }
             let value = try await Screen(original).display ?? ""
-            let normalized = value.replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: ",", with: "")
-            guard let result = Double(normalized), abs(result - expected) <= max(1, abs(expected)) * 1e-10 else {
+            guard calculatorMatches(value, expected: expected) else {
                 throw DoError("Buttons pressed. Couldn't verify Calculator’s display. Check the result.")
             }
             return "Calculator verified  ·  \(value)"

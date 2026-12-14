@@ -32,7 +32,9 @@ import SwiftUI
         menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         app.mainMenu = menu
         DispatchQueue.global().async {
-            while let _ = readLine() {
+            while let line = readLine() {
+                // Selecting Do again stops an active run or raises the idle panel.
+                guard line == "show" else { continue }
                 DispatchQueue.main.async { owner.show() }
             }
             // Parent exited. Never leave an unattended controller behind.

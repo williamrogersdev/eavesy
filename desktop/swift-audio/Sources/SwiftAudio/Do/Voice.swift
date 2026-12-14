@@ -4,9 +4,12 @@ import AVFoundation
 @MainActor final class Voice {
     private var engine: AVAudioEngine?
     private var task: SFSpeechRecognitionTask?
+    private var timeout: Task<Void, Never>?
     private var generation = UUID()
 
     func stop() {
+        timeout?.cancel()
+        timeout = nil
         generation = UUID()
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
@@ -46,7 +49,7 @@ import AVFoundation
         }
         engine = audio
         do { try audio.start() } catch { update(nil, error.localizedDescription); return }
-        Task { [weak self] in
+        timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(45))
             if self?.generation == id { update(nil, "Listening stopped after 45 seconds. Review your command.") }
         }
