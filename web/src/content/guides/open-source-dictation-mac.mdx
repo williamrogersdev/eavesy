@@ -1,0 +1,20 @@
+---
+title: "Open-source dictation for Mac with Eavesy"
+description: "Inspect the Mac dictation path, build from source and test which features work without an account."
+date: "2026-12-14"
+modified: "2026-12-14"
+author: "Eavesy"
+related: [{"title": "Talk and dictation", "path": "/docs/talk-and-dictation"}, {"title": "Voice on Mac", "path": "/features/dictation"}, {"title": "Local files and agents", "path": "/guides/local-recording-context"}]
+---
+
+The [Eavesy repository](https://github.com/williamrogersdev/eavesy) contains the desktop app, launcher and service code. The Mac speech recognizer is provided by Apple. The app’s source license does not include Apple’s speech model weights.
+
+## Trace a dictation
+
+In the desktop source, follow the shortcut in `dictate.rs`, delivery in `dictation.rs` and formatting in `voice_mode.rs`. The writing preferences live in `writing.rs`. Review the separate upload settings before testing with private material.
+
+## Build and check
+
+Follow the [contributor setup](https://github.com/williamrogersdev/eavesy/blob/main/CONTRIBUTING.md) for Rust, Swift and Bun. Run `scripts/test-local.sh desktop` from the repository root. For a reproducible comparison with synthetic speech, use [Eavesy Bench](https://github.com/williamrogersdev/eavesy/tree/main/desktop/bench/voice).
+
+To check offline behavior, use a signed-out installation with speech assets already available. Disconnect networking, focus an empty document and dictate one short sentence. Verify both the text and the saved memo.

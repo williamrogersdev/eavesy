@@ -71,6 +71,7 @@ export function installDevMock(): void {
   let copiedText = '';
   const live = params.has('live');
   const settings = {
+    writing: { voice: 'dictate', apps: {}, learn: false, automatic: false, spoken: false, terms: [], shorter: 0, longer: 0 },
     toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', downloads_hotkey: 'Alt+Shift+D', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', screenshot_hotkey: 'Alt+Shift+4', meeting_hotkey: 'Alt+Shift+M', voice_note_hotkey: 'Alt+Shift+A', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
     recordings_root: '~/Eavesy/Recordings', launcher_position: 'bottom_center', live_captions: true, add_screenshots: true,
     hud_preview_lines: params.has('lines') ? Number(params.get('lines')) : undefined, hud_translucent: params.has('solid') ? false : undefined,
@@ -123,6 +124,11 @@ export function installDevMock(): void {
     sign_in_claude_code: () => { setTimeout(() => { claudeCode.signIn = 'connected'; }, 4000); return null; },
     account_info: params.has('signedout') ? null : { name: 'Robin Avery', email: 'robin@example.com' },
     get_settings: settings,
+    change_writing: ({ change }: { change: { kind: string; mode: string } }) => {
+      if (change.kind === 'voice') settings.writing.voice = change.mode;
+      return { ...settings.writing };
+    },
+    save_screen_context: ({ args }: { args: { user_note: string } }) => ({ context_md: args.user_note }),
     list_recordings: ({ offset = 0, limit = 50, query = '', filter = 'all' }: Record<string, unknown>) => {
       const category = (row: (typeof recordings)[number]) => row.source === 'both' ? 'meetings' : row.source === 'screenshot' ? 'screens' : row.source === 'note' ? 'notes' : 'voice';
       const q = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -258,7 +264,7 @@ export function installDevMock(): void {
   const listeners = new Map<string, Handler[]>();
   const emit = (event: string, payload: unknown = null) => listeners.get(event)?.forEach((handler) => handler({ payload }));
   const hotkeys = mockHotkeys(settings, params.get('fn') === 'ready');
-  (window as unknown as { __evMock: unknown }).__evMock = { fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), get copiedText() { return copiedText; } };
+  (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), get copiedText() { return copiedText; } };
   window.__TAURI__ = {
     core: {
       convertFileSrc: () => SHOT,

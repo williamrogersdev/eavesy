@@ -20,6 +20,7 @@ pub struct Entry {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub voice: crate::voice_mode::VoiceMode,
     pub apps: BTreeMap<String, Style>,
     pub learn: bool,
     pub automatic: bool,
@@ -103,6 +104,7 @@ pub fn observe(app: &AppHandle, original: &str, corrected: &str) {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Change {
+    Voice { mode: crate::voice_mode::VoiceMode },
     App { name: String, style: Option<Style> },
     Learn { enabled: bool },
     Automatic { enabled: bool },
@@ -122,6 +124,7 @@ pub fn change_writing(app: AppHandle, change: Change) -> Result<Preferences, Str
     let updated = settings::update(&app, |s| {
         let prefs = &mut s.writing;
         match change {
+            Change::Voice { mode } => prefs.voice = mode,
             Change::App { name, style } => {
                 let key = name.trim();
                 prefs.apps.retain(|n, _| !n.eq_ignore_ascii_case(key));

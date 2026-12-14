@@ -364,7 +364,9 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         let live = crate::live_typing::finish(&session_id);
         use crate::performance::Mode;
         let settings = crate::settings::load(&app);
-        let mode = settings.delivery_mode.unwrap_or_default();
+        use crate::voice_mode::VoiceMode;
+        let (voice, review_pid) = crate::voice_mode::finish(&session_id);
+        let mode = if voice == VoiceMode::Dictate { settings.delivery_mode.unwrap_or_default() } else { Mode::Instant };
         let project = project_for(&session_id, match mode {
             Mode::Instant => Duration::ZERO,
             Mode::Balanced => Duration::from_millis(75),
@@ -396,14 +398,18 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             (None, Some(corrected)) => (crate::vocabulary::fix_built_in_terms(&crate::transcribe::drop_fillers(&corrected)), None),
             (None, None) => {
                 let input = if settings.writing.spoken { crate::writing::spoken(&text) } else { text.clone() };
-                let style = settings.writing.current_style();
-                let mut polished = crate::transcribe::polish_dictation(&app, &input, project.as_deref(), mode, style, || send.command().is_some());
-                let fixes = settings.writing.fixes();
-                if !fixes.is_empty() {
-                    polished.text = crate::vocabulary::apply_corrections(&polished.text, &fixes);
+                if voice == VoiceMode::Developer {
+                    (crate::vocabulary::apply_corrections(&input, &settings.writing.fixes()), None)
+                } else {
+                    let style = if voice == VoiceMode::Dictate { settings.writing.current_style() } else { None };
+                    let mut polished = crate::transcribe::polish_dictation(&app, &input, project.as_deref(), mode, style, || send.command().is_some());
+                    let fixes = settings.writing.fixes();
+                    if !fixes.is_empty() {
+                        polished.text = crate::vocabulary::apply_corrections(&polished.text, &fixes);
+                    }
+                    // The server spells the app's name too, but not when it couldn't help.
+                    (crate::vocabulary::fix_built_in_terms(&polished.text), polished.written)
                 }
-                // The server spells the app's name too, but not when it couldn't help.
-                (crate::vocabulary::fix_built_in_terms(&polished.text), polished.written)
             }
         };
         // Snippet phrases become their text.
@@ -416,6 +422,22 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
                 let _ = live.take_back();
             }
             crate::audio::paste_nothing(&app, &session_id, "only fillers were heard");
+            return;
+        }
+        let words = text;
+        let text = if expand_all && source_text.is_none() { voice.format(&words) } else { words.clone() };
+        if voice.review() && matches!(live, crate::live_typing::Typed::Nothing) {
+            drop(send);
+            let same_target = voice == VoiceMode::ShowAndTell && review_pid.is_some()
+                && review_pid == crate::app_menu::frontmost().map(|(pid, _)| pid);
+            crate::voice_mode::review(&app, &session_id, voice, &text, &words, same_target);
+            if crate::hud::current().session_id.as_deref() == Some(&session_id) {
+                crate::hud::set_state(&app, crate::hud::HudState {
+                    phase: crate::hud::Phase::Done, session_id: Some(session_id),
+                    mode: Some("audio".into()), started_at_ms: None,
+                    message: Some(text), notice: Some("Review in Eavesy".into()),
+                });
+            }
             return;
         }
         let in_eavesy = panel_wants_it(&app);

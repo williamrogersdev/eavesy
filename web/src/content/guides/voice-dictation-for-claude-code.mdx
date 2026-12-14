@@ -1,0 +1,20 @@
+---
+title: "Choosing the best voice dictation for Claude Code"
+description: "Test whether a spoken change request keeps its constraints and gives Claude Code the right evidence."
+date: "2026-12-14"
+modified: "2026-12-14"
+author: "Eavesy"
+related: [{"title": "Talk and dictation", "path": "/docs/talk-and-dictation"}, {"title": "Voice on Mac", "path": "/features/dictation"}, {"title": "Local files and agents", "path": "/guides/local-recording-context"}]
+---
+
+A useful test for a coding prompt is whether a reviewer can tell what must stay unchanged. Try a small request in a disposable checkout before using dictation on a larger task.
+
+## Dictate one change and one constraint
+
+With **Prompt** selected in Eavesy Voice, focus Claude Code’s input. Hold **⌘⇧D**, say “Move the account menu below the navigation. Do not change keyboard order.” Release and read both lines before submitting.
+
+Check for a missing “not”, a changed identifier or a newly invented requirement. If you need exact casing from the recognizer, switch to **Developer**.
+
+## Add the original decision
+
+Use **Recall** and mention the project and menu name. Choose a relevant passage and review the resulting prompt. Ask Claude Code to identify any conflict with the earlier decision before editing. For a longer conversation, [connect the Eavesy library](/integrations/claude-code) and ask for a source passage.

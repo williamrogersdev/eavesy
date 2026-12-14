@@ -81,6 +81,7 @@ mod tray;
 mod ui;
 mod updates;
 mod vocabulary;
+mod voice_mode;
 mod writing;
 mod snippets;
 mod form_fill;
@@ -238,6 +239,7 @@ pub fn run() {
             visual::copy_capture_media,
             screen_context::capture_screen_context,
             screen_context::save_screen_context,
+            screen_context::discard_screen_context,
             walkthrough::recording_context,
             walkthrough::retry_walkthrough,
             walkthrough::recording_moments,

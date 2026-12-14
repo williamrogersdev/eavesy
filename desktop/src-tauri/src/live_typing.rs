@@ -273,7 +273,8 @@ fn typists() -> std::sync::MutexGuard<'static, Vec<Entry>> {
 
 /// Starts typing this dictation as it is heard, when the setting is on.
 pub fn start(app: &AppHandle, session_id: &str) {
-    if !crate::settings::load(app).type_as_you_talk() {
+    let settings = crate::settings::load(app);
+    if crate::voice_mode::mode_for(session_id).review() || !settings.type_as_you_talk() {
         return;
     }
     let (tx, rx) = channel();

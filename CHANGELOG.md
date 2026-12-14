@@ -6,6 +6,13 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+### Added
+
+- Eavesy Voice in Mac Settings → Recording → Dictation. Keep your current
+  typing behavior with Dictate, use Clean, Prompt or Developer for local
+  formatting, or review a screenshot and selected library excerpts with
+  Show & Tell and Recall. Recording and sync preferences still apply.
+
 ## [0.23.0] - 2026-12-14 - desktop
 
 ### Added
