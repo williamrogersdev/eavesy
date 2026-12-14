@@ -184,6 +184,14 @@ pub struct Opened {
     pub query: Option<String>,
     pub mode: Option<OpenMode>,
     pub was_visible: bool,
+    /// A spoken request belongs in the review editor, never the search box.
+    pub prompt: Option<Prompt>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Prompt {
+    pub exclude: String,
+    pub instruction: String,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -1599,7 +1607,7 @@ pub fn spotlight_hide(app: AppHandle) {
 
 #[tauri::command]
 pub fn spotlight_show(app: AppHandle, query: Option<String>, mode: Option<String>) {
-    open_with(&app, Opened { query, mode: OpenMode::parse(mode.as_deref()), was_visible: false });
+    open_with(&app, Opened { query, mode: OpenMode::parse(mode.as_deref()), ..Default::default() });
 }
 
 /* -------------------------------------------------------------------------- */

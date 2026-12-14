@@ -1688,7 +1688,8 @@ export async function hideSpotlight(): Promise<void> {
 }
 
 /** What the search box opens with: text typed elsewhere, and `note` to put "Save as note" first. */
-export interface SpotlightOpened { query?: string | null; mode?: 'note' | null; wasVisible?: boolean }
+export type VoicePrompt = { instruction: string; exclude: string };
+export interface SpotlightOpened { prompt?: VoicePrompt; query?: string | null; mode?: 'note' | null; wasVisible?: boolean }
 
 export async function showSpotlight(opened: SpotlightOpened = {}): Promise<void> {
   if (!isDesktop()) return;
@@ -1699,10 +1700,12 @@ export async function onSpotlightOpened(cb: (opened: SpotlightOpened) => void): 
   const t = tauri();
   if (!t) return () => {};
   return t.event.listen<unknown>('spotlight:opened', (event) => {
-    const p = event.payload as { query?: unknown; mode?: unknown; wasVisible?: unknown } | null;
+    const p = event.payload as { query?: unknown; mode?: unknown; wasVisible?: unknown; prompt?: Partial<VoicePrompt> } | null;
     cb({
       query: typeof p?.query === 'string' ? p.query : null,
       mode: p?.mode === 'note' ? 'note' : null,
+      prompt: typeof p?.prompt?.instruction === 'string' && typeof p.prompt.exclude === 'string'
+        ? { instruction: p.prompt.instruction, exclude: p.prompt.exclude } : undefined,
       wasVisible: p?.wasVisible === true,
     });
   });
