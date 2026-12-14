@@ -18,6 +18,7 @@ pub enum VoiceMode {
 // transcript is pending must never start a screenshot or bypass a review.
 struct Session {
     id: String,
+    generation: u64,
     mode: VoiceMode,
     pid: Option<i32>,
     stopped: Option<std::time::Instant>,
@@ -40,16 +41,18 @@ fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
 /// Owned by the audio session, including on cancellation and early errors.
 /// An active recording can last arbitrarily long. Dropping its owner without
 /// a normal stop releases the choice instead of relying on a time limit.
-pub struct CaptureLease(String);
+pub struct CaptureLease(u64);
 
 impl Drop for CaptureLease {
     fn drop(&mut self) {
-        sessions().retain(|s| s.id != self.0 || s.stopped.is_some());
+        sessions().retain(|s| s.generation != self.0 || s.stopped.is_some());
     }
 }
 
 #[must_use]
 pub fn begin(id: &str, mode: VoiceMode) -> CaptureLease {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut pending = sessions();
     // A pending transcript owns its choice until delivery or disarm.
     // A burst of other captures cannot evict an active review.
@@ -63,11 +66,12 @@ pub fn begin(id: &str, mode: VoiceMode) -> CaptureLease {
     });
     pending.push(Session {
         id: id.to_owned(),
+        generation,
         mode,
         pid: None,
         stopped: None,
     });
-    CaptureLease(id.to_owned())
+    CaptureLease(generation)
 }
 
 pub fn mode_for(id: &str) -> VoiceMode {
@@ -99,32 +103,32 @@ pub fn at_stop(id: &str) {
     }
 }
 
-/// Stop normally waits at most 30s for the file and 20s for Whisper.
-/// This independent backstop also closes the HUD when a worker disappears.
-/// The timeout and delivery compete for one claim. A late reply cannot
-/// fall through to the default paste path after losing the claim.
+// Allow the 30s file close, 20s Whisper fallback and scheduling headroom.
+const DELIVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+fn claim_timeout(id: &str, generation: u64) -> bool {
+    let mut pending = sessions();
+    let Some(i) = pending
+        .iter()
+        .position(|s| s.id == id && s.generation == generation && s.stopped.is_some())
+    else {
+        return false;
+    };
+    pending.swap_remove(i);
+    true
+}
+
+/// All dictations get a backstop. The regular delivery and timer compete for
+/// one entry. The losing timer leaves an already delivered result untouched.
 pub fn watch_delivery(app: &AppHandle, id: &str) {
-    if !owns_delivery(id) {
+    let Some(generation) = sessions().iter().find(|s| s.id == id).map(|s| s.generation) else {
         return;
-    }
+    };
     let (app, id) = (app.clone(), id.to_owned());
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(90)).await;
-        if finish(&id).is_some() {
-            crate::dictation::disarm(&id);
-            crate::hud::advance_from(
-                &app,
-                &id,
-                &[crate::hud::Phase::Transcribing],
-                crate::hud::HudState {
-                    phase: crate::hud::Phase::Failed,
-                    session_id: Some(id.clone()),
-                    mode: None,
-                    started_at_ms: None,
-                    message: Some("Voice processing timed out. Check your Library.".into()),
-                    notice: None,
-                },
-            );
+        tokio::time::sleep(DELIVERY_TIMEOUT).await;
+        if claim_timeout(&id, generation) {
+            crate::dictation::reject_late(&app, &id);
         }
     });
 }
@@ -424,8 +428,35 @@ mod tests {
         assert!(finish(id).is_none());
     }
     #[test]
+    fn timer_and_worker_compete_for_one_delivery() {
+        let id = "timeout-worker";
+        let old = begin(id, VoiceMode::Clean);
+        let active = begin(id, VoiceMode::Recall);
+        let old_generation = old.0;
+        drop(old);
+        assert!(owns_delivery(id));
+        at_stop(id);
+        assert!(!claim_timeout(id, old_generation));
+        assert!(claim_timeout(id, active.0));
+        assert!(finish(id).is_none());
+        let normal = begin(id, VoiceMode::Dictate);
+        at_stop(id);
+        assert_eq!(finish(id), Some((VoiceMode::Dictate, None)));
+        assert!(!claim_timeout(id, normal.0));
+    }
+    #[test]
+    fn direct_claim_rejects_expired_default_dictation() {
+        let id = "expired-default";
+        let _lease = begin(id, VoiceMode::Dictate);
+        at_stop(id);
+        sessions().iter_mut().find(|s| s.id == id).unwrap().stopped =
+            std::time::Instant::now().checked_sub(crate::dictation::DELIVER_WINDOW);
+        assert_eq!(finish(id), None);
+    }
+    #[test]
     fn expiry_starts_only_when_capture_stops() {
         let mut session = Session {
+            generation: 0,
             id: "long".into(),
             pid: None,
             mode: VoiceMode::Recall,

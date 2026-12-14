@@ -185,6 +185,24 @@ pub fn disarm(session_id: &str) {
     crate::live_typing::cancel(session_id);
 }
 
+/// A timeout or expired claim must not route late words to an agent or field.
+/// cancel also releases any Return held for this session. Only advance a
+/// matching unfinished HUD, preserving a newer recording or completed result.
+pub(crate) fn reject_late(app: &AppHandle, id: &str) {
+    take_pending(id);
+    let _ = crate::performance::take_stop(id);
+    let _ = crate::agents::take_answer(id);
+    crate::assistant::voice::take(id);
+    crate::live_typing::cancel(id);
+    crate::hud::advance_from(app, id, &[crate::hud::Phase::Transcribing], crate::hud::HudState {
+        phase: crate::hud::Phase::Failed,
+        session_id: Some(id.to_owned()),
+        mode: None, started_at_ms: None,
+        message: Some("The transcript arrived too late to deliver. Check your Library.".into()),
+        notice: None,
+    });
+}
+
 /// Why this dictation's words never go into the app in front, if they
 /// don't: cheap enough to ask before every live-typed update.
 pub fn words_go_elsewhere(session_id: &str) -> Option<&'static str> {
@@ -331,7 +349,10 @@ fn delivery(trusted: bool, target: Option<Target>, front: Option<Target>) -> Del
 /// cloud transcript that follows does not paste a second time.
 pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
     let target = take_pending(session_id);
-    let Some((voice, review_pid)) = crate::voice_mode::finish(session_id) else { return };
+    let Some((voice, review_pid)) = crate::voice_mode::finish(session_id) else {
+        reject_late(app, session_id);
+        return;
+    };
     // Taken even with no words, so the claim ends with its dictation.
     let stopped = crate::performance::take_stop(session_id);
     let answering = crate::agents::take_answer(session_id);
