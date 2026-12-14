@@ -25,10 +25,17 @@ import WebKit
         view.navigationDelegate = self
     }
 
+    // Apply the same policy to embedded documents. Third-party frames
+    // deliberately stay unloaded, even when that disables an embedded widget.
+    private func rejectNavigation(mainFrame: Bool) {
+        if mainFrame { error = DoError("Blocked navigation outside the permitted website.") }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, action.targetFrame != nil,
               !action.shouldPerformDownload, permitsNavigation(url, host: allowedHost) else {
+            rejectNavigation(mainFrame: action.targetFrame?.isMainFrame == true)
             decisionHandler(.cancel)
             return
         }
@@ -38,6 +45,7 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard let url = response.response.url, permitsNavigation(url, host: allowedHost) else {
+            rejectNavigation(mainFrame: response.isForMainFrame)
             decisionHandler(.cancel)
             return
         }
@@ -45,11 +53,11 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError failure: Error) {
-        if navigation === lastLoad { error = failure }
+        if navigation === lastLoad, error == nil { error = failure }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError failure: Error) {
-        if navigation === lastLoad { error = failure }
+        if navigation === lastLoad, error == nil { error = failure }
     }
 
     func pageReference() throws -> String {
@@ -202,8 +210,8 @@ import WebKit
 }
 
 func permitsNavigation(_ url: URL, host: String?) -> Bool {
-    guard let host, (try? DoWorkflow.website(url.absoluteString)) != nil else { return false }
-    return url.host == host || (!host.hasPrefix("www.") && url.host == "www." + host)
+    guard let host = host?.lowercased(), let target = url.host?.lowercased(), (try? DoWorkflow.website(url.absoluteString)) != nil else { return false }
+    return target == host || (!host.hasPrefix("www.") && target == "www." + host)
 }
 
 func automaticLink(from page: URL, to link: URL, label: String) -> Bool {
