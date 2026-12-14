@@ -384,6 +384,16 @@ Will: Bump it.
       expect(projects[0].name).toBe('eavesy');
       const info = await call(token, 'get_account_info', {});
       expect(info.team).toEqual({ name: 'Acme', role: 'member', about: 'Billing software.', terms: ['Ledgerly'] });
+
+      // A shared project with the same name must not shadow the personal one.
+      await testEnv.DB.prepare("UPDATE folders SET name = 'Eavesy' WHERE id = 'f_team'").run();
+      await testEnv.DB.prepare("UPDATE meetings SET folder_id = 'f_team' WHERE id = 'm2'").run();
+      const filtered = await call(token, 'recent_meetings', { project: 'Eavesy' });
+      expect(filtered.map((item) => item.id)).toEqual(['m1']);
+      expect((await call(token, 'get', { id: 'm2' })).project).toBe('Eavesy');
+      await testEnv.DB.prepare("DELETE FROM team_members WHERE user_id = 'user_mcp' AND team_id = 'team_mcp'").run();
+      expect((await call(token, 'get', { id: 'm2' })).project).toBeNull();
+      expect((await call(token, 'recent_meetings', {})).find((item) => item.id === 'm2')?.project).toBeNull();
     } finally {
       await testEnv.DB.batch([
         testEnv.DB.prepare(`DELETE FROM team_members WHERE team_id = 'team_mcp'`),
@@ -1675,6 +1685,17 @@ describe('MCP long text', () => {
     // A page ends at a line end, so it can be a little under the size asked for.
     expect((legacy.transcript as string).length).toBeGreaterThan(500);
     expect((legacy.transcript as string).length).toBeLessThanOrEqual(1_000);
+  });
+
+  it('respect edits on raw and summary-only reads of an already cleaned recording', async () => {
+    const { token } = await mint();
+    const raw = { id: 'm_long', transcript_format: 'raw' };
+    expect((await get(token, 'get', raw)).transcript).toContain('raw words');
+    await testEnv.DB.prepare(
+      "UPDATE meetings SET transcript_override_md = 'Edited transcript', summary_override_md = 'Edited summary' WHERE id = 'm_long'",
+    ).run();
+    expect(await get(token, 'get', raw)).toMatchObject({ transcript: 'Edited transcript', summary: 'Edited summary' });
+    expect(await get(token, 'get', { ...raw, include_transcript: false })).toMatchObject({ transcript: null, summary: 'Edited summary' });
   });
 
   it('leave the transcript out, and not read the segments, when asked', async () => {

@@ -24,7 +24,7 @@ canonical names from `docs/plans/agent-architecture.md`:
 |---|---|
 | `search` | Captures where every query word appears in the title or a text file. Filters by `kind`. |
 | `recent` | The newest captures, optionally of one `kind`. |
-| `get` | One capture's metadata and Markdown files. Screenshots and images are attached as MCP image content (4 MB each, 12 MB per call). |
+| `get` | One capture's metadata and Markdown files. Pass `include_transcript: false` to skip both transcripts and `include_images: false` to skip image data. Screenshots and images are attached as MCP image content (4 MB each, 12 MB per call). |
 
 Kinds are `meeting`, `note`, `image` and `screenshot`. The legacy `meeting` kind includes all recordings.
 For calls, use `recent --recording-type meeting`. For dictated notes, try `search pricing --recording-type voice`.

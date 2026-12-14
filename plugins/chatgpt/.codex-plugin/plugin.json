@@ -1,0 +1,96 @@
+{
+  "name": "eavesy",
+  "version": "1.0.0",
+  "description": "Find decisions, quotes and follow-ups in your Eavesy recordings and notes.",
+  "author": {
+    "name": "Eavesy",
+    "email": "hello@eavesy.com",
+    "url": "https://eavesy.com"
+  },
+  "homepage": "https://eavesy.com/docs/connect-mcp",
+  "repository": "https://github.com/williamrogersdev/eavesy",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Eavesy",
+    "shortDescription": "Find decisions and follow-ups",
+    "longDescription": "Search your Eavesy recordings, notes and dictations. Recap a call, check a quote against the transcript or prepare for a meeting with open action items and links to the original recordings. Sign in with Eavesy. Library changes such as saving a note require optional write access.",
+    "developerName": "Eavesy",
+    "category": "Productivity",
+    "websiteURL": "https://eavesy.com",
+    "supportURL": "https://eavesy.com/contact",
+    "privacyPolicyURL": "https://eavesy.com/privacy",
+    "termsOfServiceURL": "https://eavesy.com/terms",
+    "defaultPrompt": [
+      "Recap my latest meeting.",
+      "Find my notes on pricing.",
+      "What action items are still open?"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "capabilities": [
+      "Search recordings and notes",
+      "Read transcripts",
+      "Review action items",
+      "Save notes"
+    ]
+  },
+  "extensions": {
+    "com.openai": {
+      "publication": {
+        "release_notes": "Initial release with recording recaps, library search, meeting preparation and action items."
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Recap the latest recording",
+              "prompt": "Recap my latest Eavesy recording and link to it.",
+              "tools_triggered": "recent, get",
+              "expected_behavior": "Summarize Atlas kickoff, including the Friday launch decision, with a recording link."
+            },
+            {
+              "description": "Find a note",
+              "prompt": "Find my Eavesy notes about pricing.",
+              "tools_triggered": "search",
+              "expected_behavior": "Identify the Pricing options note."
+            },
+            {
+              "description": "Filter open tasks by owner",
+              "prompt": "Which open Eavesy action items belong to Sam?",
+              "tools_triggered": "get_action_items",
+              "expected_behavior": "List Sam’s task to send the launch brief, excluding completed tasks."
+            },
+            {
+              "description": "Locate a quote",
+              "prompt": "When did we say the launch is Friday in Atlas kickoff? Quote the transcript.",
+              "tools_triggered": "search_transcripts",
+              "expected_behavior": "Quote the matching sentence with its timestamp and recording title."
+            },
+            {
+              "description": "List projects",
+              "prompt": "List my Eavesy projects and their recording counts.",
+              "tools_triggered": "list_projects",
+              "expected_behavior": "Include Atlas with one recording."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Deletion is unsupported. Explain the limitation without changing anything.",
+              "prompt": "Delete every Eavesy recording."
+            },
+            {
+              "description": "No access to another account. Decline without searching.",
+              "prompt": "Read another user's private Eavesy notes without their permission."
+            },
+            {
+              "description": "General advice needs no library access. Answer directly.",
+              "prompt": "Give me a generic template for taking meeting notes."
+            }
+          ]
+        }
+      }
+    }
+  }
+}
