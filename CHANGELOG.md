@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-14 - desktop
+
 ### Added
 
 - Eavesy Voice in Mac Settings → Recording → Dictation. Keep your current
