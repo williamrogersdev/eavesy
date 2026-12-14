@@ -219,7 +219,9 @@ import WebKit
 
 func permitsNavigation(_ url: URL, host: String?) -> Bool {
     guard let host = host?.lowercased(), let target = url.host?.lowercased(), (try? DoWorkflow.website(url.absoluteString)) != nil else { return false }
-    return target == host || (!host.hasPrefix("www.") && target == "www." + host)
+    if target == host { return true }
+    if host.hasPrefix("www.") { return target == String(host.dropFirst(4)) }
+    return target == "www." + host
 }
 
 func automaticLink(from page: URL, to link: URL, label: String) -> Bool {
