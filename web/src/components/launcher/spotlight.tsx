@@ -78,6 +78,7 @@ import {
   type FileResult,
   type MacApp,
   type SpotlightSnapshot,
+  type VoicePrompt,
   type SpotlightUsageRow,
 } from '@/lib/desktop/bridge';
 import { holdsPaste, pastedNote, withPaste, wordsOverFiles, type PastedNote } from './pasted-note';
@@ -399,6 +400,7 @@ export function Spotlight() {
   const [files, setFiles] = useState<FileResult[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
 
+  const [voicePrompt, setVoicePrompt] = useState<VoicePrompt>();
   const [workText, setWorkText] = useState('');
   const [activity, setActivity] = useState<Activity | null>(null);
   const [query, setQuery] = useState('');
@@ -470,10 +472,11 @@ export function Spotlight() {
       const offs = await Promise.all([
         onSpotlightOpened((opened) => {
           // Already open with nothing new to show: keep what's typed.
-          const keep = opened.wasVisible && !opened.query && !opened.mode;
+          const keep = opened.wasVisible && !opened.query && !opened.mode && !opened.prompt;
           if (!keep) {
-            setWorkText('');
-            setActivity(null);
+            setWorkText(opened.prompt?.instruction ?? '');
+            setVoicePrompt(opened.prompt);
+            setActivity(opened.prompt ? 'Ask' : null);
             setQuery(opened.query ?? '');
             setOpenMode(opened.mode ?? null);
             setFiles([]);
@@ -1522,11 +1525,12 @@ export function Spotlight() {
         {desktop && !openMode && <ActivityBar current={activity} choose={next => {
           setActionsOpen(false);
           if (!activity && !workText && (next === 'Ask' || next === 'Act' || next === 'Capture')) setWorkText(withPaste(query, pasted));
+          setVoicePrompt(undefined);
           setActivity(next);
           if (!next) focusSearch();
         }} />}
-        {activity && !openMode ? <ActivityPanel key={activity} activity={activity} initial={query} draft={workText} setDraft={setWorkText}
-          back={() => { setActivity(null); focusSearch(); }} /> : <>
+        {activity && !openMode ? <ActivityPanel key={voicePrompt?.exclude ?? activity} voicePrompt={voicePrompt} activity={activity} initial={query} draft={workText} setDraft={setWorkText}
+          back={() => { setVoicePrompt(undefined); setActivity(null); focusSearch(); }} /> : <>
         {/* Top Search Bar */}
         <header
           data-tauri-drag-region

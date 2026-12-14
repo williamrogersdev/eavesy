@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CircleHelp, Sparkles } from 'lucide-react';
 import {
-  askEavesy, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
+  type VoicePrompt, askEavesy, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
   getAccountInfo, getAppInfo, getSettings, getSyncStatus, hideSpotlight, openSettingsWindow,
   pasteToFrontmost, readClip, saveNote, showLauncher, startAudioCapture, startScreenCapture,
 } from '@/lib/desktop/bridge';
@@ -59,7 +59,36 @@ async function find(query: string): Promise<Result[]> {
   ], 50);
 }
 
-export function ActivityPanel({ activity, initial, draft, setDraft, back }: { activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
+async function prepare(kind: 'codex' | 'meeting' | 'device', draft: string, exclude?: string) {
+  const page = await loadRecordingPage(0, '', kind === 'codex' ? 'voice' : kind === 'meeting' ? 'meetings' : 'all', undefined, 100);
+  const rows = newest(page.items.filter(rec => rec.id !== exclude).filter(rec => kind !== 'device' || rec.device), kind === 'codex' ? 3 : 1);
+  if (!rows.length) throw new Error(kind === 'device' ? 'No synced captures from another device among the latest 100.' : 'No matching capture yet.');
+  const excerpts = await Promise.all(rows.map(async row => {
+    const text = await words(row);
+    if (kind === 'meeting' && count(text) > 3600 && row.summary) return 'Meeting summary\n' + row.summary;
+    return text;
+  }));
+  if (kind === 'device') return excerpts[0];
+  if (kind === 'codex') {
+    const image = (await findClips('images'))[0];
+    if (!image) throw new Error('Copy an image first. Ask uses the text recognized on this device.');
+    excerpts.unshift('Copied image text\n' + await readClip(image));
+  }
+  const task = draft.trim() || (kind === 'codex' ? codex : meeting);
+  const combined = compose(task, excerpts);
+  if (count(combined) <= 4000 || count(task) > 3000) return combined;
+  const limit = Math.floor((3800 - count(task)) / excerpts.length);
+  return compose(task, excerpts.map(text => count(text) > limit
+    ? Array.from(text).slice(0, limit).join('') + '… [excerpt]' : text));
+}
+
+export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft, voicePrompt, back }: { voicePrompt?: VoicePrompt; activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const setDraft: typeof updateDraft = value => { if (mounted.current) updateDraft(value); };
   const [preview, setPreview] = useState(false);
   const [query, setQuery] = useState(activity === 'Find' ? initial : '');
   const [items, setItems] = useState<Result[] | null>(null);
@@ -68,6 +97,19 @@ export function ActivityPanel({ activity, initial, draft, setDraft, back }: { ac
   const [details, setDetails] = useState<string[]>([]);
   const [snippet, setSnippet] = useState(() => localStorage.getItem(saved) ?? '');
   const first = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!voicePrompt) return;
+    let live = true;
+    setBusy(true);
+    void prepare('codex', voicePrompt.instruction, voicePrompt.exclude)
+      .then(value => { if (live) updateDraft(value); })
+      .catch(error => { if (live) setNote(errMsg(error, 'Couldn’t prepare this prompt.')); })
+      .finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [updateDraft, voicePrompt]);
+  useEffect(() => {
+    if (activity === 'Find' && !busy) first.current?.querySelector(preview ? 'textarea' : 'input')?.focus();
+  }, [activity, busy, preview]);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => { first.current?.querySelector<HTMLElement>('input,textarea,button')?.focus(); }, []);
   useEffect(() => {
@@ -133,30 +175,24 @@ export function ActivityPanel({ activity, initial, draft, setDraft, back }: { ac
       setDraft(text => text + (text ? '\n\n' : '') + content);
       return;
     }
-    const page = await loadRecordingPage(0, '', kind === 'codex' ? 'voice' : kind === 'meeting' ? 'meetings' : 'all', undefined, 100);
-    const rows = newest(page.items.filter(rec => kind !== 'device' || rec.device), kind === 'codex' ? 3 : 1);
-    if (!rows.length) throw new Error(kind === 'device' ? 'No synced captures from another device among the latest 100.' : 'No matching capture yet.');
-    const excerpts = await Promise.all(rows.map(async row => {
-      const text = await words(row);
-      if (kind === 'meeting' && count(text) > 3600 && row.summary) return 'Meeting summary\n' + row.summary;
-      return text;
-    }));
-    if (kind === 'device') { setDraft(excerpts[0]); return; }
-    if (kind === 'codex') {
-      const image = (await findClips('images'))[0];
-      if (!image) throw new Error('Copy an image first. Ask uses the text recognized on this device.');
-      excerpts.unshift('Copied image text\n' + await readClip(image));
-    }
-    const task = draft.trim() || (kind === 'codex' ? codex : meeting);
-    const combined = compose(task, excerpts);
-    if (count(combined) <= 4000 || count(task) > 3000) { setDraft(combined); return; }
-    const limit = Math.floor((3800 - count(task)) / excerpts.length);
-    setDraft(compose(task, excerpts.map(text => count(text) > limit
-      ? Array.from(text).slice(0, limit).join('') + '… [excerpt]' : text)));
+    setDraft(await prepare(kind, draft, voicePrompt?.exclude));
   };
 
   return <div className="ev-activity min-h-0 flex-1 overflow-y-auto p-4" ref={first} onKeyDown={event => {
-    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); back(); }
+    if (event.nativeEvent.isComposing) return;
+    if (activity === 'Find' && !preview && !busy) {
+      const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-find-row]'));
+      const index = rows.findIndex(button => button === event.target);
+      if (event.target instanceof HTMLInputElement && event.key === 'Enter') {
+        event.preventDefault();
+        rows[0]?.click();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (event.key === 'ArrowUp' && index <= 0) event.currentTarget.querySelector('input')?.focus();
+        else rows[Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))]?.focus();
+      }
+    }
+    if (event.key === 'Escape') { event.preventDefault(); back(); }
   }}>
     {activity === 'Capture' && <>
       <div className="mb-4 flex gap-2">
@@ -176,7 +212,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft, back }: { ac
         {button('History', () => leave(showLauncher))}
       </div>
       {!preview && <div className="mt-2 grid">
-        {items === null ? 'Searching…' : items.length ? items.map(item => <button className={chip + ' flex items-center justify-between gap-2 text-left'} key={item.id} disabled={busy} onClick={() => run(async () => { setDraft(await item.read()); setPreview(true); })}>
+        {items === null ? 'Searching…' : items.length ? items.map(item => <button className={chip + ' flex items-center justify-between gap-2 text-left'} key={item.id} data-find-row disabled={busy} onClick={() => run(async () => { setDraft(await item.read()); setPreview(true); })}>
           <span className="truncate">{item.title}</span><small className="shrink-0">{item.label} · {new Date(item.startedAt).toLocaleDateString()}</small>
         </button>) : 'No matches. Try fewer words or “links from Safari today”.'}
       </div>}

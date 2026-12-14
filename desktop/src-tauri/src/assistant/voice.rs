@@ -86,9 +86,29 @@ fn report(outcome: &'static str) {
     crate::telemetry::track("assistant_voice_reply", serde_json::json!({ "outcome": outcome }));
 }
 
+// A narrow spoken shortcut to review, only in Talk to Eavesy. Ordinary
+// dictation and unrelated requests keep their original destination.
+fn prompt_request(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let has = |options: &[&str]| options.iter().any(|part| lower.contains(part));
+    has(&["copied", "clipboard"]) && has(&["screenshot", "screen shot", "image"])
+        && has(&["three", "3"]) && has(&["dictation", "dictated", "voice note"])
+        && has(&["prompt"]) && !has(&["don't", "don’t", "do not"])
+}
+
 pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
     if text.trim().is_empty() {
         fail(app, session_id, "Didn't hear anything, so nothing was sent to Eavesy.".into());
+        return;
+    }
+    if prompt_request(text) {
+        hud::advance_from(app, session_id, &[Phase::Recording, Phase::Transcribing],
+            HudState { session_id: Some(session_id.to_string()), ..HudState::idle() });
+        crate::spotlight::open_with(app, crate::spotlight::Opened {
+            prompt: Some(crate::spotlight::Prompt { exclude: session_id.into(), instruction: text.into() }),
+            ..Default::default()
+        });
+        report("prompt_review");
         return;
     }
     let thinking = HudState {
@@ -310,6 +330,14 @@ fn has_code_or_path(sentence: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_image_requests_open_review_only_for_a_specific_combination() {
+        assert!(prompt_request("Take the screenshot I just copied and my last three dictated notes and turn them into a prompt for Codex."));
+        assert!(prompt_request("Make a prompt from my clipboard image and 3 voice notes."));
+        assert!(!prompt_request("Do not make a prompt from my clipboard image and 3 voice notes."));
+        assert!(!prompt_request("Write a prompt about screenshots."));
+    }
 
     #[test]
     fn says_two_sentences_and_points_at_the_rest() {

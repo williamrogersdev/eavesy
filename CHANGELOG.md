@@ -6,6 +6,9 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+- In Talk to Eavesy, ask for a prompt from a copied screenshot and the last
+  three voice notes. Review the extracted text before sending it to Ask.
+
 - Use Capture, Find, Ask and Act in the launcher. Review local clipboard text
   and voice notes together, prepare a meeting follow-up, continue a synced
   capture, reuse a local template or export Markdown to Downloads.
