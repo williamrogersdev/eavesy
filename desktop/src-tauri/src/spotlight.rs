@@ -1724,6 +1724,7 @@ mod tests {
 pub fn export_activity(window: tauri::WebviewWindow, text: String) -> Result<String, String> {
     use std::io::Write;
     if window.label() != LABEL || text.trim().is_empty() { return Err("Choose text in the launcher first.".into()); }
+    if text.len() > 4_000_000 { return Err("Choose less than 4 MB of text to export.".into()); }
     let dir = crate::downloads::downloads_dir().ok_or("Downloads unavailable.")?;
     let name = format!("Eavesy-{}.md", chrono::Local::now().format("%Y-%m-%d-%H%M%S-%3f"));
     let mut file = std::fs::File::create_new(dir.join(&name)).map_err(|e| e.to_string())?;

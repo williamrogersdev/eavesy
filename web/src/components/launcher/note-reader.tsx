@@ -161,7 +161,7 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
       <h2 dir="auto">{track.title}</h2>
       <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}</div>
       {recovery?.id === rec.id && <div>
-        Paste unconfirmed · Saved on this device
+        Recovery draft · Saved on this device
         <Button variant="quiet" size="sm" icon={Copy} onClick={() => {
           void copyText(recovery.words).then(() => setNotice('Copied dictation'), () => setNotice('Couldn’t copy dictation.'));
         }}>Copy finished dictation</Button>

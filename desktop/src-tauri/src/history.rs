@@ -124,6 +124,13 @@ impl History {
             CREATE TABLE IF NOT EXISTS dictation_drafts(
                 id TEXT PRIMARY KEY REFERENCES history_recordings(id) ON DELETE CASCADE,
                 words TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pending_drafts(
+                id TEXT PRIMARY KEY, words TEXT NOT NULL, created INTEGER NOT NULL);
+            DELETE FROM pending_drafts WHERE created < unixepoch() - 86400;
+            CREATE TRIGGER IF NOT EXISTS attach_pending_draft AFTER INSERT ON history_recordings BEGIN
+                INSERT OR IGNORE INTO dictation_drafts(id, words) SELECT id,words FROM pending_drafts WHERE id=new.id;
+                DELETE FROM pending_drafts WHERE id=new.id;
+            END;
             CREATE TABLE IF NOT EXISTS history_content(
                 id TEXT PRIMARY KEY REFERENCES history_recordings(id) ON DELETE CASCADE,
                 summary TEXT, transcript TEXT, notes TEXT, search_text TEXT NOT NULL);",
@@ -284,11 +291,16 @@ impl History {
         tx.commit().map_err(error)
     }
 
-    pub fn save_draft(&self, id: &str, words: &str) -> Result<bool, String> {
-        self.conn.execute(
+    pub fn save_draft(&self, id: &str, words: &str) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(error)?;
+        let attached = tx.execute(
             "INSERT OR REPLACE INTO dictation_drafts(id, words) SELECT id, ?2 FROM history_recordings WHERE id = ?1",
             params![id, words],
-        ).map(|n| n == 1).map_err(error)
+        ).map_err(error)?;
+        if attached == 0 {
+            tx.execute("INSERT OR REPLACE INTO pending_drafts VALUES (?1, ?2, unixepoch())", params![id, words]).map_err(error)?;
+        }
+        tx.commit().map_err(error)
     }
 
     pub fn draft(&self, id: &str) -> Result<Option<String>, String> {
@@ -297,6 +309,7 @@ impl History {
     }
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
+        self.conn.execute("DELETE FROM pending_drafts WHERE id=?1", [id]).map_err(error)?;
         self.conn
             .execute("DELETE FROM history_recordings WHERE id=?1", [id])
             .map_err(error)?;
@@ -858,10 +871,18 @@ mod tests {
     #[test]
     fn drafts_follow_their_recording_across_restart_and_deletion() {
         let fixture = Fixture::new();
+        let history = fixture.open().unwrap();
+        history.save_draft("later", "ready before history").unwrap();
+        history.save_draft("removed", "discard").unwrap();
+        history.remove("removed").unwrap();
+        drop(history);
         let mut history = fixture.open().unwrap();
-        assert!(!history.save_draft("later", "not stored").unwrap());
+        history.put(&row("removed")).unwrap();
+        assert!(history.draft("removed").unwrap().is_none());
+        history.put(&row("later")).unwrap();
+        assert_eq!(history.draft("later").unwrap().as_deref(), Some("ready before history"));
         history.put(&row("voice")).unwrap();
-        assert!(history.save_draft("voice", "My finished words").unwrap());
+        history.save_draft("voice", "My finished words").unwrap();
         history.put(&row("voice")).unwrap();
         drop(history);
         let history = fixture.open().unwrap();

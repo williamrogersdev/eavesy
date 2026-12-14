@@ -83,7 +83,7 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
       onCheckedChange={enabled => void change({ kind: 'automatic', enabled })} />}
     <details>
       <summary className="ev-set-label cursor-pointer">Local spellings and suggestions ({reviewed.length})</summary>
-      <p className="ev-set-hint">Add company names, contacts and product terms. Only approved spellings apply. Use three to 48 characters and up to three words per field.</p>
+      <p className="ev-set-hint">Add company names, contacts and product terms. Approved spellings apply to automatic cleanup. Your manual edits take priority. Use three to 48 characters and up to three words per field.</p>
       <div className="flex flex-wrap items-center gap-2 py-2">
         <label className="ev-kb-search"><input aria-label="Heard as" placeholder="Heard as" value={from} onChange={e => setFrom(e.target.value)} /></label>
         <label className="ev-kb-search"><input aria-label="Spell as" placeholder="Spell as" value={to} onChange={e => setTo(e.target.value)} /></label>

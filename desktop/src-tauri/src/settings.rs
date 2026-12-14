@@ -258,7 +258,7 @@ pub struct Settings {
     /// others and other apps (`hotkeys::settle_capture_defaults`).
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub capture_hotkeys_settled: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub recovery_hotkeys_settled: Option<bool>,
     /// "action:accelerator:app" for each shortcut another app also uses that
     /// Eavesy has already said so about at startup, so it says so once.
