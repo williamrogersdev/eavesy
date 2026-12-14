@@ -60,8 +60,8 @@ it contains “then” or “the result”. Try these commands.
   Use two whole numbers of up to seven digits. Clearing a nonzero or unreadable
   Calculator display requires a click. Save the document in TextEdit to keep edits.
 - **In Calendar, click next month then click Today** runs both navigation
-  actions automatically. Selected navigation buttons in Finder and Calculator
-  also run automatically. Other native buttons require review before a press.
+  actions automatically. Selected Finder navigation buttons and Calculator
+  digits, operators, Equals, Percent and Change sign also run automatically. Other native buttons require review before a press.
 - **Search Calendar for lunch** enters text in a single empty search field.
   Finder, Notes and Mail also need their search field visible. This does not
   press Return or select a result.

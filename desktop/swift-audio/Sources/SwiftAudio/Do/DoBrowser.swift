@@ -8,6 +8,7 @@ import WebKit
     let panel: NSWindow
     private var error: Error?
     private var page: URL?
+    private var allowedHost: String?
     private var lastLoad: WKNavigation?
 
     override init() {
@@ -27,7 +28,16 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, action.targetFrame != nil,
-              !action.shouldPerformDownload, (try? DoWorkflow.website(url.absoluteString)) != nil else {
+              !action.shouldPerformDownload, permitsNavigation(url, host: allowedHost) else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let url = response.response.url, permitsNavigation(url, host: allowedHost) else {
             decisionHandler(.cancel)
             return
         }
@@ -55,6 +65,7 @@ import WebKit
 
     func visit(_ address: URL) async throws {
         try Task.checkCancellation()
+        allowedHost = address.host
         error = nil
         page = nil
         panel.title = "Eavesy Do · " + (address.host ?? "")
@@ -63,9 +74,10 @@ import WebKit
         lastLoad = view.load(URLRequest(url: address))
         guard lastLoad != nil else { throw DoError("Couldn’t start navigation.") }
         try await settle()
-        guard let loaded = view.url, loaded.host == address.host || loaded.host == "www." + (address.host ?? "") else {
+        guard let loaded = view.url, permitsNavigation(loaded, host: allowedHost) else {
             throw DoError("The site redirected to another host. Check the page before continuing.")
         }
+        allowedHost = loaded.host
         page = loaded
     }
 
@@ -187,6 +199,11 @@ import WebKit
         }
         runner.report(text == nil ? "pressed" : "typed")
     }
+}
+
+func permitsNavigation(_ url: URL, host: String?) -> Bool {
+    guard let host, (try? DoWorkflow.website(url.absoluteString)) != nil else { return false }
+    return url.host == host || (!host.hasPrefix("www.") && url.host == "www." + host)
 }
 
 func automaticLink(from page: URL, to link: URL, label: String) -> Bool {
