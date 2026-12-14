@@ -63,6 +63,21 @@ function withAccess(row: FolderRow, canEdit: unknown): Project {
   return { ...toProject(row), canEdit: Boolean(Number(canEdit)) };
 }
 
+/** MCP filters only need labels. Avoid counting recordings and loading project context on every search. */
+export function listLabelsForUser(db: AppDb, userId: string) {
+  return db
+    .select({ id: folders.id, name: folders.name })
+    .from(folders)
+    .where(usable(userId))
+    .orderBy(sql`${folders.userId} <> ${userId}`, asc(folders.sortOrder), asc(folders.name));
+}
+
+/** Check visibility and read the label in one query, without loading project context. */
+export async function nameForUser(db: AppDb, userId: string, id: string): Promise<string | null> {
+  const [row] = await db.select({ name: folders.name }).from(folders).where(and(eq(folders.id, id), usable(userId))).limit(1);
+  return row?.name ?? null;
+}
+
 export async function listForUser(db: AppDb, userId: string): Promise<ProjectWithCount[]> {
   const rows = await db
     .select({

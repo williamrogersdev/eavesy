@@ -209,9 +209,10 @@ function manifests(root: string): Manifest[] {
   return captures.sort((a, b) => b.startedAtMs - a.startedAtMs || a.id.localeCompare(b.id));
 }
 
-export function readText(capture: Capture): Record<string, string> {
+export function readText(capture: Capture, includeTranscript = true): Record<string, string> {
   const text: Record<string, string> = {};
   for (const file of capture.files) {
+    if (!includeTranscript && (file.name === 'transcript.md' || file.name === 'transcript.raw.md')) continue;
     if (file.role !== 'text' || file.bytes > MAX_TEXT_BYTES) continue;
     try {
       const content = readFileSync(file.path, 'utf8');
@@ -226,7 +227,7 @@ export function readText(capture: Capture): Record<string, string> {
 /**
  * Finds a capture by id, folder name, or an unambiguous id prefix (8+ chars).
  */
-export function getCapture(root: string, ref: string): CaptureWithText | null {
+export function getCapture(root: string, ref: string, options: { includeTranscript?: boolean } = {}): CaptureWithText | null {
   const key = ref.trim();
   if (!key) return null;
   const all = manifests(root);
@@ -240,7 +241,7 @@ export function getCapture(root: string, ref: string): CaptureWithText | null {
   }
   if (!found) return null;
   const capture = withFiles(found);
-  return { ...capture, text: readText(capture) };
+  return { ...capture, text: readText(capture, options.includeTranscript) };
 }
 
 /** Keep kind=meeting compatible with older clients that expect all audio. */

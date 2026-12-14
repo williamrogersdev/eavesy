@@ -85,6 +85,15 @@ describe('handleMessage', () => {
     expect(body.text['transcript.md']).toContain('feature flag');
   });
 
+  test('summary reads keep the file inventory without returning transcript text', () => {
+    const result = call('get', { id: 'meeting-design-review', include_transcript: false });
+    const body = parsed(result);
+    expect(body.text['summary.md']).toContain('onboarding checklist');
+    expect(body.text['transcript.md']).toBeUndefined();
+    expect(body.files).toContainEqual(expect.objectContaining({ name: 'transcript.md' }));
+    expect(result.result.content[0].text).toBe(JSON.stringify(body));
+  });
+
   test('bad arguments are tool errors the model can read', () => {
     expect(call('get', { id: 'missing' }).result).toMatchObject({ isError: true });
     expect(call('search', {}).result).toMatchObject({ isError: true });

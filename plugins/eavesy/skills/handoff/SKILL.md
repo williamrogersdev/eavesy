@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write a handoff for the current session and keep it in Eavesy, as a note in the user's library or as a drop on their other devices. Use when the user says "save a handoff", "send this to my other computer", "keep this plan in Eavesy", "write up where we got to" or runs /eavesy:handoff.
+description: Draft a session handoff and save it to Eavesy or send it to the user's devices on request.
 argument-hint: "[what to hand off, and where: note or devices]"
 disable-model-invocation: true
 ---
@@ -24,7 +24,7 @@ What the user asked for: $ARGUMENTS
      work belongs to one of theirs (`list_projects`).
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
-   - They didn't say: `save_note`.
+   - If no destination was requested, leave the draft in chat and ask where it should go.
 3. Tell the user where it went: the note's title, or that it is in their
    Drop inbox.
 

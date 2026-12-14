@@ -1,7 +1,7 @@
 {
   "name": "eavesy",
   "displayName": "Eavesy",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Give Claude your Eavesy meetings, dictations, notes and action items. Search what was said and decided, recap a call, work through action items, and save a session handoff. Sign in with OAuth, no token to paste.",
   "author": { "name": "Eavesy", "email": "hello@eavesy.com", "url": "https://eavesy.com" },
   "homepage": "https://eavesy.com/docs/connect-mcp",

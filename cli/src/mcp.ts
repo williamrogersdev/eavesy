@@ -29,8 +29,6 @@ const recordingSchema = {
 };
 const limitSchema = { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum results (default 20).' };
 
-// Tool names are the canonical ones from docs/plans/agent-architecture.md
-// ("One tool spec, two MCP servers"), so they carry over when the hosted server moves to them.
 export const TOOLS = [
   {
     name: 'search',
@@ -51,6 +49,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Capture id from search or recent, an unambiguous id prefix, or the folder name.' },
+        include_transcript: { type: 'boolean', default: true, description: 'Set false for summaries and notes without reading the cleaned or raw transcript.' },
         include_images: { type: 'boolean', description: 'Attach image files (default true).' },
       },
       required: ['id'],
@@ -116,23 +115,21 @@ export function callTool(root: string, name: string, args: Record<string, unknow
       if (typeof args.query !== 'string' || !args.query.trim()) throw new ToolError('query is required');
       const hits = search(root, args.query, { kind: kindArg(args.kind), recordingType: recordingArg(args.recording_type), limit: limitArg(args.limit) });
       const results = hits.map((h) => ({ ...summarize(h.capture), matchedIn: h.matchedIn, snippet: h.snippet }));
-      return [{ type: 'text', text: JSON.stringify({ root, results }, null, 2) }];
+      return [{ type: 'text', text: JSON.stringify({ root, results }) }];
     }
     case 'recent': {
       const results = recent(root, { kind: kindArg(args.kind), recordingType: recordingArg(args.recording_type), limit: limitArg(args.limit) }).map(summarize);
-      return [{ type: 'text', text: JSON.stringify({ root, results }, null, 2) }];
+      return [{ type: 'text', text: JSON.stringify({ root, results }) }];
     }
     case 'get': {
       if (typeof args.id !== 'string' || !args.id.trim()) throw new ToolError('id is required');
-      const capture = getCapture(root, args.id);
+      const capture = getCapture(root, args.id, { includeTranscript: args.include_transcript !== false });
       if (!capture) throw new ToolError(`no capture with id ${args.id} in ${root}`);
       const content: Content[] = [
         {
           type: 'text',
           text: JSON.stringify(
             { ...summarize(capture), files: capture.files.map(({ name, path, role, bytes }) => ({ name, path, role, bytes })), text: capture.text },
-            null,
-            2,
           ),
         },
       ];
@@ -177,7 +174,7 @@ export function handleMessage(root: string, message: unknown): object | null {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'eavesy-local', version: VERSION },
-        instructions: `Read-only access to Eavesy captures on this Mac (${root}): meetings, clipboard notes, pasted images and screenshots, including ones that never upload. Use recent or search, then get.`,
+        instructions: `Read-only access to Eavesy captures on this Mac (${root}): meetings, clipboard notes, pasted images and screenshots, including ones that never upload. Use recent or search, then get with include_transcript false for recaps.`,
       });
     }
     case 'ping':

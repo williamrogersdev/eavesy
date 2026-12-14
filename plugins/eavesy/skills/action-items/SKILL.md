@@ -1,6 +1,6 @@
 ---
 name: action-items
-description: Review the user's open action items from their Eavesy recordings, grouped by recording, and tick off the ones they say are done. Use when the user asks "what are my action items", "what do I owe people", "what did I promise Sam", "mark that done" or runs /eavesy:action-items.
+description: List or update action items from Eavesy recordings by owner, project or date.
 argument-hint: "[an owner, a project, or a date like 2026-10-01]"
 ---
 
@@ -20,8 +20,8 @@ Filter the user gave, if any: $ARGUMENTS
 4. When the user says one is done, call `update_action_item` with the item's
    `meeting_id`, `index` and `text` exactly as `get_action_items` returned
    them, and `completed: true`. Only tick off what the user named. If the
-   call is refused because the list changed, read the list again and retry
-   once.
+   list changed, refresh it. Retry only for an unambiguous match to the
+   same task in the same recording. Otherwise ask the user to choose.
 5. If ticking off is refused as read-only, tell the user the connection has
    no write access and that they can grant it by connecting Eavesy again.
 
