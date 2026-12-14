@@ -85,7 +85,8 @@ import WebKit
         guard let loaded = view.url, permitsNavigation(loaded, host: allowedHost) else {
             throw DoError("The site redirected to another host. Check the page before continuing.")
         }
-        allowedHost = loaded.host
+        // Retain the requested host across a redirect to www so that a
+        // return to the original host remains within the approved scope.
         page = loaded
     }
 
@@ -158,6 +159,9 @@ import WebKit
 
     func act(label: String, text: String?, runner: Controller) async throws {
         try checkFocus()
+        // Start a fresh observation for each action. If navigation is blocked
+        // after dispatch, report that separately from the completed input.
+        error = nil
         guard let page, page == view.url, !view.isLoading else { throw DoError("Page changed. Stopped.") }
         func evaluate(_ commit: Bool, _ rect: [Double], _ link: Bool) async throws -> Any? {
             let args: [String: Any] = [
@@ -201,9 +205,13 @@ import WebKit
             try await visit(link)
         } else {
             try await Task.sleep(for: .milliseconds(300))
-            try await settle()
-            guard view.url?.host == page.host else { throw DoError("Website changed. Check the new page.") }
-            self.page = view.url
+            do { try await settle() }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw DoError("Input dispatched. Check the page before repeating it. " + error.localizedDescription) }
+            guard let current = view.url, permitsNavigation(current, host: allowedHost) else {
+                throw DoError("Website changed. Check the new page.")
+            }
+            self.page = current
         }
         runner.report(text == nil ? "pressed" : "typed")
     }

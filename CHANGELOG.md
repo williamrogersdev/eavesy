@@ -6,16 +6,17 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+### Changed
+
+- Eavesy Do checks website navigation before loading pages and limits app
+  searches to a single visible empty toolbar search field ([#540](https://github.com/williamrogersdev/eavesy/pull/540)).
+
 ### Added
 
 - Eavesy Voice in Mac Settings → Recording → Dictation. Keep your current
   typing behavior with Dictate, use Clean, Prompt or Developer for local
   formatting, or review a screenshot and selected library excerpts with
   Show & Tell and Recall. Recording and sync preferences still apply.
-- Eavesy Do can follow a sequence across Mac apps and a separate temporary
-  browser. Speak or type a request, review the steps and choose Run. Supported
-  navigation and typing run together. Press Escape to stop. Try “Calculate
-  24 times 7 then write the result into TextEdit.”
 
 ## [0.23.0] - 2026-12-14 - desktop
 

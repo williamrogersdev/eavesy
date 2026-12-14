@@ -63,7 +63,7 @@ it contains “then” or “the result”. Try these commands.
   actions automatically. Selected Finder navigation buttons and Calculator
   digits, operators, Equals, Percent and Change sign also run automatically. Other native buttons require review before a press.
 - **Search Calendar for lunch** enters text in a single empty toolbar search field.
-  Finder, Notes and Mail also need their search field visible. This does not
+  Show the field first (Command-F in Calendar). Finder, Notes and Mail also need their search field visible. This does not
   press Return or select a result.
 - **Visit www.python.org then type asyncio into Search** fills a visible empty
   field. **Visit example.com then write the page title and link into TextEdit**
