@@ -8,7 +8,11 @@ import SwiftUI
     @Published var listening = false
     @Published var message = ""
     let voice = Voice()
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 550, height: 295),
+    let browser = DoBrowser()
+    @Published var planning = false
+    @Published var original = ""
+    var planningJob: Task<Void, Never>?
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 610, height: 420),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     var controller: Controller?
 
@@ -57,7 +61,7 @@ import SwiftUI
         if listening { voice.stop(); listening = false; return }
         message = ""
         listening = true
-        Task {
+        Task { [self] in
             guard listening else { return }
             await voice.start { [weak self] text, end in
                 guard let self else { return }
@@ -71,18 +75,42 @@ import SwiftUI
         }
     }
 
-    func perform() {
-        guard controller == nil, !listening else { return }
-        do {
-            guard let plan = try Plan.parse(command) else {
-                throw DoError("Start with Calculate or In [app name], followed by your request.")
+    func plan() {
+        if planning { planningJob?.cancel(); planning = false; return }
+        guard !listening, controller == nil else { return }
+        #if canImport(FoundationModels)
+        if #available(macOS 26, *) {
+            planning = true
+            message = "Preparing a plan on this Mac…"
+            let request = command
+            planningJob = Task {
+                defer { if !Task.isCancelled { planning = false } }
+                do {
+                    let steps = try await planRequest(request)
+                    try Task.checkCancellation()
+                    original = request
+                    command = steps
+                    message = "Review the proposed steps and website destinations before running."
+                } catch {
+                    if !Task.isCancelled { message = error.localizedDescription }
+                }
             }
+            return
+        }
+        #endif
+        message = "Planning requires Apple Intelligence on macOS 26. Use the examples to run steps directly."
+    }
+
+    func perform() {
+        guard controller == nil, !listening, !planning else { return }
+        do {
+            let plan = try DoWorkflow.parse(command)
             let runner = Controller()
             controller = runner
             panel.orderOut(nil)
             runner.job = Task {
-                do { message = try await runner.execute(plan) }
-                catch { message = runner.cancelled ? "Stopped." : error.localizedDescription }
+                do { message = try await runner.execute(plan, browser: browser) }
+                catch { message = runner.stage + " · " + (runner.cancelled ? "Stopped." : error.localizedDescription) }
                 controller = nil
                 show()
             }
@@ -94,23 +122,39 @@ private struct DoView: View {
     @ObservedObject var owner: DoWindow
     @FocusState var focus: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("What should Eavesy do?").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                TextField("In Calculator, click Show Sidebar", text: $owner.command)
-                    .focused($focus).onSubmit { owner.perform() }
-                Button(owner.listening ? "Stop listening" : "Speak") { owner.speak() }
-                Button("Run") { owner.perform() }.buttonStyle(.borderedProminent)
+                Text("What should Eavesy do?").font(.title2.bold())
+                Spacer()
+                Button(owner.listening ? "Stop listening" : "Speak") { owner.speak() }.disabled(owner.planning)
+            }
+            TextEditor(text: $owner.command)
+                .font(.system(size: 15)).focused($focus).disabled(owner.planning)
+                .frame(height: 78).padding(6).background(.background, in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                if !owner.original.isEmpty {
+                    Button("Restore request") { owner.command = owner.original; owner.original = ""; owner.message = "" }
+                        .disabled(owner.planning || owner.listening)
+                }
+                Spacer()
+                Button(owner.planning ? "Cancel" : "Plan") { owner.plan() }
                     .disabled(owner.listening || owner.command.isEmpty)
+                Button("Run  ⌘↵") { owner.perform() }.buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(owner.planning || owner.listening || owner.command.isEmpty)
             }.controlSize(.large)
-            ForEach(["Calculate 24 times 7", "In Calculator, click Show Sidebar", "In Calculator, click 2 then click Add then click 3 then click Equals"], id: \.self) { sample in
-                Button(sample) { owner.command = sample; focus = true }.buttonStyle(.link)
+            Text("Try a sequence").font(.headline)
+            ForEach(["Calculate 24 times 7 then write the result into TextEdit",
+                     "In Calendar, click next month then click Today",
+                     "Visit www.python.org then type asyncio into Search"], id: \.self) { sample in
+                Button(sample) { owner.command = sample; owner.original = ""; owner.message = ""; focus = true }
+                    .buttonStyle(.link).disabled(owner.planning || owner.listening)
             }
             if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
             Spacer(minLength: 0)
-            Text("Calculator arithmetic runs automatically. Review each other click. Press Esc to stop.")
+            Text("Plan turns a request into editable steps. Run starts them. Websites use a separate session and may receive text as you type. Press Esc to stop.")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(22).frame(width: 550, height: 295)
+        }.padding(22).frame(width: 610, height: 420)
         .onAppear { focus = true }
         .onExitCommand { owner.panel.close() }
     }
