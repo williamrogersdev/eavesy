@@ -57,7 +57,7 @@ func calculatorDisplay(_ value: String) -> String {
 }
 
 /// Compare integer results exactly. For fractions allow the rounding of
-/// the displayed last decimal place, capped at eight significant digits.
+/// the last decimal place actually displayed by Calculator.
 func calculatorMatches(_ text: String, expected: Double, locale: Locale = .current) -> Bool {
     let decimal = locale.decimalSeparator ?? "."
     var normalized = calculatorDisplay(text).replacingOccurrences(of: "−", with: "-")
@@ -68,9 +68,11 @@ func calculatorMatches(_ text: String, expected: Double, locale: Locale = .curre
     guard let actual = Double(normalized), actual.isFinite else { return false }
     if expected.rounded() == expected || actual == expected { return actual == expected }
     guard let dot = normalized.firstIndex(of: ".") else { return false }
-    let digits = normalized[normalized.index(after: dot)...].count
+    let fraction = normalized[normalized.index(after: dot)...]
+    guard actual != 0, !fraction.isEmpty, fraction.allSatisfy(\.isNumber) else { return false }
+    let digits = fraction.count
     let rounding = 0.5 * pow(10.0, -Double(digits))
-    return abs(actual - expected) <= min(rounding + expected.ulp, abs(expected) * 5e-8)
+    return abs(actual - expected) <= rounding + expected.ulp
 }
 
 func reviewNeeded(plan: Plan, step: Int, display: String?) -> Bool {
