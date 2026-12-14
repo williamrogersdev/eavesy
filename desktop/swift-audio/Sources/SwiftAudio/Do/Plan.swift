@@ -2,7 +2,7 @@ import Foundation
 
 struct Plan {
     let app: String
-    let clicks: [String]
+    var clicks: [String]
     var expected: Double?
     var goal: String?
 

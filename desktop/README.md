@@ -46,25 +46,41 @@ For signed distribution, see [BUILD.md](BUILD.md).
 
 ## Eavesy Do on macOS
 
-Right-click the Eavesy menu bar icon and choose **Eavesy Do…**. Type a command
-or click Speak, dictate it in US English, stop listening and review the words
-before pressing Run. Allow Accessibility for Eavesy in System Settings when
-prompted. Speech recognition runs on device and needs an available speech model.
+Right-click Eavesy's menu bar icon and choose **Eavesy Do…**. Type a request or
+use **Speak** and stop listening. **Plan** uses Apple Intelligence on supported
+Macs to propose editable steps. Check the text, destinations and order. **Run**
+(⌘ Return) starts the instructions shown. For direct commands, skip Plan.
+Speech needs on-device US English recognition. Native control needs Accessibility.
 
-- **Calculate 24 times 7** opens Calculator and highlights each key before
-  pressing it. If the display is nonzero or unreadable, review All Clear
-  first. Eavesy checks the display against its own arithmetic. Use two whole
-  numbers up to seven digits each and one operator.
-- **In Calculator, click 2 then click Add then click 3 then click Equals**
-  asks you to review each highlighted button. This works with unique, visible,
-  named Accessibility buttons in an installed app's focused window.
-- **In Calculator, reveal the history sidebar** uses Apple Intelligence on
-  supported Macs to suggest one button at a time from visible labels. Each
-  press still requires a click. Check the result in the target app.
+Separate steps with “then” or newlines. Put literal text in double quotes if
+it contains “then” or “the result”. Try these commands.
 
-Click Stop or press Escape to interrupt pending steps. If the target changes
-or you click elsewhere, the sequence stops. Completed clicks are not undone.
-The helper reads at most 400 elements per step, considers up to 60 button
-names for suggestions, and stops after 6 suggestions or 12 explicit buttons.
-No input from agents, copied text or recorded meetings can start a run.
-Activity records successful button presses without the label or prompt.
+- **Calculate 24 times 7 then write the result into TextEdit** checks the
+  displayed result and enters it in a new document under ~/Eavesy/Drafts.
+  Use two whole numbers of up to seven digits. Clearing a nonzero or unreadable
+  Calculator display requires a click. Save the document in TextEdit to keep edits.
+- **In Calendar, click next month then click Today** runs both navigation
+  actions automatically. Selected navigation buttons in Finder and Calculator
+  also run automatically. Other native buttons require review before a press.
+- **Search Calendar for lunch** enters text in a single empty search field.
+  Finder, Notes and Mail also need their search field visible. This does not
+  press Return or select a result.
+- **Visit www.python.org then type asyncio into Search** fills a visible empty
+  field. **Visit example.com then write the page title and link into TextEdit**
+  puts a reference to the page in a new draft.
+- **Search Wikipedia for pallets** or **Search the web for pallets** opens
+  the results in a separate WebKit window. The latter sends the query to Google.
+
+The browser uses a nonpersistent session separate from your signed-in tabs.
+Sites can receive typed text immediately. Only use non-sensitive text.
+Matching same-host About, Help and Docs links can open automatically. Other
+web clicks require review. Ambiguous, covered or changed controls can stop a
+run. Only top-level page controls are supported. Check results in the target
+app, particularly when a site reacts asynchronously.
+
+Use **Stop** or press Escape to interrupt pending actions. Clicking elsewhere
+also interrupts a run. Completed actions remain in place. A plan can contain
+12 instructions and at most 36 actions. Native lookup inspects up to 400
+elements per window. A single native goal can use up to 6 model suggestions
+from the first 60 named buttons. Activity records presses and text entry
+without logging labels, text or prompts.
