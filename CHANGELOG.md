@@ -6,11 +6,6 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
-### Changed
-
-- Eavesy Do checks website navigation before loading pages and limits app
-  searches to a single visible empty toolbar search field ([#540](https://github.com/williamrogersdev/eavesy/pull/540)).
-
 ### Added
 
 - Eavesy Voice in Mac Settings → Recording → Dictation. Keep your current
