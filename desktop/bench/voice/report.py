@@ -13,6 +13,7 @@ for fixture, model, local in [("cases", "refine-v2", "desktop"), ("holdout", "re
         assert pred["group"] == base["group"] == group
         result = guarded(text, pred["output"], base["output"])
         results.append((result == target, text, result))
+    (out / (fixture + "-guarded.json")).write_text(json.dumps(results, indent=2) + "\n")
     print(fixture, sum(r[0] for r in results), "/", len(results))
     for ok, text, result in results:
         if not ok:

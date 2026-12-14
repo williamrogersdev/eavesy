@@ -58,9 +58,11 @@ export function ScreenContextView({
           ax_text: draft.ax_text,
           user_note: [note.trim(), ...references.flatMap((ref, i) => {
             if (!included.includes(i)) return [];
-            const quote = [ref.title, new Date(ref.date).toISOString(), ref.excerpt, ref.screenshot]
-              .filter(Boolean).join('\n').replace(/^/gm, '> ');
-            return ['### Reference material\n' + quote];
+            const content = [ref.title, new Date(ref.date).toISOString(), ref.excerpt,
+              syncToCloud && signedIn ? null : ref.screenshot].filter(Boolean).join('\n');
+            const fence = String.fromCharCode(96).repeat(1 + Math.max(2,
+              ...(content.match(/\x60+/g) ?? []).map(run => run.length)));
+            return ['### Reference material\n' + fence + '\n' + content + '\n' + fence];
           })].filter(Boolean).join('\n\n') || null,
           screenshot_path: draft.screenshot_path,
           width: draft.width,
@@ -209,7 +211,7 @@ export function ScreenContextView({
           checked={syncToCloud && signedIn === true}
           onCheckedChange={setSyncToCloud}
           label="Sync to Eavesy Cloud & MCP"
-          hint={signedIn === true ? 'Opt in to upload and make this capture searchable via MCP (redaction is best-effort for known password managers and private windows)' : signedIn === false ? 'Sign in to sync captures to MCP agents' : 'Checking account sign-in…'}
+          hint={signedIn === true ? draft.voice_note ? 'Upload this capture and checked excerpts to your account. Local reference image paths are omitted.' : 'Opt in to upload and make this capture searchable via MCP (redaction is best-effort for known password managers and private windows)' : signedIn === false ? 'Sign in to sync captures to MCP agents' : 'Checking account sign-in…'}
           disabled={!!saving || signedIn !== true}
         />
       </div>

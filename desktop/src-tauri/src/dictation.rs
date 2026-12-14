@@ -181,6 +181,7 @@ fn take_pending(session_id: &str) -> Option<Target> {
 /// that arrives later does not paste either.
 pub fn disarm(session_id: &str) {
     take_pending(session_id);
+    crate::voice_mode::finish(session_id);
     crate::live_typing::cancel(session_id);
 }
 
@@ -330,6 +331,7 @@ fn delivery(trusted: bool, target: Option<Target>, front: Option<Target>) -> Del
 /// cloud transcript that follows does not paste a second time.
 pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
     let target = take_pending(session_id);
+    let (voice, review_pid) = crate::voice_mode::finish(session_id);
     // Taken even with no words, so the claim ends with its dictation.
     let stopped = crate::performance::take_stop(session_id);
     let answering = crate::agents::take_answer(session_id);
@@ -365,7 +367,6 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         use crate::performance::Mode;
         let settings = crate::settings::load(&app);
         use crate::voice_mode::VoiceMode;
-        let (voice, review_pid) = crate::voice_mode::finish(&session_id);
         let mode = if voice == VoiceMode::Dictate { settings.delivery_mode.unwrap_or_default() } else { Mode::Instant };
         let project = project_for(&session_id, match mode {
             Mode::Instant => Duration::ZERO,
@@ -426,7 +427,12 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         }
         let words = text;
         let text = if expand_all && source_text.is_none() { voice.format(&words) } else { words.clone() };
-        if voice.review() && matches!(live, crate::live_typing::Typed::Nothing) {
+        if voice.review() {
+            // Even if a typist is introduced by a future capture path,
+            // review always wins over paste or a held Return.
+            if let crate::live_typing::Typed::Field(live) = live {
+                let _ = live.take_back();
+            }
             drop(send);
             let same_target = voice == VoiceMode::ShowAndTell && review_pid.is_some()
                 && review_pid == crate::app_menu::frontmost().map(|(pid, _)| pid);
@@ -686,11 +692,6 @@ fn deliver_then(app: &AppHandle, session_id: &str, text: &str, launcher_on_fallb
             let (app, session_id, text) = (app.clone(), session_id.to_string(), text.trim().to_string());
             std::thread::spawn(move || crate::assistant::voice::deliver(&app, &session_id, &text));
         }
-        return;
-    }
-    // Background sync can finish before the short transcription request.
-    // Leave delivery to the capture's chosen formatter or review panel.
-    if crate::voice_mode::mode_for(session_id) != crate::voice_mode::VoiceMode::Dictate {
         return;
     }
     let Some(target) = take_pending(session_id) else { return };
