@@ -408,7 +408,7 @@ export function ShortcutRow({
       const received = await testShortcut(action);
       setNotice(received
         ? { kind: 'info', keys: value, text: `Eavesy received ${keysText(value)}. The action didn’t run.` }
-        : { kind: 'error', text: 'No press received in 10 seconds. Try another shortcut or check the other app’s settings.' });
+        : { kind: 'error', text: 'Test ended without a press. Keep Settings open and try again or choose another shortcut.' });
     } catch {
       setNotice({ kind: 'error', text: 'Couldn’t start the shortcut test.' });
     } finally {
@@ -538,7 +538,7 @@ export function ShortcutRow({
 
       {testing ? (
         <div className="ev-kb-inline-bar" role="status">
-          Press {keysText(value)} here or in another app within 10 seconds. Eavesy will skip this action once.
+          Press {keysText(value)} here or in another app within 10 seconds. Keep Settings open. Eavesy skips this action once.
         </div>
       ) : null}
       {!recording && !testing && shortcuts.failures[action] ? (

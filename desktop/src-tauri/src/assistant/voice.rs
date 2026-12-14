@@ -92,9 +92,12 @@ fn prompt_request(text: &str) -> bool {
     let lower = text.to_lowercase().replace('’', "'");
     let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|s| !s.is_empty()).collect();
     let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
+    let negated = words.windows(2).any(|pair| {
+        ["don't", "not", "never"].contains(&pair[0]) && ["make", "use", "create", "write", "include", "turn", "take", "build", "generate", "send", "prepare"].contains(&pair[1])
+    });
     has(&["copied", "clipboard"]) && (has(&["screenshot", "image"]) || words.windows(2).any(|pair| pair == ["screen", "shot"]))
         && has(&["three", "3"]) && (has(&["dictations", "dictation", "dictated"]) || words.windows(2).any(|pair| pair == ["voice", "notes"]))
-        && has(&["prompt"]) && !has(&["don't", "not", "never"])
+        && has(&["prompt"]) && !negated
 }
 
 pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
@@ -341,6 +344,7 @@ mod tests {
         assert!(!prompt_request("Make a prompt from my clipboard image and 30 voice notes."));
         assert!(!prompt_request("Check my copied screenshot and three voice notes promptly."));
         assert!(!prompt_request("Imagine a clipboard prompt for 3 voice notes."));
+        assert!(prompt_request("Make a prompt from my copied image and 3 dictations, not too long."));
     }
 
     #[test]

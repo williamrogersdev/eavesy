@@ -1456,7 +1456,15 @@ pub fn watch_apps(app: &AppHandle) {
     }
     let handle = app.clone();
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
+        let mut waiting_for_capture = false;
+        loop {
+            if waiting_for_capture {
+                // Poll only while a long hold is blocking a pending change.
+                // No release event is needed when the recording stops another way.
+                if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(std::time::Duration::from_secs(1)) { break; }
+                if crate::dictate::holding_shortcut() && crate::dictate::capture_busy(&handle) { continue; }
+                waiting_for_capture = false;
+            } else if rx.recv().is_err() { break; }
             let waiting = std::time::Instant::now();
             while crate::dictate::holding_shortcut() && waiting.elapsed().as_secs() < 5 {
                 std::thread::sleep(std::time::Duration::from_millis(40));
@@ -1464,7 +1472,7 @@ pub fn watch_apps(app: &AppHandle) {
             // The key-up requests a fresh check for a genuine long hold.
             // After a missed release, recover once capture has ended.
             if crate::dictate::holding_shortcut() {
-                if crate::dictate::capture_busy(&handle) { continue; }
+                if crate::dictate::capture_busy(&handle) { waiting_for_capture = true; continue; }
                 crate::dictate::reset_key();
             }
             let suspended = registry();
