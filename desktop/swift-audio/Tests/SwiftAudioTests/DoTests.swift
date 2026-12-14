@@ -8,6 +8,10 @@ final class DoTests: XCTestCase {
 
     func testRoundedAndLocalizedResults() {
         let us = Locale(identifier: "en_US")
+        XCTAssertTrue(calculatorMatches("0.25", expected: 0.25, locale: us))
+        XCTAssertFalse(calculatorMatches("0.33", expected: 1.0 / 3, locale: us))
+        XCTAssertFalse(calculatorMatches("0.33", expected: 0.3334, locale: us))
+        XCTAssertFalse(calculatorMatches("0.0000033", expected: 1.0 / 300000, locale: us))
         XCTAssertTrue(calculatorMatches("0.3333333", expected: 1.0 / 3, locale: us))
         XCTAssertFalse(calculatorMatches("0.3333334", expected: 1.0 / 3, locale: us))
         XCTAssertFalse(calculatorMatches("0.0", expected: 1.0 / 9999999, locale: us))

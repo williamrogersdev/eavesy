@@ -70,6 +70,10 @@ func calculatorMatches(_ text: String, expected: Double, locale: Locale = .curre
     guard let dot = normalized.firstIndex(of: ".") else { return false }
     let fraction = normalized[normalized.index(after: dot)...]
     guard actual != 0, !fraction.isEmpty, fraction.allSatisfy(\.isNumber) else { return false }
+    // Short exact decimals already returned above. Only trust a rounded
+    // approximation when at least seven significant digits are visible.
+    let significant = normalized.filter(\.isNumber).drop(while: { $0 == "0" })
+    guard significant.count >= 7 else { return false }
     let digits = fraction.count
     let rounding = 0.5 * pow(10.0, -Double(digits))
     return abs(actual - expected) <= rounding + expected.ulp
