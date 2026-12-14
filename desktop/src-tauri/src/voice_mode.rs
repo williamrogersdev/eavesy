@@ -18,6 +18,7 @@ pub enum VoiceMode {
 // transcript is pending must never start a screenshot or bypass a review.
 struct Session {
     id: String,
+    generation: u64,
     mode: VoiceMode,
     pid: Option<i32>,
     stopped: Option<std::time::Instant>,
@@ -37,7 +38,21 @@ fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn begin(id: &str, mode: VoiceMode) {
+/// Owned by the audio session, including on cancellation and early errors.
+/// An active recording can last arbitrarily long. Dropping its owner without
+/// a normal stop releases the choice instead of relying on a time limit.
+pub struct CaptureLease(u64);
+
+impl Drop for CaptureLease {
+    fn drop(&mut self) {
+        sessions().retain(|s| s.generation != self.0 || s.stopped.is_some());
+    }
+}
+
+#[must_use]
+pub fn begin(id: &str, mode: VoiceMode) -> CaptureLease {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut pending = sessions();
     // A pending transcript owns its choice until delivery or disarm.
     // A burst of other captures cannot evict an active review.
@@ -51,14 +66,19 @@ pub fn begin(id: &str, mode: VoiceMode) {
     });
     pending.push(Session {
         id: id.to_owned(),
+        generation,
         mode,
         pid: None,
         stopped: None,
     });
+    CaptureLease(generation)
 }
 
 pub fn mode_for(id: &str) -> VoiceMode {
-    sessions()
+    let mut pending = sessions();
+    let now = std::time::Instant::now();
+    pending.retain(|s| !s.expired(now));
+    pending
         .iter()
         .find(|s| s.id == id)
         .map(|s| s.mode)
@@ -83,13 +103,41 @@ pub fn at_stop(id: &str) {
     }
 }
 
-pub fn finish(id: &str) -> (VoiceMode, Option<i32>) {
+// Allow the 30s file close, 20s Whisper fallback and scheduling headroom.
+const DELIVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+fn claim_timeout(id: &str, generation: u64) -> bool {
     let mut pending = sessions();
-    if let Some(i) = pending.iter().position(|s| s.id == id) {
-        let s = pending.swap_remove(i);
-        return (s.mode, s.pid);
-    }
-    (VoiceMode::Dictate, None)
+    let Some(i) = pending
+        .iter()
+        .position(|s| s.id == id && s.generation == generation && s.stopped.is_some())
+    else {
+        return false;
+    };
+    pending.swap_remove(i);
+    true
+}
+
+/// All dictations get a backstop. The regular delivery and timer compete for
+/// one entry. The losing timer leaves an already delivered result untouched.
+pub fn watch_delivery(app: &AppHandle, id: &str) {
+    let Some(generation) = sessions().iter().find(|s| s.id == id).map(|s| s.generation) else {
+        return;
+    };
+    let (app, id) = (app.clone(), id.to_owned());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(DELIVERY_TIMEOUT).await;
+        if claim_timeout(&id, generation) {
+            crate::dictation::reject_late(&app, &id);
+        }
+    });
+}
+
+pub fn finish(id: &str) -> Option<(VoiceMode, Option<i32>)> {
+    let mut pending = sessions();
+    let i = pending.iter().position(|s| s.id == id)?;
+    let s = pending.swap_remove(i);
+    (!s.expired(std::time::Instant::now())).then_some((s.mode, s.pid))
 }
 
 impl VoiceMode {
@@ -333,40 +381,82 @@ mod tests {
     }
     #[test]
     fn choices_are_bound_to_one_capture() {
-        begin("first", VoiceMode::ShowAndTell);
+        let _first = begin("first", VoiceMode::ShowAndTell);
+        let _burst: Vec<_> = (0..64)
+            .map(|n| begin(&format!("burst-{n}"), VoiceMode::Clean))
+            .collect();
         for n in 0..64 {
-            begin(&format!("burst-{n}"), VoiceMode::Clean);
+            assert_eq!(finish(&format!("burst-{n}")).unwrap().0, VoiceMode::Clean);
         }
-        for n in 0..64 {
-            assert_eq!(finish(&format!("burst-{n}")).0, VoiceMode::Clean);
-        }
-        begin("second", VoiceMode::Developer);
+        let _second = begin("second", VoiceMode::Developer);
         assert!(mode_for("first").review());
         assert_ne!(mode_for("second"), VoiceMode::Dictate);
         assert_eq!(mode_for("unrelated"), VoiceMode::Dictate);
-        assert_eq!(finish("second"), (VoiceMode::Developer, None));
+        assert_eq!(finish("second"), Some((VoiceMode::Developer, None)));
         assert_eq!(mode_for("second"), VoiceMode::Dictate);
         assert!(mode_for("first").review());
-        assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
-        assert_eq!(finish("first"), (VoiceMode::Dictate, None));
+        assert_eq!(finish("first"), Some((VoiceMode::ShowAndTell, None)));
+        assert_eq!(finish("first"), None);
     }
     #[test]
     fn sync_defers_until_delivery_or_disarm() {
         let id = "sync-waits";
-        begin(id, VoiceMode::Recall);
+        let _recall = begin(id, VoiceMode::Recall);
         at_stop(id);
         assert!(owns_delivery(id));
         crate::dictation::disarm(id);
         assert!(!owns_delivery(id));
-        begin(id, VoiceMode::Clean);
+        let _clean = begin(id, VoiceMode::Clean);
         at_stop(id);
         assert!(owns_delivery(id));
-        assert_eq!(finish(id).0, VoiceMode::Clean);
+        assert_eq!(finish(id).unwrap().0, VoiceMode::Clean);
         assert!(!owns_delivery(id));
+    }
+    #[test]
+    fn abandoned_and_expired_sessions_cannot_own_sync_or_claim_a_late_paste() {
+        let id = "abandoned-review";
+        drop(begin(id, VoiceMode::Recall));
+        assert!(!owns_delivery(id));
+        assert!(finish(id).is_none());
+        let active = begin(id, VoiceMode::Prompt);
+        at_stop(id);
+        drop(active);
+        assert!(owns_delivery(id));
+        sessions().iter_mut().find(|s| s.id == id).unwrap().stopped =
+            std::time::Instant::now().checked_sub(crate::dictation::DELIVER_WINDOW);
+        assert!(!owns_delivery(id));
+        assert!(finish(id).is_none());
+    }
+    #[test]
+    fn timer_and_worker_compete_for_one_delivery() {
+        let id = "timeout-worker";
+        let old = begin(id, VoiceMode::Clean);
+        let active = begin(id, VoiceMode::Recall);
+        let old_generation = old.0;
+        drop(old);
+        assert!(owns_delivery(id));
+        at_stop(id);
+        assert!(!claim_timeout(id, old_generation));
+        assert!(claim_timeout(id, active.0));
+        assert!(finish(id).is_none());
+        let normal = begin(id, VoiceMode::Dictate);
+        at_stop(id);
+        assert_eq!(finish(id), Some((VoiceMode::Dictate, None)));
+        assert!(!claim_timeout(id, normal.0));
+    }
+    #[test]
+    fn direct_claim_rejects_expired_default_dictation() {
+        let id = "expired-default";
+        let _lease = begin(id, VoiceMode::Dictate);
+        at_stop(id);
+        sessions().iter_mut().find(|s| s.id == id).unwrap().stopped =
+            std::time::Instant::now().checked_sub(crate::dictation::DELIVER_WINDOW);
+        assert_eq!(finish(id), None);
     }
     #[test]
     fn expiry_starts_only_when_capture_stops() {
         let mut session = Session {
+            generation: 0,
             id: "long".into(),
             pid: None,
             mode: VoiceMode::Recall,
