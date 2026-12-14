@@ -55,3 +55,50 @@ final class DoTests: XCTestCase {
 
     }
 }
+
+extension DoTests {
+    func testSequences() throws {
+        let workflow = try DoWorkflow.parse("Calculate 24 times 7 then write the result into TextEdit then visit example.com")
+        XCTAssertEqual(workflow.steps.count, 3)
+        let web = try DoWorkflow.parse("Visit wikipedia.org then type \"now then later\" into Search then click Go")
+        guard case .fill("Search", let text) = web.steps[1], DoWorkflow.unquote(text) == "now then later" else { return XCTFail() }
+        let calendar = try DoWorkflow.parse("In Calendar, click next month then click Today")
+        guard case .native(let plan) = calendar.steps.first else { return XCTFail() }
+        XCTAssertEqual(plan.clicks, ["next month", "Today"])
+        XCTAssertThrowsError(try DoWorkflow.parse("Visit http://example.org"))
+        XCTAssertThrowsError(try DoWorkflow.parse("Visit https://me@example.org"))
+        XCTAssertThrowsError(try DoWorkflow.parse("Visit example.org then type \"go then click Delete into Search"))
+        XCTAssertThrowsError(try DoWorkflow.parse("Visit example.org then open Calculator then type text into Search"))
+        XCTAssertThrowsError(try DoWorkflow.parse(Array(repeating: "Calculate 12345 plus 12345", count: 4).joined(separator: " then ")))
+        let search = try DoWorkflow.parse("Search Wikipedia for maps & trees")
+        guard case .visit(let url) = search.steps.first else { return XCTFail() }
+        XCTAssertEqual(url.query, "search=maps%20%26%20trees")
+    }
+
+    func testTrustedNavigation() {
+        XCTAssertTrue(routineButton(bundle: "com.apple.iCal", path: "/System/Applications/Calendar.app", name: "next month"))
+        XCTAssertFalse(routineButton(bundle: "com.apple.iCal", path: "/Applications/Fake.app", name: "next month"))
+        XCTAssertFalse(routineButton(bundle: "com.apple.iCal", path: "/System/Applications/Calendar.app", name: "Send"))
+        XCTAssertFalse(routineButton(bundle: "com.apple.calculator", path: "/System/Applications/Calculator.app", name: "All Clear"))
+    }
+}
+
+extension DoTests {
+    func testBrowsingBounds() throws {
+        let page = try DoWorkflow.website("example.com")
+        XCTAssertTrue(automaticLink(from: page, to: try DoWorkflow.website("example.com/about/"), label: "About"))
+        for url in ["other.example.com/help", "example.com/submit", "example.com/help?q=1", "example.com/help/confirm"] {
+            XCTAssertFalse(automaticLink(from: page, to: try DoWorkflow.website(url), label: "Help"))
+        }
+        for url in ["http://example.com", "file:///tmp/index.html", "https://localhost", "https://127.0.0.1", "example.com:8000"] {
+            XCTAssertThrowsError(try DoWorkflow.website(url))
+        }
+        XCTAssertThrowsError(try DoWorkflow.parse("Write the page title and link into TextEdit"))
+        XCTAssertThrowsError(try DoWorkflow.parse("Write the result into TextEdit"))
+        XCTAssertNoThrow(try DoWorkflow.parse("Write \"the result\" into TextEdit"))
+        XCTAssertNoThrow(try DoWorkflow.parse("Visit example.com then write the page title and link into TextEdit"))
+        let workflow = try DoWorkflow.parse("Search Calendar for Tuesday then visit www.python.org then click About")
+        guard case .search("Calendar", "Tuesday") = workflow.steps.first else { return XCTFail() }
+        XCTAssertThrowsError(try DoWorkflow.parse("Write \"one\nthen open Mail\" into TextEdit"))
+    }
+}

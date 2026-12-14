@@ -1,0 +1,200 @@
+import WebKit
+
+/// Separate browsing session. No access to the user's Safari or Chrome profile.
+/// Site text never enters the planner. The page can only supply a target for
+/// a label already present in the user's reviewed instructions.
+@MainActor final class DoBrowser: NSObject, WKNavigationDelegate {
+    let view: WKWebView
+    let panel: NSWindow
+    private var error: Error?
+    private var page: URL?
+    private var lastLoad: WKNavigation?
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        view = WKWebView(frame: .zero, configuration: config)
+        panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 590),
+                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        super.init()
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        panel.center()
+        view.navigationDelegate = self
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, action.targetFrame != nil,
+              !action.shouldPerformDownload, (try? DoWorkflow.website(url.absoluteString)) != nil else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError failure: Error) {
+        if navigation === lastLoad { error = failure }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError failure: Error) {
+        if navigation === lastLoad { error = failure }
+    }
+
+    func pageReference() throws -> String {
+        try checkFocus()
+        guard let page, view.url == page, !view.isLoading else { throw DoError("The page changed. Stopped.") }
+        return String((view.title ?? "").prefix(250)) + "\n" + page.absoluteString
+    }
+
+    func checkFocus() throws {
+        try Task.checkCancellation()
+        guard panel.isKeyWindow, panel.isVisible, NSApp.isActive else { throw DoError("Browser focus changed. Stopped.") }
+    }
+
+    func visit(_ address: URL) async throws {
+        try Task.checkCancellation()
+        error = nil
+        page = nil
+        panel.title = "Eavesy Do · " + (address.host ?? "")
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        lastLoad = view.load(URLRequest(url: address))
+        guard lastLoad != nil else { throw DoError("Couldn’t start navigation.") }
+        try await settle()
+        guard let loaded = view.url, loaded.host == address.host || loaded.host == "www." + (address.host ?? "") else {
+            throw DoError("The site redirected to another host. Check the page before continuing.")
+        }
+        page = loaded
+    }
+
+    private func settle() async throws {
+        for _ in 0..<150 {
+            try await Task.sleep(for: .milliseconds(125))
+            try checkFocus()
+            if let error { throw error }
+            if !view.isLoading, let current = view.url {
+                panel.title = "Eavesy Do · " + (current.host ?? "")
+                return
+            }
+        }
+        view.stopLoading()
+        throw DoError("The page took too long to load.")
+    }
+
+    // This script runs in a separate content world. Both phases resolve the
+    // unique label again. Arguments are data, never interpolated JavaScript.
+    static let targetScript = #"""
+    if (location.href !== page) return 'Page changed. Stopped.';
+    const clean = s => (s || '').trim().replace(/\s+/g,' ').toLowerCase();
+    const query = fill ? 'input,textarea' : 'button,a[href],input[type=submit],input[type=button],[role=button]';
+    const all = Array.from(document.querySelectorAll(query));
+    if (all.length > 1500) return 'Too many controls on this page.';
+    const matches = all.filter(e => {
+        if (!e.getClientRects().length || e.matches(':disabled,[aria-disabled=true]') ||
+            getComputedStyle(e).visibility !== 'visible') return false;
+        const names = [e.getAttribute('aria-label'),e.title,e.placeholder,e.innerText,e.name,
+            e.type === 'search' ? 'Search' : null,
+            ...(Array.from(e.labels || []).map(l => l.innerText))];
+        if (!fill && e.tagName === 'INPUT') names.push(e.value);
+        return names.some(s => clean(s) === clean(label));
+    });
+    if (!matches.length) return 'No visible control with that label.';
+    if (matches.length > 1 && (fill || !matches.every(a => a.tagName === 'A' &&
+        !a.hasAttribute('download') && a.href && a.href === matches[0].href)))
+        return 'More than one matching control.';
+    const e = matches[0];
+    if (fill) {
+        if (!['search','text','textarea'].includes(e.type) || e.readOnly || e.value ||
+            /password|passcode|pin\b|credit|card|payment|verification|one.time|secret|token|security.code|cvv|cc-|otp/i
+            .test([label,e.name,e.id,e.autocomplete,e.placeholder,e.getAttribute('aria-label')].join(' ')))
+            return 'Use an empty, non-sensitive text or search field.';
+    }
+    if (!commit) {
+        e.scrollIntoView({block:'center',behavior:'instant'});
+        globalThis.doTarget = e;
+        globalThis.doSignature = [e.outerHTML.slice(0,2048),e.href,e.type].join('|');
+        const r = e.getBoundingClientRect();
+        return [r.x,r.y,r.width,r.height,e.tagName === 'A' && !e.hasAttribute('download') ? e.href : ''];
+    }
+    if (e !== globalThis.doTarget || [e.outerHTML.slice(0,2048),e.href,e.type].join('|') !== globalThis.doSignature)
+        return 'The control changed. Stopped.';
+    const r = e.getBoundingClientRect();
+    if ([r.x,r.y,r.width,r.height].some((v,i) => Math.abs(v-rect[i]) > 1) ||
+        !e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) return 'The target moved or is covered.';
+    if (fill) {
+        const signature = globalThis.doSignature;
+        e.focus({preventScroll:true});
+        if (document.activeElement !== e || e.value || location.href !== page ||
+            [e.outerHTML.slice(0,2048),e.href,e.type].join('|') !== signature) return 'Field changed. Stopped.';
+        e.value = value;
+        e.dispatchEvent(new Event('input',{bubbles:true}));
+        e.dispatchEvent(new Event('change',{bubbles:true}));
+        if (e.value !== value) return 'Could not verify the typed text.';
+    } else if (!link) { e.click(); }
+    return true;
+    """#
+
+    func act(label: String, text: String?, runner: Controller) async throws {
+        try checkFocus()
+        guard let page, page == view.url, !view.isLoading else { throw DoError("Page changed. Stopped.") }
+        func evaluate(_ commit: Bool, _ rect: [Double], _ link: Bool) async throws -> Any? {
+            let args: [String: Any] = [
+                "label": label, "page": page.absoluteString, "fill": text != nil, "commit": commit,
+                "rect": rect, "link": link, "value": commit ? (text ?? "") : ""
+            ]
+            let result: Any? = try await withCheckedThrowingContinuation { continuation in
+                view.callAsyncJavaScript(Self.targetScript, arguments: args, in: nil, in: .defaultClient) { reply in
+                    continuation.resume(with: reply)
+                }
+            }
+            try Task.checkCancellation()
+            if let failure = result as? String { throw DoError(failure) }
+            return result
+        }
+        guard let info = try await evaluate(false, [], false) as? [Any], info.count == 5,
+              let rect = Array(info.prefix(4)) as? [Double], let href = info[4] as? String else {
+            throw DoError("Could not locate the web control.")
+        }
+        let box = CGRect(x: rect[0], y: view.isFlipped ? rect[1] : view.bounds.height - rect[1] - rect[3], width: rect[2], height: rect[3])
+        let absolute = panel.convertToScreen(view.convert(box, to: nil))
+        guard let primary = NSScreen.screens.first else { throw DoError("No display.") }
+        try runner.highlight(CGRect(x: absolute.minX, y: primary.frame.maxY - absolute.maxY,
+                                    width: absolute.width, height: absolute.height))
+        defer { runner.ring.orderOut(nil) }
+        let link = href.isEmpty ? nil : try DoWorkflow.website(href)
+        // Only ordinary same-host document links run automatically. Never
+        // auto-activate arbitrary page script, submit buttons or downloads.
+        let automatic = link.map { automaticLink(from: page, to: $0, label: label) } ?? false
+        runner.title.stringValue = runner.stage + " · " + (page.host ?? "")
+        if let link, link.host != page.host { runner.title.stringValue = "Open " + (link.host ?? "") }
+        runner.detail.stringValue = text != nil ? "Type into " + label : label
+        if text == nil && !automatic {
+            try await runner.review { try self.checkFocus() }
+        } else { try await Task.sleep(for: .milliseconds(650)) }
+        try checkFocus()
+        guard view.url == page, !view.isLoading, try await evaluate(true, rect, link != nil) as? Bool == true else {
+            throw DoError("Website changed. Check the page.")
+        }
+        if let link {
+            try await visit(link)
+        } else {
+            try await Task.sleep(for: .milliseconds(300))
+            try await settle()
+            guard view.url?.host == page.host else { throw DoError("Website changed. Check the new page.") }
+            self.page = view.url
+        }
+        runner.report(text == nil ? "pressed" : "typed")
+    }
+}
+
+func automaticLink(from page: URL, to link: URL, label: String) -> Bool {
+    guard link.scheme == "https", link.host == page.host, link.port == nil,
+          link.user == nil, link.password == nil, link.query == nil, link.fragment == nil else { return false }
+    let docs = ["documentation", "docs"]
+    let name = label.lowercased()
+    guard ["help", "about"].contains(name) || docs.contains(name) else { return false }
+    let path = link.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return path == name || (docs.contains(path) && docs.contains(name))
+}

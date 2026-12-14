@@ -39,7 +39,9 @@ fn open(app: &AppHandle) -> Result<(), String> {
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
-                if event == "pressed" {
+                if event == "typed" {
+                    super::log("You", "desktop.type", "Entered text in Eavesy Do", "accepted", None);
+                } else if event == "pressed" {
                     super::log("You", "desktop.press", "Pressed a button in Eavesy Do", "accepted", None);
                 }
             }
