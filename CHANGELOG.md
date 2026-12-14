@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14 - desktop
+
 - In Talk to Eavesy, ask for a prompt from a copied screenshot and the last
   three voice notes. Choose whether to add those sources locally, then review
   the extracted text before sending it to Ask.
