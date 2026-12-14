@@ -285,6 +285,7 @@ pub fn run() {
             spotlight::spotlight_record_usage,
             spotlight::spotlight_hide,
             spotlight::spotlight_show,
+            spotlight::export_activity,
             local_mcp::get_local_mcp_info,
             screenshot_watcher::get_screenshot_folder,
             screenshot_watcher::set_auto_import_screenshots,

@@ -447,7 +447,7 @@ function ClipboardPanel() {
       stay(event);
       input.current?.focus();
     }}>
-      <header className="ev-clip-top">
+      <header className="ev-clip-top" data-tauri-drag-region>
         <Search size={16} strokeWidth={1.75} aria-hidden className="ev-clip-search-icon" />
         <input
           ref={input}

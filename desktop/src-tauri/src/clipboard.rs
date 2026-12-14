@@ -749,7 +749,7 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let area = monitor.work_area();
     let area = (area.position.x as f64 / scale, area.position.y as f64 / scale, area.size.width as f64 / scale, area.size.height as f64 / scale);
     let (x, y) = origin(area, SIZE);
-    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+    crate::frame::restore(app, window, area, (x, y, SIZE.0, SIZE.1));
 }
 
 /// An open asked for before the panel's page was listening, and the app
@@ -797,6 +797,7 @@ fn present(app: &AppHandle, window: &tauri::WebviewWindow, Request { view, targe
 fn hide_on_main(app: &AppHandle) {
     GATE.dismissed();
     if !is_visible(app) { return; }
+    crate::frame::remember(app, LABEL);
     imp::hide(app);
     if !crate::panel::is_visible(app) {
         crate::app_menu::return_focus();
@@ -828,14 +829,14 @@ fn install(app: &AppHandle) -> Result<(), String> {
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
-        .resizable(false)
+        .min_inner_size(620.0, 380.0).resizable(true)
         .shadow(true)
         .focused(false)
         .visible(false)
         .accept_first_mouse(true)
         .build()
         .map_err(|e| format!("could not build the clipboard panel: {e}"))?;
-    let _ = crate::frame::Framed::fit(&window, SIZE.0, SIZE.1);
+    let _ = crate::frame::Framed::resize_to(&window, SIZE.0, SIZE.1);
     imp::install(app, &window)
 }
 
@@ -1048,7 +1049,7 @@ mod imp {
         apply_vibrancy(window, NSVisualEffectMaterial::Popover, Some(NSVisualEffectState::Active), Some(16.0))
             .map_err(|e| format!("failed to apply vibrancy: {e}"))?;
         let panel = window.to_panel().map_err(|e| format!("failed to convert the clipboard window to a panel: {e}"))?;
-        panel.set_style_mask(NONACTIVATING_PANEL);
+        panel.set_style_mask(NONACTIVATING_PANEL | (1 << 3)); // NSWindowStyleMaskResizable
         panel.set_level(LEVEL);
         panel.set_collection_behaviour(
             NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces

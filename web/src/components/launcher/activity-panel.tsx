@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, CircleHelp, Sparkles } from 'lucide-react';
+import {
+  askEavesy, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
+  getAccountInfo, getAppInfo, getSettings, getSyncStatus, hideSpotlight, openSettingsWindow,
+  pasteToFrontmost, readClip, saveNote, showLauncher, startAudioCapture, startScreenCapture,
+} from '@/lib/desktop/bridge';
+import { loadRecordingDetails, loadRecordingPage } from '@/lib/launcher/data';
+import type { Recording } from '@/lib/launcher/types';
+import { kindLabel } from './history-model';
+import { activities, compose, newest, template, type Activity } from './activity-model';
+
+const chip = 'rounded-lg px-3 py-1.5 text-[13px] hover:bg-[var(--sp-row-hover)] aria-pressed:bg-[var(--sp-row-active)] disabled:opacity-50';
+const field = 'w-full rounded-lg border border-[var(--sp-border)] bg-[var(--sp-chip-bg)] px-3 py-2 text-sm';
+const seen = 'ev-activities-seen';
+const saved = 'ev-local-template';
+const codex = 'Turn the screenshot text and voice notes into a clear prompt for Codex. Include constraints and a way to verify the result.';
+const meeting = 'Summarize decisions, open questions and next steps. Name owners and due dates only when stated. Draft a short follow-up.';
+const count = (text: string) => Array.from(text).length;
+
+export function ActivityBar({ current, choose }: { current: Activity | null; choose: (next: Activity | null) => void }) {
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    void getAppInfo().then(info => {
+      if (!info) return;
+      if (current === 'What’s new') localStorage.setItem(seen, info.version);
+      setVersion(localStorage.getItem(seen) === info.version ? '' : info.version);
+    }).catch(() => {});
+  }, [current]);
+  return <nav aria-label="Activities" className="flex shrink-0 items-center gap-1 border-b border-[var(--sp-border-subtle)] px-3 py-1.5"
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.key === 'Escape') { if (current) choose(null); else void hideSpotlight(); }
+    }}>
+    {current && <button className={chip} aria-label="Back to search" onClick={() => choose(null)}><ArrowLeft size={15}/></button>}
+    {activities.map(name => <button key={name} className={chip} aria-pressed={current === name} onClick={() => choose(current === name ? null : name)}>{name}</button>)}
+    <span className="flex-1" data-tauri-drag-region />
+    <button className={chip + ' flex items-center gap-1'} aria-pressed={current === 'What’s new'} onClick={() => choose('What’s new')}><Sparkles size={14}/> What’s new{version && ' •'}</button>
+    <button className={chip} title="Setup and diagnostics" aria-label="Setup and diagnostics" aria-pressed={current === 'Setup'} onClick={() => choose('Setup')}><CircleHelp size={16}/></button>
+  </nav>;
+}
+
+async function words(rec: Recording) {
+  const detail = await loadRecordingDetails(rec);
+  const text = detail.transcript || await dictationDraft(rec.id) || detail.summary;
+  if (!text?.trim()) throw new Error('No transcript or draft yet. Check capture history.');
+  return text;
+}
+
+type Result = { id: string; startedAt: number; title: string; label: string; read: () => Promise<string> };
+
+async function find(query: string): Promise<Result[]> {
+  const [clips, captures] = await Promise.all([findClips(query), loadRecordingPage(0, query, 'all')]);
+  return newest([
+    ...clips.map(clip => ({ id: 'clip-' + clip.id, startedAt: clip.lastMs, title: clip.title,
+      label: 'Local clipboard' + (clip.kind === 'image' ? ' · Extract text' : ''), read: () => readClip(clip) })),
+    ...captures.items.map(rec => ({ id: rec.id, startedAt: rec.startedAt, title: rec.title,
+      label: kindLabel(rec) + (rec.device ? ' · ' + rec.device : ''), read: () => words(rec) })),
+  ], 50);
+}
+
+export function ActivityPanel({ activity, initial, draft, setDraft, back }: { activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
+  const [preview, setPreview] = useState(false);
+  const [query, setQuery] = useState(activity === 'Find' ? initial : '');
+  const [items, setItems] = useState<Result[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [details, setDetails] = useState<string[]>([]);
+  const [snippet, setSnippet] = useState(() => localStorage.getItem(saved) ?? '');
+  const first = useRef<HTMLDivElement>(null);
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => { first.current?.querySelector<HTMLElement>('input,textarea,button')?.focus(); }, []);
+  useEffect(() => {
+    if (activity !== 'Find') return;
+    let live = true;
+    setItems(null);
+    const timer = window.setTimeout(() => {
+      void find(query).then(results => { if (live) setItems(results); })
+        .catch(() => { if (live) { setItems([]); setNote('Search unavailable. Try again or open history.'); } });
+    }, 110);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [activity, query]);
+  useEffect(() => {
+    if (activity !== 'Setup' && activity !== 'What’s new') return;
+    let live = true;
+    void (async () => {
+      const info = await getAppInfo();
+      if (activity === 'What’s new') {
+        if (live) setDetails(['Eavesy ' + (info?.version ?? ''), 'Test shortcuts and set per-app overrides in Settings.',
+          'Recover missed dictations in voice notes. Review local spelling suggestions in Dictation.',
+          'Use Shift-Return to combine clipboard items. Find links by app or date.',
+          'Try Ask to review a prompt built from a copied image and three voice notes.',
+          ...(info?.update.state === 'available' && info.update.notes ? [info.update.notes] : [])]);
+        return;
+      }
+      const [permissions, account, sync, settings, page, conflicts, failures] = await Promise.all([
+        checkPermissions({ prompt: false }), getAccountInfo(), getSyncStatus(), getSettings(), loadRecordingPage(), checkAllHotkeys(), shortcutErrors(),
+      ]);
+      if (live) setDetails([
+        'Setup and diagnostics · ' + (info?.version ?? 'Eavesy'),
+        permissions?.mic ? '✓ Microphone allowed' : 'Check Microphone in Permissions to record.',
+        permissions?.accessibility ? '✓ Accessibility allowed' : 'Check Accessibility for automatic paste on Mac.',
+        permissions?.speech ? '✓ Speech recognition allowed' : 'Check Speech Recognition for live captions on Mac.',
+        Object.keys(failures).length ? 'Shortcut registration failed for ' + Object.keys(failures).join(', ') + '. Open Test shortcuts.'
+          : Object.values(conflicts).some(Boolean) ? 'Check possible shortcut conflicts in Settings.' : '✓ No known shortcut conflicts',
+        page.counts.voice ? '✓ First voice capture saved' : 'Try Capture → Voice note, then stop and open Find.',
+        account && sync && !sync.signedOut ? 'Account connected · Check history for individual sync status.' : 'Check Account to enable or resume device sync.',
+        settings?.clipboard_history === false ? 'Clipboard history off' : settings ? 'Clipboard history local · 90 days' : 'Clipboard status unavailable',
+      ]);
+    })().catch(() => { if (live) setDetails(['Couldn’t load status. Check Settings or try again.']); });
+    return () => { live = false; };
+  }, [activity, refresh]);
+
+  function run(action: () => unknown, success = '') {
+    if (busy) return;
+    setBusy(true);
+    setNote('');
+    void Promise.resolve().then(action).then(() => setNote(success))
+      .catch(error => setNote(errMsg(error, 'Couldn’t complete that action.')))
+      .finally(() => setBusy(false));
+  }
+  function leave(action: () => Promise<unknown>) {
+    run(async () => { await hideSpotlight(); await action(); });
+  }
+  const button = (title: string, action: () => void, disabled = false) =>
+    <button type="button" className={chip} disabled={busy || disabled} onClick={action}>{title}</button>;
+  const empty = !draft.trim();
+  const review = async (kind: 'codex' | 'meeting' | 'device' | 'clipboard') => {
+    if (kind === 'clipboard') {
+      const clip = (await findClips(''))[0];
+      if (!clip) throw new Error('Copy something first.');
+      const content = await readClip(clip);
+      setDraft(text => text + (text ? '\n\n' : '') + content);
+      return;
+    }
+    const page = await loadRecordingPage(0, '', kind === 'codex' ? 'voice' : kind === 'meeting' ? 'meetings' : 'all', undefined, 100);
+    const rows = newest(page.items.filter(rec => kind !== 'device' || rec.device), kind === 'codex' ? 3 : 1);
+    if (!rows.length) throw new Error(kind === 'device' ? 'No synced captures from another device among the latest 100.' : 'No matching capture yet.');
+    const excerpts = await Promise.all(rows.map(async row => {
+      const text = await words(row);
+      if (kind === 'meeting' && count(text) > 3600 && row.summary) return 'Meeting summary\n' + row.summary;
+      return text;
+    }));
+    if (kind === 'device') { setDraft(excerpts[0]); return; }
+    if (kind === 'codex') {
+      const image = (await findClips('images'))[0];
+      if (!image) throw new Error('Copy an image first. Ask uses the text recognized on this device.');
+      excerpts.unshift('Copied image text\n' + await readClip(image));
+    }
+    const task = draft.trim() || (kind === 'codex' ? codex : meeting);
+    const combined = compose(task, excerpts);
+    if (count(combined) <= 4000 || count(task) > 3000) { setDraft(combined); return; }
+    const limit = Math.floor((3800 - count(task)) / excerpts.length);
+    setDraft(compose(task, excerpts.map(text => count(text) > limit
+      ? Array.from(text).slice(0, limit).join('') + '… [excerpt]' : text)));
+  };
+
+  return <div className="ev-activity min-h-0 flex-1 overflow-y-auto p-4" ref={first} onKeyDown={event => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); back(); }
+  }}>
+    {activity === 'Capture' && <>
+      <div className="mb-4 flex gap-2">
+        {button('Dictate', () => leave(() => startAudioCapture('mic', undefined, true)))}
+        {button('Voice note', () => leave(() => startAudioCapture('mic')))}
+        {button('Meeting', () => leave(() => startAudioCapture('mixed')))}
+        {button('Screenshot', () => leave(captureScreenshot))}
+        {button('Record screen', () => leave(() => startScreenCapture(true)))}
+      </div>
+      <label>Quick note<textarea className={field + ' mt-2'} disabled={busy} rows={5} value={draft} onChange={e => setDraft(e.target.value)} /></label>
+      {button('Save note', () => run(async () => { await saveNote(draft); setDraft(''); }, 'Saved to history.'), empty)}
+      <span className="text-xs text-muted-foreground">Notes follow your account sync settings.</span>
+    </>}
+    {activity === 'Find' && <>
+      <div className="flex items-center gap-2">
+        <input className={field} aria-label="Find captures and clipboard" placeholder="Search captures and local clipboard" value={query} onChange={e => { setQuery(e.target.value); setPreview(false); }} />
+        {button('History', () => leave(showLauncher))}
+      </div>
+      {!preview && <div className="mt-2 grid">
+        {items === null ? 'Searching…' : items.length ? items.map(item => <button className={chip + ' flex items-center justify-between gap-2 text-left'} key={item.id} disabled={busy} onClick={() => run(async () => { setDraft(await item.read()); setPreview(true); })}>
+          <span className="truncate">{item.title}</span><small className="shrink-0">{item.label} · {new Date(item.startedAt).toLocaleDateString()}</small>
+        </button>) : 'No matches. Try fewer words or “links from Safari today”.'}
+      </div>}
+      {preview && button('Back to results', () => setPreview(false))}
+    </>}
+    {activity === 'Ask' && <div className="mb-2">
+      {button('Copied image + 3 voice notes', () => run(() => review('codex')))}
+      {button('Meeting follow-up', () => run(() => review('meeting')))}
+      {button('Append clipboard', () => run(() => review('clipboard')))}
+      <p className="my-2 text-xs text-muted-foreground">Review before sending. Uses local image text and available recent notes. Ask sends this message to the cloud.</p>
+    </div>}
+    {activity === 'Act' && <div className="mb-2">
+      {button('Append clipboard', () => run(() => review('clipboard')))}
+      {button('Latest from another device', () => run(() => review('device')))}
+      {button('Voice snippets', () => leave(() => openSettingsWindow('dictionary')))}
+    </div>}
+    {(activity === 'Ask' || activity === 'Act' || (activity === 'Find' && preview)) && <>
+      <textarea className={field} rows={6} aria-label="Review text" placeholder="Write or paste text here" disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />
+      <div className="flex flex-wrap items-center gap-1">
+        {button('Copy', () => run(() => copyText(draft), 'Copied.'), empty)}
+        {button('Paste', () => leave(() => pasteToFrontmost(draft, false)), empty)}
+        {button('Save note', () => run(() => saveNote(draft), 'Saved. Notes follow account sync settings.'), empty)}
+        {button('Send to Ask · cloud', () => run(async () => { await askEavesy(draft); await hideSpotlight(); }), empty || count(draft) > 4000)}
+        <small>{count(draft)} / 4,000 for Ask</small>
+      </div>
+      {activity !== 'Ask' && <div className="flex flex-wrap gap-1">
+        {button('Prepare rewrite', () => setDraft(compose('Rewrite clearly without changing the meaning.', [draft])), empty)}
+        {button('Prepare summary', () => setDraft(compose('Summarize the key points.', [draft])), empty)}
+        {button('Export Markdown', () => run(() => exportActivity(draft), 'Saved a Markdown file in Downloads.'), empty)}
+      </div>}
+      {activity === 'Act' && <details className="mt-2"><summary>Reusable template · local</summary>
+        <textarea className={field} aria-label="Template" placeholder="Use {{date}} for today and {{text}} for your draft" value={snippet} onChange={e => setSnippet(e.target.value)} />
+        {button('Save template', () => run(() => localStorage.setItem(saved, snippet), 'Saved on this device.'))}
+        {button('Apply', () => setDraft(template(snippet, draft, new Date())), !snippet)}
+      </details>}
+    </>}
+    {(activity === 'Setup' || activity === 'What’s new') && <>
+      {details.length ? details.map((line, i) => <p className={i ? 'mb-2 text-sm' : 'mb-3 text-base font-semibold'} key={i}>{line}</p>) : 'Checking…'}
+      {button('Permissions', () => leave(() => openSettingsWindow('permissions')))}
+      {button('Test shortcuts', () => leave(() => openSettingsWindow('shortcuts')))}
+      {button('Account', () => leave(() => openSettingsWindow('account')))}
+      {button('Refresh', () => { setDetails([]); setRefresh(n => n + 1); })}
+    </>}
+    <p className="mt-2 text-xs" role="status">{busy ? 'Working…' : note}</p>
+  </div>;
+}

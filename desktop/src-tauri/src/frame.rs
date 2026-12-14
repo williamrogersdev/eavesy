@@ -214,3 +214,33 @@ mod linux {
         }
     }
 }
+
+// Keep the panel on the pointer's display even after unplugging a monitor.
+fn bounded(frame: Frame, area: Frame) -> Frame {
+    let width = frame.2.max(620.0).min(area.2);
+    let height = frame.3.max(380.0).min(area.3);
+    (frame.0.clamp(area.0, area.0 + (area.2 - width)),
+     frame.1.clamp(area.1, area.1 + (area.3 - height)), width, height)
+}
+
+pub fn restore(app: &tauri::AppHandle, window: &WebviewWindow, area: Frame, fallback: Frame) {
+    let saved = crate::settings::load(app).activity_frames.get(window.label()).copied()
+        .filter(|&(x,y,w,h)| x >= area.0 && y >= area.1 && x < area.0 + area.2 && y < area.1 + area.3 && w > 0.0 && h > 0.0);
+    let _ = window.place(bounded(saved.unwrap_or(fallback), area), false);
+}
+
+pub fn remember(app: &tauri::AppHandle, label: &str) {
+    use tauri::Manager;
+    let Some(frame) = app.get_webview_window(label).and_then(|w| w.frame()) else { return };
+    if frame.2 < 1.0 || frame.3 < 1.0 { return; }
+    if crate::settings::load(app).activity_frames.get(label) != Some(&frame) {
+        let _ = crate::settings::update(app, |s| { s.activity_frames.insert(label.into(), frame); });
+    }
+}
+
+#[test]
+fn saved_panel_fits_after_display_change() {
+    let area = (-900.0, 20.0, 900.0, 680.0);
+    assert_eq!(bounded((-800.0, 60.0, 680.0, 480.0), area), (-800.0, 60.0, 680.0, 480.0));
+    assert_eq!(bounded((-100.0, 100.0, 1800.0, 900.0), area), (-900.0, 20.0, 900.0, 680.0));
+}
