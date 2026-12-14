@@ -1,6 +1,6 @@
 ---
 name: recap
-description: Recap one of the user's Eavesy recordings - a meeting, call, standup or interview - as decisions, action items and open questions. Use when the user asks "recap my last call", "what happened in the design review", "summarize the meeting with Sam" or runs /eavesy:recap.
+description: Summarize an Eavesy meeting, call or recording with decisions, owners and open questions.
 argument-hint: "[which meeting: a title, a person, a date, or nothing for the latest]"
 ---
 
@@ -9,6 +9,8 @@ argument-hint: "[which meeting: a title, a person, a date, or nothing for the la
 Recap the recording the user means: $ARGUMENTS
 
 1. Find it with the `eavesy` MCP server.
+   - Reuse the recording ID if already identified.
+   - For a call or meeting set `recording_type: "meeting"` to exclude voice notes.
    - Nothing named: `recent` with `kinds: ["meeting"]` and `limit: 1`.
    - A date or "yesterday": `recent` with `kinds: ["meeting"]` and
      `since`/`until`.
@@ -21,7 +23,7 @@ Recap the recording the user means: $ARGUMENTS
 3. Go to the transcript only for something the summary leaves out or the
    user asks to have quoted: `search_transcripts`, with the query starting
    `recording titled` and the exact title in double quotes, like
-   `recording titled "Design review" rollout date`.
+   `recording titled "Design review" rollout date`. Verify the returned meeting ID before quoting.
 4. Write the recap:
    - One line: title, date, length, and who spoke if the summary says.
    - **Decisions**, each in one sentence.

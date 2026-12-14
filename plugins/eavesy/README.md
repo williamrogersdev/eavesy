@@ -90,9 +90,9 @@ to sign out of Eavesy.
 - Support: https://eavesy.com/contact or hello@eavesy.com
 - Docs: https://eavesy.com/docs/connect-mcp
 
-## Local server (coming)
+## Local recordings
 
-A local stdio server that reads `~/Eavesy/Recordings` directly, including
-clipboard notes and screenshots that never leave your Mac, is planned as part
-of the Eavesy CLI. It is not in `.mcp.json` yet: the `eavesy` command doesn't
-exist until the CLI ships, and Claude would show a failing server.
+The optional [local CLI](../../cli/README.md) reads the Mac app’s Recordings
+folder over stdio. Build it from the checkout and register it as
+`eavesy-local` using the CLI instructions. The hosted plugin works without it.
+Local tools are read-only. Content returned to a client can enter its chat.

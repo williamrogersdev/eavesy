@@ -2012,7 +2012,7 @@ function sideText(text: string | null, args: ToolArgs): string | null {
 
 async function folderName(db: Db, userId: string, folderId: string | null): Promise<string | null> {
   if (!folderId) return null;
-  return (await projectsRepo.getForUser(db, { id: folderId, userId }))?.name ?? null;
+  return projectsRepo.nameForUser(db, userId, folderId);
 }
 
 async function getMeeting(_env: Env, db: Db, userId: string, id: string, args: ToolArgs) {

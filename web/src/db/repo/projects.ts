@@ -72,6 +72,12 @@ export function listLabelsForUser(db: AppDb, userId: string) {
     .orderBy(sql`${folders.userId} <> ${userId}`, asc(folders.sortOrder), asc(folders.name));
 }
 
+/** Check visibility and read the label in one query, without loading project context. */
+export async function nameForUser(db: AppDb, userId: string, id: string): Promise<string | null> {
+  const [row] = await db.select({ name: folders.name }).from(folders).where(and(eq(folders.id, id), usable(userId))).limit(1);
+  return row?.name ?? null;
+}
+
 export async function listForUser(db: AppDb, userId: string): Promise<ProjectWithCount[]> {
   const rows = await db
     .select({

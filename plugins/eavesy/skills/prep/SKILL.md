@@ -1,6 +1,6 @@
 ---
 name: prep
-description: Prepare the user for an upcoming meeting from their past Eavesy recordings and notes with the same person, client or project - what was decided last time, what is still open, and what each side owes. Use when the user asks "prep me for my call with Acme", "what should I know before the 1:1 with Sam", "catch me up on the Atlas project" or runs /eavesy:prep.
+description: Prepare for an upcoming call using past Eavesy recordings, notes and open commitments for a person or project.
 argument-hint: "<a person, client or project>"
 ---
 
@@ -19,7 +19,8 @@ anything.
 2. Read the selected items with `get` and `include_transcript: false`.
    Run independent reads together when possible. Reuse summaries already available.
 3. Call `get_action_items` with `status: "open"` and the `project`, or with
-   `owner` set to the person's name, for what is still owed.
+   `meeting_id` for the relevant recording. Use `owner` only when asked
+   about one person's tasks. Keep commitments from both sides in the brief.
 4. Write the brief, shortest first:
    - **Last time** (title, date): the decisions, in a line each.
    - **Still open**: unanswered questions and follow-ups, oldest first.
