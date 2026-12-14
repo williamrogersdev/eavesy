@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from '../../launcher-ui/node_modules/vite/dist/node/index.js';
 const { chromium } = createRequire(new URL('../../../web/package.json', import.meta.url))('@playwright/test');
 const root = fileURLToPath(new URL('../../launcher-ui/', import.meta.url));
-const server = await createServer({ root, server: { host: '127.0.0.1', port: Number(process.env.VOICE_PREVIEW_PORT || 15748), strictPort: true } });
+const port = Number(process.env.VOICE_PREVIEW_PORT || 15748);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('VOICE_PREVIEW_PORT must be an integer from 1 to 65535');
+const server = await createServer({ root, server: { host: '127.0.0.1', port, strictPort: true } });
 let browser;
 try {
   await server.listen();

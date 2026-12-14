@@ -255,7 +255,8 @@ pub fn discard_screen_context(id: String) {
     }
 }
 
-/// Save a bundle, update latest.md and local history, and sync when requested.
+/// Save a bundle, update latest.md and local history, and sync to cloud/MCP
+/// only when signed in and explicitly requested.
 #[tauri::command(async)]
 pub fn save_screen_context(
     app: AppHandle,

@@ -52,9 +52,13 @@ costs before publishing an adapter. Preserve raw text for recovery.
 ## Results on December 14, 2026
 
 The first 24 sentences were used for development. The other 24 in
-`holdout.json` were withheld from training. The guard and desktop rules were revised after inspecting those results, so only the raw adapter score reflects a held-out evaluation. The same single synthetic voice
+`holdout.json` were withheld from training. The same single synthetic voice
 was used for both recognition engines on the development set. This small
 English sample does not represent accents, background noise or live capture.
+
+The raw adapter and base model were evaluated before inspecting the holdout outputs.
+The desktop formatter and guard were revised after seeing them. Their scores
+are regression results on known examples.
 
 | Local recognition | Word error rate | Median | p90 |
 | --- | ---: | ---: | ---: |

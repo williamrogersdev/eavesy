@@ -20,6 +20,15 @@ struct Session {
     id: String,
     mode: VoiceMode,
     pid: Option<i32>,
+    stopped: Option<std::time::Instant>,
+}
+
+impl Session {
+    fn expired(&self, now: std::time::Instant) -> bool {
+        self.stopped.is_some_and(|stop| {
+            now.saturating_duration_since(stop) >= crate::dictation::DELIVER_WINDOW
+        })
+    }
 }
 
 static SESSIONS: std::sync::Mutex<Vec<Session>> = std::sync::Mutex::new(Vec::new());
@@ -32,11 +41,19 @@ pub fn begin(id: &str, mode: VoiceMode) {
     let mut pending = sessions();
     // A pending transcript owns its choice until delivery or disarm.
     // A burst of other captures cannot evict an active review.
-    pending.retain(|s| s.id != id);
+    let now = std::time::Instant::now();
+    pending.retain(|s| {
+        if s.expired(now) {
+            tracing::warn!("expired abandoned Voice delivery");
+            return false;
+        }
+        s.id != id
+    });
     pending.push(Session {
         id: id.to_owned(),
         mode,
         pid: None,
+        stopped: None,
     });
 }
 
@@ -48,14 +65,21 @@ pub fn mode_for(id: &str) -> VoiceMode {
         .unwrap_or_default()
 }
 
+pub fn owns_delivery(id: &str) -> bool {
+    mode_for(id) != VoiceMode::Dictate
+}
+
 pub fn at_stop(id: &str) {
     // A design canvas may have no text field, so use its app independently
     // of the normal paste target. Never capture a different app after a wait.
-    if mode_for(id) == VoiceMode::ShowAndTell {
-        let pid = crate::app_menu::frontmost().map(|(pid, _)| pid);
-        if let Some(s) = sessions().iter_mut().find(|s| s.id == id) {
-            s.pid = pid;
-        }
+    let pid = if mode_for(id) == VoiceMode::ShowAndTell {
+        crate::app_menu::frontmost().map(|(pid, _)| pid)
+    } else {
+        None
+    };
+    if let Some(s) = sessions().iter_mut().find(|s| s.id == id) {
+        s.pid = pid;
+        s.stopped = Some(std::time::Instant::now());
     }
 }
 
@@ -327,6 +351,35 @@ mod tests {
         assert_eq!(finish("first"), (VoiceMode::Dictate, None));
     }
     #[test]
+    fn sync_defers_until_delivery_or_disarm() {
+        let id = "sync-waits";
+        begin(id, VoiceMode::Recall);
+        at_stop(id);
+        assert!(owns_delivery(id));
+        crate::dictation::disarm(id);
+        assert!(!owns_delivery(id));
+        begin(id, VoiceMode::Clean);
+        at_stop(id);
+        assert!(owns_delivery(id));
+        assert_eq!(finish(id).0, VoiceMode::Clean);
+        assert!(!owns_delivery(id));
+    }
+    #[test]
+    fn expiry_starts_only_when_capture_stops() {
+        let mut session = Session {
+            id: "long".into(),
+            pid: None,
+            mode: VoiceMode::Recall,
+            stopped: None,
+        };
+        let now = std::time::Instant::now();
+        let deadline = now + crate::dictation::DELIVER_WINDOW;
+        assert!(!session.expired(deadline));
+        session.stopped = Some(now);
+        assert!(!session.expired(now));
+        assert!(session.expired(deadline));
+    }
+    #[test]
     fn references_stay_in_capture_folders() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let allowed = root.join("captures");
@@ -374,12 +427,27 @@ fn export_voice_bench() {
             (input, output, start.elapsed().as_secs_f64() * 1000.0)
         })
         .collect();
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for source in [
+        include_str!("../../bench/voice/cases.json"),
+        include_str!("../../bench/voice/holdout.json"),
+        include_str!("voice_mode.rs"),
+        include_str!("transcribe.rs"),
+        include_str!("writing.rs"),
+        include_str!("dictation.rs"),
+        include_str!("vocabulary.rs"),
+        include_str!("snippets.rs"),
+    ] {
+        digest.update(source.as_bytes());
+    }
+    let export = serde_json::json!({ "sha256": hex::encode(digest.finalize()), "rows": rows });
     std::fs::write(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../bench/voice/desktop-results.json"
         ),
-        serde_json::to_string_pretty(&rows).unwrap(),
+        serde_json::to_string_pretty(&export).unwrap(),
     )
     .unwrap();
 }

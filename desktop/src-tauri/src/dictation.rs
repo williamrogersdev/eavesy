@@ -431,7 +431,9 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             // Even if a typist is introduced by a future capture path,
             // review always wins over paste or a held Return.
             if let crate::live_typing::Typed::Field(live) = live {
-                let _ = live.take_back();
+                if live.take_back().is_err() {
+                    tracing::warn!("could not retract unexpected live typing before Voice review");
+                }
             }
             drop(send);
             let same_target = voice == VoiceMode::ShowAndTell && review_pid.is_some()
@@ -692,6 +694,13 @@ fn deliver_then(app: &AppHandle, session_id: &str, text: &str, launcher_on_fallb
             let (app, session_id, text) = (app.clone(), session_id.to_string(), text.trim().to_string());
             std::thread::spawn(move || crate::assistant::voice::deliver(&app, &session_id, &text));
         }
+        return;
+    }
+    // Only legacy recordings reach this function. Fail closed if a caller
+    // ever routes a Voice capture here instead of deliver_dictation.
+    if crate::voice_mode::owns_delivery(session_id) {
+        tracing::warn!("refusing unformatted delivery of a pending Voice capture");
+        disarm(session_id);
         return;
     }
     let Some(target) = take_pending(session_id) else { return };

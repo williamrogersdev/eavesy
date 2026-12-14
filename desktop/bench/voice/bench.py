@@ -2,6 +2,7 @@
 import argparse
 from unittest.mock import patch
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -56,10 +57,12 @@ def main():
     if args.engine == "desktop":
         results = ROOT / "desktop-results.json"
         sources = [ROOT / "cases.json", ROOT / "holdout.json",
-                   *(ROOT.parent.parent / "src-tauri" / "src" / f for f in ("voice_mode.rs", "transcribe.rs", "writing.rs"))]
-        if not results.exists() or any(p.stat().st_mtime_ns > results.stat().st_mtime_ns for p in sources):
+                   *(ROOT.parent.parent / "src-tauri" / "src" / f for f in ("voice_mode.rs", "transcribe.rs", "writing.rs", "dictation.rs", "vocabulary.rs", "snippets.rs"))]
+        export = json.loads(results.read_text()) if results.exists() else {}
+        digest = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()
+        if not isinstance(export, dict) or export.get("sha256") != digest:
             parser.error("Missing or stale desktop output. Run cargo test --locked export_voice_bench -- --ignored in desktop/src-tauri.")
-        rows = json.loads(results.read_text())
+        rows = export["rows"]
         rows = [r for r in rows if r[0] in raw]
         assert [r[0] for r in rows] == raw
         run("desktop", {r[0]: r[1] for r in rows}.__getitem__, raw, clean, groups, [r[2] for r in rows])

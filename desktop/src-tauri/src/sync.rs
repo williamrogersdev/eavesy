@@ -984,7 +984,7 @@ async fn poll_result<R: Runtime>(
             // Non-default Voice modes own their target through local recognition
             // or the bounded Whisper request. Sync still saves the transcript.
             // Their delivery takes the target, and every error disarms it.
-            let voice_pending = !for_eavesy && crate::voice_mode::mode_for(&session.id) != crate::voice_mode::VoiceMode::Dictate;
+            let voice_pending = !for_eavesy && crate::voice_mode::owns_delivery(&session.id);
             if voice_pending {
                 tracing::debug!("synced transcript saved while Voice delivery is pending");
             } else {

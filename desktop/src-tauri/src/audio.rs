@@ -1457,6 +1457,7 @@ fn stopped_on_its_own(app: &AppHandle, session_id: &str, warning: Option<String>
         ),
         Err(error) if error == NO_ACTIVE_CAPTURE => return,
         Err(error) => {
+            crate::dictation::disarm(session_id);
             show_stop_failed(app, session_id, &error);
             ("Recording failed", error)
         }
