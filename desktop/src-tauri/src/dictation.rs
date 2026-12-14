@@ -181,7 +181,7 @@ fn take_pending(session_id: &str) -> Option<Target> {
 /// that arrives later does not paste either.
 pub fn disarm(session_id: &str) {
     take_pending(session_id);
-    crate::voice_mode::finish(session_id);
+    let _ = crate::voice_mode::finish(session_id);
     crate::live_typing::cancel(session_id);
 }
 
@@ -331,7 +331,7 @@ fn delivery(trusted: bool, target: Option<Target>, front: Option<Target>) -> Del
 /// cloud transcript that follows does not paste a second time.
 pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
     let target = take_pending(session_id);
-    let (voice, review_pid) = crate::voice_mode::finish(session_id);
+    let Some((voice, review_pid)) = crate::voice_mode::finish(session_id) else { return };
     // Taken even with no words, so the claim ends with its dictation.
     let stopped = crate::performance::take_stop(session_id);
     let answering = crate::agents::take_answer(session_id);
@@ -430,11 +430,16 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         if voice.review() {
             // Even if a typist is introduced by a future capture path,
             // review always wins over paste or a held Return.
-            if let crate::live_typing::Typed::Field(live) = live {
-                if live.take_back().is_err() {
-                    tracing::warn!("could not retract unexpected live typing before Voice review");
-                }
-            }
+            // Review never starts a live typist. If a later change breaks
+            // that invariant, keep the review and warn about remaining text.
+            let notice = match live {
+                crate::live_typing::Typed::Field(live) => match live.take_back() {
+                    Ok(()) => "Review in Eavesy",
+                    Err(_) => "Review in Eavesy. Check the previous field for typed words.",
+                },
+                crate::live_typing::Typed::Unknown => "Review in Eavesy. Check the previous field for typed words.",
+                crate::live_typing::Typed::Nothing => "Review in Eavesy",
+            };
             drop(send);
             let same_target = voice == VoiceMode::ShowAndTell && review_pid.is_some()
                 && review_pid == crate::app_menu::frontmost().map(|(pid, _)| pid);
@@ -443,7 +448,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
                 crate::hud::set_state(&app, crate::hud::HudState {
                     phase: crate::hud::Phase::Done, session_id: Some(session_id),
                     mode: Some("audio".into()), started_at_ms: None,
-                    message: Some(text), notice: Some("Review in Eavesy".into()),
+                    message: Some(text), notice: Some(notice.into()),
                 });
             }
             return;

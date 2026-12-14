@@ -73,6 +73,7 @@ pub struct Session {
     /// Dictation pastes its on-device text as soon as it stops; the recording
     /// still uploads like any other and the cloud transcript is its record.
     dictation: bool,
+    voice_lease: Option<crate::voice_mode::CaptureLease>,
     /// A screen recording the user paused: nothing is kept until it resumes.
     paused: bool,
 }
@@ -954,6 +955,7 @@ fn spawn_capture(
             register_video_start(&id, &video);
         }
     }
+    let voice_lease = dictation.then(|| crate::voice_mode::begin(&id, crate::settings::load(app).writing.voice));
     let events = stream_events(app.clone(), id.clone(), reader, captions.clone());
     state.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
         id.clone(),
@@ -968,6 +970,7 @@ fn spawn_capture(
             source: source.to_string(),
             captions,
             dictation,
+            voice_lease,
             paused: false,
         },
     );
@@ -978,7 +981,6 @@ fn spawn_capture(
         crate::dictation::arm(&id);
     }
     if dictation {
-        crate::voice_mode::begin(&id, crate::settings::load(app).writing.voice);
         crate::live_typing::start(app, &id);
     }
 
@@ -1748,6 +1750,7 @@ fn stop_capture_inner(
         source,
         captions,
         dictation,
+        voice_lease: _voice_lease,
         paused: _,
     } = session;
 
@@ -2020,6 +2023,7 @@ fn paste_dictation_now(
 ) -> bool {
     // How long the clip is, measured as it stops: the wait below adds no audio.
     crate::voice_mode::at_stop(session_id);
+    crate::voice_mode::watch_delivery(app, session_id);
     let clip_ms = now_ms() - started_at_ms;
     let deadline = std::time::Instant::now() + QUICK_PASTE_WAIT;
     while std::time::Instant::now() < deadline

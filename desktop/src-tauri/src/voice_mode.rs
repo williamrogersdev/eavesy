@@ -37,7 +37,19 @@ fn sessions() -> std::sync::MutexGuard<'static, Vec<Session>> {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn begin(id: &str, mode: VoiceMode) {
+/// Owned by the audio session, including on cancellation and early errors.
+/// An active recording can last arbitrarily long. Dropping its owner without
+/// a normal stop releases the choice instead of relying on a time limit.
+pub struct CaptureLease(String);
+
+impl Drop for CaptureLease {
+    fn drop(&mut self) {
+        sessions().retain(|s| s.id != self.0 || s.stopped.is_some());
+    }
+}
+
+#[must_use]
+pub fn begin(id: &str, mode: VoiceMode) -> CaptureLease {
     let mut pending = sessions();
     // A pending transcript owns its choice until delivery or disarm.
     // A burst of other captures cannot evict an active review.
@@ -55,10 +67,14 @@ pub fn begin(id: &str, mode: VoiceMode) {
         pid: None,
         stopped: None,
     });
+    CaptureLease(id.to_owned())
 }
 
 pub fn mode_for(id: &str) -> VoiceMode {
-    sessions()
+    let mut pending = sessions();
+    let now = std::time::Instant::now();
+    pending.retain(|s| !s.expired(now));
+    pending
         .iter()
         .find(|s| s.id == id)
         .map(|s| s.mode)
@@ -83,13 +99,41 @@ pub fn at_stop(id: &str) {
     }
 }
 
-pub fn finish(id: &str) -> (VoiceMode, Option<i32>) {
-    let mut pending = sessions();
-    if let Some(i) = pending.iter().position(|s| s.id == id) {
-        let s = pending.swap_remove(i);
-        return (s.mode, s.pid);
+/// Stop normally waits at most 30s for the file and 20s for Whisper.
+/// This independent backstop also closes the HUD when a worker disappears.
+/// The timeout and delivery compete for one claim. A late reply cannot
+/// fall through to the default paste path after losing the claim.
+pub fn watch_delivery(app: &AppHandle, id: &str) {
+    if !owns_delivery(id) {
+        return;
     }
-    (VoiceMode::Dictate, None)
+    let (app, id) = (app.clone(), id.to_owned());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+        if finish(&id).is_some() {
+            crate::dictation::disarm(&id);
+            crate::hud::advance_from(
+                &app,
+                &id,
+                &[crate::hud::Phase::Transcribing],
+                crate::hud::HudState {
+                    phase: crate::hud::Phase::Failed,
+                    session_id: Some(id.clone()),
+                    mode: None,
+                    started_at_ms: None,
+                    message: Some("Voice processing timed out. Check your Library.".into()),
+                    notice: None,
+                },
+            );
+        }
+    });
+}
+
+pub fn finish(id: &str) -> Option<(VoiceMode, Option<i32>)> {
+    let mut pending = sessions();
+    let i = pending.iter().position(|s| s.id == id)?;
+    let s = pending.swap_remove(i);
+    (!s.expired(std::time::Instant::now())).then_some((s.mode, s.pid))
 }
 
 impl VoiceMode {
@@ -333,36 +377,51 @@ mod tests {
     }
     #[test]
     fn choices_are_bound_to_one_capture() {
-        begin("first", VoiceMode::ShowAndTell);
+        let _first = begin("first", VoiceMode::ShowAndTell);
+        let _burst: Vec<_> = (0..64)
+            .map(|n| begin(&format!("burst-{n}"), VoiceMode::Clean))
+            .collect();
         for n in 0..64 {
-            begin(&format!("burst-{n}"), VoiceMode::Clean);
+            assert_eq!(finish(&format!("burst-{n}")).unwrap().0, VoiceMode::Clean);
         }
-        for n in 0..64 {
-            assert_eq!(finish(&format!("burst-{n}")).0, VoiceMode::Clean);
-        }
-        begin("second", VoiceMode::Developer);
+        let _second = begin("second", VoiceMode::Developer);
         assert!(mode_for("first").review());
         assert_ne!(mode_for("second"), VoiceMode::Dictate);
         assert_eq!(mode_for("unrelated"), VoiceMode::Dictate);
-        assert_eq!(finish("second"), (VoiceMode::Developer, None));
+        assert_eq!(finish("second"), Some((VoiceMode::Developer, None)));
         assert_eq!(mode_for("second"), VoiceMode::Dictate);
         assert!(mode_for("first").review());
-        assert_eq!(finish("first"), (VoiceMode::ShowAndTell, None));
-        assert_eq!(finish("first"), (VoiceMode::Dictate, None));
+        assert_eq!(finish("first"), Some((VoiceMode::ShowAndTell, None)));
+        assert_eq!(finish("first"), None);
     }
     #[test]
     fn sync_defers_until_delivery_or_disarm() {
         let id = "sync-waits";
-        begin(id, VoiceMode::Recall);
+        let _recall = begin(id, VoiceMode::Recall);
         at_stop(id);
         assert!(owns_delivery(id));
         crate::dictation::disarm(id);
         assert!(!owns_delivery(id));
-        begin(id, VoiceMode::Clean);
+        let _clean = begin(id, VoiceMode::Clean);
         at_stop(id);
         assert!(owns_delivery(id));
-        assert_eq!(finish(id).0, VoiceMode::Clean);
+        assert_eq!(finish(id).unwrap().0, VoiceMode::Clean);
         assert!(!owns_delivery(id));
+    }
+    #[test]
+    fn abandoned_and_expired_sessions_cannot_own_sync_or_claim_a_late_paste() {
+        let id = "abandoned-review";
+        drop(begin(id, VoiceMode::Recall));
+        assert!(!owns_delivery(id));
+        assert!(finish(id).is_none());
+        let active = begin(id, VoiceMode::Prompt);
+        at_stop(id);
+        drop(active);
+        assert!(owns_delivery(id));
+        sessions().iter_mut().find(|s| s.id == id).unwrap().stopped =
+            std::time::Instant::now().checked_sub(crate::dictation::DELIVER_WINDOW);
+        assert!(!owns_delivery(id));
+        assert!(finish(id).is_none());
     }
     #[test]
     fn expiry_starts_only_when_capture_stops() {
