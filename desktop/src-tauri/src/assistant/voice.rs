@@ -92,13 +92,15 @@ fn prompt_request(text: &str) -> bool {
     let lower = text.to_lowercase().replace('’', "'");
     let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|s| !s.is_empty()).collect();
     let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
-    // Only affirmative creation requests should access local context.
+    // This opens the editor with the request alone. Reading local sources
+    // requires a separate click, even for a clear creation request.
     // Allow a trailing length qualifier, never a negated instruction.
     let intent = words.strip_suffix(&["not", "too", "long"]).unwrap_or(&words);
     if intent.iter().any(|word| matches!(*word, "don't" | "dont" | "not" | "never" | "no" | "without" | "avoid" | "stop" | "cancel")) {
         return false;
     }
-    let start = intent.strip_prefix(&["please"]).unwrap_or(intent);
+    let lead = intent.iter().take_while(|word| matches!(**word, "ok" | "okay" | "hey" | "eavesy" | "please" | "um")).count();
+    let start = &intent[lead..];
     let start = match start {
         ["can" | "could" | "would", "you", rest @ ..] => rest.strip_prefix(&["please"]).unwrap_or(rest),
         _ => start,
@@ -358,6 +360,7 @@ mod tests {
         for prefix in ["Don't just make", "Do not even make", "Please never ever create", "Explain how to create", "Please don't make"] {
             assert!(!prompt_request(&format!("{prefix} a prompt from my copied image and 3 dictations.")));
         }
+        assert!(prompt_request("Okay, hey Eavesy, take the copied screenshot and 3 dictations and make a prompt."));
         assert!(prompt_request("Could you please make a prompt from my copied image and 3 dictations?"));
         assert!(prompt_request("Make a prompt from my copied image and 3 dictations, not too long."));
     }

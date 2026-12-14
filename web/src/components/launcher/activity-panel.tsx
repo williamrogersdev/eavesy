@@ -107,16 +107,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
   const [details, setDetails] = useState<string[]>([]);
   const [snippet, setSnippet] = useState(() => localStorage.getItem(saved) ?? '');
   const first = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!voicePrompt) return;
-    let live = true;
-    setBusy(true);
-    void prepare('codex', voicePrompt.instruction, voicePrompt.exclude)
-      .then(value => { if (live) updateDraft(value); })
-      .catch(error => { if (live) setNote(errMsg(error, 'Couldn’t prepare this prompt.')); })
-      .finally(() => { if (live) setBusy(false); });
-    return () => { live = false; };
-  }, [updateDraft, voicePrompt]);
+  const [awaitingSources, setAwaitingSources] = useState(!!voicePrompt);
   useEffect(() => {
     if (activity === 'Find' && !busy) first.current?.querySelector(preview ? 'textarea' : 'input')?.focus();
   }, [activity, busy, preview]);
@@ -186,6 +177,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       return;
     }
     replaceDraft(await prepare(kind, draft, voicePrompt?.exclude));
+    setAwaitingSources(false);
   };
 
   return <div className="ev-activity min-h-0 flex-1 overflow-y-auto p-4" ref={first} onKeyDown={event => {
@@ -229,9 +221,12 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       {preview && button('Back to results', () => setPreview(false))}
     </>}
     {activity === 'Ask' && <div className="mb-2">
-      {button('Copied image + 3 voice notes', () => run(() => review('codex')))}
-      {button('Meeting follow-up', () => run(() => review('meeting')))}
-      {button('Append clipboard', () => run(() => review('clipboard')))}
+      {awaitingSources && <p role="status" className="mb-2 text-xs">Only your request is here. Add the latest copied image’s text and up to three recent voice notes to review them together, or edit the request alone.</p>}
+      {button('Add copied image + 3 voice notes', () => run(() => review('codex')))}
+      {awaitingSources ? button('Request only', () => setAwaitingSources(false)) : <>
+        {button('Meeting follow-up', () => run(() => review('meeting')))}
+        {button('Append clipboard', () => run(() => review('clipboard')))}
+      </>}
       <p className="my-2 text-xs text-muted-foreground">Review before sending. Uses local image text and available recent notes. Ask sends this message to the cloud.</p>
     </div>}
     {activity === 'Act' && <div className="mb-2">
@@ -246,7 +241,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('Copy', () => run(() => copyText(draft), 'Copied.'), empty)}
         {button('Paste', () => leave(() => pasteToFrontmost(draft, false)), empty)}
         {button('Save note', () => run(() => saveNote(draft), 'Saved. Notes follow account sync settings.'), empty)}
-        {button('Send to Ask · cloud', () => run(async () => { await askEavesy(draft); await hideSpotlight(); }), empty || count(draft) > 4000)}
+        {button('Send to Ask · cloud', () => run(async () => { await askEavesy(draft); await hideSpotlight(); }), awaitingSources || empty || count(draft) > 4000)}
         <small>{count(draft)} / 4,000 for Ask</small>
       </div>
       {activity !== 'Ask' && <div className="flex flex-wrap gap-1">
