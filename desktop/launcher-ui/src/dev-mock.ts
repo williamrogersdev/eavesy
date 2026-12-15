@@ -71,7 +71,7 @@ export function installDevMock(): void {
   let copiedText = '';
   const live = params.has('live');
   const settings = {
-    writing: { voice: 'dictate', apps: {}, learn: false, automatic: false, spoken: false, terms: [], shorter: 0, longer: 0 },
+    writing: { voice: 'dictate', apps: {}, learn: false, automatic: false, spoken: false, terms: [] as { from: string; to: string; count: number; approved: boolean }[], shorter: 0, longer: 0 },
     toggle_hotkey: 'Cmd+Shift+Space', dictation_hotkey: 'Fn', assistant_hotkey: 'Alt+Space', screen_hotkey: 'Alt+Shift+R', control_hotkey: 'Alt+Shift+H', clipboard_hotkey: 'Alt+Shift+V', screenshots_hotkey: 'Alt+Shift+S', downloads_hotkey: 'Alt+Shift+D', note_hotkey: 'Alt+Shift+N', overview_hotkey: 'Alt+Shift+O', screenshot_hotkey: 'Alt+Shift+4', meeting_hotkey: 'Alt+Shift+M', voice_note_hotkey: 'Alt+Shift+A', clipboard_history: !params.has('clipboard-off'), device_id: 'dev', setup_completed: true,
     recordings_root: '~/Eavesy/Recordings', launcher_position: 'bottom_center', live_captions: true, add_screenshots: true,
     hud_preview_lines: params.has('lines') ? Number(params.get('lines')) : undefined, hud_translucent: params.has('solid') ? false : undefined,
@@ -124,8 +124,13 @@ export function installDevMock(): void {
     sign_in_claude_code: () => { setTimeout(() => { claudeCode.signIn = 'connected'; }, 4000); return null; },
     account_info: params.has('signedout') ? null : { name: 'Robin Avery', email: 'robin@example.com' },
     get_settings: settings,
-    change_writing: ({ change }: { change: { kind: string; mode: string } }) => {
+    change_writing: ({ change }: { change: { kind: 'voice'; mode: string } | { kind: 'approve' | 'forget'; from: string; to: string } }) => {
       if (change.kind === 'voice') settings.writing.voice = change.mode;
+      if (change.kind === 'approve' || change.kind === 'forget') {
+        const { from, to } = change;
+        settings.writing.terms = settings.writing.terms.filter(term => term.from !== from);
+        if (change.kind === 'approve') settings.writing.terms.unshift({ from, to, count: 0, approved: true });
+      }
       return { ...settings.writing };
     },
     save_screen_context: ({ args }: { args: { user_note: string } }) => ({ context_md: args.user_note }),

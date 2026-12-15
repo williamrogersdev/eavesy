@@ -26,6 +26,16 @@ try {
     await mode.selectOption(choice);
     await page.waitForFunction(value => document.querySelector('[aria-label="Eavesy Voice mode"]')?.value === value, choice);
   }
+  await mode.selectOption('developer');
+  await page.getByText(/Local spellings and suggestions/).click();
+  await page.getByLabel('Heard as').fill('UI settings, TSX');
+  await page.getByLabel('Spell as').fill('ui/Settings.tsx');
+  const spellings = page.locator('details').filter({ hasText: 'Local spellings and suggestions' });
+  await spellings.getByRole('button', { name: 'Add', exact: true }).click();
+  const saved = spellings.getByText('UI settings, TSX → ui/Settings.tsx');
+  await saved.waitFor();
+  await spellings.getByRole('button', { name: 'Forget', exact: true }).click();
+  await saved.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 560, height: 700 });
   await page.goto(base + '?mock&signedout');
   await page.waitForFunction(() => !!window.__evMock);

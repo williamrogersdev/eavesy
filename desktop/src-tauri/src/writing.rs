@@ -93,6 +93,33 @@ fn term(word: &str) -> bool {
         && word.chars().all(|c| c.is_alphabetic() || " .-'’+#".contains(c))
 }
 
+// Only the explicit settings form accepts code. Keep observation restricted
+// to short ordinary phrases, even when Developer mode is active.
+fn manual_spelling(from: &str, to: &str) -> bool {
+    if term(from) && term(to) {
+        return true;
+    }
+    // Speech often inserts a comma between parts of a name. Require it to
+    // be typed in the alias so we never join unrelated words by guessing.
+    let heard = from.replace(", ", " ");
+    if !term(&heard) || from.chars().count() > 48 || !(3..=96).contains(&to.len()) {
+        return false;
+    }
+    // New path aliases accept relative source files with named segments only.
+    let segment = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    };
+    if !to.contains(['/', '.']) {
+        return segment(to) && to.bytes().any(|b| b.is_ascii_alphabetic());
+    }
+    let Some((stem, ext)) = to.rsplit_once('.') else { return false };
+    matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs" | "vue" | "svelte" | "html" | "css" |
+        "swift" | "rs" | "py" | "go" | "java" | "kt" | "cpp" | "c" | "h" | "rb" | "php" |
+        "json" | "toml" | "yaml" | "yml" | "md" | "sql")
+        && stem.split('/').all(segment)
+}
+
 pub fn observe(app: &AppHandle, original: &str, corrected: &str) {
     if settings::load(app).writing.learn {
         if let Err(error) = settings::update(app, |s| s.writing.observe(original, corrected)) {
@@ -118,7 +145,7 @@ pub enum Change {
 pub fn change_writing(app: AppHandle, change: Change) -> Result<Preferences, String> {
     match &change {
         Change::App { name, .. } if name.trim().is_empty() || name.len() > 128 => return Err("Enter an app name.".into()),
-        Change::Approve { from, to } if !term(from) || !term(to) => return Err("Choose a short name or phrase without numbers, links or email addresses.".into()),
+        Change::Approve { from, to } if !manual_spelling(from, to) => return Err("Enter a short spoken phrase and a name, identifier or relative source filename.".into()),
         _ => {}
     }
     let updated = settings::update(&app, |s| {
@@ -161,6 +188,26 @@ pub fn spoken(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_code_spellings_stay_out_of_automatic_learning() {
+        let mut prefs = Preferences { learn: true, ..Default::default() };
+        for (from, to) in [
+            ("API key", "API_KEY"), ("handle, save", "handleSave"),
+            ("UI settings, TSX", "ui/Settings.tsx"), ("version two", "version2_id"),
+        ] {
+            assert!(manual_spelling(from, to));
+            prefs.observe(from, to);
+        }
+        assert!(prefs.terms.is_empty());
+        for bad in ["1234", "../lib.rs", "/tmp/main.py", "src/.env", "abc//main.js",
+                    "https://example.com", "a@b.org", "foo/bar.com", r"a\b.ts", "a\nb.ts"] {
+            assert!(!manual_spelling("test alias", bad), "{bad}");
+        }
+        assert!(manual_spelling("dot env", ".env")); // Existing plain spellings still work.
+        assert!(!manual_spelling("a@b.org", "API_KEY"));
+        assert!(!manual_spelling("version 1234", "API_KEY"));
+    }
 
     #[test]
     fn optional_learning_never_auto_applies_spelling() {
