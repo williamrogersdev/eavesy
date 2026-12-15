@@ -6,12 +6,6 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
-### Fixed
-
-- Clean and prompt modes recognize corrections when Mac dictation inserts
-  sentence breaks, including “Delete the document. Actually, no. Keep it.”
-  ([#543](https://github.com/williamrogersdev/eavesy/pull/543))
-
 ### Changed
 
 - Eavesy Do checks website navigation before loading pages, supports redirects
