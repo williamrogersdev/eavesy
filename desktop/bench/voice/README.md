@@ -7,9 +7,13 @@ or dictionaries. Downloads from Hugging Face are needed on the first run.
 
 ## Shortcut release to editor draw
 
-In a macOS VM with a direct relay from the host speech recognizer,
-**24 of 24** synthetic dictations appeared in the Cocoa test editor under
-500 ms after shortcut release. **12 of 24** matched the target exactly.
+These tests measured a debug build in a headless macOS VM without a
+speech model. They cannot establish physical microphone latency on a
+single Mac. We sent synthetic speech results from the host to the VM
+two ways. With a shared folder, **0 of 24** dictations appeared in the
+Cocoa test editor under 500 ms after shortcut release (median 1,140.6 ms).
+With a direct relay, **24 of 24** did (median 92.5 ms). In each run,
+**12 of 24** matched the target exactly.
 We previously used these scripts to tune Clean, so the accuracy numbers
 measure regression performance on familiar examples. Technical spellings,
 punctuation, numbers written as digits and one missed day correction were
@@ -82,7 +86,7 @@ Do not use customer recordings for training without explicit consent.
   outputs too. A small wording change can reverse a request. The desktop
   baseline uses the Rust filler filter, spoken day corrections and Clean
   formatter without user spellings or snippets. Its first sample includes
-  regex initialization. No benchmark invokes a paste.
+  regex initialization. The commands under Reproduce do not invoke a paste.
 * To check the 500 ms target on a supported Mac, choose Clean and dictate
   into an accessible text field with the shortcut held for up to five seconds.
   Use `../../scripts/dictation-scorecard.sh --since YYYY-MM-DDTHH:MM:SS`
