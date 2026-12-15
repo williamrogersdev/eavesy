@@ -59,8 +59,8 @@ function FeatureDetailPage() {
                 <track kind="captions" srcLang="en" label="English" src="/resources/examples/eavesy-voice.vtt" />
               </video>
               <figcaption className="mt-2 text-sm text-ev-ink-2">
-                This 30-second replay uses synthetic speech, a sample design note and the Eavesy review panel.
-                See the <a className="underline" href="https://github.com/williamrogersdev/eavesy/tree/main/desktop/bench/voice/studio">actual Codex edit and mobile checks</a>.
+                This 30-second replay shows a sample request for Codex using synthetic speech and the Eavesy review panel.
+                See the <a className="underline" href="https://github.com/williamrogersdev/eavesy/tree/main/desktop/bench/voice/studio">copied prompt, CSS change and mobile checks</a>.
               </figcaption>
             </figure>
             <h3 className="mt-8 font-semibold text-ev-ink">Would you pay $10 a month for Voice Pro?</h3>

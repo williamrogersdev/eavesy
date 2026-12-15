@@ -5,10 +5,11 @@ Open [index.html](index.html) locally to see the edited project. Disable
 
 The request came from a synthetic Samantha clip transcribed by Parakeet
 TDT 0.6B v3. [The transcript](transcript.txt) preserves the recognizer’s
-punctuation. The Eavesy launcher’s Show & Tell review ran in preview mode
+punctuation and lowercase “settings”. The captions follow the spoken script.
+The Eavesy launcher’s Show & Tell review ran in preview mode
 with a screenshot of Studio and a sample design note. Selecting the note
-added the 198 px requirement to Copy for Agent. Codex read that output
-and edited changes.css. The original 300 px sidebar is in [base.css](base.css).
+added the 198 px requirement to the [copied request](request.md).
+The [Codex edit](changes.css) applies that requirement to the desktop layout. The original 300 px sidebar is in [base.css](base.css).
 
 The [video generator](../demo.mjs) replays the edit from those files. It
 uses a preset transcript and reference, so it does not measure live Mac

@@ -74,9 +74,12 @@ try {
   await scene(3,'<article><small>02　/　COPY FOR AGENT</small><h1>Paste the request into Codex.</h1>The design note supplies the exact width.</article><pre>'+escape(text)+'</pre>','Review the prompt before sending it.');
   const code = patch.split('\n');
   const edit = '<article><small>03　/　CODEX EDIT REPLAY</small><h1>Change desktop only.</h1>studio/changes.css</article>';
+  const reveal = Math.max(1, Math.round(30 / Math.max(1,code.length - 1)));
+  assert.ok((code.length-1)*reveal < 75, 'CSS reveal exceeds the three-second slot');
   for (let i=1; i<=code.length; i++) {
     const diff = code.slice(0,i).map(line => '+ ' + line).join('\n');
-    await scene(i===code.length ? 1.8 : 0.4,edit+'<pre style="height:270px"><em>'+escape(diff)+'</em></pre>','The new rules apply at 800 px and wider.');
+    const ticks = i===code.length ? 75 - (i-1)*reveal : reveal;
+    await scene(ticks / 25,edit+'<pre style="height:270px"><em>'+escape(diff)+'</em></pre>','The new rules apply at 800 px and wider.');
   }
   await scene(1.2,article,'Before　 ·　 300 px sidebar');
   await scene(3.2,desktop(1),'After　 ·　 198 px sidebar　 ·　 Settings at the bottom');
@@ -86,6 +89,7 @@ try {
   await browser?.close();
   await server.close();
 }
+assert.equal(frames.reduce((sum,[,seconds])=>sum+Math.round(seconds*25),0),750);
 const manifest=frames.map(([path,duration])=>"file '"+path+"'\nduration "+duration+"\n").join('')+"file '"+frames.at(-1)[0]+"'\n";
 writeFileSync(out+'frames.txt',manifest);
 const args=['-loglevel','error','-y','-f','concat','-safe','0','-i',out+'frames.txt'];

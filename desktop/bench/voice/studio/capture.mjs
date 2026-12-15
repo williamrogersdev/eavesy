@@ -12,16 +12,19 @@ export async function captureStudio(browser) {
       const shots = [];
       for (const enabled of [false, true]) {
         await page.evaluate(on => {
-          document.querySelector('link[href="changes.css"]').sheet.disabled = !on;
+          const sheet = document.querySelector('link[href="changes.css"]')?.sheet;
+          if (!sheet) throw new Error('Studio changes.css did not load');
+          sheet.disabled = !on;
         }, enabled);
         const metrics = await page.locator('aside').evaluate(el => ({
           width: el.offsetWidth,
+          padding: parseFloat(getComputedStyle(el).paddingBottom),
           gap: el.getBoundingClientRect().bottom - el.querySelector('.settings').getBoundingClientRect().bottom,
         }));
         if (width >= 800) {
           assert.equal(metrics.width, enabled ? 198 : 300);
-          if (enabled) assert.equal(metrics.gap, 36);
-          else assert.ok(metrics.gap > 100);
+          if (enabled) assert.ok(Math.abs(metrics.gap - metrics.padding) < 1);
+          else assert.ok(metrics.gap > metrics.padding + 1);
         }
         shots.push(await workspace.screenshot());
       }
