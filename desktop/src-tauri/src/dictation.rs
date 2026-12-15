@@ -423,7 +423,12 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         // polished, so a tone rewrite can't undo their fix.
         let snippets = crate::snippets::cached(&app);
         let kept = match &live {
-            crate::live_typing::Typed::Field(field) => field.keep_edits(&text, |tail| {
+            // The field counts words after spelling. Reuse that snapshot before
+            // skipping the edited prefix, even if preferences changed meanwhile.
+            crate::live_typing::Typed::Field(field, speller) if voice == VoiceMode::Developer => {
+                field.keep_edits(&speller.spell(&text), |tail| crate::snippets::expand(tail, &snippets))
+            }
+            crate::live_typing::Typed::Field(field, _) => field.keep_edits(&text, |tail| {
                 crate::snippets::expand(&crate::vocabulary::fix_built_in_terms(&crate::transcribe::drop_fillers(tail)), &snippets)
             }),
             _ => None,
@@ -439,10 +444,13 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             (None, None) => {
                 let input = if settings.writing.spoken { crate::writing::spoken(&text) } else { text.clone() };
                 if voice == VoiceMode::Developer {
-                    let speller = crate::vocabulary::Speller::developer(
-                        settings.writing.fixes(), crate::vocabulary::cached_corrections(&app),
-                    );
-                    (speller.spell(&input), None)
+                    let spelled = match &live {
+                        crate::live_typing::Typed::Field(_, speller) => speller.spell(&input),
+                        _ => crate::vocabulary::Speller::developer(
+                            settings.writing.fixes(), crate::vocabulary::cached_corrections(&app),
+                        ).spell(&input),
+                    };
+                    (spelled, None)
                 } else {
                     let style = if voice == VoiceMode::Dictate { settings.writing.current_style() } else { None };
                     let mut polished = crate::transcribe::polish_dictation(&app, &input, project.as_deref(), mode, style, || send.command().is_some());
@@ -461,7 +469,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         // say otherwise.
         if text.trim().is_empty() {
             // The "um"s typed live go too, while they are still as typed.
-            if let crate::live_typing::Typed::Field(live) = live {
+            if let crate::live_typing::Typed::Field(live, _) = live {
                 let _ = live.take_back();
             }
             crate::audio::paste_nothing(&app, &session_id, "only fillers were heard");
@@ -475,7 +483,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             // Review never starts a live typist. If a later change breaks
             // that invariant, keep the review and warn about remaining text.
             let notice = match live {
-                crate::live_typing::Typed::Field(live) => match live.take_back() {
+                crate::live_typing::Typed::Field(live, _) => match live.take_back() {
                     Ok(()) => "Review in Eavesy",
                     Err(_) => "Review in Eavesy. Check the previous field for typed words.",
                 },
@@ -534,7 +542,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
                 // is pasted beside them. Should that fail part way, the copy
                 // below is the one delivery, as it is for a failed paste.
                 let delivered = match live {
-                    Typed::Field(mut live) => live
+                    Typed::Field(mut live, _) => live
                         .finish(&text, |part| crate::commands::paste_text(&app, part))
                         .inspect_err(|why| tracing::info!(session_id = %session_id, "live-typed words not replaced: {why}"))
                         .map(|()| {

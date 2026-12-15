@@ -392,7 +392,9 @@ mod tests {
         ] {
             assert_eq!(speller.spell(rows[index]["text"].as_str().unwrap()), expected);
         }
-        for untouched in ["src/handleSave.ts", "handle save", "api key.com", "data tested_more", "eaves y"] {
+        let heard = speller.spell("Use API key and data tested");
+        assert_eq!(crate::paste_learning::after_edit("Use myKey", &heard, 2), "Use myKey and data-testid");
+        for untouched in ["src/handleSave.ts", "handle save", "api key.com", "data tested_more", "evzy"] {
             assert_eq!(speller.spell(untouched), untouched);
         }
     }
