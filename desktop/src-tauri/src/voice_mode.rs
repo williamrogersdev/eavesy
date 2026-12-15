@@ -433,17 +433,34 @@ mod tests {
         struct Clip {
             id: usize,
             text: String,
+            previous: String,
             clean: String,
         }
         let clips: Vec<Clip> =
             serde_json::from_str(include_str!("../../bench/voice/native/sample.json")).unwrap();
+        let cases: Vec<(String, String, String)> =
+            serde_json::from_str(include_str!("../../bench/voice/holdout.json")).unwrap();
+        assert_eq!(clips.len(), cases.len());
         assert_eq!(clips.len(), 24);
+        let mut before = 0;
+        let mut after = 0;
         for (index, clip) in clips.iter().enumerate() {
             assert_eq!(clip.id, index);
             let input = crate::writing::spoken(&clip.text);
             let words = crate::transcribe::strip_fillers(&input);
-            assert_eq!(VoiceMode::Clean.format(&words), clip.clean, "clip {index}");
+            let actual = VoiceMode::Clean.format(&words);
+            let target = &cases[index].1;
+            assert_eq!(actual, clip.clean, "clip {index}");
+            if &clip.previous == target {
+                before += 1;
+                assert_eq!(&actual, target, "lost a correct response at clip {index}");
+            }
+            if &actual == target {
+                after += 1;
+            }
         }
+        assert_eq!(before, 9, "0.24.0 exact matches on native speech");
+        assert_eq!(after, 12, "current Clean exact matches on native speech");
     }
 
     #[test]
