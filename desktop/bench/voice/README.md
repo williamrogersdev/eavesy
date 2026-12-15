@@ -70,7 +70,8 @@ are regression results on known examples.
 | Qwen3 0.6B 4-bit | 3/24 | 3/24 | 39 ms | 50 ms |
 | Refine v2 adapter | 24/24 | 20/24 | 50 ms | 68 ms |
 
-The rules below were tuned after reviewing these examples. These counts
+The rules below were tuned after reviewing these examples. The input is the
+written script, before speech recognition can introduce errors. These counts
 track regressions only. Do not compare them to unseen model performance.
 
 | Tuned formatter | Development exact | Known regression cases | Regression median | Regression p90 |

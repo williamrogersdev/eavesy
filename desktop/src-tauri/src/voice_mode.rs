@@ -459,7 +459,8 @@ mod tests {
                 after += 1;
             }
         }
-        assert_eq!((before, after), (9, 12));
+        assert_eq!(before, 9, "0.24.0 exact matches on native speech");
+        assert_eq!(after, 12, "current Clean exact matches on native speech");
     }
 
     #[test]
