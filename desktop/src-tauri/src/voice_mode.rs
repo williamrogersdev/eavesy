@@ -217,10 +217,7 @@ fn refine(input: &str) -> String {
     }
     if let Some(first) = text.get_mut(..1) {
         if first.as_bytes()[0].is_ascii_lowercase()
-            && (REPAIR.is_match(input)
-                || !input.split_whitespace().next().is_some_and(|word| {
-                    word.contains(['.', '_', '/']) || word.chars().any(char::is_uppercase)
-                }))
+            && (REPAIR.is_match(input) || !crate::transcribe::preserve_initial_case(input))
         {
             first.make_ascii_uppercase();
         }
@@ -394,6 +391,29 @@ mod tests {
             "They said “delete the file, actually no, rename it”"
         );
     }
+    #[test]
+    fn local_cleanup_preserves_leading_code_after_fillers() {
+        for (input, expected) in [
+            ("um, useState is missing", "useState is missing."),
+            ("handleSave failed", "handleSave failed."),
+            ("uh, user_id is required", "user_id is required."),
+            ("src/app.ts changed", "src/app.ts changed."),
+            ("settings.json.", "settings.json."),
+            ("iOS build failed", "iOS build failed."),
+            ("Ship it. I mean, useEffect is ready.", "Ship it. useEffect is ready."),
+            ("um, ready.", "Ready."),
+            ("ready. Wait for iOS.", "Ready. Wait for iOS."),
+            ("Ship it. I mean, today.", "Ship it. Today."),
+        ] {
+            let local = crate::transcribe::strip_fillers(input);
+            assert_eq!(VoiceMode::Clean.format(&local), expected, "{input}");
+            let task = format!("## Task\n- {}", expected.replace(". ", ".\n- "));
+            for mode in [VoiceMode::Prompt, VoiceMode::Recall, VoiceMode::ShowAndTell] {
+                assert_eq!(mode.format(&local), task, "{input}");
+            }
+        }
+    }
+
     #[test]
     fn native_sentence_boundaries_preserve_the_final_instruction() {
         for (input, expected) in [
