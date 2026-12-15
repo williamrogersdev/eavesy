@@ -146,3 +146,30 @@ numbers in digits where the targets used words. The speech engine also
 misheard identifiers and changed punctuation. These are regression figures
 on a single synthetic voice. The application may deliver partial results
 before finalization, so actual pasted text can differ.
+
+## Paired corrections and preservation
+
+Each of 24 synthetic corrections has a related sentence that should retain
+its wording. For example, “Delete the recording. Actually, no. Keep it.”
+should yield “Keep the recording.” A report of what somebody said must
+remain a report. A trailing condition or a different unit can also change
+the meaning. The formatter leaves those requests intact.
+
+Run `cargo test --locked replay_paired_corrections` from `desktop/src-tauri`.
+The test replays 144 inputs without audio devices or model downloads.
+Each row of `paired.json` contains the source script, target, category,
+Parakeet TDT 0.6B v3 transcript, Whisper tiny.en transcript and the two
+expected formatter outputs in that order. Both engines heard the same
+scripts read by macOS Samantha. These are tuned regression cases.
+
+| Input | Corrections matching script target | Controls with wording preserved |
+| --- | ---: | ---: |
+| Script | 24/24 | 24/24 |
+| Parakeet | 22/24 | 24/24 |
+| Whisper | 16/24 | 24/24 |
+
+The control comparison uses the words received by Clean. Recognition errors
+can still change the original meaning. Both engines missed two opening verbs,
+so Clean preserved those transcripts. Whisper also used digits in six
+corrections whose targets spelled out the number. Those six count as exact
+match failures. Check the final text before acting on a quantity.
