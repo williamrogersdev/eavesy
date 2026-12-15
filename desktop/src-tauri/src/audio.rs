@@ -58,6 +58,26 @@ impl Drop for Starting<'_> {
     }
 }
 
+#[derive(Default)]
+struct CaptureCaptions {
+    log: Mutex<CaptionLog>,
+    settled: std::sync::Condvar,
+}
+
+impl CaptureCaptions {
+    fn finish(&self, done: CaptionsDone) {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).finish(done);
+        self.settled.notify_all();
+    }
+
+    fn wait_for_finals(&self, deadline: Instant) {
+        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        drop(self.settled.wait_timeout_while(log, remaining, |log| !log.is_done())
+            .unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
 pub struct Session {
     child: Child,
     stdin: ChildStdin,
@@ -69,7 +89,7 @@ pub struct Session {
     mode: String,
     source: String,
     /// Settled on-device captions, when the engine was asked for them.
-    captions: Arc<Mutex<CaptionLog>>,
+    captions: Arc<CaptureCaptions>,
     /// Dictation pastes its on-device text as soon as it stops; the recording
     /// still uploads like any other and the cloud transcript is its record.
     dictation: bool,
@@ -947,7 +967,7 @@ fn spawn_capture(
     {
         eprintln!("{error}");
     }
-    let captions = Arc::new(Mutex::new(CaptionLog::default()));
+    let captions = Arc::new(CaptureCaptions::default());
     // Before the event reader starts, so the first frame's timing has a session to land in.
     if mode == "screen" {
         crate::moments::begin(app, &id, started_at_ms);
@@ -1189,7 +1209,7 @@ fn stream_events(
     app: AppHandle,
     session_id: String,
     mut reader: BufReader<ChildStdout>,
-    captions: Arc<Mutex<CaptionLog>>,
+    captions: Arc<CaptureCaptions>,
 ) -> mpsc::Receiver<CaptureEvent> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -1206,7 +1226,7 @@ fn stream_events(
                     };
                     if ev.event == "level" {
                         let rms = ev.rms.unwrap_or(0.0);
-                        captions.lock().unwrap_or_else(|e| e.into_inner()).note_level(rms);
+                        captions.log.lock().unwrap_or_else(|e| e.into_inner()).note_level(rms);
                         // Only the control draws the level: ten a second
                         // is not worth waking every other window for.
                         let _ = app.emit_to(
@@ -1268,7 +1288,7 @@ fn stream_events(
                                 );
                             });
                         }
-                        captions
+                        captions.log
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .record(&caption);
@@ -1287,7 +1307,7 @@ fn stream_events(
                         if !status.live {
                             tracing::warn!(session_id = %session_id, reason = status.detail.as_deref().unwrap_or("unavailable"), "live captions off");
                         }
-                        captions
+                        captions.log
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .note_status(&status);
@@ -1295,17 +1315,14 @@ fn stream_events(
                         continue;
                     }
                     if let Some(count) = ev.captions_dropped() {
-                        captions
+                        captions.log
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .note_dropped(count);
                         continue;
                     }
                     if let Some(done) = ev.captions_done() {
-                        captions
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .finish(done);
+                        captions.finish(done);
                         continue;
                     }
                     if ev.event == "segment_error" {
@@ -1778,7 +1795,7 @@ fn stop_capture_inner(
             &mode,
             &source,
             reserved_audio_folder,
-            &captions,
+            &captions.log,
             dictation,
             pasted_early,
             moments,
@@ -2018,21 +2035,16 @@ const QUICK_PASTE_WAIT: Duration = Duration::from_millis(300);
 fn paste_dictation_now(
     app: &AppHandle,
     session_id: &str,
-    captions: &Mutex<CaptionLog>,
+    captions: &CaptureCaptions,
     started_at_ms: i64,
 ) -> bool {
     // How long the clip is, measured as it stops: the wait below adds no audio.
     crate::voice_mode::at_stop(session_id);
     crate::voice_mode::watch_delivery(app, session_id);
     let clip_ms = now_ms() - started_at_ms;
-    let deadline = std::time::Instant::now() + QUICK_PASTE_WAIT;
-    while std::time::Instant::now() < deadline
-        && !captions.lock().unwrap_or_else(|e| e.into_inner()).is_done()
-    {
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    crate::dictation::rearm_at_stop(session_id);
-    let decision = captions
+    let deadline = Instant::now() + QUICK_PASTE_WAIT;
+    crate::dictation::rearm_after_captions(session_id, || captions.wait_for_finals(deadline));
+    let decision = captions.log
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .quick_paste(clip_ms);
@@ -2435,6 +2447,24 @@ mod tests {
             })
         );
         assert_eq!(ev.caption("rec"), None);
+    }
+
+    #[test]
+    fn caption_wait_handles_early_completion_timeout_and_late_failure() {
+        let first = CaptureCaptions::default();
+        let second = CaptureCaptions::default();
+        first.finish(CaptionsDone { dropped: 0, timed_out: false, failed: false });
+        first.wait_for_finals(Instant::now() + QUICK_PASTE_WAIT);
+        assert!(first.log.lock().unwrap().heard_no_words());
+        second.wait_for_finals(Instant::now());
+        assert!(!second.log.lock().unwrap().is_done());
+        std::thread::scope(|scope| {
+            scope.spawn(|| second.finish(CaptionsDone { dropped: 0, timed_out: false, failed: true }));
+            second.wait_for_finals(Instant::now() + Duration::from_secs(5));
+            let log = second.log.lock().unwrap();
+            assert!(log.is_done());
+            assert!(matches!(log.quick_paste(500), Paste::Whisper(_)));
+        });
     }
 
     #[test]

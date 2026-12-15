@@ -1107,8 +1107,29 @@ pub fn release_preview_editor_on_main(app: &AppHandle) {
     release_editor_on_main(app);
 }
 
+// Publish the handoff under the same lock a paste uses to read the stamp.
+// A paste seeing the cleared flag cannot miss the in-progress transition.
+fn begin_release(
+    active: &std::sync::atomic::AtomicBool,
+    released: &std::sync::Mutex<Option<std::time::Instant>>,
+) -> bool {
+    let mut stamp = released.lock().unwrap_or_else(|e| e.into_inner());
+    if !active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    *stamp = Some(std::time::Instant::now());
+    true
+}
+
+#[cfg(target_os = "macos")]
+pub fn editor_settling() -> bool {
+    EDITOR_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+        || RELEASED_AT.lock().unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|at| settle_left(at.elapsed()).is_some())
+}
+
 fn release_editor_on_main(app: &AppHandle) {
-    if EDITOR_ACTIVE.swap(false, std::sync::atomic::Ordering::SeqCst) && !crate::panel::is_visible(app) {
+    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) {
         crate::app_menu::return_focus();
         mark_released();
     }
@@ -1123,13 +1144,12 @@ fn mark_released() {
 /// ⌘V after "Copied", land in Eavesy's box instead of where they were typing.
 /// Safe on any thread; does not wait.
 pub fn release_editor(app: &AppHandle) {
-    // Stamped before the check, and again once focus moves, so a paste after
-    // Stop always waits out the settle. With nothing to release, a paste
-    // within FOCUS_SETTLE of Stop waits out the rest of it (150ms at most).
-    mark_released();
+    // A passive HUD never took focus. Preserve any real handoff stamp
+    // from a concurrent blur without starting a new wait for every stop.
     if !EDITOR_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
+    mark_released();
     let _ = app.emit_to("hud", "hud:release-editor", ());
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || release_editor_on_main(&handle));
@@ -1348,6 +1368,21 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::{paused_at, started_after_pause, Prefs, OPTIONS_HEIGHT, meeting_size, meeting_wanted, MEETING_MAX, MEETING_MIN, anchored, is_active, keeps_tuck, live_size, opens_by_itself, receipt, refit, refit_cocoa, resting, settle_left, size_for, HudFrame, Placement, FOCUS_SETTLE, HudState, Phase, BAR, DEFAULT_SIZE, MEETING, MEETING_MODE, RECEIPT, RESULT, SHOT, VIDEO_DONE, VIDEO_LIVE, WIDE};
+
+    #[test]
+    fn only_real_editor_handoffs_start_a_focus_wait() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let active = AtomicBool::new(false);
+        let released = std::sync::Mutex::new(None);
+        assert!(!super::begin_release(&active, &released));
+        assert!(released.lock().unwrap().is_none());
+        active.store(true, Ordering::SeqCst);
+        assert!(super::begin_release(&active, &released));
+        assert!(!active.load(Ordering::SeqCst));
+        let stamp = released.lock().unwrap().unwrap();
+        assert!(!super::begin_release(&active, &released));
+        assert_eq!(*released.lock().unwrap(), Some(stamp));
+    }
 
     #[test]
     fn a_hidden_recording_stays_hidden_until_it_fails_or_ends() {

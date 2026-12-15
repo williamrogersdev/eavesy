@@ -104,9 +104,27 @@ pub fn arm(session_id: &str) {
 /// paste follows the user. With no such app it keeps the one it started in.
 /// Either way the paste window runs from now.
 pub fn rearm_at_stop(session_id: &str) {
+    rearm_after_captions(session_id, || {});
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn field_at_stop<T>(early: bool, wait: impl FnOnce(), capture: impl Fn() -> Option<T>) -> Option<T> {
+    let field = if early { capture() } else { None };
+    wait();
+    // If the field was unavailable, retain the original post-wait check.
+    field.or_else(capture)
+}
+
+/// Read the Clean destination while the recognizer finishes. Publish it
+/// only after the wait, and still require the same field at delivery.
+pub fn rearm_after_captions(session_id: &str, wait: impl FnOnce()) {
+    #[cfg(not(target_os = "macos"))]
+    wait();
     #[cfg(target_os = "macos")]
     {
-        let field = crate::paste_learning::capture();
+        let early = crate::voice_mode::mode_for(session_id) == crate::voice_mode::VoiceMode::Clean
+            && !crate::hud::editor_settling();
+        let field = field_at_stop(early, wait, crate::paste_learning::capture);
         *STOP_FIELD.lock().unwrap_or_else(|e| e.into_inner()) = field.map(|f| (session_id.to_owned(), f));
     }
     let pressed = PRESSED.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1024,6 +1042,21 @@ mod ax {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_the_stop_field_when_focus_moves_during_recognition() {
+        use std::cell::Cell;
+        for (early, initial, expected) in [
+            (true, Some(1), Some(1)),
+            (true, None, Some(2)),
+            (false, Some(1), Some(2)),
+        ] {
+            let focus = Cell::new(initial);
+            let field = field_at_stop(early, || focus.set(Some(2)), || focus.get());
+            assert_eq!(field, expected);
+            assert_eq!(focus.get(), Some(2));
+        }
+    }
 
     #[test]
     fn only_the_armed_recording_delivers() {
