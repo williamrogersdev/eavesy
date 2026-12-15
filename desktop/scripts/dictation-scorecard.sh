@@ -75,6 +75,10 @@ function at_share(values, count, share,    index_at) {
   if (index_at > count) index_at = count
   return values[index_at]
 }
+function median(values, count,    mid) {
+  mid = int(count / 2)
+  return count % 2 ? values[mid + 1] : (values[mid] + values[mid + 1]) / 2
+}
 function over(values, count, limit,    i, total) {
   total = 0
   for (i = 1; i <= count; i++) if (values[i] > limit) total++
@@ -85,12 +89,31 @@ function timings(title, values, count, limits,    parts, n, i) {
   sorted(values, count)
   printf "\n%s (%d)\n", title, count
   if (!count) return
-  printf "  median %s ms, 90th percentile %s ms, slowest %s ms\n", at_share(values, count, 0.5), at_share(values, count, 0.9), values[count]
+  printf "  median %s ms, 90th percentile %s ms, slowest %s ms\n", median(values, count), at_share(values, count, 0.9), values[count]
   n = split(limits, parts, ",")
   for (i = 1; i <= n; i++) printf "  over %s s: %d (%s)\n", parts[i] / 1000, over(values, count, parts[i]), share(over(values, count, parts[i]), count)
 }
-$1 !~ /^20[0-9][0-9]-/ || (since != "" && $1 < since) { next }
+$1 !~ /^20[0-9][0-9]-/ { next }
 /eavesy started/ { running = field("version") " " field("build") }
+since != "" && $1 < since { next }
+function short_clean() { return field("short_hold") == "true" && field("voice") == "Clean" }
+/dictation delivery finished/ {
+  ms = field("stop_to_delivery_ms")
+  if (ms ~ /^[0-9]+$/) {
+    finished[++finished_count] = ms + 0
+    if (short_clean()) short_finished++
+  }
+}
+/dictation observed in field/ {
+  ms = field("stop_to_visible_ms")
+  if (ms ~ /^[0-9]+$/) {
+    observed[++observed_count] = ms + 0
+    if (short_clean()) {
+      clean[++clean_count] = ms + 0
+      if (ms + 0 < 500) fast++
+    }
+  }
+}
 / WARN / { warnings++ }
 / ERROR / { errors++ }
 /dictation delivered/ {
@@ -103,10 +126,11 @@ $1 !~ /^20[0-9][0-9]-/ || (since != "" && $1 < since) { next }
   build_total[build]++
   if (outcome == "pasted" || outcome == "pasted_unverified" || outcome == "in_eavesy") { placed++; build_placed[build]++ }
   why = field("reason"); if (why != "") reasons[why]++
-  delivered[++delivered_count] = field("delivery_ms") + 0
+  ms = field("delivery_ms")
+  if (ms ~ /^[0-9]+$/) delivered[++delivered_count] = ms + 0
 }
-/dictation polished/ { polished[++polished_count] = field("polish_ms") + 0 }
-/first live caption after/ { caption[++caption_count] = field("latency_ms") + 0 }
+/dictation polished/ { ms = field("polish_ms"); if (ms ~ /^[0-9]+$/) polished[++polished_count] = ms + 0 }
+/first live caption after/ { ms = field("latency_ms"); if (ms ~ /^[0-9]+$/) caption[++caption_count] = ms + 0 }
 /live-typed words not replaced: / { not_replaced[after("not replaced: ")]++; not_replaced_total++ }
 /dictation sent with the held Return/ { sent++ }
 /held Return not pressed|could not press the held Return/ { unsent++ }
@@ -121,7 +145,14 @@ END {
     printf "\nPlaced in the app, by app version\n"
     for (i = 1; i <= build_count; i++) printf "  %-20s %5d of %-5d %s\n", builds[i], build_placed[builds[i]], build_total[builds[i]], share(build_placed[builds[i]], build_total[builds[i]])
   }
-  timings("Stop to delivered", delivered, delivered_count, "2000,4000")
+  timings("Stop to delivery finished (all outcomes)", finished, finished_count, "2000,4000")
+  timings("Stop to first field observation", observed, observed_count, "2000,4000")
+  timings("Clean release to field observation (holds up to 5 s)", clean, clean_count, "1000,2000")
+  printf "  delivery finishes logged separately: %d\n", short_finished
+  if (clean_count) printf "  under 500 ms: %d of %d observations (%s)\n", fast, clean_count, share(fast, clean_count)
+  else print "  under 500 ms: unavailable"
+  print "  Field checks poll every 150 ms. Missing observations have unknown latency."
+  timings("Delivery worker only", delivered, delivered_count, "2000,4000")
   timings("Polish request", polished, polished_count, "2000,4000")
   timings("First live caption", caption, caption_count, "1500,2000")
   printf "\nTyped words not replaced (%d)\n", not_replaced_total
