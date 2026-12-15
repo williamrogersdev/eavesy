@@ -1,0 +1,194 @@
+[
+  {
+    "id": 0,
+    "audio_ms": 2559,
+    "finish_ms": 118.054,
+    "text": "Do not publish until the editor signs off.",
+    "previous": "Do not publish until the editor signs off.",
+    "clean": "Do not publish until the editor signs off."
+  },
+  {
+    "id": 1,
+    "audio_ms": 2090,
+    "finish_ms": 34.583,
+    "text": "No changes to mobile or tablet.",
+    "previous": "No changes to mobile or tablet.",
+    "clean": "No changes to mobile or tablet."
+  },
+  {
+    "id": 2,
+    "audio_ms": 2111,
+    "finish_ms": 35.992,
+    "text": "Do not disable the retry button.",
+    "previous": "Do not disable the retry button.",
+    "clean": "Do not disable the retry button."
+  },
+  {
+    "id": 3,
+    "audio_ms": 3050,
+    "finish_ms": 43.953,
+    "text": "Do not remove the preview, only remove the border.",
+    "previous": "Do not remove the preview, only remove the border.",
+    "clean": "Do not remove the preview, only remove the border."
+  },
+  {
+    "id": 4,
+    "audio_ms": 3092,
+    "finish_ms": 42.656,
+    "text": "Delete the document. Actually, no. Keep it.",
+    "previous": "Delete the document. Actually, no. Keep it.",
+    "clean": "Keep the document."
+  },
+  {
+    "id": 5,
+    "audio_ms": 2922,
+    "finish_ms": 45.531,
+    "text": "Close the tab. Actually, no. Save it.",
+    "previous": "Close the tab. Actually, no. Save it.",
+    "clean": "Save the tab."
+  },
+  {
+    "id": 6,
+    "audio_ms": 3028,
+    "finish_ms": 47.078,
+    "text": "Send it to Casey. No, send it to Taylor.",
+    "previous": "Send it to Casey. No, send it to Taylor.",
+    "clean": "Send it to Taylor."
+  },
+  {
+    "id": 7,
+    "audio_ms": 2794,
+    "finish_ms": 42.159,
+    "text": "Book 4 rooms. Sorry, 7 rooms.",
+    "previous": "Book 4 rooms. Sorry, 7 rooms.",
+    "clean": "Book 7 rooms."
+  },
+  {
+    "id": 8,
+    "audio_ms": 3178,
+    "finish_ms": 40.962,
+    "text": "We need 13. Sorry, 16 windows.",
+    "previous": "We need 13. Sorry, 16 windows.",
+    "clean": "We need 16 windows."
+  },
+  {
+    "id": 9,
+    "audio_ms": 3263,
+    "finish_ms": 42.24,
+    "text": "We meet on Sunday, actually changing to Thursday.",
+    "previous": "We meet on Sunday, actually changing to Thursday.",
+    "clean": "We meet on Sunday, actually changing to Thursday."
+  },
+  {
+    "id": 10,
+    "audio_ms": 2090,
+    "finish_ms": 39.523,
+    "text": "Send a revision to Mira and Jules.",
+    "previous": "Send a revision to Mira and Jules.",
+    "clean": "Send a revision to Mira and Jules."
+  },
+  {
+    "id": 11,
+    "audio_ms": 1578,
+    "finish_ms": 30.333,
+    "text": "Call Ren at noon tomorrow.",
+    "previous": "Call Ren at noon tomorrow.",
+    "clean": "Call Ren at noon tomorrow."
+  },
+  {
+    "id": 12,
+    "audio_ms": 3050,
+    "finish_ms": 43.215,
+    "text": "Use the value 0.25 for opacity.",
+    "previous": "Use the value 0.25 for opacity.",
+    "clean": "Use the value 0.25 for opacity."
+  },
+  {
+    "id": 13,
+    "audio_ms": 2516,
+    "finish_ms": 36.565,
+    "text": "Leave 36 pixels between panels.",
+    "previous": "Leave 36 pixels between panels.",
+    "clean": "Leave 36 pixels between panels."
+  },
+  {
+    "id": 14,
+    "audio_ms": 1962,
+    "finish_ms": 34.372,
+    "text": "Keep the total below 900.",
+    "previous": "Keep the total below 900.",
+    "clean": "Keep the total below 900."
+  },
+  {
+    "id": 15,
+    "audio_ms": 3050,
+    "finish_ms": 56.285,
+    "text": "Update, handle, save in UI settings, TSX.",
+    "previous": "Update, handle, save in UI settings, TSX.",
+    "clean": "Update, handle, save in UI settings, TSX."
+  },
+  {
+    "id": 16,
+    "audio_ms": 2303,
+    "finish_ms": 41.277,
+    "text": "Preserve the API key placeholder.",
+    "previous": "Preserve the API key placeholder.",
+    "clean": "Preserve the API key placeholder."
+  },
+  {
+    "id": 17,
+    "audio_ms": 2218,
+    "finish_ms": 37.306,
+    "text": "Keep data tested on the submit button.",
+    "previous": "Keep data tested on the submit button.",
+    "clean": "Keep data tested on the submit button."
+  },
+  {
+    "id": 18,
+    "audio_ms": 2410,
+    "finish_ms": 60.769,
+    "text": "Align the footer, keep the header fixed.",
+    "previous": "Align the footer, keep the header fixed.",
+    "clean": "Align the footer, keep the header fixed."
+  },
+  {
+    "id": 19,
+    "audio_ms": 3028,
+    "finish_ms": 47.007,
+    "text": "Move the menu to the left. Leave the icon alone.",
+    "previous": "Move the menu to the left. Leave the icon alone.",
+    "clean": "Move the menu to the left. Leave the icon alone."
+  },
+  {
+    "id": 20,
+    "audio_ms": 3498,
+    "finish_ms": 59.419,
+    "text": "Remove the shadow from the card, preserve the border radius.",
+    "previous": "Remove the shadow from the card, preserve the border radius.",
+    "clean": "Remove the shadow from the card, preserve the border radius."
+  },
+  {
+    "id": 21,
+    "audio_ms": 2111,
+    "finish_ms": 33.761,
+    "text": "Could we meet after lunch?",
+    "previous": "Could we meet after lunch?",
+    "clean": "Could we meet after lunch?"
+  },
+  {
+    "id": 22,
+    "audio_ms": 1556,
+    "finish_ms": 31.141,
+    "text": "Ah bring the charger.",
+    "previous": "Ah bring the charger.",
+    "clean": "Ah bring the charger."
+  },
+  {
+    "id": 23,
+    "audio_ms": 1514,
+    "finish_ms": 30.401,
+    "text": "We was at the conference.",
+    "previous": "We were at the conference.",
+    "clean": "We were at the conference."
+  }
+]

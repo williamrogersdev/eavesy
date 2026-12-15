@@ -172,20 +172,33 @@ fn refine(input: &str) -> String {
     // Restrict cancellation to a complete, unquoted utterance with a shared
     // object. A mention in a longer sentence must not become an instruction.
     static REPAIR: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^(?:delete|remove|move|copy|rename|open|close) (the (?:file|folder|document|tab|window|branch))[, ]+actually[, ]+no[, ]+(rename|open|close|copy|move|keep|save|archive) it[.!]?$").unwrap()
+        regex::Regex::new(r"(?i)^(?:delete|remove|move|copy|rename|open|close) (the (?:file|folder|document|tab|window|branch|photo|spreadsheet))(?:[, ]+|[.] +)actually(?:[, ]+|[.] +)no(?:[, ]+|[.] +)(rename|open|close|copy|move|keep|save|archive) it[.!]?$").unwrap()
     });
     static RECIPIENT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^send it to [a-z]+, no, send it to ([a-z]+)[.!]?$").unwrap()
+        regex::Regex::new(r"(?i)^send it to [a-z]+[,.] +no[,.] +send it to ([a-z]+)[.!]?$").unwrap()
     });
+    const N: &str = "(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
     static AMOUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        let n = "(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
-        regex::Regex::new(&format!(r"(?i)^we need {n}, sorry, ({n}) ([a-z]+)[.!]?$")).unwrap()
+        regex::Regex::new(&format!(
+            r"(?i)^we need {N}[,.] +sorry[,.] +({N}) ([a-z]+)[.!]?$"
+        )).unwrap()
+    });
+    static BOOKING: LazyLock<regex::Regex> = LazyLock::new(|| {
+        const UNIT: &str = "(?:rooms|flights|seats|tickets|tables)";
+        regex::Regex::new(&format!(
+            r"(?i)^book {N} ({UNIT})[,.] +sorry[,.] +({N}) ({UNIT})[.!]?$"
+        )).unwrap()
     });
     let mut text = REPAIR.replace(input, "$2 $1").into_owned();
     if let Some(m) = RECIPIENT.captures(input) {
         text = format!("Send it to {}", &m[1]);
     } else if let Some(m) = AMOUNT.captures(input) {
         text = format!("We need {} {}", &m[1], &m[2]);
+    } else if let Some(m) = BOOKING.captures(input) {
+        // Different units may be two separate requests.
+        if m[1].eq_ignore_ascii_case(&m[3]) {
+            text = format!("Book {} {}", &m[2], &m[3]);
+        }
     }
     // A few unambiguous English agreement repairs. Leave quotations, code,
     // subordinate clauses and other languages alone.
@@ -379,6 +392,60 @@ mod tests {
             "They said “delete the file, actually no, rename it”"
         );
     }
+    #[test]
+    fn native_sentence_boundaries_preserve_the_final_instruction() {
+        for (input, expected) in [
+            ("Delete the document. Actually, no. Keep it.", "Keep the document."),
+            ("Close the tab. Actually, no. Save it.", "Save the tab."),
+            ("Send it to Casey. No, send it to Taylor.", "Send it to Taylor."),
+            ("Book 4 rooms. Sorry, 7 rooms.", "Book 7 rooms."),
+            ("We need 13. Sorry, 16 windows.", "We need 16 windows."),
+            ("Book two flights, sorry, three flights", "Book three flights."),
+            ("Delete the photo. Actually no, archive it.", "Archive the photo."),
+            ("Delete the file,actually,no,rename it", "Rename the file."),
+        ] {
+            let words = crate::transcribe::strip_fillers(input);
+            assert_eq!(VoiceMode::Clean.format(&words), expected);
+            for mode in [VoiceMode::ShowAndTell, VoiceMode::Recall, VoiceMode::Prompt] {
+                assert_eq!(mode.format(&words), format!("## Task\n- {expected}"));
+            }
+            for mode in [VoiceMode::Developer, VoiceMode::Dictate] {
+                assert_eq!(mode.format(input), input);
+            }
+        }
+        for input in [
+            "Book 4 rooms. Sorry, 7 flights.",
+            "Book 4 rooms. Sorry, 7 rooms for next week.",
+            "Do not delete the document. Actually, no. Keep it.",
+            "It says delete the account, actually no, keep it.",
+            "Delete the photo. Actually, no. Keep it on mobile.",
+            "They said “Delete the file. Actually, no. Rename it.”",
+            "Send it to Sam. No, send it to Ari and Liv.",
+            "We need 3.5. Sorry, 4 windows.",
+        ] {
+            assert_eq!(VoiceMode::Clean.format(input), input);
+        }
+    }
+
+    #[test]
+    fn replay_native_speech_sample() {
+        #[derive(serde::Deserialize)]
+        struct Clip {
+            id: usize,
+            text: String,
+            clean: String,
+        }
+        let clips: Vec<Clip> =
+            serde_json::from_str(include_str!("../../bench/voice/native/sample.json")).unwrap();
+        assert_eq!(clips.len(), 24);
+        for (index, clip) in clips.iter().enumerate() {
+            assert_eq!(clip.id, index);
+            let input = crate::writing::spoken(&clip.text);
+            let words = crate::transcribe::strip_fillers(&input);
+            assert_eq!(VoiceMode::Clean.format(&words), clip.clean, "clip {index}");
+        }
+    }
+
     #[test]
     fn choices_are_bound_to_one_capture() {
         let _first = begin("first", VoiceMode::ShowAndTell);

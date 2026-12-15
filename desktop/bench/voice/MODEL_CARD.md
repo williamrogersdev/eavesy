@@ -37,6 +37,7 @@ The model can invent text and remove constraints. For example, it changed
 first instruction in two multi-sentence requests. Do not use raw generations
 for automatic insertion, tool execution or sending messages. Keep original
 text visible and ask for review. The benchmark guard and local formatter
-combined reached 23/24, tying the standalone desktop formatter.
+combined reached 23/24 with the desktop formatter in version 0.24.0.
+Later local correction rules changed the fallback score. See README.md.
 
 This candidate is for local evaluation. It is not included in Eavesy downloads.
