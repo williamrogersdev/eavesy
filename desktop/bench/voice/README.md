@@ -69,14 +69,14 @@ are regression results on known examples.
 | --- | ---: | ---: | ---: | ---: |
 | Qwen3 0.6B 4-bit | 3/24 | 3/24 | 39 ms | 50 ms |
 | Refine v2 adapter | 24/24 | 20/24 | 50 ms | 68 ms |
-| Desktop Clean with day changes | 22/24 | 23/24 | <1 ms | <1 ms |
-| Refine with local fallback | 22/24 | 23/24 | — | — |
+| Desktop Clean with day changes | 22/24 | 24/24 | <1 ms | <1 ms |
+| Refine with local fallback | 22/24 | 24/24 | — | — |
 
 Refine v2 uses 2,048 synthetic training pairs with 48 additional validation
 pairs. The adapter produced an unrelated sentence, lost two initial clauses
 and retained a canceled room count on the holdout set. The conservative
-guard rejects those edits. The desktop formatter still leaves both possible
-room counts in the original sentence. Review quantities before sending.
+guard rejects those edits. The updated desktop formatter resolves repeated booking units. Review
+quantities before sending, especially if the two units differ.
 The model adds no measured accuracy over the guarded baseline here. The app
 therefore keeps its local rule-based path and does not download weights.
 
@@ -97,3 +97,31 @@ available to render the 30-second replay to `out/demo/voice.mp4`.
 Set CHROMIUM_BIN and FFMPEG for alternate executable locations.
 See [Studio](studio/) for the actual project files, the role of synthetic
 speech and the desktop and mobile checks.
+
+## Apple speech finalization on a physical Mac
+
+Run `python native/run.py` from this directory with Xcode, macOS 26 or
+later and the US English speech model already installed. The runner builds
+an isolated copy of SwiftAudio and adds a test-only factory. It feeds the
+24 holdout scripts as Samantha audio in real time, using 20 ms buffers of
+48 kHz mono audio and the preview and accurate transcribers. It uses no
+personal vocabulary, microphone, live clipboard or customer recordings.
+Read individual results in `out/native.json`.
+
+[Sample results](native/sample.json) come from the 0.24.0 speech code on
+Apple silicon with macOS 27.2.1. The clip IDs index holdout.json from zero.
+All 24 clips (1.51 to 3.50 seconds) finished without a reported drop, timeout
+or engine failure. The median finalization time was 42 ms, p90 was 59 ms
+and the maximum was 118 ms. The clock starts at the call to LiveCaptions.finish
+after feeding the final buffer. The measurement includes draining results
+and excludes key handling, microphone shutdown, formatting and delivery.
+It cannot establish a 500 ms shortcut-to-visible-text time.
+
+For each joined final transcript, we applied the same formatter as the
+desktop benchmark above. The original 0.24.0 formatter (`previous`) matched
+9 of the 24 edited targets exactly. With the new sentence boundary and
+quantity rules (`clean`), 12 matched. Two more corrections kept the right
+numbers in digits where the targets used words. The speech engine also
+misheard identifiers and changed punctuation. These are regression figures
+on a single synthetic voice. The application may deliver partial results
+before finalization, so actual pasted text can differ.
