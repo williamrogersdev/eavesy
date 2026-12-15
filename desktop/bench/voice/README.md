@@ -5,6 +5,47 @@ Use a Mac with Apple silicon, the Samantha system voice, Python 3.12 and the
 the English examples in cases.json. It never scans personal recordings, logs
 or dictionaries. Downloads from Hugging Face are needed on the first run.
 
+## Shortcut release to editor draw
+
+In a controlled test of Clean, **12 of 24** synthetic dictations reached a
+Mac text field in under 500 ms **and** matched the intended text exactly
+using the direct relay. All 24 were fast enough. Technical spellings,
+punctuation, numbers written as digits and one missed day correction were
+among the differences. “Delete the document. Actually, no. Keep it.” became
+“Keep the document.” The recognizer heard “data tested” for `data-testid`,
+which Clean left unchanged. These trials predate the Developer spelling
+changes and used no personalized aliases.
+
+| Transport | Median | p90 | Max | Under 500 ms | Exact | Both |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared folder | 1,140.6 ms | 1,185.3 ms | 1,247.4 ms | 0/24 | 12/24 | 0/24 |
+| Direct relay | 92.5 ms | 117.9 ms | 141.5 ms | 24/24 | 12/24 | 12/24 |
+
+The guest ran a [debug build](https://github.com/williamrogersdev/eavesy/commit/d42e7f37b824091abd1fe464eeeb5ff0b9aa4f52)
+in a headless macOS VM with live typing off. A Cocoa test editor measured
+from posting shortcut key-up to completing the first nonempty `NSTextView`
+draw. The speech model was unavailable in the VM. On the physical Mac,
+SwiftAudio processed Samantha audio in real time and finalized on the
+guest’s stop signal. The guest received the buffered caption events through
+the debug capture interface, formatted the words and pasted them into the
+editor. Each run used the same 24 scripts in `holdout.json`.
+
+The first run polled a shared folder. The repeat sent results over Tart’s
+standard input channel to avoid delays detecting new files. Both rows
+include the transport time. The difference measures the effect of changing
+the test setup. Neither row establishes release latency with a physical
+microphone, live preview traffic and a third-party app on a single Mac.
+
+To rescore the [frozen trials](native/render.json) from this directory,
+run `python3 native/render.py` and `python3 -m unittest native.test_render`.
+Only the Python standard library is needed. Each ID indexes `holdout.json`
+from zero. `heard` contains the recognizer’s joined final words, `text` is
+the editor output, and `hold_ms`, `finish_ms` and `render_ms` measure key
+hold, speech finalization and release to draw respectively. The scorer
+checks the five-second hold limit and uses nearest-rank p90. It compares
+the rendered string to the edited target including spelling and punctuation.
+These commands verify stored measurements without driving a keyboard.
+
 ## Reproduce
 
 From this directory, after building the desktop sidecar and launcher:
