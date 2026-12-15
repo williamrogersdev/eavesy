@@ -7,9 +7,11 @@ or dictionaries. Downloads from Hugging Face are needed on the first run.
 
 ## Shortcut release to editor draw
 
-In a controlled test of Clean, **12 of 24** synthetic dictations reached a
-Mac text field in under 500 ms **and** matched the intended text exactly
-using the direct relay. All 24 were fast enough. Technical spellings,
+In a macOS VM with a direct relay from the host speech recognizer,
+**24 of 24** synthetic dictations appeared in the Cocoa test editor under
+500 ms after shortcut release. **12 of 24** matched the target exactly.
+We previously used these scripts to tune Clean, so the accuracy numbers
+measure regression performance on familiar examples. Technical spellings,
 punctuation, numbers written as digits and one missed day correction were
 among the differences. “Delete the document. Actually, no. Keep it.” became
 “Keep the document.” The recognizer heard “data tested” for `data-testid`,
@@ -41,7 +43,8 @@ run `python3 native/render.py` and `python3 -m unittest native.test_render`.
 Only the Python standard library is needed. Each ID indexes `holdout.json`
 from zero. `heard` contains the recognizer’s joined final words, `text` is
 the editor output, and `hold_ms`, `finish_ms` and `render_ms` measure key
-hold, speech finalization and release to draw respectively. The scorer
+hold, speech finalization and release to draw respectively. The release-to-draw
+interval includes finalization and transport. The scorer
 checks the five-second hold limit and uses nearest-rank p90. It compares
 the rendered string to the edited target including spelling and punctuation.
 These commands verify stored measurements without driving a keyboard.
