@@ -6,11 +6,18 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-15 - desktop
+
 ### Changed
 
 - Eavesy Do checks website navigation before loading pages, supports redirects
   between a site and its www address, and checks for one empty toolbar search
   field before typing ([#540](https://github.com/williamrogersdev/eavesy/pull/540)).
+
+### Fixed
+
+- Eavesy Voice recognizes spoken corrections across sentence breaks
+  ([#543](https://github.com/williamrogersdev/eavesy/pull/543)).
 
 ## [0.24.0] - 2026-12-14 - desktop
 
