@@ -52,7 +52,7 @@ costs before publishing an adapter. Preserve raw text for recovery.
 ## Results on December 14, 2026
 
 The first 24 sentences were used for development. The other 24 in
-`holdout.json` were withheld from training. The same single synthetic voice
+`holdout.json` were excluded from the v2 adapter training data. The same single synthetic voice
 was used for both recognition engines on the development set. This small
 English sample does not represent accents, background noise or live capture.
 
@@ -65,10 +65,16 @@ are regression results on known examples.
 | Whisper tiny.en MLX | 16.06% | 43 ms | 68 ms |
 | Parakeet TDT 0.6B v3 MLX | 9.49% | 56 ms | 75 ms |
 
-| Cleanup | Development exact | Holdout exact | Holdout median | Holdout p90 |
+| Model before inspecting the holdout | Development exact | Holdout exact | Holdout median | Holdout p90 |
 | --- | ---: | ---: | ---: | ---: |
 | Qwen3 0.6B 4-bit | 3/24 | 3/24 | 39 ms | 50 ms |
 | Refine v2 adapter | 24/24 | 20/24 | 50 ms | 68 ms |
+
+The rules below were tuned after reviewing these examples. These counts
+track regressions only. Do not compare them to unseen model performance.
+
+| Tuned formatter | Development exact | Known regression cases | Regression median | Regression p90 |
+| --- | ---: | ---: | ---: | ---: |
 | Desktop Clean with day changes | 22/24 | 24/24 | <1 ms | <1 ms |
 | Refine with local fallback | 22/24 | 24/24 | — | — |
 
@@ -77,7 +83,7 @@ pairs. The adapter produced an unrelated sentence, lost two initial clauses
 and retained a canceled room count on the holdout set. The conservative
 guard rejects those edits. The updated desktop formatter resolves repeated booking units. Review
 quantities before sending, especially if the two units differ.
-The model adds no measured accuracy over the guarded baseline here. The app
+Adding the guarded adapter did not improve the tuned formatter on these cases. The app
 therefore keeps its local rule-based path and does not download weights.
 
 Run these checks after the commands above:
@@ -110,6 +116,11 @@ Read individual results in `out/native.json`.
 
 [Sample results](native/sample.json) come from the 0.24.0 speech code on
 Apple silicon with macOS 27.2.1. The clip IDs index holdout.json from zero.
+Each sample's `text` is the joined recognition result. The second field in
+the corresponding holdout row is the target. Run
+`cargo test --locked replay_native_speech_sample` in desktop/src-tauri to
+check the two exact counts and replay all stored speech inputs. The original
+outputs are frozen snapshots, and the current Clean outputs are recomputed.
 All 24 clips (1.51 to 3.50 seconds) finished without a reported drop, timeout
 or engine failure. The median finalization time was 42 ms, p90 was 59 ms
 and the maximum was 118 ms. The clock starts at the call to LiveCaptions.finish

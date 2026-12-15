@@ -59,8 +59,7 @@ final class SyntheticSpeechTests: XCTestCase {
       XCTAssertEqual(done["dropped"] as? Int, 0)
       XCTAssertEqual(done["failed"] as? Bool, false)
       XCTAssertEqual(done["timedOut"] as? Bool, false)
-      XCTAssertFalse(words.isEmpty)
-      if words.isEmpty && i == 0 { return }
+      XCTAssertFalse(words.isEmpty, "No final words for synthetic clip \(i)")
     }
   }
 }
