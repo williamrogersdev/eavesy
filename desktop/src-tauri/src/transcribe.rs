@@ -210,6 +210,15 @@ pub struct Written {
     pub applied: bool,
 }
 
+/// Sentence casing must not rename a leading identifier or path. Ignore
+/// terminal periods so ordinary one-word sentences still get capitalized.
+pub(crate) fn preserve_initial_case(text: &str) -> bool {
+    text.split_whitespace().next().is_some_and(|word| {
+        let token = word.trim_end_matches(['.', ',', '!', '?', ':', ';']);
+        token.contains(['.', '_', '/']) || token.chars().skip(1).any(char::is_uppercase)
+    })
+}
+
 /// The model-free part of tidying, as the server does it: "um", "uh", "hmm"
 /// and the like go, with the comma after them, and so do "like", "you know"
 /// and "I mean" where commas set them apart as filler; spacing is tidied.
@@ -217,6 +226,9 @@ pub struct Written {
 /// corrections too.
 pub fn strip_fillers(text: &str) -> String {
     let out = drop_fillers(text);
+    if preserve_initial_case(&out) {
+        return out;
+    }
     let mut chars = out.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -260,7 +272,10 @@ pub fn drop_fillers(text: &str) -> String {
             let mark = if &caps[3] == "," || caps[3].is_empty() || terminates { before } else { &caps[3] };
             let space = if after.is_empty() || mark.is_empty() { "" } else { " " };
             // Dropped from the start of a sentence: the next word starts it.
-            let after = if terminates { after.to_uppercase() } else { after.to_string() };
+            // Group 5 contains only one character. Inspect the full word
+            // before uppercasing that character after a sentence boundary.
+            let capitalize = terminates && caps.get(5).is_some_and(|m| !preserve_initial_case(&next[m.start()..]));
+            let after = if capitalize { after.to_uppercase() } else { after.to_string() };
             format!("{mark}{space}{after}")
         }).into_owned();
         if next == out { break; }
