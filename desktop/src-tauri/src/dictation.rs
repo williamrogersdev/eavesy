@@ -439,7 +439,10 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
             (None, None) => {
                 let input = if settings.writing.spoken { crate::writing::spoken(&text) } else { text.clone() };
                 if voice == VoiceMode::Developer {
-                    (crate::vocabulary::apply_corrections(&input, &settings.writing.fixes()), None)
+                    let speller = crate::vocabulary::Speller::developer(
+                        settings.writing.fixes(), crate::vocabulary::cached_corrections(&app),
+                    );
+                    (speller.spell(&input), None)
                 } else {
                     let style = if voice == VoiceMode::Dictate { settings.writing.current_style() } else { None };
                     let mut polished = crate::transcribe::polish_dictation(&app, &input, project.as_deref(), mode, style, || send.command().is_some());

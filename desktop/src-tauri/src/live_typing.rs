@@ -274,7 +274,8 @@ fn typists() -> std::sync::MutexGuard<'static, Vec<Entry>> {
 /// Starts typing this dictation as it is heard, when the setting is on.
 pub fn start(app: &AppHandle, session_id: &str) {
     let settings = crate::settings::load(app);
-    if crate::voice_mode::mode_for(session_id).review() || !settings.type_as_you_talk() {
+    let mode = crate::voice_mode::mode_for(session_id);
+    if mode.review() || !settings.type_as_you_talk() {
         return;
     }
     let (tx, rx) = channel();
@@ -286,7 +287,12 @@ pub fn start(app: &AppHandle, session_id: &str) {
     let session_id = session_id.to_string();
     // Read once: the typed words follow the same spellings the whole dictation.
     // A fix added on the web mid-dictation reaches the next one.
-    let speller = crate::vocabulary::Speller::new(&crate::vocabulary::cached_corrections(app));
+    let account = crate::vocabulary::cached_corrections(app);
+    let speller = if mode == crate::voice_mode::VoiceMode::Developer {
+        crate::vocabulary::Speller::developer(settings.writing.fixes(), account)
+    } else {
+        crate::vocabulary::Speller::new(&account)
+    };
     std::thread::spawn(move || typist(&session_id, rx, &shared, &speller));
 }
 

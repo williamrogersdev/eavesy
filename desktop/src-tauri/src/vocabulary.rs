@@ -129,6 +129,7 @@ pub fn apply_corrections(text: &str, corrections: &[Correction]) -> String {
 pub struct Speller {
     fixes: Vec<(String, String)>,
     pattern: Option<regex::Regex>,
+    developer: bool,
 }
 
 fn phrase_key(phrase: &str) -> String {
@@ -152,12 +153,19 @@ impl Speller {
         let pattern = (!fixes.is_empty())
             .then(|| regex::Regex::new(&format!("(?i)(?:{})", alternatives.join("|"))).ok())
             .flatten();
-        Speller { fixes, pattern }
+        Speller { fixes, pattern, developer: false }
     }
 
-    /// The confirmed fixes, then the app's name.
+    /// Prefer this device for the same phrase. A single pass prevents an
+    /// account correction from spelling an already corrected identifier again.
+    pub fn developer(mut local: Vec<Correction>, account: Vec<Correction>) -> Self {
+        local.extend(account);
+        Self { developer: true, ..Self::new(&local) }
+    }
+
     pub fn spell(&self, text: &str) -> String {
-        fix_built_in_terms(&self.spell_fixes(text))
+        let fixed = self.spell_fixes(text);
+        if self.developer { fixed } else { fix_built_in_terms(&fixed) }
     }
 
     fn spell_fixes(&self, text: &str) -> String {
@@ -366,6 +374,27 @@ mod tests {
         );
         assert_eq!(apply_corrections("A gay lord box.", &fixes), "A Gaylord box.");
         assert_eq!(apply_corrections("I used C++ today.", &[fix("C++", "C#")]), "I used C# today.");
+    }
+
+    #[test]
+    fn developer_spelling_replays_native_transcripts_and_respects_boundaries() {
+        let speller = Speller::developer(
+            vec![fix("handle, save", "handleSave"), fix("UI settings, TSX", "ui/Settings.tsx"),
+                 fix("API key", "API_KEY")],
+            vec![fix("api key", "apiKey"), fix("API_KEY", "other"), fix("data tested", "data-testid")],
+        );
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../bench/voice/native/sample.json")).unwrap();
+        for (index, expected) in [
+            (15, "Update, handleSave in ui/Settings.tsx."),
+            (16, "Preserve the API_KEY placeholder."),
+            (17, "Keep data-testid on the submit button."),
+        ] {
+            assert_eq!(speller.spell(rows[index]["text"].as_str().unwrap()), expected);
+        }
+        for untouched in ["src/handleSave.ts", "handle save", "api key.com", "data tested_more", "eaves y"] {
+            assert_eq!(speller.spell(untouched), untouched);
+        }
     }
 
     #[test]
