@@ -33,7 +33,13 @@ pub fn set_delivery_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
 #[derive(Clone, Copy)]
 pub struct Stop {
     pub at: Instant,
-    pub short_hold: bool,
+    short_hold: bool,
+}
+
+impl Stop {
+    pub fn short_clean(self, voice: crate::voice_mode::VoiceMode) -> bool {
+        self.short_hold && voice == crate::voice_mode::VoiceMode::Clean
+    }
 }
 
 static STOPS: Mutex<Vec<(String, Stop)>> = Mutex::new(Vec::new());
@@ -192,7 +198,8 @@ mod tests {
         stopping("short-test");
         let stop = take_stop("short-test").unwrap();
         assert_eq!(stop.at, at);
-        assert!(stop.short_hold);
+        assert!(stop.short_clean(crate::voice_mode::VoiceMode::Clean));
+        assert!(!stop.short_clean(crate::voice_mode::VoiceMode::Dictate));
         released("long-test", Some(at - Duration::from_millis(5001)), at);
         assert!(!take_stop("long-test").unwrap().short_hold);
         stopping("tap-test");

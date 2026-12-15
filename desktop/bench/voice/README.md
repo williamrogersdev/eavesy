@@ -48,7 +48,7 @@ Do not use customer recordings for training without explicit consent.
   so this measures when it detected the words, not the first painted frame.
   A missing observation has unknown latency. The counts are independent and
   can cross log boundaries. Older builds, tap toggles and releases while
-  the microphone is still opening lack the short-hold marker and are excluded
+  the microphone is still opening do not qualify and are excluded
   from the Clean subset. Model inference and delivery worker time alone
   cannot establish the full interval.
 

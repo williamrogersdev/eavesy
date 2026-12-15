@@ -354,7 +354,7 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
         return;
     };
     // Taken even with no words, so the claim ends with its dictation.
-    let stopped = crate::performance::take_stop(session_id).map(|stop| (stop, voice));
+    let stopped = crate::performance::take_stop(session_id).map(|stop| (stop, stop.short_clean(voice)));
     let answering = crate::agents::take_answer(session_id);
     // Return was pressed to end it: held until this delivery is over, and
     // pressed again only once the finished words are in place.
@@ -570,8 +570,8 @@ pub fn deliver_dictation(app: &AppHandle, session_id: &str, text: &str) {
                 eprintln!("dictation: could not copy the text: {error}");
             }
         }
-        if let Some((stop, voice)) = stopped {
-            tracing::info!(?mode, ?voice, short_hold = stop.short_hold,
+        if let Some((stop, short_clean)) = stopped {
+            tracing::info!(?mode, short_clean,
                 stop_to_delivery_ms = stop.at.elapsed().as_millis() as u64, "dictation delivery finished");
         }
         let delivery_ms = started.elapsed().as_millis() as u64;

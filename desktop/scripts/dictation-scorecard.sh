@@ -96,7 +96,7 @@ function timings(title, values, count, limits,    parts, n, i) {
 $1 !~ /^20[0-9][0-9]-/ { next }
 /eavesy started/ { running = field("version") " " field("build") }
 since != "" && $1 < since { next }
-function short_clean() { return field("short_hold") == "true" && field("voice") == "Clean" }
+function short_clean() { return field("short_clean") == "true" }
 /dictation delivery finished/ {
   ms = field("stop_to_delivery_ms")
   if (ms ~ /^[0-9]+$/) {
@@ -148,9 +148,9 @@ END {
   timings("Stop to delivery finished (all outcomes)", finished, finished_count, "2000,4000")
   timings("Stop to first field observation", observed, observed_count, "2000,4000")
   timings("Clean release to field observation (holds up to 5 s)", clean, clean_count, "1000,2000")
-  printf "  delivery finishes logged separately: %d\n", short_finished
-  if (clean_count) printf "  under 500 ms: %d of %d observations (%s)\n", fast, clean_count, share(fast, clean_count)
-  else print "  under 500 ms: unavailable"
+  printf "  short Clean delivery finishes: %d, field observations: %d\n", short_finished, clean_count
+  if (clean_count) printf "  under 500 ms (observed only): %d of %d observations (%s)\n", fast, clean_count, share(fast, clean_count)
+  else print "  under 500 ms (observed only): unavailable"
   print "  Field checks poll every 150 ms. Missing observations have unknown latency."
   timings("Delivery worker only", delivered, delivered_count, "2000,4000")
   timings("Polish request", polished, polished_count, "2000,4000")
