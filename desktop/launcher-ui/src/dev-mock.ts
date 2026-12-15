@@ -128,7 +128,8 @@ export function installDevMock(): void {
       if (change.kind === 'voice') settings.writing.voice = change.mode;
       if (change.kind === 'approve' || change.kind === 'forget') {
         const { from, to } = change;
-        settings.writing.terms = settings.writing.terms.filter(term => term.from !== from);
+        settings.writing.terms = settings.writing.terms.filter(term => change.kind === 'approve'
+          ? term.from.toLowerCase() !== from.toLowerCase() : term.from !== from || term.to !== to);
         if (change.kind === 'approve') settings.writing.terms.unshift({ from, to, count: 0, approved: true });
       }
       return { ...settings.writing };

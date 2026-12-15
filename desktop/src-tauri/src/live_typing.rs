@@ -59,10 +59,12 @@ impl LiveField {
     }
 }
 
+type FinishedField = (LiveField, crate::vocabulary::Speller);
+
 enum Msg {
     Caption(Caption),
     /// The dictation stopped: hand back the field and what is in it.
-    Finish(SyncSender<Option<LiveField>>),
+    Finish(SyncSender<Option<FinishedField>>),
     /// The words go nowhere: take back what was typed, if untouched.
     Cancel,
 }
@@ -293,7 +295,7 @@ pub fn start(app: &AppHandle, session_id: &str) {
     } else {
         crate::vocabulary::Speller::new(&account)
     };
-    std::thread::spawn(move || typist(&session_id, rx, &shared, &speller));
+    std::thread::spawn(move || typist(&session_id, rx, &shared, speller));
 }
 
 fn register(entry: Entry) {
@@ -325,7 +327,7 @@ pub enum Typed {
     /// No words were typed: deliver as usual.
     Nothing,
     /// Words were typed into this field: replace them.
-    Field(Box<LiveField>),
+    Field(Box<LiveField>, Box<crate::vocabulary::Speller>),
     /// Words went in but can't be replaced (the typist didn't answer in
     /// time, or gave up idling), so what is in the field isn't known:
     /// pasting could double the words. Copy them instead.
@@ -337,7 +339,7 @@ pub enum Typed {
 pub fn finish(session_id: &str) -> Typed {
     let typed = finish_typing(session_id);
     // Until the delivery is over (`SendHold`), Return in that app waits.
-    if let Typed::Field(field) = &typed {
+    if let Typed::Field(field, _) = &typed {
         note_finishing(session_id, field.pid());
     }
     update_watch();
@@ -372,7 +374,7 @@ fn finish_typing(session_id: &str) -> Typed {
     // press checks `stop` first), but a press already posted may still
     // land: hence copy, never paste, in that case.
     match answer.recv_timeout(FINISH_WAIT) {
-        Ok(Some(field)) if field.has_typed() => Typed::Field(Box::new(field)),
+        Ok(Some((field, speller))) if field.has_typed() => Typed::Field(Box::new(field), Box::new(speller)),
         Ok(_) => Typed::Nothing,
         Err(_) => unknown(),
     }
@@ -415,7 +417,7 @@ enum Field {
     Stopped(Option<LiveField>),
 }
 
-fn typist(session_id: &str, rx: Receiver<Msg>, shared: &Shared, speller: &crate::vocabulary::Speller) {
+fn typist(session_id: &str, rx: Receiver<Msg>, shared: &Shared, speller: crate::vocabulary::Speller) {
     let mut heard = Heard::default();
     let mut field = Field::Unknown(None);
     let mut pace = Pace::default();
@@ -450,7 +452,7 @@ fn typist(session_id: &str, rx: Receiver<Msg>, shared: &Shared, speller: &crate:
             };
             match end {
                 Msg::Finish(reply) => {
-                    let _ = reply.send(live);
+                    let _ = reply.send(live.map(|field| (field, speller)));
                 }
                 _ => {
                     if let Some(Err(why)) = live.filter(LiveField::has_typed).map(LiveField::take_back) {
