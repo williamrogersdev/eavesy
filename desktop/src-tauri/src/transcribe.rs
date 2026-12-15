@@ -214,7 +214,12 @@ pub struct Written {
 /// terminal periods so ordinary one-word sentences still get capitalized.
 pub(crate) fn preserve_initial_case(text: &str) -> bool {
     text.split_whitespace().next().is_some_and(|word| {
-        let token = word.trim_end_matches(['.', ',', '!', '?', ':', ';']);
+        let bare = word.trim_end_matches([',', '!', '?', ':', ';']);
+        let token = bare.trim_end_matches('.');
+        // Common prose can look like a path or a dotted filename.
+        if token == "and/or" || matches!(bare, "e.g." | "i.e." | "a.m." | "p.m.") {
+            return false;
+        }
         token.contains(['.', '_', '/']) || token.chars().skip(1).any(char::is_uppercase)
     })
 }
@@ -258,13 +263,13 @@ pub fn drop_fillers(text: &str) -> String {
     // Neighbouring fillers share a separator, so one pass can miss the next.
     let mut out = text.to_string();
     loop {
-        let next = FILLER.replace_all(&out, "$1$2");
-        let next = DISCOURSE.replace_all(&next, |caps: &regex::Captures| {
+        let filtered = FILLER.replace_all(&out, "$1$2");
+        let next = DISCOURSE.replace_all(&filtered, |caps: &regex::Captures| {
             let before = &caps[1];
             let after = caps.get(5).map_or("", |m| m.as_str());
             let like = caps[2].eq_ignore_ascii_case("like");
             let start = caps.get(0).map_or(0, |m| m.start());
-            if like && (after.starts_with(|c: char| c.is_ascii_digit()) || (before == "," && !follows_a_connective(&next[..start]))) {
+            if like && (after.starts_with(|c: char| c.is_ascii_digit()) || (before == "," && !follows_a_connective(&filtered[..start]))) {
                 return caps[0].to_string();
             }
             let terminates = matches!(before, "." | "!" | "?");
@@ -274,7 +279,7 @@ pub fn drop_fillers(text: &str) -> String {
             // Dropped from the start of a sentence: the next word starts it.
             // Group 5 contains only one character. Inspect the full word
             // before uppercasing that character after a sentence boundary.
-            let capitalize = terminates && caps.get(5).is_some_and(|m| !preserve_initial_case(&next[m.start()..]));
+            let capitalize = terminates && caps.get(5).is_some_and(|m| !preserve_initial_case(&filtered[m.start()..]));
             let after = if capitalize { after.to_uppercase() } else { after.to_string() };
             format!("{mark}{space}{after}")
         }).into_owned();
@@ -618,6 +623,21 @@ fn transcode_to_wav(input: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sentence_case_distinguishes_prose_from_code() {
+        for word in ["settings.json.", "src/app.ts,", "useState", "my_var", "iOS", "a.m"] {
+            assert!(super::preserve_initial_case(word), "{word}");
+            assert_eq!(super::strip_fillers(&format!("um, {word}")), word);
+        }
+        for (word, expected) in [
+            ("e.g.", "E.g."), ("i.e.,", "I.e.,"), ("a.m.", "A.m."), ("p.m.", "P.m."),
+            ("and/or", "And/or"), ("i", "I"), ("ready.", "Ready."),
+        ] {
+            assert!(!super::preserve_initial_case(word), "{word}");
+            assert_eq!(super::strip_fillers(&format!("um, {word} this is fine")), format!("{expected} this is fine"));
+        }
+    }
+
     #[test]
     fn fillers_go_and_words_stay() {
         use super::strip_fillers;
