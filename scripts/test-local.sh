@@ -56,6 +56,7 @@ run_web() {
 }
 
 run_desktop() {
+  step "dictation timing report" bash "$ROOT/desktop/scripts/test-dictation-scorecard.sh"
   # The macOS 27 SDK's libSystem stub breaks aws-lc-sys linking; a 26.x SDK
   # works. Only applies when SDKROOT isn't already chosen.
   if [[ -z "${SDKROOT:-}" && "$(xcrun --show-sdk-version 2>/dev/null)" == 27* ]]; then

@@ -39,9 +39,18 @@ Do not use customer recordings for training without explicit consent.
   baseline uses the Rust filler filter, spoken day corrections and Clean
   formatter without user spellings or snippets. Its first sample includes
   regex initialization. No benchmark invokes a paste.
-* For release-to-delivery latency separately, use
-  `../../scripts/dictation-scorecard.sh` with isolated test logs. A model-only
-  measurement cannot establish the 500 ms experience in an app.
+* To check the 500 ms target on a supported Mac, choose Clean and dictate
+  into an accessible text field with the shortcut held for up to five seconds.
+  Use `../../scripts/dictation-scorecard.sh --since YYYY-MM-DDTHH:MM:SS`
+  with the UTC start of an isolated run. Record both the number of delivery
+  finishes and the number of field observations. Only observations count in
+  the under-500 ms fraction. The app checks for matching text every 150 ms,
+  so this measures when it detected the words, not the first painted frame.
+  A missing observation has unknown latency. The counts are independent and
+  can cross log boundaries. Older builds, tap toggles and releases while
+  the microphone is still opening do not qualify and are excluded
+  from the Clean subset. Model inference and delivery worker time alone
+  cannot establish the full interval.
 
 Keep generated data and weights under ignored `out/`. Compare the adapter
 against the desktop baseline on negation, self-corrections, technical tokens,

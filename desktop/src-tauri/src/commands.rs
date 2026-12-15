@@ -152,7 +152,7 @@ pub fn paste_text_quietly(app: &AppHandle, text: &str, ready: impl FnOnce() -> R
     ready()?;
     paste_text_with_learning(app, text, false, None)
 }
-pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool, stopped: Option<std::time::Instant>) -> Result<(), String> {
+pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool, stopped: Option<(crate::performance::Stop, bool)>) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let _ = stopped;
     let generation = {

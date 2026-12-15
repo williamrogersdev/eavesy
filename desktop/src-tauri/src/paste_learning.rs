@@ -948,7 +948,7 @@ mod mac {
     pub fn superseded() {
         GENERATION.fetch_add(1, Ordering::SeqCst);
     }
-    pub fn observe(app: AppHandle, target: Option<Target>, pasted: String, stopped: Option<std::time::Instant>) {
+    pub fn observe(app: AppHandle, target: Option<Target>, pasted: String, stopped: Option<(crate::performance::Stop, bool)>) {
         let feedback_app = app.clone();
         observe_with(
             target,
@@ -970,7 +970,7 @@ mod mac {
     fn observe_with(
         target: Option<Target>,
         pasted: String,
-        stopped: Option<std::time::Instant>,
+        stopped: Option<(crate::performance::Stop, bool)>,
         feedback: impl Fn(&str, &str) -> Result<serde_json::Value, String> + Send + 'static,
         notify: impl Fn(serde_json::Value) + Send + 'static,
     ) -> Option<std::thread::JoinHandle<()>> {
@@ -994,8 +994,9 @@ mod mac {
                 // Past the deadline the caret is no longer trusted to sit at the paste's end.
                 let late = std::time::Instant::now() >= landing;
                 if let Some(watch) = value.as_deref().and_then(|value| super::Watch::start(value, &pasted, if late { None } else { caret })) {
-                    if let Some(at) = stopped.filter(|_| GENERATION.load(Ordering::SeqCst) == generation) {
-                        tracing::info!(stop_to_visible_ms = at.elapsed().as_millis() as u64, "dictation observed in field");
+                    if let Some((stop, short_clean)) = stopped.filter(|_| GENERATION.load(Ordering::SeqCst) == generation) {
+                        tracing::info!(short_clean,
+                            stop_to_visible_ms = stop.at.elapsed().as_millis() as u64, "dictation observed in field");
                     }
                     break watch;
                 }

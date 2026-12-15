@@ -30,15 +30,38 @@ pub fn set_delivery_mode(app: AppHandle, mode: Mode) -> Result<(), String> {
 }
 
 // Keep concurrent stops separate. Cancelled or silent sessions age out.
-static STOPS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
-pub fn stopping(id: &str) {
-    let mut stops = STOPS.lock().unwrap_or_else(|e| e.into_inner());
-    stops.retain(|(_, t)| t.elapsed() < Duration::from_secs(90));
-    if !stops.iter().any(|(key, _)| key == id) {
-        stops.push((id.into(), Instant::now()));
+#[derive(Clone, Copy)]
+pub struct Stop {
+    pub at: Instant,
+    short_hold: bool,
+}
+
+impl Stop {
+    pub fn short_clean(self, voice: crate::voice_mode::VoiceMode) -> bool {
+        self.short_hold && voice == crate::voice_mode::VoiceMode::Clean
     }
 }
-pub fn take_stop(id: &str) -> Option<Instant> {
+
+static STOPS: Mutex<Vec<(String, Stop)>> = Mutex::new(Vec::new());
+
+pub fn stopping(id: &str) {
+    remember(id, Stop { at: Instant::now(), short_hold: false });
+}
+
+pub fn released(id: &str, pressed: Option<Instant>, at: Instant) {
+    let short_hold = pressed.and_then(|start| at.checked_duration_since(start))
+        .is_some_and(|held| held <= Duration::from_secs(5));
+    remember(id, Stop { at, short_hold });
+}
+
+fn remember(id: &str, stop: Stop) {
+    let mut stops = STOPS.lock().unwrap_or_else(|e| e.into_inner());
+    stops.retain(|(_, t)| t.at.elapsed() < Duration::from_secs(90));
+    if !stops.iter().any(|(key, _)| key == id) {
+        stops.push((id.into(), stop));
+    }
+}
+pub fn take_stop(id: &str) -> Option<Stop> {
     let mut stops = STOPS.lock().unwrap_or_else(|e| e.into_inner());
     let index = stops.iter().position(|(key, _)| key == id)?;
     Some(stops.swap_remove(index).1)
@@ -167,6 +190,20 @@ mod tests {
         assert!(take_stop("second-test").is_some());
         assert!(take_stop("first-test").is_some());
         assert!(take_stop("first-test").is_none());
+    }
+    #[test]
+    fn release_timing_survives_worker_stop_and_excludes_long_holds() {
+        let at = Instant::now();
+        released("short-test", Some(at - Duration::from_secs(5)), at);
+        stopping("short-test");
+        let stop = take_stop("short-test").unwrap();
+        assert_eq!(stop.at, at);
+        assert!(stop.short_clean(crate::voice_mode::VoiceMode::Clean));
+        assert!(!stop.short_clean(crate::voice_mode::VoiceMode::Dictate));
+        released("long-test", Some(at - Duration::from_millis(5001)), at);
+        assert!(!take_stop("long-test").unwrap().short_hold);
+        stopping("tap-test");
+        assert!(!take_stop("tap-test").unwrap().short_hold);
     }
     #[test]
     fn storage_walk_ignores_links() {

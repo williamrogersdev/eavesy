@@ -205,6 +205,7 @@ fn pressed(app: &AppHandle, can_hold: bool, for_eavesy: bool) {
 
 /// Ends a push-to-talk dictation; a tap leaves it running.
 fn released(app: &AppHandle) {
+    let released_at = Instant::now();
     let mut state = press();
     let started_by = state.started_by.take();
     let (active, starting) = active_session(app);
@@ -212,7 +213,7 @@ fn released(app: &AppHandle) {
         OnRelease::Nothing => {}
         OnRelease::StopWhenReady => state.stop_when_ready = true,
         OnRelease::Stop(id) => {
-            crate::performance::stopping(&id);
+            crate::performance::released(&id, started_by, released_at);
             drop(state);
             let app = app.clone();
             std::thread::spawn(move || {
