@@ -1,0 +1,4 @@
+@media (min-width: 800px) {
+  aside { width: 198px; }
+  .settings { margin-top: auto; }
+}

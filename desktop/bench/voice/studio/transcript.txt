@@ -1,0 +1,1 @@
+Make the sidebar narrower, move settings to the bottom, leave mobile unchanged.

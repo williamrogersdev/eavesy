@@ -93,7 +93,7 @@ python report.py
 The preview scripts use a temporary loopback Vite server on port 15748 and
 Playwright Chromium. Check the port is free first or set VOICE_PREVIEW_PORT. Run `node review.mjs` to
 exercise settings and reference selection. Run `node demo.mjs` with ffmpeg
-available to render a staged 30-second walkthrough to `out/demo/voice.mp4`.
-Set CHROMIUM_BIN and FFMPEG for alternate executable locations. The sample
-uses the actual review UI with synthetic bridge data and illustrates a CSS
-edit. It does not record a live coding session.
+available to render the 30-second replay to `out/demo/voice.mp4`.
+Set CHROMIUM_BIN and FFMPEG for alternate executable locations.
+See [Studio](studio/) for the actual project files, the role of synthetic
+speech and the desktop and mobile checks.
