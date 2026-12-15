@@ -1,0 +1,390 @@
+{
+  "shared_folder": [
+    {
+      "id": 4,
+      "heard": "Delete the document. Actually, no. Keep it.",
+      "text": "Keep the document.",
+      "hold_ms": 3217.679583333336,
+      "finish_ms": 44.044625,
+      "render_ms": 1169.8217500000396
+    },
+    {
+      "id": 5,
+      "heard": "Close the tab. Actually, no. Save it.",
+      "text": "Save the tab.",
+      "hold_ms": 3080.991916666676,
+      "finish_ms": 51.089334,
+      "render_ms": 1135.2322916666822
+    },
+    {
+      "id": 7,
+      "heard": "Book 4 rooms. Sorry, 7 rooms.",
+      "text": "Book 7 rooms.",
+      "hold_ms": 3774.7088333333636,
+      "finish_ms": 49.13175,
+      "render_ms": 1137.3270416666514
+    },
+    {
+      "id": 8,
+      "heard": "We need 13. Sorry, 16 windows.",
+      "text": "We need 16 windows.",
+      "hold_ms": 3392.3760416666937,
+      "finish_ms": 48.722417,
+      "render_ms": 1156.1637916666427
+    },
+    {
+      "id": 9,
+      "heard": "We meet on Sunday, actually changing to Thursday.",
+      "text": "We meet on Sunday, actually changing to Thursday.",
+      "hold_ms": 4083.5193333332995,
+      "finish_ms": 52.706375,
+      "render_ms": 1186.4335833333257
+    },
+    {
+      "id": 6,
+      "heard": "Send it to Casey. No, send it to Taylor.",
+      "text": "Send it to Taylor.",
+      "hold_ms": 3735.2105416666745,
+      "finish_ms": 49.401583,
+      "render_ms": 1124.6898750000014
+    },
+    {
+      "id": 0,
+      "heard": "Do not publish until the editor signs off.",
+      "text": "Do not publish until the editor signs off.",
+      "hold_ms": 3538.7597916666778,
+      "finish_ms": 45.769958,
+      "render_ms": 1144.7455416666799
+    },
+    {
+      "id": 1,
+      "heard": "No changes to mobile or tablet.",
+      "text": "No changes to mobile or tablet.",
+      "hold_ms": 2255.714416666649,
+      "finish_ms": 35.791667,
+      "render_ms": 1144.4016666666812
+    },
+    {
+      "id": 2,
+      "heard": "Do not disable the retry button.",
+      "text": "Do not disable the retry button.",
+      "hold_ms": 2959.2724166666358,
+      "finish_ms": 37.727792,
+      "render_ms": 1114.6010833333548
+    },
+    {
+      "id": 3,
+      "heard": "Do not remove the preview, only remove the border.",
+      "text": "Do not remove the preview, only remove the border.",
+      "hold_ms": 3393.1113333333087,
+      "finish_ms": 47.077792,
+      "render_ms": 1124.66233333339
+    },
+    {
+      "id": 10,
+      "heard": "Send a revision to Mira and Jules.",
+      "text": "Send a revision to Mira and Jules.",
+      "hold_ms": 3066.722916666663,
+      "finish_ms": 40.81925,
+      "render_ms": 1154.8150833333466
+    },
+    {
+      "id": 11,
+      "heard": "Call Ren at noon tomorrow.",
+      "text": "Call Ren at noon tomorrow.",
+      "hold_ms": 2507.0122500000025,
+      "finish_ms": 34.323542,
+      "render_ms": 1136.9241666666312
+    },
+    {
+      "id": 12,
+      "heard": "Use the value 0.25 for opacity.",
+      "text": "Use the value 0.25 for opacity.",
+      "hold_ms": 3225.2041250000048,
+      "finish_ms": 44.004666,
+      "render_ms": 1139.8644166666827
+    },
+    {
+      "id": 13,
+      "heard": "Leave 36 pixels between panels.",
+      "text": "Leave 36 pixels between panels.",
+      "hold_ms": 2880.3706250000687,
+      "finish_ms": 45.885417,
+      "render_ms": 1127.8164583333137
+    },
+    {
+      "id": 14,
+      "heard": "Keep the total below 900.",
+      "text": "Keep the total below 900.",
+      "hold_ms": 2617.679541666689,
+      "finish_ms": 35.593958,
+      "render_ms": 1126.8404583333904
+    },
+    {
+      "id": 15,
+      "heard": "Update, handle, save, and you, I settings, TSX.",
+      "text": "Update, handle, save, and you, I settings, TSX.",
+      "hold_ms": 3325.330041666689,
+      "finish_ms": 69.024916,
+      "render_ms": 1185.2654166666525
+    },
+    {
+      "id": 16,
+      "heard": "Preserve the API key placeholder.",
+      "text": "Preserve the API key placeholder.",
+      "hold_ms": 2894.183666666777,
+      "finish_ms": 50.285125,
+      "render_ms": 1149.5139999999537
+    },
+    {
+      "id": 17,
+      "heard": "Keep data tested on the submit button.",
+      "text": "Keep data tested on the submit button.",
+      "hold_ms": 2477.8358333333017,
+      "finish_ms": 40.175833,
+      "render_ms": 1133.4159583333303
+    },
+    {
+      "id": 18,
+      "heard": "Align the footer, keep the header fixed.",
+      "text": "Align the footer, keep the header fixed.",
+      "hold_ms": 3281.3791250000577,
+      "finish_ms": 45.083666,
+      "render_ms": 1130.7780833333254
+    },
+    {
+      "id": 19,
+      "heard": "Move the menu to the left. Leave the icon alone.",
+      "text": "Move the menu to the left. Leave the icon alone.",
+      "hold_ms": 4009.573375000059,
+      "finish_ms": 50.342959,
+      "render_ms": 1141.3292499998988
+    },
+    {
+      "id": 20,
+      "heard": "Remove the shadow from the card, preserve the border radius.",
+      "text": "Remove the shadow from the card, preserve the border radius.",
+      "hold_ms": 3692.764666666676,
+      "finish_ms": 62.334833,
+      "render_ms": 1247.4009166666065
+    },
+    {
+      "id": 21,
+      "heard": "Could we meet after lunch?",
+      "text": "Could we meet after lunch?",
+      "hold_ms": 2383.1277499999715,
+      "finish_ms": 35.261083,
+      "render_ms": 1125.2002499999207
+    },
+    {
+      "id": 22,
+      "heard": "Ah bring the charger.",
+      "text": "Ah bring the charger.",
+      "hold_ms": 2080.3782083332862,
+      "finish_ms": 29.720292,
+      "render_ms": 1143.5405000000856
+    },
+    {
+      "id": 23,
+      "heard": "We was at the conference.",
+      "text": "We were at the conference.",
+      "hold_ms": 1792.0347499999707,
+      "finish_ms": 32.63525,
+      "render_ms": 1142.9385833332617
+    }
+  ],
+  "direct": [
+    {
+      "id": 4,
+      "heard": "Delete the document. Actually, no. Keep it.",
+      "text": "Keep the document.",
+      "hold_ms": 3128.198500000053,
+      "finish_ms": 46.409333,
+      "render_ms": 141.47499999990032
+    },
+    {
+      "id": 5,
+      "heard": "Close the tab. Actually, no. Save it.",
+      "text": "Save the tab.",
+      "hold_ms": 2989.575875000014,
+      "finish_ms": 49.409791,
+      "render_ms": 96.92612499998177
+    },
+    {
+      "id": 7,
+      "heard": "Book 4 rooms. Sorry, 7 rooms.",
+      "text": "Book 7 rooms.",
+      "hold_ms": 2815.590208333333,
+      "finish_ms": 44.289459,
+      "render_ms": 91.47058333326186
+    },
+    {
+      "id": 8,
+      "heard": "We need 13. Sorry, 16 windows.",
+      "text": "We need 16 windows.",
+      "hold_ms": 3211.2048333333405,
+      "finish_ms": 43.005,
+      "render_ms": 92.57783333328007
+    },
+    {
+      "id": 9,
+      "heard": "We meet on Sunday, actually changing to Thursday.",
+      "text": "We meet on Sunday, actually changing to Thursday.",
+      "hold_ms": 3299.666000000002,
+      "finish_ms": 43.925334,
+      "render_ms": 88.49308333333283
+    },
+    {
+      "id": 6,
+      "heard": "Send it to Casey. No, send it to Taylor.",
+      "text": "Send it to Taylor.",
+      "hold_ms": 3067.208666666602,
+      "finish_ms": 50.094958,
+      "render_ms": 95.5842500000017
+    },
+    {
+      "id": 0,
+      "heard": "Do not publish until the editor signs off.",
+      "text": "Do not publish until the editor signs off.",
+      "hold_ms": 2589.0920000000506,
+      "finish_ms": 47.363833,
+      "render_ms": 90.65087499993751
+    },
+    {
+      "id": 1,
+      "heard": "No changes to mobile or tablet.",
+      "text": "No changes to mobile or tablet.",
+      "hold_ms": 2124.695458333349,
+      "finish_ms": 37.090791,
+      "render_ms": 76.79250000001048
+    },
+    {
+      "id": 2,
+      "heard": "Do not disable the retry button.",
+      "text": "Do not disable the retry button.",
+      "hold_ms": 2142.478541666719,
+      "finish_ms": 37.865333,
+      "render_ms": 85.46395833332099
+    },
+    {
+      "id": 3,
+      "heard": "Do not remove the preview, only remove the border.",
+      "text": "Do not remove the preview, only remove the border.",
+      "hold_ms": 3081.8843333333916,
+      "finish_ms": 48.219167,
+      "render_ms": 92.35799999999017
+    },
+    {
+      "id": 10,
+      "heard": "Send a revision to Mira and Jules.",
+      "text": "Send a revision to Mira and Jules.",
+      "hold_ms": 2132.028249999962,
+      "finish_ms": 45.562333,
+      "render_ms": 106.6710416666865
+    },
+    {
+      "id": 11,
+      "heard": "Call Ren at noon tomorrow.",
+      "text": "Call Ren at noon tomorrow.",
+      "hold_ms": 1633.4636249999903,
+      "finish_ms": 35.293667,
+      "render_ms": 72.62708333337287
+    },
+    {
+      "id": 12,
+      "heard": "Use the value 0.25 for opacity.",
+      "text": "Use the value 0.25 for opacity.",
+      "hold_ms": 3083.3939999999984,
+      "finish_ms": 47.032083,
+      "render_ms": 101.95258333328638
+    },
+    {
+      "id": 13,
+      "heard": "Leave 36 pixels between panels.",
+      "text": "Leave 36 pixels between panels.",
+      "hold_ms": 2542.27912500005,
+      "finish_ms": 41.6355,
+      "render_ms": 81.61970833327814
+    },
+    {
+      "id": 14,
+      "heard": "Keep the total below 900.",
+      "text": "Keep the total below 900.",
+      "hold_ms": 2012.1561250000468,
+      "finish_ms": 39.809166,
+      "render_ms": 75.16737499997816
+    },
+    {
+      "id": 15,
+      "heard": "Update, handle, save in UI settings, TSX.",
+      "text": "Update, handle, save in UI settings, TSX.",
+      "hold_ms": 3082.260958333336,
+      "finish_ms": 63.337042,
+      "render_ms": 103.28799999990679
+    },
+    {
+      "id": 16,
+      "heard": "Preserve the API key placeholder.",
+      "text": "Preserve the API key placeholder.",
+      "hold_ms": 2332.5687083332696,
+      "finish_ms": 45.676917,
+      "render_ms": 85.249875000045
+    },
+    {
+      "id": 17,
+      "heard": "Keep data tested on the submit button.",
+      "text": "Keep data tested on the submit button.",
+      "hold_ms": 2281.7728333333207,
+      "finish_ms": 42.432417,
+      "render_ms": 89.28512500006036
+    },
+    {
+      "id": 18,
+      "heard": "Align the footer, keep the header fixed.",
+      "text": "Align the footer, keep the header fixed.",
+      "hold_ms": 2450.0209166667446,
+      "finish_ms": 45.497708,
+      "render_ms": 98.56316666662224
+    },
+    {
+      "id": 19,
+      "heard": "Move the menu to the left. Leave the icon alone.",
+      "text": "Move the menu to the left. Leave the icon alone.",
+      "hold_ms": 3068.2270000000926,
+      "finish_ms": 49.643,
+      "render_ms": 101.68895833328406
+    },
+    {
+      "id": 20,
+      "heard": "Remove the shadow from the card, preserve the border radius.",
+      "text": "Remove the shadow from the card, preserve the border radius.",
+      "hold_ms": 3523.990000000026,
+      "finish_ms": 61.196916,
+      "render_ms": 103.53149999991729
+    },
+    {
+      "id": 21,
+      "heard": "Could we meet after lunch?",
+      "text": "Could we meet after lunch?",
+      "hold_ms": 2183.5120000000643,
+      "finish_ms": 42.035584,
+      "render_ms": 117.88408333325151
+    },
+    {
+      "id": 22,
+      "heard": "Ah bring the charger.",
+      "text": "Ah bring the charger.",
+      "hold_ms": 1615.9410416667015,
+      "finish_ms": 44.145,
+      "render_ms": 139.41733333331285
+    },
+    {
+      "id": 23,
+      "heard": "We was at the conference.",
+      "text": "We were at the conference.",
+      "hold_ms": 1558.7920833332873,
+      "finish_ms": 32.439792,
+      "render_ms": 73.97479166661469
+    }
+  ]
+}
