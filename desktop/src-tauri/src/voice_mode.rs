@@ -172,7 +172,7 @@ fn refine(input: &str) -> String {
     // Restrict cancellation to a complete, unquoted utterance with a shared
     // object. A mention in a longer sentence must not become an instruction.
     static REPAIR: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^(?:delete|remove|move|copy|rename|open|close) (the (?:file|folder|document|tab|window|branch|photo|spreadsheet))(?:[, ]+|[.] +)actually(?:[, ]+|[.] +)no(?:[, ]+|[.] +)(rename|open|close|copy|move|keep|save|archive) it[.!]?$").unwrap()
+        regex::Regex::new(r"(?i)^(?:delete|remove|move|copy|rename|open|close) (the (?:file|folder|document|tab|window|branch|photo|spreadsheet|diagram|workbook|prototype|transcript|storyboard|sketch|schedule|receipt|illustration|attachment|podcast|outline|draft|report|recording|note|image|video|slide|presentation|ticket|page|invoice|project|archive))(?:[, ]+|[.] +)actually(?:[, ]+|[.] +)no(?:[, ]+|[.] +)(rename|open|close|copy|move|keep|save|archive) it[.!]?$").unwrap()
     });
     static RECIPIENT: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"(?i)^send it to [a-z]+[,.] +no[,.] +send it to ([a-z]+)[.!]?$").unwrap()
@@ -183,10 +183,12 @@ fn refine(input: &str) -> String {
             r"(?i)^we need {N}[,.] +sorry[,.] +({N}) ([a-z]+)[.!]?$"
         )).unwrap()
     });
-    static BOOKING: LazyLock<regex::Regex> = LazyLock::new(|| {
-        const UNIT: &str = "(?:rooms|flights|seats|tickets|tables)";
+    static QUANTITY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // Only repeatable, single-word units. Restrict to common nouns to avoid
+        // interpreting identifiers, currency or free-form text as quantities.
+        const UNIT: &str = "(?:rooms|flights|seats|tickets|tables|printers|markers|cabins|monitors|towels|binders|pillows|candles|laptops|vans|pens|sandwiches|chairs|copies|desks|boxes|badges|labels|notebooks|screens|keyboards|headsets|passes|licenses)";
         regex::Regex::new(&format!(
-            r"(?i)^book {N} ({UNIT})[,.] +sorry[,.] +({N}) ({UNIT})[.!]?$"
+            r"(?i)^(book|buy|reserve|order|bring|request|prepare) {N} ({UNIT})[,.] +sorry[,.] +({N}) ({UNIT})[.!]?$"
         )).unwrap()
     });
     let mut text = REPAIR.replace(input, "$2 $1").into_owned();
@@ -194,10 +196,10 @@ fn refine(input: &str) -> String {
         text = format!("Send it to {}", &m[1]);
     } else if let Some(m) = AMOUNT.captures(input) {
         text = format!("We need {} {}", &m[1], &m[2]);
-    } else if let Some(m) = BOOKING.captures(input) {
+    } else if let Some(m) = QUANTITY.captures(input) {
         // Different units may be two separate requests.
-        if m[1].eq_ignore_ascii_case(&m[3]) {
-            text = format!("Book {} {}", &m[2], &m[3]);
+        if m[2].eq_ignore_ascii_case(&m[4]) {
+            text = format!("{} {} {}", &m[1], m[3].to_ascii_lowercase(), &m[4]);
         }
     }
     // A few unambiguous English agreement repairs. Leave quotations, code,
@@ -398,6 +400,8 @@ mod tests {
             ("Delete the document. Actually, no. Keep it.", "Keep the document."),
             ("Close the tab. Actually, no. Save it.", "Save the tab."),
             ("Send it to Casey. No, send it to Taylor.", "Send it to Taylor."),
+            ("Order 3 headsets. Sorry. 5 headsets.", "Order 5 headsets."),
+            ("Delete the recording. Actually, no. Keep it.", "Keep the recording."),
             ("Book 4 rooms. Sorry, 7 rooms.", "Book 7 rooms."),
             ("We need 13. Sorry, 16 windows.", "We need 16 windows."),
             ("Book two flights, sorry, three flights", "Book three flights."),
@@ -414,6 +418,11 @@ mod tests {
             }
         }
         for input in [
+            "Order 3 headsets. Sorry. 5 keyboards.",
+            "Order 3 headsets. Sorry. 5 headsets tomorrow.",
+            "Order 3 dollars. Sorry. 5 dollars.",
+            "Order 2 API_KEYS. Sorry. 5 API_KEYS.",
+            "Do not order 2 laptops. Sorry. 4 laptops.",
             "Book 4 rooms. Sorry, 7 flights.",
             "Book 4 rooms. Sorry, 7 rooms for next week.",
             "Do not delete the document. Actually, no. Keep it.",
@@ -425,6 +434,32 @@ mod tests {
         ] {
             assert_eq!(VoiceMode::Clean.format(input), input);
         }
+    }
+
+    #[test]
+    fn replay_paired_corrections() {
+        // Each synthetic correction has a related sentence that must stay intact.
+        let rows: Vec<[String; 7]> =
+            serde_json::from_str(include_str!("../../bench/voice/paired.json")).unwrap();
+        assert_eq!(rows.len(), 48);
+        let mut exact = [0; 3];
+        let mut protected = 0;
+        for [text, target, group, parakeet, whisper, p_expected, w_expected] in rows {
+            if group == "protected" {
+                protected += 1;
+            }
+            let variants = [(&text, &target), (&parakeet, &p_expected), (&whisper, &w_expected)];
+            for (i, (source, expected)) in variants.into_iter().enumerate() {
+                let words = crate::transcribe::strip_fillers(&crate::writing::spoken(source));
+                let output = VoiceMode::Clean.format(&words);
+                assert_eq!(&output, expected, "unexpected rewrite for {source}");
+                if group != "protected" && output == target {
+                    exact[i] += 1;
+                }
+            }
+        }
+        assert_eq!(protected, 24);
+        assert_eq!(exact, [24, 22, 16]);
     }
 
     #[test]
