@@ -9,7 +9,10 @@ punctuation and lowercase “settings”. The captions follow the spoken script.
 The Eavesy launcher’s Show & Tell review ran in preview mode
 with a screenshot of Studio and a sample design note. Selecting the note
 added the 198 px requirement to the [copied request](request.md).
-The [Codex edit](changes.css) applies that requirement to the desktop layout. The original 300 px sidebar is in [base.css](base.css).
+The [sample stylesheet](changes.css) sets the sidebar to 198 px at browser
+widths of 800 px and above. [The original layout](base.css) uses a 300 px
+desktop sidebar. The replay loads these files from disk. It does not call
+Codex or record a live session.
 
 The [video generator](../demo.mjs) replays the edit from those files. It
 uses a preset transcript and reference, so it does not measure live Mac
