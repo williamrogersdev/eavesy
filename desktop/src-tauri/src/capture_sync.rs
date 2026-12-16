@@ -166,6 +166,15 @@ struct SyncState {
     note_changes_since: Option<i64>,
     #[serde(default)]
     note_changes_after: Option<String>,
+    /// Notes whose synced mark may be false: builds before the server took
+    /// edits to notes made elsewhere recorded a refused edit as synced. Each is
+    /// sent once with a base that matches nothing, so the server answers either
+    /// `unchanged` or with its own text, and the Mac's text is never overwritten.
+    #[serde(default)]
+    recheck: BTreeSet<String>,
+    /// The one-time pass that fills `recheck` has run.
+    #[serde(default)]
+    rechecked_refused_edits: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -327,6 +336,30 @@ struct EditItem {
     base: Option<String>,
 }
 
+/// A base no text hashes to: the server then compares the text itself.
+const NO_BASE_MATCH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Once, after an upgrade: every note brought in by the server's id whose text
+/// is marked synced is checked again, because builds before this one marked an
+/// edit the server refused (400) as synced. Runs before the first pull of
+/// changes, which would otherwise write the server's text over the lost edit.
+fn mark_refused_edits_for_recheck(state: &mut SyncState) {
+    if state.rechecked_refused_edits {
+        return;
+    }
+    let suspect: Vec<String> = state
+        .pulled
+        .iter()
+        .filter(|id| id.starts_with("cap_") && state.note_hashes.contains_key(*id))
+        .cloned()
+        .collect();
+    for id in suspect {
+        state.edited.insert(id.clone());
+        state.recheck.insert(id);
+    }
+    state.rechecked_refused_edits = true;
+}
+
 /// Notes edited here to send this pass.
 struct EditPlan {
     items: Vec<EditItem>,
@@ -336,7 +369,11 @@ struct EditPlan {
 /// wait. Notes with nothing new to send leave the queue. Once per launch and
 /// once a day every shared note is checked, for an edit whose mark was lost.
 fn plan_edits<R: Runtime>(app: &AppHandle<R>, credential: &str, now: i64) -> Result<Option<EditPlan>, String> {
-    let state = load_state(app)?;
+    let mut state = load_state(app)?;
+    if !state.rechecked_refused_edits {
+        update_state(app, mark_refused_edits_for_recheck)?;
+        state = load_state(app)?;
+    }
     if state.paused_until.is_some_and(|until| now < until) {
         return Ok(None);
     }
@@ -373,6 +410,11 @@ fn plan_edits<R: Runtime>(app: &AppHandle<R>, credential: &str, now: i64) -> Res
             continue;
         };
         let hash = text_hash(&text);
+        // Its synced mark is not trusted: the server decides whether this text is new.
+        if state.recheck.contains(id) {
+            items.push(EditItem { recording, text, base: Some(NO_BASE_MATCH.to_string()) });
+            continue;
+        }
         let base = synced_hash(&state, &recording);
         if base.as_deref() == Some(hash.as_str()) {
             settled.push(id.clone());
@@ -390,6 +432,7 @@ fn plan_edits<R: Runtime>(app: &AppHandle<R>, credential: &str, now: i64) -> Res
         update_state(app, |state| {
             for id in &settled {
                 state.edited.remove(id);
+                state.recheck.remove(id);
             }
             if swept {
                 state.edits_swept_at = Some(now);
@@ -428,6 +471,7 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root
                     update_state(&app, |state| {
                         state.unsent_edits.remove(&id);
                         state.conflict_copies.remove(&id);
+                        state.recheck.remove(&id);
                         state.note_hashes.insert(id, hash)
                     })
                 })
@@ -439,7 +483,13 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root
             Ok(PutOutcome::Refused) => {
                 tracing::warn!(%id, "capture sync: the server refused a note edit; it stays on this Mac");
                 let app = app.clone();
-                crate::sync::blocking(move || update_state(&app, |state| state.unsent_edits.insert(id, hash))).await?;
+                crate::sync::blocking(move || {
+                    update_state(&app, |state| {
+                        state.recheck.remove(&id);
+                        state.unsent_edits.insert(id, hash)
+                    })
+                })
+                .await?;
             }
             Ok(PutOutcome::Conflict { text, sha256 }) => {
                 let (app, root) = (app.clone(), root.to_path_buf());
@@ -559,6 +609,7 @@ fn keep_both<R: Runtime>(
     update_state(app, |state| {
         state.conflict_copies.remove(id);
         state.unsent_edits.remove(id);
+        state.recheck.remove(id);
     })?;
     if let Err(error) = app.emit("recordings:updated", ()) {
         tracing::warn!("capture sync: could not announce a kept edit: {error}");
@@ -678,7 +729,8 @@ async fn apply_edit<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, chan
         let (app, id) = (app.clone(), id.clone());
         crate::sync::blocking(move || -> Result<Option<(String, Option<String>)>, String> {
             let state = load_state(&app)?;
-            if state.dismissed.contains(&id) {
+            // Not yet checked against the server: its text may be an edit an older build lost track of.
+            if state.dismissed.contains(&id) || state.recheck.contains(&id) {
                 return Ok(None);
             }
             let Some(recording) = store::get(&app, &id)?.filter(|recording| recording.source == "note") else {
@@ -1626,6 +1678,101 @@ mod tests {
         let state = load_state(handle).unwrap();
         assert!(state.edited.contains(server_id.as_str()) && !state.note_hashes.contains_key(server_id.as_str()));
         drop(api);
+    }
+
+    /// What a build from before the server took edits by its id left behind: an
+    /// edit the server refused (400), recorded as synced all the same.
+    fn edit_an_older_build_lost(handle: &AppHandle<MockRuntime>, root: &Path, id: &str, pulled: &str, edited: &str) {
+        server_note(handle, root, id, pulled);
+        store::save_preview_transcript(handle, id, edited).unwrap();
+        let (id, hash) = (id.to_string(), sha(edited));
+        update_state(handle, move |state| {
+            state.edited.remove(&id);
+            state.rechecked_refused_edits = false;
+            state.note_hashes.insert(id, hash)
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn after_an_upgrade_an_edit_an_older_build_wrongly_marked_synced_is_sent_and_kept() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        edit_an_older_build_lost(handle, &root, &server_id, "first", "first, edited on the Mac");
+        let server = MockServer::start().await;
+        // Edited on the web since: the server's text is newer than the Mac's.
+        Mock::given(method("PUT"))
+            .and(path("/api/devices/captures"))
+            .and(header("x-client-capture-id", server_id.as_str()))
+            .and(header("x-base-sha256", NO_BASE_MATCH))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({ "text": "first, edited on the web", "sha256": sha("first, edited on the web") })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1);
+        assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first, edited on the web"));
+        let copies = notes_titled(handle, "Note (this Mac's version)");
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].transcript.as_deref(), Some("first, edited on the Mac"));
+        let state = load_state(handle).unwrap();
+        assert!(state.recheck.is_empty() && state.rechecked_refused_edits);
+        // Checked once: the next pass sends nothing.
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn after_an_upgrade_a_note_the_server_already_has_is_left_alone() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        // Its mark was right: the text here is the server's.
+        edit_an_older_build_lost(handle, &root, &server_id, "first", "first, edited on the web");
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": server_id, "updatedAt": 2, "unchanged": true })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        send_edits(handle, &api, "token", &root).await.unwrap();
+        assert!(notes_titled(handle, "Note (this Mac's version)").is_empty());
+        assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first, edited on the web"));
+        assert!(load_state(handle).unwrap().recheck.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_note_waiting_for_its_recheck_is_not_overwritten_by_a_pull() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        edit_an_older_build_lost(handle, &root, &server_id, "first", "first, edited on the Mac");
+        update_state(handle, mark_refused_edits_for_recheck).unwrap();
+        let change = CloudNoteChange { id: server_id.clone(), client_capture_id: None, updated_at: Some(2) };
+        let api = Api::new("http://unused".to_string()).unwrap();
+        assert!(!apply_edit(handle, &api, "token", &change).await.unwrap());
+        assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first, edited on the Mac"));
+    }
+
+    #[test]
+    fn the_recheck_covers_only_notes_brought_in_by_the_servers_id_and_runs_once() {
+        let mut state = SyncState::default();
+        for id in ["cap_01HZZZZZZZZZZZZZZZZZZZZZZZ", "0b6f1c1e-6a7e-4c2a-9a63-6c9f0b1d2e3f", "cap_01HYYYYYYYYYYYYYYYYYYYYYYY"] {
+            state.pulled.insert(id.to_string());
+        }
+        state.note_hashes.insert("cap_01HZZZZZZZZZZZZZZZZZZZZZZZ".into(), sha("x"));
+        state.note_hashes.insert("0b6f1c1e-6a7e-4c2a-9a63-6c9f0b1d2e3f".into(), sha("y"));
+        mark_refused_edits_for_recheck(&mut state);
+        assert_eq!(state.recheck.iter().map(String::as_str).collect::<Vec<_>>(), ["cap_01HZZZZZZZZZZZZZZZZZZZZZZZ"]);
+        state.recheck.clear();
+        mark_refused_edits_for_recheck(&mut state);
+        assert!(state.recheck.is_empty());
     }
 
     #[tokio::test]
