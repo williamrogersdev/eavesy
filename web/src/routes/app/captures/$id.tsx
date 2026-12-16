@@ -101,6 +101,8 @@ function CaptureDetailPage() {
                 {data.durationSec ? ` · ${formatDuration(data.durationSec * 1000)}` : ''}
                 {data.width && data.height ? ` · ${data.width}×${data.height}` : ''}
                 {data.kind === 'note' && data.source === 'web' && data.appName ? ` · Saved by ${data.appName}` : ''}
+                {/* Saved before Eavesy recorded who saves a web note: you or an assistant, and it does not guess. */}
+                {data.authorRecorded === false ? ' · Author not recorded' : ''}
                 {/* A note can be added to later, by its assistant or by hand: say when it last changed. */}
                 {data.kind === 'note' && data.updatedAt && data.updatedAt - data.createdAt > 60_000
                   ? ` · Updated ${new Date(data.updatedAt).toLocaleString()}`

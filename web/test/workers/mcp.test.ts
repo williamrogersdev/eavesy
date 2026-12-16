@@ -1019,8 +1019,11 @@ describe('MCP write tools', () => {
     ).bind(id, source, `users/user_mcp/captures/${id}.md`, appName, owner).run();
     // Saved before the owner was recorded, under this very connection's name: it may be a namesake's, so it is refused.
     await insert('cap_legacy', 'web', 'Claude', null);
-    // Written by the user on a Mac, and in the web app.
+    // Written by the user on a Mac, and in the web app's note composer.
     await insert('cap_mac', 'mac', null, null);
+    await insert('cap_person', 'web', null, null);
+    await testEnv.DB.prepare(`UPDATE captures SET note_author = 'person' WHERE id = 'cap_person'`).run();
+    // A web note from before either was recorded: the user's or an assistant's, not known which.
     await insert('cap_web', 'web', null, null);
     // Another connection's, and one whose connection has since been removed.
     await insert('cap_other', 'web', 'Claude', 'mcp_someone_else');
@@ -1029,13 +1032,16 @@ describe('MCP write tools', () => {
 
     expect(await call(token, 'get', { id: 'cap_legacy' })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
     expect(await error(token, 'update_note', { id: 'cap_legacy', text: 'x' })).toContain('before Eavesy recorded which connection');
-    for (const id of ['cap_mac', 'cap_web', 'cap_other', 'cap_forged']) {
+    expect(await error(token, 'update_note', { id: 'cap_web', text: 'x' })).toContain('before Eavesy recorded');
+    expect(await call(token, 'get', { id: 'cap_web' })).toMatchObject({ author_recorded: false });
+    expect((await call(token, 'get', { id: 'cap_person' })).author_recorded).toBeUndefined();
+    for (const id of ['cap_mac', 'cap_person', 'cap_other', 'cap_forged']) {
       expect(await error(token, 'update_note', { id, text: 'x' })).toContain('not saved by this connection');
     }
     const human = await call(token, 'get', { id: 'cap_mac' });
     expect(human.saved_by).toBeUndefined();
     expect(human.saved_by_this_connection).toBeUndefined();
-    expect(await row(`SELECT count(*) AS n FROM captures WHERE transcript = 'mine'`)).toEqual({ n: 5 });
+    expect(await row(`SELECT count(*) AS n FROM captures WHERE transcript = 'mine'`)).toEqual({ n: 6 });
     // A refused call spends none of the day's allowance.
     expect(await row(`SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'budget:user:capture:%'`)).toEqual({ n: 0 });
 

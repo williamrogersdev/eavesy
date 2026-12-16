@@ -19,6 +19,8 @@ export interface CaptureItem {
   transcriptStatus: 'none' | 'pending' | 'processing' | 'complete' | 'failed';
   transcriptError: string | null;
   appName?: string | null;
+  /** False on a web note saved before Eavesy recorded whether the user or an assistant saved it. */
+  authorRecorded?: boolean;
   bundleId?: string | null;
   windowTitle?: string | null;
   pageUrl?: string | null;
@@ -126,6 +128,7 @@ function parseCaptureItem(value: unknown): CaptureItem | null {
     transcriptStatus: value.transcriptStatus,
     transcriptError: nullableString(value.transcriptError),
     appName: nullableString(value.appName),
+    ...(value.authorRecorded === false ? { authorRecorded: false } : {}),
     bundleId: nullableString(value.bundleId),
     windowTitle: nullableString(value.windowTitle),
     pageUrl: nullableString(value.pageUrl),

@@ -432,6 +432,12 @@ export const captures = sqliteTable(
      * column existed, whose owner is unknown, and on everything a person captured.
      */
     savedByConnectionId: text('saved_by_connection_id'),
+    /**
+     * 'person' on a note a person wrote in Eavesy (the web note composer). A web note with neither this
+     * nor savedByConnectionId was saved before either was recorded, by the user or by an assistant:
+     * which one is not known, and is never guessed.
+     */
+    noteAuthor: text('note_author'),
     bundleId: text('bundle_id'),
     windowTitle: text('window_title'),
     pageUrl: text('page_url'),

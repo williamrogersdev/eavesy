@@ -193,3 +193,36 @@ describe('a Mac edit that started from older text', () => {
     expect((await macPut(mac, saved.id, 'edited', await sha256(body))).status).toBe(200);
   });
 });
+
+describe('who saved a web note', () => {
+  it('a note saved before that was recorded is labelled so, never taken for the user or an assistant, and stays read-only to connections', async () => {
+    await insertDeviceActor(USER, 'device_owner');
+    const token = await mintWriteKey();
+    // As save_note stored it before this branch: a web note with no connection and no author.
+    await testEnv.AUDIO_BUCKET.put('legacy/note.md', 'an old agent log');
+    await testEnv.DB.prepare(
+      `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, created_at, updated_at)
+       VALUES ('cap_01JLEGACY0000000000000000A', ?, 'note', 'note', 'web', 'Old log', 'legacy/note.md', 'text/markdown', 16, 'an old agent log', 'complete', 1, 1)`,
+    ).bind(USER).run();
+
+    const got = await tool<{ author_recorded?: boolean; saved_by?: string }>(token, 'get', { id: 'cap_01JLEGACY0000000000000000A' });
+    expect(got.author_recorded).toBe(false);
+    expect(got.saved_by).toBeUndefined();
+    const page = (await (await call(CaptureRoute, 'GET', '/api/captures/cap_01JLEGACY0000000000000000A', {}, { id: 'cap_01JLEGACY0000000000000000A' })).json()) as { authorRecorded?: boolean };
+    expect(page.authorRecorded).toBe(false);
+    await expect(tool(token, 'update_note', { id: 'cap_01JLEGACY0000000000000000A', text: 'more' })).rejects.toThrow('saved before Eavesy recorded');
+    expect(await stored('cap_01JLEGACY0000000000000000A')).toBe('an old agent log');
+  });
+
+  it('a note a person wrote on the web is marked as theirs, and a connection still cannot change it', async () => {
+    await insertDeviceActor(USER, 'device_owner');
+    const token = await mintWriteKey();
+    const made = (await (await call(CapturesRoute, 'POST', '/api/captures', json({ text: 'mine' }))).json()) as { id: string };
+    expect(await row('SELECT note_author FROM captures WHERE id = ?', made.id)).toEqual({ note_author: 'person' });
+    const got = await tool<{ author_recorded?: boolean }>(token, 'get', { id: made.id });
+    expect(got.author_recorded).toBeUndefined();
+    const page = (await (await call(CaptureRoute, 'GET', `/api/captures/${made.id}`, {}, { id: made.id })).json()) as { authorRecorded?: boolean };
+    expect(page.authorRecorded).toBeUndefined();
+    await expect(tool(token, 'update_note', { id: made.id, text: 'more' })).rejects.toThrow('not saved by this connection');
+  });
+});

@@ -51,6 +51,10 @@ export const Route = createFileRoute('/api/captures/$id')({
           transcriptStatus: capture.transcriptStatus,
           transcriptError: capture.transcriptError,
           appName: capture.appName,
+          // A web note saved before Eavesy recorded whether the user or an assistant saved it.
+          ...(capture.kind === 'note' && capture.source === 'web' && !capture.appName && !capture.savedByConnectionId && !capture.noteAuthor
+            ? { authorRecorded: false }
+            : {}),
           bundleId: capture.bundleId,
           windowTitle: capture.windowTitle,
           pageUrl: capture.pageUrl,

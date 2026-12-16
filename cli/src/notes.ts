@@ -49,6 +49,8 @@ interface Item extends Saved {
   created_at: string;
   text?: string | null;
   saved_by_this_connection?: boolean;
+  /** False on a web note saved before Eavesy recorded who saves one: the user or an assistant. */
+  author_recorded?: boolean;
 }
 
 /** The API's address: Eavesy's own, or a local one for development. Anything else never gets the key. */
@@ -179,7 +181,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       if (item.kind !== 'note') throw new NoteError(`${id} is not a note.`);
       print(
         item,
-        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : 'you'}\nupdated: ${item.updated_at ?? item.created_at}\n\n${(item.text ?? '').trimEnd()}\n`,
+        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : 'you'}\nupdated: ${item.updated_at ?? item.created_at}\n\n${(item.text ?? '').trimEnd()}\n`,
       );
       return 0;
     }
@@ -195,7 +197,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       else if (shown.length === 0) io.err('No notes.\n');
       else {
         for (const item of shown) {
-          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : 'you';
+          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : 'you';
           io.out(`${item.id}  ${item.created_at.slice(0, 16).replace('T', ' ')}  ${(item.project ?? '-').padEnd(14)}  ${who.padEnd(10)}  ${item.title}\n`);
         }
       }

@@ -477,6 +477,13 @@
       "when": 1797398392381,
       "tag": "0067_note_saved_by_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797402578958,
+      "tag": "0068_note_author",
+      "breakpoints": true
     }
   ]
 }

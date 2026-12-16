@@ -1455,7 +1455,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       // Only its own notes, by the connection's id and never its name: two connections may share a name, and
       // a name can change. What the user wrote or another connection saved is theirs, and "Saved by" stays true.
       if (note.source !== 'web' || note.savedByConnectionId !== token.id) {
-        const unknownOwner = note.source === 'web' && note.appName && !note.savedByConnectionId;
+        // Saved before Eavesy recorded who saves a web note: the user or an assistant, which is not known.
+        const unknownOwner = note.source === 'web' && !note.savedByConnectionId && note.noteAuthor !== 'person';
         throw new UserFacingError(
           (unknownOwner
             ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
@@ -1940,7 +1941,8 @@ interface VectorMatch {
 type CaptureRow = Pick<
   typeof schema.captures.$inferSelect,
   'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl' | 'source'
->;
+> &
+  Partial<Pick<typeof schema.captures.$inferSelect, 'savedByConnectionId' | 'noteAuthor'>>;
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
   // Own projects first, so a name shared with a team project picks the user's own.
@@ -2075,9 +2077,16 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     ...(c.appName ? { app_name: c.appName } : {}),
     // A note an assistant saved names its connection. Whether it is this connection's own is added by get.
     ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
+    // Saved before Eavesy recorded who saves a web note: by the user or by an assistant, not known which.
+    ...(unrecordedAuthor(c) ? { author_recorded: false } : {}),
     ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
     ...(c.pageUrl ? { page_url: c.pageUrl } : {}),
   };
+}
+
+/** A web note saved before Eavesy recorded whether a person or which connection saved it. Undefined fields are not known to be missing. */
+function unrecordedAuthor(c: CaptureRow): boolean {
+  return c.kind === 'note' && c.source === 'web' && !c.appName && c.savedByConnectionId === null && c.noteAuthor === null;
 }
 
 /** Whitespace folded, cut to EXCERPT_CHARS. */

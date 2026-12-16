@@ -44,6 +44,8 @@ export async function createNote(args: { userId: string; text: string; title?: s
       kind: 'note',
       captureMode: 'note',
       source: 'web',
+      // Written by the person in Eavesy, so it is never taken for an assistant's note saved before that was recorded.
+      noteAuthor: 'person',
       title,
       r2Key,
       contentType: 'text/markdown',
