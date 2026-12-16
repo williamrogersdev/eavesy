@@ -18,6 +18,8 @@ mod live_transcript;
 mod live_edit;
 mod live_typing;
 mod local_mcp;
+#[cfg(target_os = "macos")]
+mod workspace_mcp;
 mod visual;
 mod commands;
 mod diagnostics;
@@ -92,6 +94,8 @@ use tauri::{Emitter, Manager};
 pub fn run() {
     // Claude Code hooks run this binary; they must not start the app.
     if agents::hook::maybe_run() { return; }
+    #[cfg(target_os = "macos")]
+    if workspace_mcp::maybe_run() { return; }
     if walkthrough_agent::maybe_run() { return; }
     #[cfg(target_os = "linux")]
     linux::choose_display();
@@ -289,6 +293,7 @@ pub fn run() {
             spotlight::spotlight_show,
             spotlight::export_activity,
             local_mcp::get_local_mcp_info,
+            local_mcp::set_workspace_stdio,
             screenshot_watcher::get_screenshot_folder,
             screenshot_watcher::set_auto_import_screenshots,
             fs_writer::write_meeting_folder,

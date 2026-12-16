@@ -225,6 +225,13 @@ async fn handle(app: AppHandle, stream: UnixStream) {
         return;
     }
     let mut stream = reader.into_inner();
+    #[cfg(target_os = "macos")]
+    if let Some(request) = line.strip_prefix(crate::workspace_mcp::PREFIX) {
+        if request.ends_with('\n') {
+            crate::workspace_mcp::answer(&app, stream, request).await;
+        }
+        return;
+    }
     let Ok(message) = serde_json::from_str::<HookMessage>(line.trim()) else {
         let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
         return;

@@ -442,6 +442,8 @@ private struct Screen {
             detail.stringValue = "\(index + 1) / \(count)    \(button.name)"
             let needsReview = reviewNeeded(plan: plan, step: index, display: screen.display)
             let routine = routineButton(bundle: app.bundleIdentifier, path: app.bundleURL?.path, name: name)
+            // Calculator steps are generated from arithmetic and checked against
+            // the expected result. Keep the existing nonzero-display review.
             if (needsReview || (agentProposed && !isMath)) && !routine {
                 try await review {
                     guard app.isActive else { throw DoError("Focus changed. Stopped.") }

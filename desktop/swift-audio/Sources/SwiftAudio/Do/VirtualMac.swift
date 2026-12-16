@@ -49,13 +49,11 @@ import Foundation
     }
 
     private func sendCancellation() {
-        guard let pipe, let channel else { notify(.disconnected); return }
+        guard let pipe, channel != nil else { notify(.disconnected); return }
+        // A live guest can take time to stop. Only its reply or a transport
+        // failure can resolve the request, even after the user closes Watch.
         do { try pipe.fileHandleForWriting.write(contentsOf: Data("cancel-draft\n".utf8)) }
-        catch { notify(.disconnected); return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            if self?.channel === channel { self?.notify(.disconnected) }
-        }
+        catch { notify(.disconnected) }
     }
 
     static var executable: URL? {
