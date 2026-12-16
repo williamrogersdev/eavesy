@@ -486,6 +486,10 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root
                 crate::sync::blocking(move || {
                     update_state(&app, |state| {
                         state.recheck.remove(&id);
+                        // A mark that says this very text is synced is false: dropped, so no change from elsewhere replaces it.
+                        if state.note_hashes.get(&id) == Some(&hash) {
+                            state.note_hashes.remove(&id);
+                        }
                         state.unsent_edits.insert(id, hash)
                     })
                 })
@@ -596,7 +600,9 @@ fn keep_both<R: Runtime>(
         return Ok(());
     }
     let copied = load_state(app)?.conflict_copies.get(id).is_some_and(|hash| hash == mine_hash);
-    if !copied && mine_hash != theirs_hash {
+    // Everything this Mac has is already in the newer text (an agent appended to it): a copy would only hold older text.
+    let covered = theirs.contains(mine.trim());
+    if !copied && !covered && mine_hash != theirs_hash {
         let title = format!("{} (this Mac's version)", recording.title.trim());
         let copy = write_local_note(app, root, &title, mine)?;
         tracing::info!(%id, %copy, "capture sync: kept this Mac's edit as its own note; the note took the newer text");
@@ -1744,6 +1750,53 @@ mod tests {
         assert!(notes_titled(handle, "Note (this Mac's version)").is_empty());
         assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first, edited on the web"));
         assert!(load_state(handle).unwrap().recheck.is_empty());
+    }
+
+    #[tokio::test]
+    async fn after_an_upgrade_a_note_an_agent_only_added_to_takes_the_newer_text_without_a_copy() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        // The Mac was merely behind: its text is all in the server's.
+        edit_an_older_build_lost(handle, &root, &server_id, "first", "first");
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({ "text": "first\n\nadded by an agent", "sha256": sha("first\n\nadded by an agent") })))
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        send_edits(handle, &api, "token", &root).await.unwrap();
+        assert!(notes_titled(handle, "Note (this Mac's version)").is_empty());
+        assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first\n\nadded by an agent"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_recheck_drops_the_false_synced_mark_so_a_pull_never_overwrites_the_edit() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        edit_an_older_build_lost(handle, &root, &server_id, "first", "first, edited on the Mac");
+        let server = MockServer::start().await;
+        // A server that does not take edits by its id yet answers 400.
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({ "error": "invalid x-client-capture-id" })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/devices/captures/{server_id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"first, edited on the web".to_vec()))
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        send_edits(handle, &api, "token", &root).await.unwrap();
+        assert!(!load_state(handle).unwrap().note_hashes.contains_key(&server_id));
+        let change = CloudNoteChange { id: server_id.clone(), client_capture_id: None, updated_at: Some(3) };
+        assert!(!apply_edit(handle, &api, "token", &change).await.unwrap());
+        assert_eq!(store::get(handle, &server_id).unwrap().unwrap().transcript.as_deref(), Some("first, edited on the Mac"));
     }
 
     #[tokio::test]

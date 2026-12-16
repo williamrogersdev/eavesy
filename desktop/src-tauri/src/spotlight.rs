@@ -1506,6 +1506,12 @@ pub fn choose_app(apps: &[MacApp], target: &str) -> AppChoice {
     if rival {
         let mut candidates = vec![app.clone()];
         candidates.extend(others);
+        // The app that carries the name as a word is always offered, however far down it ranks.
+        for (_, other) in by_name.iter().skip(1).filter(|(_, other)| has_word(&other.name, trimmed)) {
+            if !candidates.iter().any(|c| c.path == other.path) {
+                candidates.push((*other).clone());
+            }
+        }
         return AppChoice::Unclear { candidates };
     }
     if alone || (best >= CLEAR_NAME_SCORE && best - next >= CLEAR_NAME_LEAD) {
@@ -1907,6 +1913,22 @@ mod tests {
         // A short name only one app carries still opens it.
         assert_eq!(chosen("zoom").as_deref(), Some("zoom.us"));
         assert_eq!(chosen("teams").as_deref(), Some("Microsoft Teams"));
+    }
+
+    #[test]
+    fn the_app_that_carries_the_name_as_a_word_is_offered_however_far_down_it_ranks() {
+        let apps = installed(&[
+            ("WordPress", "a.wordpress"),
+            ("Wordle", "a.wordle"),
+            ("WordWeb", "a.wordweb"),
+            ("Wordsmith", "a.wordsmith"),
+            ("WordLens", "a.wordlens"),
+            ("Microsoft Word", "com.microsoft.Word"),
+        ]);
+        match choose_app(&apps, "word") {
+            AppChoice::Unclear { candidates } => assert!(candidates.iter().any(|a| a.name == "Microsoft Word"), "{candidates:?}"),
+            other => panic!("word should not pick an app: {other:?}"),
+        }
     }
 
     #[test]
