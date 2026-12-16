@@ -1,3 +1,4 @@
+import { findFreight, FreightError } from '@/server/freight';
 import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 import { getD1 } from '@/db/client';
@@ -11,6 +12,7 @@ import { openLivePage, saveNote } from '@/server/browser-handoff';
 
 const page = { id: z.string().uuid(), index: z.number().int().min(0).max(49), url: z.string().max(300) };
 const action = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('discover'), city: z.string().max(60), state: z.string().max(2), category: z.string().max(20) }),
   z.object({ action: z.literal('live'), ...page }),
   z.object({ action: z.literal('note'), ...page, text: z.string().trim().min(1).max(4000) }),
   z.object({ action: z.literal('prepare'), urls: z.array(z.string().max(300)).min(1).max(50) }),
@@ -38,6 +40,9 @@ export const Route = createFileRoute('/api/browser-jobs')({
         if (!parsed.success) return Response.json({ error: 'Check the addresses and try again.' }, { status: 400 });
         const input = parsed.data;
         try {
+          if (input.action === 'discover') {
+            return Response.json(await findFreight(getD1(), actor.userId, input), { headers: { 'cache-control': 'private, no-store' } });
+          }
           if (input.action === 'live') {
             return await openLivePage(getD1(), actor.userId, input, getCloudflareContext<{ BROWSER: BrowserWorker }>().env.BROWSER);
           }
@@ -51,7 +56,7 @@ export const Route = createFileRoute('/api/browser-jobs')({
           await decideBrowserJob(getD1(), actor.userId, input.id, input.action, (jobId) => enqueue({ kind: 'browser-job', jobId }));
           return Response.json({ ok: true });
         } catch (error) {
-          if (error instanceof BrowserJobError) return Response.json({ error: error.message }, { status: 400 });
+          if (error instanceof BrowserJobError || error instanceof FreightError) return Response.json({ error: error.message }, { status: 400 });
           throw error;
         }
       },

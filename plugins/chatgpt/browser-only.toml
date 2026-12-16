@@ -1,4 +1,4 @@
 [mcp_servers.eavesy-browser]
 url = "https://mcp.eavesy.com"
 scopes = ["read", "write"]
-enabled_tools = ["cloud_browser_propose", "cloud_browser_status", "cloud_browser_stop"]
+enabled_tools = ["find_freight_companies", "cloud_browser_propose", "cloud_browser_status", "cloud_browser_stop"]

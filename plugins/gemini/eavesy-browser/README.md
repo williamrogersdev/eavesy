@@ -2,6 +2,6 @@
 
 From the folder containing the extracted eavesy-browser directory, run `gemini extensions install ./eavesy-browser`. Review the extension, restart Gemini CLI and use `/mcp auth eavesy-browser`. Review the requested read and write access. This extension filters the tool list on the client. The underlying account grant covers other Eavesy read and write operations too.
 
-Check `/mcp list` for the three cloud_browser tools. Try “Use Eavesy to prepare a cloud job for https://www.python.org/ and wait for me to review.” Open the returned link yourself. Decline to test cancellation or approve to read the public page. You can revoke the connection in Eavesy. Run `gemini extensions uninstall eavesy-browser` to remove the extension.
+Check `/mcp list` for find_freight_companies and the three cloud_browser tools. Try “Use Eavesy to prepare a cloud job for https://www.python.org/ and wait for me to review.” Open the returned link yourself. Decline to test cancellation or approve to read the public page. You can revoke the connection in Eavesy. Run `gemini extensions uninstall eavesy-browser` to remove the extension.
 
 See [Gemini CLI extensions](https://geminicli.com/docs/extensions/reference/) and [MCP configuration](https://geminicli.com/docs/tools/mcp-server/).

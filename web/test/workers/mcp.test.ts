@@ -235,6 +235,7 @@ describe('MCP scopes', () => {
       'ask_human',
       'report_feedback',
       'sign_out',
+      'find_freight_companies',
     ]);
     expect(tools.every((tool) => tool.scope === undefined)).toBe(true);
   });
@@ -261,7 +262,7 @@ describe('MCP scopes', () => {
   it('treat an unreadable scopes value as read-only', async () => {
     const { token } = await mint(['write']);
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = 'oops'`).run();
-    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(12);
+    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(13);
   });
 });
 
@@ -319,7 +320,7 @@ describe('MCP account tools', () => {
     expect((await callJson(first.token, 'sign_out')).status).toBe('signed_out');
     const after = await call('https://mcp.eavesy.com/', { authorization: `Bearer ${first.token}` });
     expect(after.status).toBe(401);
-    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(12);
+    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(13);
   });
 });
 
@@ -2074,6 +2075,17 @@ describe('cloud browser jobs', () => {
     actor.userId = 'other';
     expect((await request('https://eavesy.test')).status).toBe(400);
     expect((await listBrowserJobs(db, 'user_mcp', id))[0].state).toBe('review');
+  });
+
+  it('lets read clients discover freight companies and surfaces registry outages', async () => {
+    const { token } = await mint();
+    const search = () => invoke(token, 'find_freight_companies', { city: 'Dallas', state: 'TX' });
+    const remote = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json([{
+      legal_name: 'Example', dot_number: '321', crgo_beverages: 'X', power_units: '4', classdef: 'PRIVATE PROPERTY',
+    }])).mockResolvedValueOnce(new Response(null, { status: 429 }));
+    expect(await search()).toMatchObject({ city: 'DALLAS', prospects: [{ dot: '321', name: 'Example' }] });
+    expect(String(remote.mock.calls[0][0])).toContain('https://data.transportation.gov/resource/az4n-8mr2.json');
+    await expect(search()).rejects.toThrow('unavailable');
   });
 
   it('accepts only bounded public page lists', () => {
