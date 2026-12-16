@@ -100,7 +100,7 @@ import Foundation
                 self.ready = false
                 self.channel = nil
                 self.pipe = nil
-                self.output = nil
+                self.closeOutput()
                 self.status = "Guest Do closed. Open the desktop to inspect the result."
             }
         }
@@ -122,6 +122,11 @@ import Foundation
             let confirmed = Self.confirmed(response.fileHandleForReading)
             Task { @MainActor [weak self] in
                 guard let self, self.channel === child, child.isRunning else { return }
+                // Guest Activity events are private to the guest. Discard them
+                // asynchronously, without a polling loop or a blocked writer.
+                response.fileHandleForReading.readabilityHandler = { handle in
+                    if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+                }
                 if confirmed {
                     self.ready = true
                     self.status = "Open the guest desktop to review and run the draft."
@@ -184,11 +189,17 @@ import Foundation
         shuttingDown = true
         guard let vm = machine else { return }
         stop()
-        for _ in 0..<100 where vm.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
-        if vm.isRunning { vm.interrupt() }
-        while vm.isRunning {
-            status = "Waiting for the guest to shut down…"
-            try? await Task.sleep(for: .seconds(1))
+        for tick in 0..<300 {
+            guard machine === vm, vm.isRunning else { return }
+            if tick == 100 { vm.interrupt() }
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { break }
+        }
+        if machine === vm, vm.isRunning {
+            // Do not hard-kill a guest with unsaved work. The signal was sent
+            // only to our child. Surface a failure if Tart did not honor it.
+            status = "The virtual Mac may still be running. Check Tart."
+            NSLog("Eavesy could not confirm virtual Mac shutdown. Check Tart.")
         }
     }
 
@@ -200,11 +211,16 @@ import Foundation
         vm.terminate()
     }
 
+    private func closeOutput() {
+        output?.fileHandleForReading.readabilityHandler = nil
+        output = nil
+    }
+
     private func cleanup() {
         bootTask?.cancel()
         bootTask = nil
         pipe = nil
-        output = nil
+        closeOutput()
         if let channel, channel.isRunning { channel.terminate() }
         channel = nil
         machine = nil
