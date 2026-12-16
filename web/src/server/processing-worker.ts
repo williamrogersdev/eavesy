@@ -150,7 +150,7 @@ async function handle(message: ProcessingMessage, env: ProcessingEnv) {
       await checkCanary(db, env, message.botId, message.check);
       return;
     case 'browser-job':
-      await runBrowserJob(env.DB, env.BROWSER, message.jobId);
+      await runBrowserJob(env.DB, env.BROWSER, message.jobId, () => env.PROCESSING_QUEUE.send(message));
       return;
     case 'deliver-webhook':
       await deliverWebhook(db, env.PROCESSING_QUEUE, message);

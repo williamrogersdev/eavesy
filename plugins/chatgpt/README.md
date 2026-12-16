@@ -5,7 +5,7 @@ From this directory, create a fresh archive with the manifest at the expected pa
 Use a new output filename for each release so old files cannot carry over.
 
 ```sh
-zip -X /tmp/eavesy-1.1.0.zip .codex-plugin/plugin.json .mcp.json assets/icon.png skills/eavesy/SKILL.md
+zip -X /tmp/eavesy-1.1.1.zip .codex-plugin/plugin.json .mcp.json assets/icon.png skills/eavesy/SKILL.md
 ```
 
 Upload the ZIP in the OpenAI plugins dashboard. Confirm OAuth dynamic client
