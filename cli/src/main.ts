@@ -42,6 +42,8 @@ export interface Io {
   fetch?: typeof fetch;
   readStdin?: () => Promise<string | undefined>;
   cwd?: string;
+  sleep?: (ms: number) => Promise<void>;
+  requestId?: () => string;
 }
 
 interface Parsed {

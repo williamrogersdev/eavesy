@@ -16,7 +16,16 @@ export interface NoteIo {
   readStdin?: () => Promise<string | undefined>;
   /** The folder the command runs in: its name is the default context. */
   cwd?: string;
+  /** Waits between retries; tests pass one that returns at once. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Makes the id a write is sent with; tests pass a fixed one. */
+  requestId?: () => string;
 }
+
+/** How many times a write is sent when the connection drops, always with the same request_id. */
+const WRITE_TRIES = 3;
+const RETRY_DELAY_MS = 1000;
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class NoteError extends Error {
   constructor(
@@ -79,26 +88,45 @@ function client(io: NoteIo) {
   const base = apiUrl(io.env);
   const send = io.fetch ?? fetch;
   return async <T>(method: string, path: string, body?: unknown): Promise<T> => {
-    let response: Response;
-    try {
-      response = await send(`${base}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${key}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch (error) {
-      throw new NoteError(`Could not reach Eavesy at ${base}: ${error instanceof Error ? error.message : String(error)}`);
+    let response: Response | undefined;
+    // A write carries a request_id, so sending it again after a dropped connection is answered
+    // with the first result instead of writing twice. Reads are safe to repeat as they are.
+    const tries = body !== undefined && typeof (body as { request_id?: unknown }).request_id === 'string' ? WRITE_TRIES : 1;
+    for (let attempt = 1; !response; attempt += 1) {
+      try {
+        response = await send(`${base}${path}`, {
+          method,
+          headers: { authorization: `Bearer ${key}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch (error) {
+        if (attempt >= tries) {
+          const check = method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`';
+          const sent = tries > 1 ? ` It was tried ${tries} times with the same request id, so it was written at most once: check with ${check} before sending it again.` : '';
+          throw new NoteError(`Could not reach Eavesy at ${base}: ${error instanceof Error ? error.message : String(error)}.${sent}`);
+        }
+        await (io.sleep ?? defaultSleep)(RETRY_DELAY_MS * attempt);
+      }
     }
     const parsed = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
     if (!response.ok) {
       const message = parsed?.error?.message ?? `the request failed (${response.status})`;
       const hint =
-        response.status === 401 ? ' Check EAVESY_API_KEY.' : response.status === 403 && /read-only|write access/i.test(message) ? ' The key needs write access.' : '';
+        response.status === 401
+          ? ' Check EAVESY_API_KEY.'
+          : response.status === 403 && /read-only|write access/i.test(message)
+            ? ' The key needs write access.'
+            : // A write sent again after a dropped connection: the first one may have landed.
+              response.status === 409 && tries > 1 && /has not reported yet|never reported whether it wrote/.test(message)
+              ? ` The first attempt may already have landed: check with ${method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`'} before running this again, as running it again sends it as a new change.`
+              : '';
       throw new NoteError(`${message}${hint}`);
     }
     return parsed as T;
   };
 }
+
+const newRequestId = (io: NoteIo) => (io.requestId ?? (() => crypto.randomUUID()))();
 
 const flag = (flags: Flags, name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
 
@@ -164,6 +192,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       const api = client(io);
       const saved = await api<Saved>('POST', '/notes', {
         text,
+        request_id: newRequestId(io),
         ...(flag(flags, 'title') ? { title: flag(flags, 'title') } : {}),
         ...(project ? { project } : {}),
         ...(context ? { context } : {}),
@@ -177,7 +206,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       if (!id) throw new NoteError('note add needs the id of a note this key saved, then the text.', 2);
       const text = await textFrom(words, io);
       const api = client(io);
-      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text });
+      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text, request_id: newRequestId(io) });
       // Contains, not ends with: another writer may have added to the note right after this.
       const item = await verify(api, id, (stored) => stored.includes(text.trim()), 'The addition was accepted, so do not send it again: that would add it twice.');
       print({ ...updated, verified: true }, `Added and read back: "${updated.title}" (${id}), now ${item.text?.length ?? 0} characters\n${updated.url ?? ''}\n`);

@@ -84,6 +84,7 @@ export const ACCOUNT_TABLES = [
   'meeting_attachments',
   'recording_imports',
   'embeddings',
+  'note_requests',
   'captures',
   'dictations',
   'drops',
