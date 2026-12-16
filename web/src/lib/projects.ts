@@ -65,16 +65,22 @@ export interface FrontWindow {
 }
 
 function containsTerm(haystack: string, term: string): boolean {
+  return termSpans(haystack, term).length > 0;
+}
+
+/** Where `term` appears in `haystack` as a whole word, in any case: [start, end) of each. */
+function termSpans(haystack: string, term: string): [number, number][] {
   const needle = term.trim().toLowerCase();
-  if (!needle) return false;
+  if (!needle) return [];
   const text = haystack.toLowerCase();
+  const spans: [number, number][] = [];
   let from = 0;
   while (true) {
     const at = text.indexOf(needle, from);
-    if (at === -1) return false;
+    if (at === -1) return spans;
     const before = at === 0 ? '' : text[at - 1];
     const after = text[at + needle.length] ?? '';
-    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) spans.push([at, at + needle.length]);
     from = at + 1;
   }
 }
@@ -105,23 +111,27 @@ export function matchProject<T extends Pick<Project, 'name' | 'match'>>(
 /**
  * Every project a free text points at: those whose match terms (or, with none
  * set, name) appear in it as a whole word, each with the word that matched.
- * A project is left out when its word sits inside a longer matched word of
- * another project, so "eavesy-desktop" leaves only the project matching that
- * and not the one matching "eavesy". More than one result means the text does
+ * A mention inside a longer matched word of another project belongs to that
+ * project, so "eavesy-desktop" alone names only the project matching it; a
+ * separate "eavesy" elsewhere in the text still names the other. More than one result means the text does
  * not say which project, and the caller must not pick one.
  */
 export function projectsNamedIn<T extends Pick<Project, 'name' | 'match'>>(projects: T[], text: string): { project: T; term: string }[] {
   if (!text.trim()) return [];
+  const mentions = projects.flatMap((project) =>
+    (project.match.length > 0 ? project.match : [project.name]).flatMap((term) => termSpans(text, term).map(([start, end]) => ({ project, term, start, end }))),
+  );
+  // A mention inside a longer one of another project ("eavesy" in "eavesy-desktop") is that project's, not this one's.
+  const own = mentions.filter(
+    (one) => !mentions.some((other) => other.project !== one.project && other.end - other.start > one.end - one.start && other.start <= one.start && one.end <= other.end),
+  );
   const found: { project: T; term: string }[] = [];
   for (const project of projects) {
-    const terms = (project.match.length > 0 ? project.match : [project.name]).filter((term) => containsTerm(text, term));
+    const terms = own.filter((mention) => mention.project === project).map((mention) => mention.term);
     if (terms.length === 0) continue;
     found.push({ project, term: terms.reduce((longest, term) => (term.length > longest.length ? term : longest)) });
   }
-  const lower = (term: string) => term.trim().toLowerCase();
-  return found.filter(
-    (one) => !found.some((other) => other !== one && lower(other.term).length > lower(one.term).length && lower(other.term).includes(lower(one.term))),
-  );
+  return found;
 }
 
 /**

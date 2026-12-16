@@ -91,3 +91,24 @@ describe('projectsNamedIn', () => {
     expect(projectsNamedIn([eavesy], '   ')).toEqual([]);
   });
 });
+
+describe('a mention inside a longer one, and one standing on its own', () => {
+  const p = (name: string, match: string[] = []) => ({ name, match });
+  const projects = [p('Eavesy', ['eavesy']), p('Mac app', ['eavesy-desktop']), p('Web'), p('Notes')];
+  const named = (text: string) => projectsNamedIn(projects, text).map((m) => `${m.project.name}:${m.term}`);
+
+  test('a word inside a longer project word is that project’s only', () => {
+    expect(named('working in eavesy-desktop')).toEqual(['Mac app:eavesy-desktop']);
+  });
+
+  test('the same word on its own elsewhere still names its project, so the text is ambiguous', () => {
+    expect(named('eavesy and eavesy-desktop')).toEqual(['Eavesy:eavesy', 'Mac app:eavesy-desktop']);
+    expect(named('eavesy web and eavesy-desktop')).toEqual(['Eavesy:eavesy', 'Mac app:eavesy-desktop', 'Web:Web']);
+  });
+
+  test('a bare folder name that is a project name matches it', () => {
+    expect(named('web')).toEqual(['Web:Web']);
+    expect(named('notes')).toEqual(['Notes:Notes']);
+  });
+});
+
