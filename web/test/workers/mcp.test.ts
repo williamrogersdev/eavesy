@@ -884,6 +884,16 @@ describe('MCP write tools', () => {
     const replaced = await call(token, 'update_note', { id: saved.id, text: '# Repackify log\n\nRewritten.', mode: 'replace', if_updated_at: added.updated_at });
     expect(await call(token, 'get', { id: saved.id })).toMatchObject({ text: '# Repackify log\n\nRewritten.', updated_at: replaced.updated_at });
 
+    // The title was the first line, so a rewrite that changes the first line renames it.
+    const renamed = await call(token, 'update_note', { id: saved.id, text: '# Repackify log, week 2\n\nRewritten again.', mode: 'replace', if_updated_at: replaced.updated_at });
+    expect(renamed.title).toBe('Repackify log, week 2');
+    expect(await row('SELECT title FROM captures WHERE id = ?', saved.id)).toEqual({ title: 'Repackify log, week 2' });
+    // A title chosen at save is kept whatever the text becomes.
+    const chosen = await call(token, 'save_note', { text: 'first line', title: 'Standing notes' });
+    expect((await call(token, 'update_note', { id: chosen.id, text: 'more', mode: 'replace', if_updated_at: (await call(token, 'get', { id: chosen.id })).updated_at })).title).toBe('Standing notes');
+    // An append leaves the first line, so the title, as it was.
+    expect((await call(token, 'update_note', { id: chosen.id, text: 'and more' })).title).toBe('Standing notes');
+
     expect(await error(token, 'update_note', { id: 'meet_one', text: 'x' })).toContain('No item has the id');
     expect(await error(token, 'update_note', { id: saved.id, text: '  ' })).toBe('text is required');
     expect(await error(token, 'update_note', { id: saved.id, text: 'x', mode: 'merge' })).toBe('mode must be append or replace');

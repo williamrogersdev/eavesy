@@ -17,7 +17,7 @@ import { publishSync } from '../../../web/src/server/drops-hub';
 import * as capturesRepo from '../../../web/src/db/repo/captures';
 import * as projectsRepo from '../../../web/src/db/repo/projects';
 import { projectsNamedIn } from '../../../web/src/lib/projects';
-import { noteTitleFromText } from '../../../web/src/lib/captures/note-title';
+import { noteTitleAfterEdit, noteTitleFromText } from '../../../web/src/lib/captures/note-title';
 import * as teamsRepo from '../../../web/src/db/repo/teams';
 import { pid } from '../../../web/src/db/ids';
 import { captureKey } from '../../../web/src/server/r2';
@@ -1473,6 +1473,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const text = mode === 'replace' ? added : `${before.trimEnd()}\n\n${added.trim()}\n`;
       const bytes = new TextEncoder().encode(text);
       if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: a note holds up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Start a new note with save_note.`);
+      // A title that was the note's first line follows the new first line; one chosen at save stays.
+      const retitled = noteTitleAfterEdit({ current: note.title, before, after: text });
       return withQuota(env, userId, 'capture', async () => {
         // The new text goes to an object of its own and the row moves to it in one
         // write, only from the object just read: an edit made meanwhile is never written over.
@@ -1480,7 +1482,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
         let updatedAt: number | null;
         try {
-          updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key });
+          updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled });
         } catch (error) {
           await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
           throw error;
@@ -1495,7 +1497,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         return {
           id: note.id,
           kind: 'note',
-          title: note.title,
+          title: retitled ?? note.title,
           project: await folderName(db, userId, note.folderId),
           updated_at: iso(updatedAt),
           url: captureUrl(note.id),
