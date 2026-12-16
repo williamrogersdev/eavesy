@@ -192,7 +192,7 @@ export const API_ROUTES: ApiRoute[] = [
     scope: 'write',
     handle: async ({ ctx, params, body }) => {
       const input = await body();
-      return ctx.call('update_note', { id: params.id, text: input.text, mode: input.mode, if_updated_at: input.if_updated_at });
+      return ctx.call('update_note', { id: params.id, text: input.text, mode: input.mode, if_updated_at: input.if_updated_at, request_id: input.request_id });
     },
   },
   {

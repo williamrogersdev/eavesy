@@ -4,7 +4,7 @@ import { LibraryVerificationError } from '../../../web/src/lib/ai/library-answer
 import { searchItems, type SearchHit, type SearchResult } from '../../../web/src/server/search/library';
 import { validTimeZone, type RecordingType } from '../../../web/src/server/search/query';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
-import { and, desc, eq, gte, inArray, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { Ai, D1Database, DurableObjectNamespace, Queue, R2Bucket, VectorizeIndex } from '@cloudflare/workers-types';
 
@@ -1028,6 +1028,13 @@ const TOOL_DEFS: ToolDef[] = [
             'Optional, and only used without project: where the note comes from, in a few words, such as the repository or folder you are working in, a client or a topic. ' +
             'If exactly one of the user\'s projects is set to match a word in it (its match words, or its name; see list_projects), the note is filed there. If none or several do, the note is saved unfiled and the result says so. It never refuses a note.',
         },
+        request_id: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9._:-]{8,128}$',
+          description:
+            'Optional but recommended: an id you make up for this one change, such as a UUID. If the reply is lost and you send the same call again with the same request_id, ' +
+            'you get the first answer back (replayed: true) and nothing is written twice. Use a new one for each new change.',
+        },
       },
       required: ['text'],
     },
@@ -1052,6 +1059,13 @@ const TOOL_DEFS: ToolDef[] = [
         text: { type: 'string', minLength: 1, description: 'Markdown to add (append) or the whole new note (replace).' },
         mode: { type: 'string', enum: ['append', 'replace'], default: 'append' },
         if_updated_at: { type: 'string', description: 'Needed for replace: the note\'s updated_at as get returned it.' },
+        request_id: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9._:-]{8,128}$',
+          description:
+            'Optional but recommended: an id you make up for this one change, such as a UUID. If the reply is lost and you send the same call again with the same request_id, ' +
+            'you get the first answer back (replayed: true) and nothing is written twice. Use a new one for each new change.',
+        },
       },
       required: ['id', 'text'],
     },
@@ -1215,6 +1229,82 @@ async function withQuota<T>(env: Env, userId: string, scope: QuotaScope, run: ()
     return await run();
   } catch (error) {
     await refundRateLimit(env.DB, policy, chargedAt);
+    throw error;
+  }
+}
+
+/** What a caller may name a note write with: its own id, so a retry is recognised. */
+const REQUEST_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+/** How long a note write's answer is kept for a retry. */
+const REQUEST_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** A write still unanswered after this long never will be: its outcome is unknown. */
+const REQUEST_STALLED_MS = 2 * 60 * 1000;
+
+type Committed = (result: Record<string, unknown>) => Promise<void>;
+
+/**
+ * Runs a note write at most once per request_id. A retry of the same call gets the
+ * first answer back (with replayed: true) and writes nothing. The id is claimed before
+ * the write and its answer kept as soon as the write lands (`commit`), so a reply lost
+ * after that is replayed too. Reusing an id for a different call is refused, and so is a
+ * retry while the first is still running or whose outcome was never recorded: both
+ * are 409s that say what to check, never a second write.
+ */
+async function onceByRequestId<T extends Record<string, unknown>>(
+  db: Db,
+  key: { userId: string; connectionId: string; tool: 'save_note' | 'update_note' },
+  rawId: unknown,
+  args: unknown,
+  write: (commit: Committed) => Promise<T>,
+): Promise<T> {
+  if (rawId === undefined || rawId === null) return write(async () => undefined);
+  if (typeof rawId !== 'string' || !REQUEST_ID.test(rawId)) {
+    throw new UserFacingError('request_id must be 8 to 128 letters, digits, dots, colons, dashes or underscores, such as a UUID.');
+  }
+  const { userId, connectionId, tool } = key;
+  const row = and(
+    eq(schema.noteRequests.userId, userId),
+    eq(schema.noteRequests.connectionId, connectionId),
+    eq(schema.noteRequests.requestId, rawId),
+  );
+  const argsHash = await sha256Hex(JSON.stringify(args));
+  const now = Date.now();
+  await db.delete(schema.noteRequests).where(and(eq(schema.noteRequests.userId, userId), lt(schema.noteRequests.createdAt, now - REQUEST_KEPT_MS)));
+  const claimed = await db
+    .insert(schema.noteRequests)
+    .values({ userId, connectionId, requestId: rawId, tool, argsHash, createdAt: now })
+    .onConflictDoNothing()
+    .returning({ requestId: schema.noteRequests.requestId });
+  if (claimed.length === 0) {
+    const prior = (await db.select().from(schema.noteRequests).where(row).limit(1))[0];
+    if (!prior) throw new UserFacingError('That request_id was in use a moment ago. Send the call again.', 409);
+    if (prior.tool !== tool || prior.argsHash !== argsHash) {
+      throw new UserFacingError('That request_id was already used for a different call, so nothing was written. Use a new request_id for each new change.', 409);
+    }
+    if (prior.result) return { ...(JSON.parse(prior.result) as T), replayed: true };
+    if (now - prior.createdAt < REQUEST_STALLED_MS) {
+      throw new UserFacingError('The first call with this request_id is still running, so nothing more was written. Wait a moment, then send it again.', 409);
+    }
+    throw new UserFacingError(
+      'The first call with this request_id never reported whether it wrote, so this one wrote nothing. ' +
+        (tool === 'update_note' ? 'Read the note with get to see whether the text is there' : 'Look for the note with recent') +
+        ' before writing again, with a new request_id.',
+      409,
+    );
+  }
+  let committed = false;
+  const commit: Committed = async (result) => {
+    await db
+      .update(schema.noteRequests)
+      .set({ result: JSON.stringify(result), captureId: typeof result.id === 'string' ? result.id : null })
+      .where(row);
+    committed = true;
+  };
+  try {
+    return await write(commit);
+  } catch (error) {
+    // Nothing was written, so the id is free for the retry. Once written, it stays: a retry replays the answer.
+    if (!committed) await db.delete(schema.noteRequests).where(row).catch(() => undefined);
     throw error;
   }
 }
@@ -1400,7 +1490,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           : !project && context
             ? { note: 'No project matches the context, so the note was saved without one.' }
             : {};
-      return withQuota(env, userId, 'capture', async () => {
+      const saveArgs = { text, title: args.title ?? null, project: args.project ?? null, context: args.context ?? null };
+      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'save_note' }, args.request_id, saveArgs, (commit) => withQuota(env, userId, 'capture', async () => {
         const id = pid('cap');
         const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
         const createdAt = Date.now();
@@ -1430,11 +1521,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
           throw error;
         }
+        const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
+        await commit(saved);
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
-        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
-      });
+        return saved;
+      }));
     }
     case 'update_note': {
       const id = stringArg(args.id);
@@ -1443,69 +1536,76 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (!added.trim()) throw new UserFacingError('text is required');
       const mode = args.mode === undefined ? 'append' : args.mode;
       if (mode !== 'append' && mode !== 'replace') throw new UserFacingError('mode must be append or replace');
-      const note = (
-        await db
-          .select()
-          .from(schema.captures)
-          .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
-          .limit(1)
-      )[0];
-      if (!note) throw noSuchItem(id);
-      if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
-      // Only its own notes, by the connection's id and never its name: two connections may share a name, and
-      // a name can change. What the user wrote or another connection saved is theirs, and "Saved by" stays true.
-      if (note.source !== 'web' || note.savedByConnectionId !== token.id) {
-        // Saved before Eavesy recorded who saves a web note: the user or an assistant, which is not known.
-        const unknownOwner = note.source === 'web' && !note.savedByConnectionId && note.noteAuthor !== 'person';
-        throw new UserFacingError(
-          (unknownOwner
-            ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
-            : 'That note was not saved by this connection, so it cannot be changed here. ') +
-            'Save a new note with save_note and mention this one in it; the user can edit any note in Eavesy.',
-          403,
-        );
-      }
-      if (mode === 'replace') {
-        const read = Date.parse(stringArg(args.if_updated_at));
-        if (!Number.isFinite(read)) throw new UserFacingError('replace needs if_updated_at: the updated_at get returned for this note. To add without reading first, use mode append.');
-        if (read !== note.updatedAt) throw new UserFacingError(`The note changed at ${iso(note.updatedAt)}, after you read it. Read it again with get before replacing it.`, 409);
-      }
-      const before = note.transcript ?? (await (await env.AUDIO_BUCKET.get(note.r2Key))?.text()) ?? '';
-      const text = mode === 'replace' ? added : `${before.trimEnd()}\n\n${added.trim()}\n`;
-      const bytes = new TextEncoder().encode(text);
-      if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: a note holds up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Start a new note with save_note.`);
-      // A title that was the note's first line follows the new first line; one chosen at save stays.
-      const retitled = noteTitleAfterEdit({ current: note.title, before, after: text });
-      return withQuota(env, userId, 'capture', async () => {
-        // The new text goes to an object of its own and the row moves to it in one
-        // write, only from the object just read: an edit made meanwhile is never written over.
-        const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
-        await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
-        let updatedAt: number | null;
-        try {
-          updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled });
-        } catch (error) {
-          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
-          throw error;
+      const updateArgs = { id, text: added, mode, if_updated_at: args.if_updated_at ?? null };
+      // A retry is answered before the note is read: after the first call's own write, if_updated_at no longer matches.
+      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'update_note' }, args.request_id, updateArgs, async (commit) => {
+        const note = (
+          await db
+            .select()
+            .from(schema.captures)
+            .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+            .limit(1)
+        )[0];
+        if (!note) throw noSuchItem(id);
+        if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
+        // Only its own notes, by the connection's id and never its name: two connections may share a name, and
+        // a name can change. What the user wrote or another connection saved is theirs, and "Saved by" stays true.
+        if (note.source !== 'web' || note.savedByConnectionId !== token.id) {
+          // Saved before Eavesy recorded who saves a web note: the user or an assistant, which is not known.
+          const unknownOwner = note.source === 'web' && !note.savedByConnectionId && note.noteAuthor !== 'person';
+          throw new UserFacingError(
+            (unknownOwner
+              ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
+              : 'That note was not saved by this connection, so it cannot be changed here. ') +
+              'Save a new note with save_note and mention this one in it; the user can edit any note in Eavesy.',
+            403,
+          );
         }
-        if (updatedAt === null) {
-          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
-          throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
+        if (mode === 'replace') {
+          const read = Date.parse(stringArg(args.if_updated_at));
+          if (!Number.isFinite(read)) throw new UserFacingError('replace needs if_updated_at: the updated_at get returned for this note. To add without reading first, use mode append.');
+          if (read !== note.updatedAt) throw new UserFacingError(`The note changed at ${iso(note.updatedAt)}, after you read it. Read it again with get before replacing it.`, 409);
         }
-        await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
-        // The user's Macs fetch the new text now.
-        await publishSync(userId, null);
-        return {
-          id: note.id,
-          kind: 'note',
-          title: retitled ?? note.title,
-          project: await folderName(db, userId, note.folderId),
-          updated_at: iso(updatedAt),
-          url: captureUrl(note.id),
-          saved_by: note.appName ?? token.name,
-          saved_by_this_connection: true,
-          chars: text.length,
-        };
+        const before = note.transcript ?? (await (await env.AUDIO_BUCKET.get(note.r2Key))?.text()) ?? '';
+        const text = mode === 'replace' ? added : `${before.trimEnd()}\n\n${added.trim()}\n`;
+        const bytes = new TextEncoder().encode(text);
+        if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: a note holds up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Start a new note with save_note.`);
+        // A title that was the note's first line follows the new first line; one chosen at save stays.
+        const retitled = noteTitleAfterEdit({ current: note.title, before, after: text });
+        const project = await folderName(db, userId, note.folderId);
+        return withQuota(env, userId, 'capture', async () => {
+          // The new text goes to an object of its own and the row moves to it in one
+          // write, only from the object just read: an edit made meanwhile is never written over.
+          const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+          await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
+          let updatedAt: number | null;
+          try {
+            updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled });
+          } catch (error) {
+            await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+            throw error;
+          }
+          if (updatedAt === null) {
+            await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+            throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
+          }
+          const updated = {
+            id: note.id,
+            kind: 'note',
+            title: retitled ?? note.title,
+            project,
+            updated_at: iso(updatedAt),
+            url: captureUrl(note.id),
+            saved_by: note.appName ?? token.name,
+            saved_by_this_connection: true,
+            chars: text.length,
+          };
+          await commit(updated);
+          await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
+          // The user's Macs fetch the new text now.
+          await publishSync(userId, null);
+          return updated;
+        });
       });
     }
     case 'update_action_item': {
