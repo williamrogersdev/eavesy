@@ -1,0 +1,195 @@
+import { applyD1Migrations } from 'cloudflare:test';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { worker as mcpWorker } from '../../../workers/mcp/src/index';
+import { handler, insertDeviceActor, requestBody, resetTables, row, sha256, testEnv } from './support';
+import { Route as CapturesRoute } from '../../src/routes/api/captures';
+import { Route as CaptureRoute } from '../../src/routes/api/captures/$id';
+import { Route as DeviceCapturesRoute } from '../../src/routes/api/devices/captures/index';
+import { Route as DeviceCaptureRoute } from '../../src/routes/api/devices/captures/$id';
+import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
+
+/**
+ * One note, three writers: the user on the web, the user on a Mac, and an
+ * agent through MCP. Whatever order their writes land in, none is lost and
+ * none is reported as saved when it was not.
+ */
+
+const actor = vi.hoisted(() => ({ userId: null as string | null }));
+vi.mock('../../src/server/auth', () => ({
+  resolveActor: async () => {
+    if (!actor.userId) throw new Error('not_authenticated');
+    return { userId: actor.userId, isAnonymous: false };
+  },
+  tryResolveActor: async () => (actor.userId ? { userId: actor.userId, isAnonymous: false } : null),
+}));
+
+const USER = 'user_sync';
+const call = (route: { options: unknown }, method: string, url: string, init: RequestInit = {}, params: Record<string, string> = {}) =>
+  handler(route, method)({ request: new Request(`https://eavesy.test${url}`, { method, ...init }), params });
+const json = (body: unknown): RequestInit => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+const mcpEnv = () => ({ DB: testEnv.DB, AUDIO_BUCKET: testEnv.AUDIO_BUCKET, AI: {}, VECTORIZE: {} }) as unknown as Parameters<typeof mcpWorker.fetch>[1];
+async function mintWriteKey(name = 'Claude'): Promise<string> {
+  const response = await call(McpTokensRoute, 'POST', '/api/mcp-tokens', json({ name, scopes: ['write'] }));
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { token: string }).token;
+}
+async function tool<T = Record<string, unknown>>(token: string, name: string, args: Record<string, unknown>): Promise<T> {
+  const response = await mcpWorker.fetch(
+    new Request('https://mcp.eavesy.com/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }),
+    mcpEnv(),
+  );
+  const body = (await response.json()) as { result?: { isError?: boolean; content?: { text: string }[] } };
+  const text = body.result?.content?.[0]?.text ?? '';
+  if (body.result?.isError) throw new Error(text);
+  return JSON.parse(text) as T;
+}
+
+/** What a Mac sends to change a note's text: the id it knows the note by, and the hash of the text it started from. */
+function macPut(token: string, id: string, text: string, base?: string | null) {
+  const bytes = new TextEncoder().encode(text);
+  return call(DeviceCapturesRoute, 'PUT', '/api/devices/captures', {
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'text/markdown',
+      'content-length': String(bytes.byteLength),
+      'x-client-capture-id': id,
+      ...(base === undefined || base === null ? {} : { 'x-base-sha256': base }),
+    },
+    body: requestBody(bytes),
+  });
+}
+async function macPost(token: string, text: string): Promise<{ id: string; clientId: string }> {
+  const bytes = new TextEncoder().encode(text);
+  const clientId = crypto.randomUUID();
+  const response = await call(DeviceCapturesRoute, 'POST', '/api/devices/captures', {
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'text/markdown', 'content-length': String(bytes.byteLength), 'x-client-capture-id': clientId },
+    body: requestBody(bytes),
+  });
+  expect(response.status).toBe(201);
+  return { id: ((await response.json()) as { id: string }).id, clientId };
+}
+const stored = async (id: string) => ((await row('SELECT transcript FROM captures WHERE id = ?', id)) as { transcript: string }).transcript;
+
+beforeAll(async () => {
+  await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
+});
+
+beforeEach(async () => {
+  await testEnv.DB.prepare('DELETE FROM rate_limits').run().catch(() => undefined);
+  await resetTables('captures', 'mcp_tokens', 'device_tokens', 'devices', 'folders', 'users');
+  actor.userId = USER;
+});
+
+describe('a note made on the server and edited on a Mac', () => {
+  it('takes the Mac edit, addressed by the id the Mac knows it by', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const agent = await mintWriteKey();
+    const saved = await tool<{ id: string }>(agent, 'save_note', { text: '# Plan\n\n- one' });
+    // The Mac pulls it: no client id, so it knows the note by the server's id.
+    const listed = ((await (await call(DeviceCapturesRoute, 'GET', '/api/devices/captures', { headers: { authorization: `Bearer ${mac}` } })).json()) as {
+      items: { id: string; clientCaptureId: string | null }[];
+    }).items;
+    expect(listed).toEqual([expect.objectContaining({ id: saved.id, clientCaptureId: null })]);
+
+    const edited = await macPut(mac, saved.id, '# Plan\n\n- one\n- two from the Mac', await sha256('# Plan\n\n- one'));
+    expect(edited.status).toBe(200);
+    expect(await stored(saved.id)).toBe('# Plan\n\n- one\n- two from the Mac');
+    // The agent reads what the Mac wrote.
+    expect(await tool(agent, 'get', { id: saved.id })).toMatchObject({ text: '# Plan\n\n- one\n- two from the Mac' });
+  });
+
+  it('takes a Mac edit of a note written in the web app', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const made = await call(CapturesRoute, 'POST', '/api/captures', json({ text: 'written on the web' }));
+    const { id } = (await made.json()) as { id: string };
+    expect((await macPut(mac, id, 'written on the web, then on the Mac', await sha256('written on the web'))).status).toBe(200);
+    expect(await stored(id)).toBe('written on the web, then on the Mac');
+  });
+
+  it('never reaches another user’s note by its id', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    await insertDeviceActor('user_other', 'device_other');
+    actor.userId = 'user_other';
+    const theirs = (await (await call(CapturesRoute, 'POST', '/api/captures', json({ text: 'theirs' }))).json()) as { id: string };
+    expect((await macPut(mac, theirs.id, 'mine now', await sha256('theirs'))).status).toBe(404);
+    expect(await stored(theirs.id)).toBe('theirs');
+  });
+
+  it('refuses an id that is neither a Mac id nor a note id', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    for (const id of ['note-1', 'cap_', 'cap_../../x', 'meet_01ABCDEFGHJKMNPQRSTVWXYZ0']) {
+      expect((await macPut(mac, id, 'x', await sha256('y'))).status).toBe(400);
+    }
+  });
+});
+
+describe('a Mac edit that started from older text', () => {
+  it('does not erase an agent’s append: it is refused with the text it would have replaced', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const agent = await mintWriteKey();
+    const saved = await tool<{ id: string }>(agent, 'save_note', { text: '# Log\n\nFirst pass.' });
+    const base = await sha256('# Log\n\nFirst pass.');
+    const appended = await tool<{ updated_at: string }>(agent, 'update_note', { id: saved.id, text: 'Second pass.' });
+    const withAppend = '# Log\n\nFirst pass.\n\nSecond pass.\n';
+    expect(await stored(saved.id)).toBe(withAppend);
+
+    // The Mac had not seen the append when the user edited the note there.
+    const stale = await macPut(mac, saved.id, '# Log\n\nFirst pass, corrected.', base);
+    expect(stale.status).toBe(409);
+    const conflict = (await stale.json()) as { error: string; text: string; sha256: string; updatedAt: number };
+    // The Mac gets what is there now, so it can keep both without another request.
+    expect(conflict).toMatchObject({ error: 'conflict', text: withAppend, sha256: await sha256(withAppend), updatedAt: Date.parse(appended.updated_at) });
+    expect(await stored(saved.id)).toBe(withAppend);
+
+    // Starting from the text as it is now, the Mac's edit goes through.
+    expect((await macPut(mac, saved.id, `${withAppend}\nThird, from the Mac.`, conflict.sha256)).status).toBe(200);
+    expect(await stored(saved.id)).toBe(`${withAppend}\nThird, from the Mac.`);
+  });
+
+  it('does not erase a web edit of a note the Mac made', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const { id, clientId } = await macPost(mac, 'groceries');
+    const opened = (await (await call(CaptureRoute, 'GET', `/api/captures/${id}`, {}, { id })).json()) as { updatedAt: number };
+    expect((await call(CaptureRoute, 'PATCH', `/api/captures/${id}`, json({ text: 'groceries\n- bread', ifUpdatedAt: opened.updatedAt }), { id })).status).toBe(200);
+
+    const stale = await macPut(mac, clientId, 'groceries\n- milk', await sha256('groceries'));
+    expect(stale.status).toBe(409);
+    expect(await stored(id)).toBe('groceries\n- bread');
+  });
+
+  it('is taken when it is the text already there, as when a reply was lost and the Mac sends again', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const { id, clientId } = await macPost(mac, 'v1');
+    expect((await macPut(mac, clientId, 'v2', await sha256('v1'))).status).toBe(200);
+    // The reply never arrived, so the Mac still thinks the server has v1.
+    const again = await macPut(mac, clientId, 'v2', await sha256('v1'));
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ id, unchanged: true });
+  });
+
+  it('refuses a malformed base, and from a Mac that sends none keeps the old rule: the last write wins', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const { id, clientId } = await macPost(mac, 'v1');
+    expect((await macPut(mac, clientId, 'v2', 'not-a-hash')).status).toBe(400);
+    expect(await stored(id)).toBe('v1');
+    // Macs built before the base was sent: their edits are still taken as they were.
+    expect((await macPut(mac, clientId, 'v2', null)).status).toBe(200);
+    expect(await stored(id)).toBe('v2');
+  });
+
+  it('a Mac download carries the hash of the text it holds', async () => {
+    const mac = await insertDeviceActor(USER, 'device_sync');
+    const agent = await mintWriteKey();
+    const saved = await tool<{ id: string }>(agent, 'save_note', { text: 'ünïcödé ☕️\r\nline two' });
+    const download = await call(DeviceCaptureRoute, 'GET', `/api/devices/captures/${saved.id}`, { headers: { authorization: `Bearer ${mac}` } }, { id: saved.id });
+    const body = new TextDecoder().decode(await download.arrayBuffer());
+    // Byte for byte what was saved, so the Mac's hash of it is the server's.
+    expect(body).toBe('ünïcödé ☕️\r\nline two');
+    expect((await macPut(mac, saved.id, 'edited', await sha256(body))).status).toBe(200);
+  });
+});

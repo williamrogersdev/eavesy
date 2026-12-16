@@ -3,6 +3,7 @@ import { isAutomaticNoteTitle, noteTitleAfterEdit, noteTitleFromText } from '@/l
 import { clampLimit } from '@/lib/http/clamp-limit';
 import { headerText } from '@/lib/http/header-text';
 import { readCappedBody } from '@/lib/http/cap-body';
+import { sha256Hex } from '@/lib/sha256';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { pid } from '@/db/ids';
@@ -31,6 +32,17 @@ const TYPES: Record<string, { ext: string } & (typeof IMAGE | typeof NOTE)> = {
 };
 
 const clientIdSchema = z.string().uuid();
+/**
+ * How a Mac names a note it edits: the id it gave a note it made, or the
+ * server's id for a note it brought in from the web, an agent or another Mac,
+ * which has no id of the Mac's own.
+ */
+const noteRefSchema = z.union([
+  z.string().uuid().transform((clientCaptureId) => ({ clientCaptureId })),
+  z.string().regex(/^cap_[0-9A-HJKMNP-TV-Z]{26}$/).transform((captureId) => ({ captureId })),
+]);
+/** The SHA-256 of the text an edit started from, in hex. */
+const baseSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 // What an image was taken with, when the uploader says. Without it, a screenshot.
 const imageModeSchema = z.enum(['photo', 'screenshot']);
@@ -194,8 +206,12 @@ export const Route = createFileRoute('/api/devices/captures/')({
         } catch {
           return Response.json({ error: 'unauthenticated' }, { status: 401 });
         }
-        const clientId = clientIdSchema.safeParse(request.headers.get('x-client-capture-id'));
-        if (!clientId.success) return Response.json({ error: 'invalid x-client-capture-id' }, { status: 400 });
+        const ref = noteRefSchema.safeParse(request.headers.get('x-client-capture-id'));
+        if (!ref.success) return Response.json({ error: 'invalid x-client-capture-id' }, { status: 400 });
+        // The text the Mac's edit started from. Without it (Macs built before it was sent) the last write wins.
+        const baseHeader = request.headers.get('x-base-sha256');
+        const base = baseHeader === null ? undefined : baseSchema.safeParse(baseHeader.trim().toLowerCase());
+        if (base && !base.success) return Response.json({ error: 'invalid x-base-sha256' }, { status: 400 });
         const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
         if (contentType !== 'text/markdown') {
           return Response.json({ error: `unsupported media type: ${contentType || 'unknown'}` }, { status: 415 });
@@ -213,12 +229,13 @@ export const Route = createFileRoute('/api/devices/captures/')({
         }
 
         const db = getDb();
-        const existing = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
+        const lookup = () =>
+          'clientCaptureId' in ref.data
+            ? capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: ref.data.clientCaptureId })
+            : capturesRepo.get(db, { userId: actor.userId, captureId: ref.data.captureId });
+        const existing = await lookup();
         if (!existing || existing.deletedAt !== null || existing.kind !== 'note') {
           return Response.json({ error: 'not found' }, { status: 404 });
-        }
-        if (ifUpdatedAt !== undefined && existing.updatedAt > ifUpdatedAt) {
-          return Response.json({ error: 'conflict', updatedAt: existing.updatedAt }, { status: 409 });
         }
         // Read (at most 1 MB) before anything is charged or stored. Null when the
         // body runs past content-length; any other failure is left to throw.
@@ -226,8 +243,21 @@ export const Route = createFileRoute('/api/devices/captures/')({
         if (!body || body.byteLength !== bytes) return Response.json({ error: 'upload interrupted' }, { status: 400 });
         const text = new TextDecoder().decode(body);
         // The same text again (a retry whose reply was lost): nothing to store or
-        // announce, and nothing charged.
+        // announce, and nothing charged, whatever it started from.
         if (existing.transcript === text) return Response.json({ id: existing.id, updatedAt: existing.updatedAt, unchanged: true });
+        // Changed since the Mac read it (an agent added to it, or it was edited on the
+        // web or another Mac): nothing is overwritten. The Mac gets the text that is
+        // there now, so it can keep both without asking again.
+        const conflict = async (note: typeof existing) => {
+          if (ifUpdatedAt !== undefined && note.updatedAt > ifUpdatedAt) return true;
+          return base?.success === true && (await sha256Hex(note.transcript ?? '')) !== base.data;
+        };
+        const conflictReply = async (note: typeof existing) =>
+          Response.json(
+            { error: 'conflict', id: note.id, updatedAt: note.updatedAt, text: note.transcript ?? '', sha256: await sha256Hex(note.transcript ?? '') },
+            { status: 409 },
+          );
+        if (await conflict(existing)) return conflictReply(existing);
 
         const chargedAt = Date.now();
         const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
@@ -264,15 +294,15 @@ export const Route = createFileRoute('/api/devices/captures/')({
               await deleteObject(replaced).catch((cause: unknown) => console.error('[device-captures] replaced note object left behind', replaced, cause));
               return Response.json({ id: existing.id, updatedAt });
             }
-            const now = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
+            const now = await lookup();
             if (!now || now.deletedAt !== null || now.kind !== 'note') {
               await discard();
               return Response.json({ error: 'not found' }, { status: 404 });
             }
             // Edited elsewhere since the editor read it: nothing of this edit is kept.
-            if (ifUpdatedAt !== undefined && now.updatedAt > ifUpdatedAt) {
+            if (await conflict(now)) {
               await discard();
-              return Response.json({ error: 'conflict', updatedAt: now.updatedAt }, { status: 409 });
+              return conflictReply(now);
             }
             current = now;
           }
