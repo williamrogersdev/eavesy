@@ -26,6 +26,12 @@ export interface CaptureItem {
   axText?: string | null;
   userNote?: string | null;
   contextMd?: string | null;
+  /** The project it is filed under. */
+  folderId?: string | null;
+  /** Where it was made: 'web' also covers notes an assistant saved. */
+  source?: string | null;
+  /** A note's opening lines (list only). */
+  excerpt?: string | null;
   createdAt: number;
 }
 
@@ -118,6 +124,9 @@ function parseCaptureItem(value: unknown): CaptureItem | null {
     axText: nullableString(value.axText),
     userNote: nullableString(value.userNote),
     contextMd: nullableString(value.contextMd),
+    folderId: nullableString(value.folderId),
+    source: nullableString(value.source),
+    excerpt: nullableString(value.excerpt),
     createdAt: value.createdAt,
   };
 }

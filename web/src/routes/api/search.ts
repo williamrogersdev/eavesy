@@ -7,8 +7,9 @@ import { guardUserQuota } from '@/server/rate-limit';
 import { resolveIngestActor } from '@/server/device-auth';
 import { aiRunner, type WorkersAiEnv } from '@/lib/ai/workers-ai';
 import { embedTexts } from '@/lib/ai/embed';
+import * as projectsRepo from '@/db/repo/projects';
 import { searchItems, type SearchHit, type SemanticMatch } from '@/server/search/library';
-import { validTimeZone } from '@/server/search/query';
+import { SEARCH_KINDS, validTimeZone, type SearchKind } from '@/server/search/query';
 
 /**
  * The web app's and the iPhone's search. The same search as the MCP server's `search` tool
@@ -31,12 +32,23 @@ export const Route = createFileRoute('/api/search')({
         const limit = clampLimit(url.searchParams.get('limit'), 10, 25);
         if (!q) return Response.json({ items: [] });
         const tz = url.searchParams.get('tz') ?? undefined;
+        // Scope chosen with the page's filters; each wins over what the words say.
+        const kinds = (url.searchParams.get('kinds') ?? '').split(',').filter(isSearchKind);
+        const folderId = url.searchParams.get('project')?.trim() || undefined;
+        const sinceParam = Number(url.searchParams.get('since'));
+        const since = Number.isFinite(sinceParam) && sinceParam > 0 ? sinceParam : undefined;
+        if (folderId && !(await projectsRepo.canUseProject(getDb(), actor.userId, folderId))) {
+          return Response.json({ error: 'project_not_found' }, { status: 404 });
+        }
 
         const { env } = getCloudflareContext();
         const result = await searchItems(getDb(), {
           userId: actor.userId,
           query: q.slice(0, 1000),
           limit,
+          ...(kinds.length ? { kinds } : {}),
+          ...(folderId ? { folderId } : {}),
+          ...(since ? { since } : {}),
           timeZone: validTimeZone(tz) ? tz : undefined,
           semantic: (text, topK) => semanticMatches(env, actor.userId, text, topK),
         });
@@ -51,6 +63,8 @@ export const Route = createFileRoute('/api/search')({
     },
   },
 });
+
+const isSearchKind = (value: string): value is SearchKind => (SEARCH_KINDS as readonly string[]).includes(value);
 
 type SemanticEnv = WorkersAiEnv & { VECTORIZE?: VectorizeIndex };
 
@@ -92,6 +106,7 @@ function searchItem(hit: SearchHit) {
       kind: 'meeting' as const,
       ...common,
       meeting: { id: hit.id, title: hit.title, description: hit.description ?? '', startedAt: hit.at, durationSec: hit.durationSec, recordingType: hit.recordingType },
+      folderId: hit.folderId,
     };
   }
   if (hit.source === 'dictation') {
@@ -101,5 +116,6 @@ function searchItem(hit: SearchHit) {
     kind: 'capture' as const,
     ...common,
     capture: { id: hit.id, kind: hit.kind, title: hit.title, createdAt: hit.at, appName: hit.capture?.appName ?? null },
+    folderId: hit.folderId,
   };
 }

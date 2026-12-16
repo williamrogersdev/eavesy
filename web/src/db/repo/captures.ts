@@ -306,7 +306,7 @@ export async function listForUser(
 
 /**
  * Newest first; `before` (a `createdAt`) pages back through older captures.
- * Notes synced between Macs are left out: the web app has no view for them.
+ * Notes come with the start of their text, since most are titled just "Note".
  */
 export async function listSummariesForUser(db: AppDb, args: { userId: string; limit?: number; before?: number }) {
   return await db
@@ -322,13 +322,16 @@ export async function listSummariesForUser(db: AppDb, args: { userId: string; li
       height: captures.height,
       r2Key: captures.r2Key,
       transcriptStatus: captures.transcriptStatus,
+      folderId: captures.folderId,
+      source: captures.source,
+      appName: captures.appName,
+      excerpt: sql<string | null>`case when ${captures.kind} = 'note' then substr(${captures.transcript}, 1, 240) end`,
       createdAt: captures.createdAt,
     })
     .from(captures)
     .where(
       and(
         eq(captures.userId, args.userId),
-        ne(captures.kind, 'note'),
         isNull(captures.deletedAt),
         args.before === undefined ? undefined : lt(captures.createdAt, args.before),
       ),
@@ -353,6 +356,19 @@ export async function get(
     )
     .limit(1);
   return rows[0] ?? null;
+}
+
+/** Files a capture under a project, or under none. False when the capture isn't the user's. */
+export async function setProject(
+  db: AppDb,
+  args: { captureId: string; userId: string; folderId: string | null },
+): Promise<boolean> {
+  const rows = await db
+    .update(captures)
+    .set({ folderId: args.folderId, updatedAt: Date.now() })
+    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId), isNull(captures.deletedAt)))
+    .returning({ id: captures.id });
+  return rows.length > 0;
 }
 
 export async function rename(

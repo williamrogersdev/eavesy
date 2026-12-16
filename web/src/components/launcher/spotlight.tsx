@@ -409,6 +409,8 @@ export function Spotlight() {
   const [actionsQuery, setActionsQuery] = useState('');
   const [actionsSel, setActionsSel] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  // The note just saved: shown until the next keystroke, so saving never looks like the words vanished.
+  const [savedNote, setSavedNote] = useState<string | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
   const [openMode, setOpenMode] = useState<'note' | null>(null);
   // A note pasted into the search, kept whole: the field can only show one line.
@@ -994,7 +996,7 @@ export function Spotlight() {
           } else {
             await saveNote(row.text);
             setQuery('');
-            flash('Saved note');
+            setSavedNote(row.text);
           }
           return;
         }
@@ -1098,7 +1100,7 @@ export function Spotlight() {
               setQuery('');
               setOpenMode(null);
               close();
-              flash('Saved note');
+              setSavedNote(currentRow.text);
             },
           },
           {
@@ -1559,6 +1561,7 @@ export function Spotlight() {
             onChange={(e) => {
               setQuery(e.target.value);
               setSelected(0);
+              if (e.target.value) setSavedNote(null);
             }}
             placeholder={openMode === 'note' ? 'Write a note' : 'Search captures, apps and files'}
             onPaste={(e) => {
@@ -1602,6 +1605,38 @@ export function Spotlight() {
             </button>
           )}
         </header>
+
+        {savedNote !== null && (
+          <div role="status" aria-live="polite" className="mx-2 mt-1.5 flex items-center gap-2.5 rounded-lg bg-[var(--ev-leaf-soft)] px-3 py-2">
+            <StickyNote className="h-4 w-4 shrink-0 text-[var(--ev-leaf)]" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-semibold text-foreground">Note saved</span>
+              <span className="block truncate text-xs text-muted-foreground">{savedNote.trim().split('\n')[0]}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                runTask(async () => {
+                  setSavedNote(null);
+                  await hideSpotlight();
+                  // History lists newest first, so the note is the top row.
+                  await showLauncher();
+                })
+              }
+              className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-[var(--sp-row-hover)]"
+            >
+              Open in history
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setSavedNote(null)}
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--sp-row-hover)] hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Results List */}
         <main

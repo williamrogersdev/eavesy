@@ -154,6 +154,9 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
     return () => { live = false; };
   }, [activity, refresh]);
 
+  // The note just saved, kept on screen until the next one is started.
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+
   function run(action: () => unknown, success = '') {
     if (busy) return;
     setBusy(true);
@@ -205,8 +208,12 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('Record screen', () => leave(() => startScreenCapture(true)))}
       </div>
       <label>Quick note<textarea className={field + ' mt-2'} disabled={busy} rows={5} value={draft} onChange={e => setDraft(e.target.value)} /></label>
-      {button('Save note', () => run(async () => { await saveNote(draft); setDraft(''); }, 'Saved to history.'), empty)}
+      {button('Save note', () => run(async () => { await saveNote(draft); setSavedNote(draft); setDraft(''); }), empty)}
       <span className="text-xs text-muted-foreground">Notes follow your account sync settings.</span>
+      {savedNote !== null && !draft && <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-[var(--ev-leaf-soft)] px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1"><strong className="block">Note saved</strong><span className="block truncate text-xs text-muted-foreground">{savedNote.trim().split('\n')[0]}</span></span>
+        {button('Open in history', () => leave(showLauncher))}
+      </div>}
     </>}
     {activity === 'Find' && <>
       <div className="flex items-center gap-2">

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { AppDb } from '@/db/client';
-import { captures, dictations, meetings, summaries, transcriptSegments, userNotes, users } from '@/db/schema';
+import { captures, dictations, folders, meetings, summaries, transcriptSegments, userNotes, users } from '@/db/schema';
 
 export const LOCAL_TEST_USER_ID = 'user_local_test';
 const HOUR = 3_600_000;
@@ -8,7 +8,7 @@ const HOUR = 3_600_000;
 let seeded: Promise<void> | null = null;
 
 export function ensureLocalTestUser(db: AppDb): Promise<void> {
-  seeded ??= seed(db).catch((error: unknown) => {
+  seeded ??= seed(db).then(() => seedProjects(db)).catch((error: unknown) => {
     seeded = null;
     throw error;
   });
@@ -107,4 +107,44 @@ async function seed(db: AppDb) {
     durationSec: 9,
     createdAt: now - 3 * HOUR,
   });
+}
+
+/** Projects, filed items and notes, added on their own so a database seeded before them gets them too. */
+async function seedProjects(db: AppDb) {
+  const existing = await db.select({ id: folders.id }).from(folders).where(eq(folders.id, 'fld_local_launch')).limit(1);
+  if (existing[0]) return;
+  const now = Date.now();
+  await db.insert(folders).values([
+    { id: 'fld_local_launch', userId: LOCAL_TEST_USER_ID, name: 'November launch', about: 'Onboarding and pricing for the beta launch.', sortOrder: 0, createdAt: now, updatedAt: now },
+    { id: 'fld_local_agency', userId: LOCAL_TEST_USER_ID, name: 'Design agency', sortOrder: 1, createdAt: now, updatedAt: now },
+  ]);
+  await db.update(meetings).set({ folderId: 'fld_local_launch' }).where(eq(meetings.id, 'mtg_local_complete'));
+  await db.update(meetings).set({ folderId: 'fld_local_agency' }).where(eq(meetings.id, 'mtg_local_failed'));
+  const note = (id: string, title: string, text: string, at: number, extra: Partial<typeof captures.$inferInsert> = {}) => ({
+    id,
+    userId: LOCAL_TEST_USER_ID,
+    kind: 'note' as const,
+    captureMode: 'note' as const,
+    source: 'desktop' as const,
+    title,
+    r2Key: `local-test/${id}.md`,
+    contentType: 'text/markdown',
+    bytes: text.length,
+    transcript: text,
+    transcriptStatus: 'complete' as const,
+    createdAt: at,
+    updatedAt: at,
+    ...extra,
+  });
+  await db.insert(captures).values([
+    note('cap_local_note_quick', 'Note', 'Ask finance whether the launch budget covers the agency retainer.', now - 1 * HOUR),
+    note(
+      'cap_local_note_agent',
+      'Launch review: decisions and open items',
+      '# Launch review: decisions and open items\n\nFrom "Launch review with Sarah". Onboarding ships in November; no length limit during the beta. Open: staged rollout.',
+      now - 1.5 * HOUR,
+      { source: 'web', appName: 'Claude Code', folderId: 'fld_local_launch' },
+    ),
+    note('cap_local_note_old', 'Note', 'Pricing idea: Pro is about volume and team features, not length.', now - 50 * HOUR, { folderId: 'fld_local_launch' }),
+  ]);
 }

@@ -1,29 +1,45 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { Link } from '@/components/ui/app-link';
 import { useCallback, useEffect, useState } from 'react';
-import { AudioLines, Check, Copy, Image, Layers, Loader2, Search, Users, type LucideIcon } from 'lucide-react';
-import { Chip } from '@/components/launcher/ui';
+import { CalendarDays, Check, ChevronDown, Copy, FolderOpen, Layers, Loader2, Search } from 'lucide-react';
+import { Menu } from '@/components/launcher/ui';
+import { useProjects } from '@/lib/api/use-projects';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton } from '@/components/ui/app-page';
 import { isRecord } from '@/lib/json';
-import { narrowByKind, type KindFilter } from '@/lib/search/kind-filter';
 
 export const Route = createFileRoute('/app/search')({
-  validateSearch: (search: Record<string, unknown>): { q?: string } =>
-    typeof search.q === 'string' && search.q ? { q: search.q } : {},
+  validateSearch: (search: Record<string, unknown>): { q?: string; project?: string; type?: TypeScope; when?: WhenScope } => ({
+    ...(typeof search.q === 'string' && search.q ? { q: search.q } : {}),
+    ...(typeof search.project === 'string' && search.project ? { project: search.project } : {}),
+    ...(TYPE_SCOPES.some((t) => t.value === search.type && t.value !== 'all') ? { type: search.type as TypeScope } : {}),
+    ...(WHEN_SCOPES.some((w) => w.value === search.when && w.value !== 'any') ? { when: search.when as WhenScope } : {}),
+  }),
   component: SearchPage,
 });
 
 function SearchPage() {
-  const { q: urlQuery } = Route.useSearch();
+  const { q: urlQuery, project, type = 'all', when = 'any' } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { data: projects } = useProjects();
+  const projectName = project ? projects?.find((p) => p.id === project)?.name ?? 'Project' : null;
+  const setScope = (next: { project?: string; type?: TypeScope; when?: WhenScope }) =>
+    void navigate({
+      search: {
+        ...(urlQuery ? { q: urlQuery } : {}),
+        ...(next.project ? { project: next.project } : {}),
+        ...(next.type && next.type !== 'all' ? { type: next.type } : {}),
+        ...(next.when && next.when !== 'any' ? { when: next.when } : {}),
+      },
+      replace: true,
+    });
   const [q, setQ] = useState(urlQuery ?? '');
   const [items, setItems] = useState<SearchItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
-  const [kind, setKind] = useState<KindFilter>('all');
 
-  const runQuery = useCallback(async (query: string) => {
+  const runQuery = useCallback(async (query: string, scope: { project?: string; type: TypeScope; when: WhenScope }) => {
     const normalized = query.trim();
     if (!normalized) {
       setItems([]);
@@ -33,12 +49,18 @@ function SearchPage() {
     }
     setLoading(true);
     setHasSearched(true);
-    setKind('all');
     setError(null);
     try {
       // The browser's zone, so "yesterday" and "last week" are the user's own days.
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const r = await fetch(`/api/search?q=${encodeURIComponent(normalized)}&limit=20${tz ? `&tz=${encodeURIComponent(tz)}` : ''}`);
+      const params = new URLSearchParams({ q: normalized, limit: '20' });
+      if (tz) params.set('tz', tz);
+      if (scope.project) params.set('project', scope.project);
+      const kinds = TYPE_SCOPES.find((t) => t.value === scope.type)?.kinds;
+      if (kinds) params.set('kinds', kinds.join(','));
+      const days = WHEN_SCOPES.find((w) => w.value === scope.when)?.days;
+      if (days) params.set('since', String(Date.now() - days * 86_400_000));
+      const r = await fetch(`/api/search?${params.toString()}`);
       if (!r.ok) throw new Error(`Search failed (${r.status})`);
       const body: unknown = await r.json();
       setItems(parseSearchItems(body));
@@ -53,14 +75,16 @@ function SearchPage() {
   // The top bar's search lands here with ?q=, also while this page is already open.
   useEffect(() => {
     setQ(urlQuery ?? '');
-    void runQuery(urlQuery ?? '');
-  }, [urlQuery, runQuery]);
+    void runQuery(urlQuery ?? '', { project, type, when });
+  }, [urlQuery, project, type, when, runQuery]);
 
-  const { counts, mixed, shown } = narrowByKind(items, kind);
+  const shown = items;
 
   const run = (e: React.FormEvent) => {
     e.preventDefault();
-    void runQuery(q);
+    // The URL holds the search, so a scoped search can be bookmarked or handed to someone.
+    void navigate({ search: (prev) => ({ ...prev, q: q.trim() || undefined }), replace: true });
+    if (q.trim() === (urlQuery ?? '')) void runQuery(q, { project, type, when });
   };
 
   return (
@@ -84,15 +108,46 @@ function SearchPage() {
         ) : null}
       </form>
 
-      {mixed ? (
-        <div role="group" aria-label="Show" className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {KIND_FILTERS.map((f) => (
-            <Chip key={f.value} icon={f.icon} selected={kind === f.value} count={counts[f.value]} onClick={() => setKind(f.value)}>
-              {f.label}
-            </Chip>
-          ))}
-        </div>
-      ) : null}
+      <div role="group" aria-label="Search within" className="flex flex-wrap items-center gap-1.5">
+        <Menu
+          align="start"
+          trigger={
+            <button type="button" className="ev-chip shrink-0" aria-pressed={Boolean(project)} aria-label={`Project: ${projectName ?? 'any'}`}>
+              <FolderOpen size={13} strokeWidth={1.75} aria-hidden />
+              {projectName ?? 'Any project'}
+              <ChevronDown size={12} strokeWidth={2} aria-hidden />
+            </button>
+          }
+          items={[
+            { label: 'Any project', onSelect: () => setScope({ type, when }) },
+            ...((projects ?? []).length ? (['separator'] as const) : []),
+            ...(projects ?? []).map((p) => ({ id: p.id, label: p.name, icon: FolderOpen, onSelect: () => setScope({ project: p.id, type, when }) })),
+          ]}
+        />
+        <Menu
+          align="start"
+          trigger={
+            <button type="button" className="ev-chip shrink-0" aria-pressed={type !== 'all'} aria-label={`Type: ${TYPE_SCOPES.find((t) => t.value === type)?.label}`}>
+              <Layers size={13} strokeWidth={1.75} aria-hidden />
+              {TYPE_SCOPES.find((t) => t.value === type)?.label}
+              <ChevronDown size={12} strokeWidth={2} aria-hidden />
+            </button>
+          }
+          items={TYPE_SCOPES.map((t) => ({ id: t.value, label: t.label, onSelect: () => setScope({ project, type: t.value, when }) }))}
+        />
+        <Menu
+          align="start"
+          trigger={
+            <button type="button" className="ev-chip shrink-0" aria-pressed={when !== 'any'} aria-label={`When: ${WHEN_SCOPES.find((w) => w.value === when)?.label}`}>
+              <CalendarDays size={13} strokeWidth={1.75} aria-hidden />
+              {WHEN_SCOPES.find((w) => w.value === when)?.label}
+              <ChevronDown size={12} strokeWidth={2} aria-hidden />
+            </button>
+          }
+          items={WHEN_SCOPES.map((w) => ({ id: w.value, label: w.label, onSelect: () => setScope({ project, type, when: w.value }) }))}
+        />
+        {project && type === 'all' ? <span className="text-xs text-ev-ink-3">Dictations aren’t filed under projects, so they’re left out.</span> : null}
+      </div>
 
       {error ? <AppAlert>{error}</AppAlert> : null}
       {note && !error && items.length > 0 ? <p className="text-xs text-ev-ink-2">{note}</p> : null}
@@ -149,11 +204,23 @@ function SearchPage() {
   );
 }
 
-const KIND_FILTERS: { value: KindFilter; label: string; icon: LucideIcon }[] = [
-  { value: 'all', label: 'All', icon: Layers },
-  { value: 'meeting', label: 'Meetings', icon: Users },
-  { value: 'dictation', label: 'Voice notes', icon: AudioLines },
-  { value: 'capture', label: 'Captures', icon: Image },
+type TypeScope = 'all' | 'meeting' | 'note' | 'screens' | 'dictation';
+type WhenScope = 'any' | 'week' | 'month' | 'quarter';
+
+/** What to search, in the library's words; `kinds` are the search API's. */
+const TYPE_SCOPES: { value: TypeScope; label: string; kinds?: string[] }[] = [
+  { value: 'all', label: 'Any type' },
+  { value: 'meeting', label: 'Meetings and voice notes', kinds: ['meeting'] },
+  { value: 'note', label: 'Notes', kinds: ['note'] },
+  { value: 'screens', label: 'Screens', kinds: ['image', 'video'] },
+  { value: 'dictation', label: 'Dictations', kinds: ['dictation'] },
+];
+
+const WHEN_SCOPES: { value: WhenScope; label: string; days?: number }[] = [
+  { value: 'any', label: 'Any time' },
+  { value: 'week', label: 'Past 7 days', days: 7 },
+  { value: 'month', label: 'Past 30 days', days: 30 },
+  { value: 'quarter', label: 'Past 90 days', days: 90 },
 ];
 
 const CAPTURE_LABELS: Record<string, string> = { note: 'Note', image: 'Screenshot', video: 'Screen recording', audio: 'Audio clip' };

@@ -9,12 +9,14 @@ import {
   LogOut,
   Plug,
   Menu,
+  MessageCircleQuestion,
   Mic,
   Search,
   Settings,
   Users,
   X,
 } from 'lucide-react';
+import { useLocation } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from '@/components/brand-mark';
 import { GithubMark } from '@/components/github-mark';
@@ -26,6 +28,7 @@ import { appButton } from '@/components/ui/app-page';
 import { Link } from '@/components/ui/app-link';
 import { type LibItem, useLibraryItems } from '@/lib/api/use-library';
 import { useMe } from '@/lib/api/use-me';
+import { useProjects } from '@/lib/api/use-projects';
 import { isDesktop } from '@/lib/desktop/bridge';
 import { usePathname, useRouter } from '@/lib/next-compat/navigation';
 import { useSignOut } from '@/lib/use-sign-out';
@@ -34,6 +37,7 @@ import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { href: '/app', label: 'Library', icon: LayoutGrid },
+  { href: '/app/memory', label: 'Ask', icon: MessageCircleQuestion },
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app/notetaker', label: 'Notetaker', icon: Bot },
   { href: '/app/team', label: 'Team', icon: Users },
@@ -134,6 +138,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-ev-line bg-ev-paper px-3 sm:px-5">
             <TopSearch />
             <DropButton />
+            {/* Finding on the left, making on the right: the rule keeps the two from reading as one strip. */}
+            <span aria-hidden className="hidden h-5 w-px shrink-0 bg-ev-line-strong sm:block" />
             <CaptureBar />
           </header>
           <main id="app-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -181,7 +187,7 @@ function MobileHeader({
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const desktop = isDesktop();
   const { items, loading } = useLibraryItems();
-  const recent = items.slice(0, 10);
+  const recent = items.slice(0, 6);
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden border-r border-ev-line bg-ev-well shadow-[var(--ev-e-3)] lg:shadow-none">
@@ -209,8 +215,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <PrimaryNavigation onNavigate={onNavigate} />
 
-      <div className="mt-4 flex min-h-0 flex-1 flex-col pt-1">
-        <div className="flex items-center justify-between px-4 pb-2">
+      <SidebarProjects onNavigate={onNavigate} />
+
+      <div className="mt-3 flex min-h-0 flex-1 flex-col pt-1">
+        <div className="flex items-center justify-between px-4 pb-1.5">
           <span className="font-round text-xs font-bold text-ev-ink-2">Recent</span>
           <Link
             href="/app"
@@ -285,6 +293,50 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** Each project opens the library narrowed to it, so filing something has an obvious place to find it again. */
+function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
+  const { data: projects } = useProjects();
+  const pathname = usePathname();
+  const active = useLocation({ select: (location) => (location.search as { project?: string }).project });
+  if (!projects || projects.length === 0) return null;
+  const onLibrary = pathname === '/app' || pathname === '/app/';
+  return (
+    <div className="mt-4 pt-1">
+      <div className="flex items-center justify-between px-4 pb-1.5">
+        <span className="font-round text-xs font-bold text-ev-ink-2">Projects</span>
+        <Link
+          href="/app/projects"
+          onClick={onNavigate}
+          className="rounded-full px-2 py-0.5 font-round text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
+        >
+          Manage
+        </Link>
+      </div>
+      <nav aria-label="Projects" className="max-h-[168px] overflow-y-auto px-2">
+        {projects.map((project) => {
+          const current = onLibrary && active === project.id;
+          return (
+            <Link
+              key={project.id}
+              href={`/app?project=${encodeURIComponent(project.id)}`}
+              onClick={onNavigate}
+              title={project.name}
+              aria-current={current ? 'page' : undefined}
+              className={cn(
+                'flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] transition',
+                current ? 'bg-ev-raised text-ev-ink shadow-[var(--ev-e-2)]' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink',
+              )}
+            >
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ev-ink-3" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1 truncate">{project.name}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
 function RecentRow({ item, onNavigate }: { item: LibItem; onNavigate?: () => void }) {
   const pathname = usePathname();
   const active = pathname === item.href;
@@ -335,6 +387,10 @@ function TopSearch() {
   const ref = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [shortcut, setShortcut] = useState('');
+  const pathname = usePathname();
+  const onLibrary = pathname === '/app' || pathname === '/app/';
+  const libraryProject = useLocation({ select: (location) => (location.search as { project?: string }).project });
+  const { data: projects } = useProjects();
 
   // ⌘K (Ctrl+K off the Mac) puts the cursor in search from anywhere in the app.
   useEffect(() => {
@@ -396,7 +452,10 @@ function TopSearch() {
   }
 
   const listId = 'workspace-search-results';
-  const transcriptSearch = `/app/search?q=${encodeURIComponent(query.trim())}`;
+  // A search started inside a project stays inside it; the search page can widen it.
+  const scopedProject = onLibrary && libraryProject && libraryProject !== 'none' ? libraryProject : null;
+  const scopedName = scopedProject ? projects?.find((p) => p.id === scopedProject)?.name : undefined;
+  const transcriptSearch = `/app/search?q=${encodeURIComponent(query.trim())}${scopedProject ? `&project=${encodeURIComponent(scopedProject)}` : ''}`;
   return (
     <div className="min-w-0 flex-1">
       <div ref={ref} className="relative w-full max-w-xl">
@@ -416,7 +475,7 @@ function TopSearch() {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search meetings, notes and transcripts"
+          placeholder={scopedName ? `Search in ${scopedName}` : 'Search everything you’ve said, written and captured'}
           aria-label="Search your library"
           aria-expanded={open && Boolean(query.trim())}
           aria-controls={listId}
@@ -476,7 +535,9 @@ function TopSearch() {
               )}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">Search everything said for “{query.trim()}”</span>
+              <span className="min-w-0 flex-1 truncate">
+                Search {scopedName ? `inside ${scopedName}` : 'inside everything'} for “{query.trim()}”
+              </span>
             </button>
           </div>
         ) : null}

@@ -1005,7 +1005,7 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       "Save Markdown as a new note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
       'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note; it does not edit one. ' +
-      `Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at}.`,
+      `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, url, saved_by}: give the user the url so they can open it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1360,6 +1360,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             transcript: text,
             transcriptStatus: 'complete',
             folderId: project?.id ?? null,
+            // The connection that wrote it, so the library can say "Saved by …" next to the note.
+            appName: token.name.slice(0, 80),
             createdAt,
           });
         } catch (error) {
@@ -1369,7 +1371,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
-        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt) };
+        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name };
       });
     }
     case 'update_action_item': {
@@ -1882,8 +1884,8 @@ function searchScope(userId: string, filter: ItemFilter, args: Record<string, un
   };
 }
 
-const captureUrl = (id: string, kind: string, captureMode: string | undefined) =>
-  kind === 'note' && captureMode !== 'context_snapshot' ? null : `https://eavesy.com/app/captures/${id}`;
+// Notes have a page in the web library too, so every capture has a link the user can open.
+const captureUrl = (id: string, _kind?: string, _captureMode?: string) => `https://eavesy.com/app/captures/${id}`;
 
 function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemListing {
   return {

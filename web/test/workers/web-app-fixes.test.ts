@@ -460,7 +460,7 @@ describe('captures', () => {
     expect((await testEnv.AUDIO_BUCKET.list({ prefix: 'users/user_reply/' })).objects).toHaveLength(1);
   });
 
-  it('shares a note from one Mac with the user’s other Macs, but keeps it out of the web list', async () => {
+  it('shares a note from one Mac with the user’s other Macs, and lists it in the web library', async () => {
     const fromMac = await insertDeviceActor('user_notes', 'device_notes_a');
     const otherMac = 'eavesy_device_user_notes_b';
     const now = Date.now();
@@ -529,7 +529,10 @@ describe('captures', () => {
 
     actor.userId = 'user_notes';
     const web = await call(CapturesRoute, 'GET', '/api/captures');
-    expect(((await web.json()) as { items: unknown[] }).items).toEqual([]);
+    // The web library shows notes too, with their opening lines in place of the whole text.
+    expect(((await web.json()) as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ id, kind: 'note', title: 'Groceries', folderId: null, excerpt: '# Groceries\n\n- oat milk ☕️' }),
+    ]);
   });
 });
 

@@ -1,43 +1,58 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { ChevronDown, Laptop, Mic, Search, Video, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronDown, FolderOpen, Laptop, Mic, Upload, Video, X } from 'lucide-react';
+import { useMemo } from 'react';
 import { Bubble, Button, Chip, Mascot, Menu } from '@/components/launcher/ui';
 import { KindIcon, kindOf } from '@/components/library/kind';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { type LibItem, type LibVariant, useLibraryItems } from '@/lib/api/use-library';
+import { useProjects } from '@/lib/api/use-projects';
 import { cn, formatDuration } from '@/lib/utils';
 
-type Filter = 'all' | 'voice' | 'meeting' | 'screens';
+type Filter = 'all' | 'meeting' | 'voice' | 'note' | 'screens';
 
+/** The same types, in the same order, as the Mac app's list (desktop/DESIGN.md: All, Voice, Meetings, Screens, Notes). */
 const FILTERS: { value: Filter; label: string; match: (v: LibVariant) => boolean }[] = [
   { value: 'all', label: 'All', match: () => true },
   { value: 'voice', label: 'Voice notes', match: (v) => v === 'voice' || v === 'audio' },
   { value: 'meeting', label: 'Meetings', match: (v) => v === 'meeting' },
   { value: 'screens', label: 'Screens', match: (v) => v === 'screenshot' || v === 'screen' || v === 'video' || v === 'image' },
+  { value: 'note', label: 'Notes', match: (v) => v === 'note' },
 ];
 
+/** `?project=none` lists what isn't filed anywhere yet. */
+const UNFILED = 'none';
+
+interface LibrarySearch {
+  filter?: Filter;
+  device?: string;
+  project?: string;
+}
+
 export const Route = createFileRoute('/app/')({
-  validateSearch: (search: Record<string, unknown>): { filter?: Filter; device?: string } => ({
+  validateSearch: (search: Record<string, unknown>): LibrarySearch => ({
     ...(FILTERS.some((f) => f.value === search.filter && f.value !== 'all') ? { filter: search.filter as Filter } : {}),
     ...(typeof search.device === 'string' && search.device ? { device: search.device } : {}),
+    ...(typeof search.project === 'string' && search.project ? { project: search.project } : {}),
   }),
   component: LibraryPage,
 });
 
 function LibraryPage() {
   const { items, loading, error, hasOlder, loadingOlder, loadOlder } = useLibraryItems();
+  const { data: projects } = useProjects();
   const navigate = Route.useNavigate();
   const search = Route.useSearch();
   const filter: Filter = search.filter ?? 'all';
   const device = search.device;
-  const [query, setQuery] = useState('');
+  const project = search.project;
 
-  const setSearch = (next: { filter?: Filter; device?: string }) =>
+  const setSearch = (next: LibrarySearch) =>
     void navigate({
       search: {
         ...(next.filter && next.filter !== 'all' ? { filter: next.filter } : {}),
         ...(next.device ? { device: next.device } : {}),
+        ...(next.project ? { project: next.project } : {}),
       },
       replace: true,
     });
@@ -48,94 +63,105 @@ function LibraryPage() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [items]);
 
-  const normalized = query.trim().toLowerCase();
-  const visible = items.filter(
-    (item) =>
-      FILTERS.find((f) => f.value === filter)!.match(item.variant) &&
-      (!device || item.device === device) &&
-      (!normalized ||
-        item.title.toLowerCase().includes(normalized) ||
-        item.subtitle?.toLowerCase().includes(normalized)),
-  );
-  const countFor = (f: (typeof FILTERS)[number]) =>
-    items.filter((i) => f.match(i.variant) && (!device || i.device === device)).length;
+  const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
+  const projectLabel = project === UNFILED ? 'No project' : project ? projectNames.get(project) ?? 'Project' : null;
+
+  const inScope = (item: LibItem) =>
+    (!device || item.device === device) &&
+    (!project || (project === UNFILED ? !item.projectId : item.projectId === project));
+  const typeFilter = FILTERS.find((f) => f.value === filter)!;
+  const visible = items.filter((item) => typeFilter.match(item.variant) && inScope(item));
+  const countFor = (f: (typeof FILTERS)[number]) => items.filter((i) => f.match(i.variant) && inScope(i)).length;
 
   const empty = !loading && !error && items.length === 0;
+  const narrowed = filter !== 'all' || Boolean(device) || Boolean(project);
 
   return (
     <AppPage width="reading" className="gap-4">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-round text-[26px] font-extrabold tracking-tight text-ev-ink">Library</h1>
+      <header className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-round text-[26px] font-extrabold tracking-tight text-ev-ink">
+            {projectLabel && project !== UNFILED ? projectLabel : 'Library'}
+          </h1>
           {!loading && items.length > 0 ? (
             <p className="mt-0.5 font-round text-[13px] font-semibold text-ev-ink-2">
+              {narrowed ? `${visible.length} of ` : ''}
               {items.length}
               {hasOlder ? '+' : ''} {items.length === 1 ? 'item' : 'items'}
-              {devices.length > 0 ? ` from ${devices.length} ${devices.length === 1 ? 'place' : 'places'}` : ''}
+              {narrowed && hasOlder ? ' loaded' : ''}
             </p>
           ) : null}
         </div>
-        <Link href="/app/record" className={appButton('primary')}>
-          <Mic className="h-4 w-4" /> New recording
+        <Link href="/app/import" className={appButton('ghost', 'sm')}>
+          <Upload className="h-3.5 w-3.5" /> Import
         </Link>
       </header>
 
-      <nav className="flex gap-3 text-sm"><Link href="/app/import" className={appButton('secondary')}>Import recordings</Link><Link href="/app/memory" className={appButton('secondary')}>Ask your library</Link></nav>
-
       {!empty ? (
-        <div className="flex flex-col gap-2.5">
-          <label className="flex h-9 items-center gap-2 rounded-[var(--ev-r-ctl)] bg-ev-well px-3 text-ev-ink-3 focus-within:bg-ev-raised focus-within:shadow-[var(--ev-focus)]">
-            <Search size={15} strokeWidth={1.75} aria-hidden />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Filter by title"
-              aria-label="Filter library by title"
-              className="h-full min-w-0 flex-1 bg-transparent font-round text-[13.5px] text-ev-ink outline-none placeholder:text-ev-ink-3"
-            />
-            {query ? (
-              <button type="button" aria-label="Clear filter" onClick={() => setQuery('')} className="grid h-6 w-6 place-items-center rounded-full hover:bg-[var(--ev-hover)]">
-                <X size={13} strokeWidth={2} />
-              </button>
-            ) : null}
-          </label>
-
+        <div role="group" aria-label="Narrow the library" className="flex flex-col gap-2 border-b border-ev-line pb-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {FILTERS.map((f) => (
               <Chip
                 key={f.value}
                 selected={filter === f.value}
                 count={countFor(f)}
-                onClick={() => setSearch({ filter: f.value, device })}
+                onClick={() => setSearch({ filter: f.value, device, project })}
               >
                 {f.label}
               </Chip>
             ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Menu
+              align="start"
+              trigger={
+                <button type="button" className="ev-chip shrink-0" aria-pressed={Boolean(project)} aria-label={`Project: ${projectLabel ?? 'any'}`}>
+                  <FolderOpen size={13} strokeWidth={1.75} aria-hidden />
+                  {projectLabel ?? 'Any project'}
+                  <ChevronDown size={12} strokeWidth={2} aria-hidden />
+                </button>
+              }
+              items={[
+                { label: 'Any project', onSelect: () => setSearch({ filter, device }) },
+                { label: 'No project yet', onSelect: () => setSearch({ filter, device, project: UNFILED }) },
+                ...((projects ?? []).length ? (['separator'] as const) : []),
+                ...(projects ?? []).map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                  icon: FolderOpen,
+                  onSelect: () => setSearch({ filter, device, project: p.id }),
+                })),
+                'separator',
+                { label: (projects ?? []).length ? 'Manage projects…' : 'Create a project…', onSelect: () => void navigate({ to: '/app/projects' }) },
+              ]}
+            />
             {devices.length > 1 ? (
-              <>
-                <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-ev-line" />
-                <Menu
-                  align="start"
-                  trigger={
-                    <button type="button" className="ev-chip shrink-0" aria-pressed={Boolean(device)}>
-                      <Laptop size={13} strokeWidth={1.75} aria-hidden />
-                      {device ?? 'All devices'}
-                      <ChevronDown size={12} strokeWidth={2} aria-hidden />
-                    </button>
-                  }
-                  items={[
-                    { label: 'All devices', onSelect: () => setSearch({ filter }) },
-                    'separator',
-                    ...devices.map(([name, n]) => ({
-                      id: name,
-                      label: `${name} · ${n}`,
-                      icon: Laptop,
-                      onSelect: () => setSearch({ filter, device: name }),
-                    })),
-                  ]}
-                />
-              </>
+              <Menu
+                align="start"
+                trigger={
+                  <button type="button" className="ev-chip shrink-0" aria-pressed={Boolean(device)} aria-label={`Device: ${device ?? 'any'}`}>
+                    <Laptop size={13} strokeWidth={1.75} aria-hidden />
+                    {device ?? 'Any device'}
+                    <ChevronDown size={12} strokeWidth={2} aria-hidden />
+                  </button>
+                }
+                items={[
+                  { label: 'Any device', onSelect: () => setSearch({ filter, project }) },
+                  'separator',
+                  ...devices.map(([name, n]) => ({
+                    id: name,
+                    label: `${name} · ${n}`,
+                    icon: Laptop,
+                    onSelect: () => setSearch({ filter, device: name, project }),
+                  })),
+                ]}
+              />
+            ) : null}
+            {narrowed ? (
+              <button type="button" onClick={() => setSearch({})} className={cn(appButton('ghost', 'sm'), 'h-[26px] px-2.5 text-[12.5px]')}>
+                <X size={12} strokeWidth={2} aria-hidden /> Clear
+              </button>
             ) : null}
           </div>
         </div>
@@ -149,7 +175,7 @@ function LibraryPage() {
         <EmptyLibrary />
       ) : visible.length === 0 ? (
         <p className="py-10 text-center font-round text-sm font-semibold text-ev-ink-2">
-          {normalized ? `Nothing matches “${query.trim()}”.` : 'Nothing here with these filters.'}
+          {hasOlder ? 'Nothing here yet with these filters. Older items may match.' : 'Nothing here with these filters.'}
         </p>
       ) : (
         <div className="flex flex-col gap-5">
@@ -162,7 +188,7 @@ function LibraryPage() {
                 <span aria-hidden className="absolute bottom-5 left-[22px] top-5 border-l border-dotted border-ev-line-strong" />
                 {group.map((item) => (
                   <li key={`${item.kind}-${item.id}`}>
-                    <LibraryRow item={item} />
+                    <LibraryRow item={item} projectName={item.projectId ? projectNames.get(item.projectId) : undefined} showProject={!project || project === UNFILED} />
                   </li>
                 ))}
               </ul>
@@ -171,7 +197,7 @@ function LibraryPage() {
         </div>
       )}
 
-      {!loading && hasOlder && !normalized ? (
+      {!loading && hasOlder ? (
         <div className="flex justify-center pt-2">
           <Button variant="outline" loading={loadingOlder} onClick={loadOlder}>
             Show older
@@ -182,7 +208,7 @@ function LibraryPage() {
   );
 }
 
-function LibraryRow({ item }: { item: LibItem }) {
+function LibraryRow({ item, projectName, showProject }: { item: LibItem; projectName?: string; showProject: boolean }) {
   const kind = kindOf(item.variant);
   const working = item.kind === 'meeting' && item.status && !['complete', 'failed'].includes(item.status);
   const failed = item.kind === 'meeting' && item.status === 'failed';
@@ -216,6 +242,13 @@ function LibraryRow({ item }: { item: LibItem }) {
               {item.device}
             </span>
           ) : null}
+          {showProject && projectName ? (
+            <span className="inline-flex max-w-[14rem] items-center gap-1 rounded-full bg-ev-manila-soft px-2 py-0.5 text-ev-manila-ink">
+              <FolderOpen size={11} strokeWidth={2} aria-hidden />
+              <span className="truncate">{projectName}</span>
+            </span>
+          ) : null}
+          {item.savedBy ? <span className="text-ev-ink-3">Saved by {item.savedBy}</span> : null}
           {working ? <span className="text-ev-coat">Writing it down…</span> : null}
           {failed ? <span className="text-ev-warn-ink">Didn&apos;t finish</span> : null}
         </span>

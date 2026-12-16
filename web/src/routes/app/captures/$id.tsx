@@ -10,6 +10,8 @@ import { cn, formatBytes, formatDuration } from '@/lib/utils';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { refreshLibrary } from '@/lib/api/use-library';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
+import { ProjectPicker } from '@/components/meeting/project-picker';
+import { setCaptureProject } from '@/lib/api/projects';
 
 export const Route = createFileRoute('/app/captures/$id')({
   component: CaptureDetailPage,
@@ -23,6 +25,9 @@ function CaptureDetailPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [copiedAgent, setCopiedAgent] = useState(false);
+  // undefined: as loaded; otherwise what the picker last saved.
+  const [projectOverride, setProjectOverride] = useState<string | null | undefined>(undefined);
+  const projectId = projectOverride !== undefined ? projectOverride : data?.folderId ?? null;
 
   async function handleCopyForAgent() {
     if (!data) return;
@@ -56,7 +61,7 @@ function CaptureDetailPage() {
       const res = await fetch(`/api/captures/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
       refreshLibrary();
-      await router.push('/app?filter=screens');
+      await router.push(data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens');
     } catch (err) {
       setDeleting(false);
       setDeleteError(err instanceof Error ? err.message : 'delete failed');
@@ -66,7 +71,7 @@ function CaptureDetailPage() {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href="/app?filter=screens"
+        href={data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
@@ -88,6 +93,18 @@ function CaptureDetailPage() {
                 {new Date(data.createdAt).toLocaleString()} · {formatBytes(data.bytes)}
                 {data.durationSec ? ` · ${formatDuration(data.durationSec * 1000)}` : ''}
                 {data.width && data.height ? ` · ${data.width}×${data.height}` : ''}
+                {data.kind === 'note' && data.source === 'web' && data.appName ? ` · Saved by ${data.appName}` : ''}
+              </p>
+              <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
+                <ProjectPicker
+                  meetingId={id}
+                  projectId={projectId}
+                  assign={setCaptureProject}
+                  onSaved={(next) => {
+                    setProjectOverride(next);
+                    refreshLibrary();
+                  }}
+                />
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -207,7 +224,7 @@ function CaptureDetailPage() {
           )}
 
           <TranscriptPanel
-            title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? 'Context Markdown' : 'Transcript'}
+            title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? (data.captureMode === 'context_snapshot' ? 'Context Markdown' : 'Note') : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}

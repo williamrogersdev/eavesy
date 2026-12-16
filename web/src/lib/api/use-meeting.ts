@@ -174,6 +174,8 @@ export interface MeetingListItem {
   source?: string | null;
   platform?: string | null;
   deviceName?: string | null;
+  /** The project it is filed under. */
+  folderId?: string | null;
 }
 
 export const meetingList = createResource('/api/meetings/list', parseMeetingList);
@@ -203,6 +205,7 @@ export function parseMeetingList(value: unknown): MeetingListItem[] {
       source: typeof item.source === 'string' ? item.source : null,
       platform: typeof item.platform === 'string' ? item.platform : null,
       deviceName: typeof item.deviceName === 'string' ? item.deviceName : null,
+      folderId: typeof item.folderId === 'string' ? item.folderId : null,
     }];
   });
 }
