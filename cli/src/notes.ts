@@ -101,7 +101,8 @@ function client(io: NoteIo) {
         });
       } catch (error) {
         if (attempt >= tries) {
-          const sent = tries > 1 ? ` It was tried ${tries} times with the same request id, so it was written at most once: check with \`eavesy note list --mine\` before sending it again.` : '';
+          const check = method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`';
+          const sent = tries > 1 ? ` It was tried ${tries} times with the same request id, so it was written at most once: check with ${check} before sending it again.` : '';
           throw new NoteError(`Could not reach Eavesy at ${base}: ${error instanceof Error ? error.message : String(error)}.${sent}`);
         }
         await (io.sleep ?? defaultSleep)(RETRY_DELAY_MS * attempt);
@@ -116,8 +117,8 @@ function client(io: NoteIo) {
           : response.status === 403 && /read-only|write access/i.test(message)
             ? ' The key needs write access.'
             : // A write sent again after a dropped connection: the first one may have landed.
-              response.status === 409 && tries > 1 && /request_id/.test(message)
-              ? ' The first attempt may already have been saved: check with `eavesy note list --mine` before running this again, as running it again sends it as a new change.'
+              response.status === 409 && tries > 1 && /has not reported yet|never reported whether it wrote/.test(message)
+              ? ` The first attempt may already have landed: check with ${method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`'} before running this again, as running it again sends it as a new change.`
               : '';
       throw new NoteError(`${message}${hint}`);
     }

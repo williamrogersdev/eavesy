@@ -221,8 +221,16 @@ describe('eavesy note', () => {
     held.posts = 0;
     const result = await cli(['note', 'save', 'Held'], { fetch: held, sleep: async () => undefined });
     expect(result.code).toBe(1);
-    expect(result.err).toContain('may already have been saved');
+    expect(result.err).toContain('may already have landed');
     expect(result.err).toContain('eavesy note list --mine');
+  });
+
+  test('a request id refused as used for a different call gets no "may have landed" hint, and an add points to note show', async () => {
+    const answer = (message: string) => (async () => new Response(JSON.stringify({ error: { message } }), { status: 409 })) as unknown as typeof fetch;
+    const reused = await cli(['note', 'save', 'X'], { fetch: answer('That request_id was already used for a different call, so nothing was written.') });
+    expect(reused.err).not.toContain('may already have landed');
+    const held = await cli(['note', 'add', 'cap_9', 'More'], { fetch: answer('The first call with this request_id has not reported yet, so this one wrote nothing.') });
+    expect(held.err).toContain('eavesy note show cap_9');
   });
 
   test('each write gets its own request id', async () => {

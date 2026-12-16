@@ -1336,6 +1336,17 @@ async function onceByRequestId<T extends Record<string, unknown>>(
   }
 }
 
+/** Runs what follows a note write that landed, logging failures instead of throwing them. */
+async function afterNoteWrite(tool: 'save_note' | 'update_note', steps: (() => Promise<unknown>)[]): Promise<void> {
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      reportError('MCP note write landed, but telling devices or webhooks failed', error, { mcp_tool: tool });
+    }
+  }
+}
+
 /** One more report from this connection, or a refusal once it has sent too many this hour. */
 async function feedbackAllowed(env: Env, token: TokenRow): Promise<void> {
   const limited = await consumeRateLimit(env.DB, {
@@ -1551,9 +1562,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         }
         const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
         await claim.commit(saved);
-        // The user's Macs fetch it now.
-        await publishSync(userId, null);
-        await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
+        // The note is saved and its answer kept: telling devices and webhooks is best effort, so a
+        // failure there is logged, never reported as a failed save that a caller would send again.
+        await afterNoteWrite('save_note', [
+          () => publishSync(userId, null),
+          () => emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt),
+        ]);
         return saved;
       }), () => publishSync(userId, null));
     }
@@ -1633,8 +1647,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           };
           await claim.commit(updated);
           await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
-          // The user's Macs fetch the new text now.
-          await publishSync(userId, null);
+          // The user's Macs fetch the new text now; best effort, as after save_note.
+          await afterNoteWrite('update_note', [() => publishSync(userId, null)]);
           return updated;
         });
       }, () => publishSync(userId, null));
