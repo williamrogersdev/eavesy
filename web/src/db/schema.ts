@@ -1123,6 +1123,27 @@ export const emailDeliveries = sqliteTable('email_deliveries', {
   index('email_deliveries_meeting_idx').on(t.meetingId),
 ]);
 
+/**
+ * A note write an agent named with a request_id, so a retry after a lost reply
+ * gets the first answer back instead of a second note or a second append.
+ * Keyed per connection: one connection's ids never collide with another's.
+ * `result` is null while the write is under way; `argsHash` refuses reusing an id
+ * for a different call. Rows older than a week are pruned as new ones arrive.
+ */
+export const noteRequests = sqliteTable('note_requests', {
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  connectionId: text('connection_id').notNull(),
+  requestId: text('request_id').notNull(),
+  tool: text('tool', { enum: ['save_note', 'update_note'] }).notNull(),
+  argsHash: text('args_hash').notNull(),
+  captureId: text('capture_id'),
+  result: text('result'),
+  createdAt: integer('created_at').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.connectionId, t.requestId] }),
+  index('note_requests_user_created_idx').on(t.userId, t.createdAt),
+]);
+
 /** A company or team account: people who belong together. One person is in at most one. */
 export const teams = sqliteTable('teams', {
   id: text('id').primaryKey(),
