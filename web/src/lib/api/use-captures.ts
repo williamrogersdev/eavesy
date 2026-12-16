@@ -172,6 +172,24 @@ export type SaveNoteResult =
   | { ok: true; updatedAt: number | null }
   | { ok: false; reason: 'conflict' | 'too_large' | 'failed'; message: string };
 
+export type CreateNoteResult = { ok: true; id: string; title: string } | { ok: false; message: string };
+
+/** Saves a new note written in the web app, optionally under a project. */
+export async function createNote(note: { text: string; title?: string; folderId?: string | null }): Promise<CreateNoteResult> {
+  let res: Response;
+  try {
+    res = await fetch('/api/captures', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(note) });
+  } catch {
+    return { ok: false, message: 'Couldn’t reach Eavesy. Your note is still here.' };
+  }
+  if (res.status === 413) return { ok: false, message: 'That note is too long (over 1 MB).' };
+  if (res.status === 429) return { ok: false, message: 'You’ve reached today’s limit for saving. Your note is still here.' };
+  if (res.status === 404) return { ok: false, message: 'That project is no longer there. Pick another and save again.' };
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok || !isRecord(json) || typeof json.id !== 'string') return { ok: false, message: `Couldn’t save (${res.status}). Your note is still here.` };
+  return { ok: true, id: json.id, title: typeof json.title === 'string' ? json.title : 'Note' };
+}
+
 /** Saves a note's text. A note changed elsewhere since `ifUpdatedAt` is not overwritten. */
 export async function saveNoteText(id: string, text: string, ifUpdatedAt?: number | null): Promise<SaveNoteResult> {
   let res: Response;

@@ -17,6 +17,7 @@ import { publishSync } from '../../../web/src/server/drops-hub';
 import * as capturesRepo from '../../../web/src/db/repo/captures';
 import * as projectsRepo from '../../../web/src/db/repo/projects';
 import { projectsNamedIn } from '../../../web/src/lib/projects';
+import { noteTitleFromText } from '../../../web/src/lib/captures/note-title';
 import * as teamsRepo from '../../../web/src/db/repo/teams';
 import { pid } from '../../../web/src/db/ids';
 import { captureKey } from '../../../web/src/server/r2';
@@ -1378,7 +1379,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const bytes = new TextEncoder().encode(text);
       // Checked before the quota, so an oversized call doesn't spend one.
       if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: the limit is ${NOTE_MAX_BYTES / 1024 / 1024} MB`);
-      const title = titleArg(args.title) || noteTitle(text);
+      const title = titleArg(args.title) || noteTitleFromText(text);
       let { project } = await projectArg(db, userId, args.project);
       // No project named: the words each project is set to match (as the Mac matches a window title), looked
       // for in the words the agent gave. Filed only when exactly one project matches. Two or more, and the
@@ -2326,13 +2327,6 @@ function titleArg(value: unknown): string {
   const title = stringArg(value).replace(/\s+/g, ' ');
   if (title.length > TITLE_MAX_CHARS) throw new UserFacingError(`title must be at most ${TITLE_MAX_CHARS} characters`);
   return title;
-}
-
-/** A note's first line, without Markdown heading marks, as its title. */
-function noteTitle(text: string): string {
-  const line = text.split('\n').map((part) => part.replace(/^#+\s*/, '').replace(/\s+/g, ' ').trim()).find(Boolean);
-  if (!line) return 'Note';
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
 function parseJsonArray(json: string): unknown[] {

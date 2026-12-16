@@ -1,11 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { ChevronDown, FolderOpen, Laptop, Mic, Upload, Video, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { ChevronDown, FolderOpen, Laptop, Mic, StickyNote, Upload, Video, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Bubble, Button, Chip, Mascot, Menu } from '@/components/launcher/ui';
 import { KindIcon, kindOf } from '@/components/library/kind';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
-import { type LibItem, type LibVariant, useLibraryItems } from '@/lib/api/use-library';
+import { NoteComposer } from '@/components/notes/note-composer';
+import { type LibItem, type LibVariant, refreshLibrary, useLibraryItems } from '@/lib/api/use-library';
 import { useProjects } from '@/lib/api/use-projects';
 import { cn, formatDuration } from '@/lib/utils';
 
@@ -73,6 +74,7 @@ function LibraryPage() {
   const visible = items.filter((item) => typeFilter.match(item.variant) && inScope(item));
   const countFor = (f: (typeof FILTERS)[number]) => items.filter((i) => f.match(i.variant) && inScope(i)).length;
 
+  const [composing, setComposing] = useState(false);
   const empty = !loading && !error && items.length === 0;
   const narrowed = filter !== 'all' || Boolean(device) || Boolean(project);
 
@@ -92,10 +94,24 @@ function LibraryPage() {
             </p>
           ) : null}
         </div>
-        <Link href="/app/import" className={appButton('ghost', 'sm')}>
-          <Upload className="h-3.5 w-3.5" /> Import
-        </Link>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button type="button" className={appButton('ghost', 'sm')} aria-expanded={composing} onClick={() => setComposing(true)}>
+            <StickyNote className="h-3.5 w-3.5" /> New note
+          </button>
+          <Link href="/app/import" className={appButton('ghost', 'sm')}>
+            <Upload className="h-3.5 w-3.5" /> Import
+          </Link>
+        </div>
       </header>
+
+      {composing ? (
+        <NoteComposer
+          projects={projects ?? []}
+          defaultProjectId={project && project !== UNFILED ? project : null}
+          onSaved={refreshLibrary}
+          onClose={() => setComposing(false)}
+        />
+      ) : null}
 
       {!empty ? (
         <div role="group" aria-label="Narrow the library" className="flex flex-col gap-2 border-b border-ev-line pb-3">

@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { isAutomaticNoteTitle, noteTitleAfterEdit, noteTitleFromText } from '@/lib/captures/note-title';
 import { clampLimit } from '@/lib/http/clamp-limit';
 import { headerText } from '@/lib/http/header-text';
 import { readCappedBody } from '@/lib/http/cap-body';
@@ -108,7 +109,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
         const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
         if (overQuota) return overQuota;
 
-        const title = headerText(request.headers.get('x-title')) || type.title;
+        // A quick note leaves the Mac titled "Note"; it is named after its first line once the text is read.
+        let title = headerText(request.headers.get('x-title')) || type.title;
         const capturedAt = Math.floor(Number(request.headers.get('x-captured-at')));
         const createdAt = Number.isFinite(capturedAt) && capturedAt > 0 && capturedAt <= Date.now() + 60_000 ? capturedAt : Date.now();
 
@@ -125,6 +127,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
             // Lossy on purpose, as the Mac reads notes: bad bytes become U+FFFD in the
             // searchable copy rather than stopping the note syncing. R2 keeps the original.
             noteText = new TextDecoder().decode(body);
+            if (isAutomaticNoteTitle(title, noteText)) title = noteTitleFromText(noteText);
             await putObject(r2Key, body, contentType);
           } else {
             const { readable, writable } = new FixedLengthStream(bytes);
@@ -252,7 +255,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
               r2Key,
               ifR2Key: current.r2Key,
               ifNotUpdatedAfter: ifUpdatedAt,
-              title: headerText(request.headers.get('x-title')),
+              // The Mac sends its own title with every edit, "Note" for a quick note: a title someone chose is kept.
+              title: noteTitleAfterEdit({ current: existing.title, before: existing.transcript, after: text, sent: headerText(request.headers.get('x-title')) }),
             });
             if (updatedAt !== null) {
               const replaced = current.r2Key;

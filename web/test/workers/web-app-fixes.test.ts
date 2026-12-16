@@ -556,6 +556,100 @@ describe('captures', () => {
     actor.userId = USER;
     expect((await edit({ text: 'theirs' })).status).toBe(404);
   });
+
+  it('saves a note written in the web app, files it only under a project the user can use, and hands it to their Macs', async () => {
+    const mac = await insertDeviceActor('user_writer', 'device_writer');
+    actor.userId = 'user_writer';
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, created_at, updated_at) VALUES ('fld_writer', 'user_writer', 'Repackify', 1, 1)`),
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, created_at, updated_at) VALUES ('fld_not_mine', ?, 'Theirs', 1, 1)`).bind(USER),
+    ]);
+    const post = (body: unknown) => call(CapturesRoute, 'POST', '/api/captures', jsonInit(body));
+    const text = '# Pasted plan\n\n- [ ] one\n- [ ] two\n';
+
+    const made = await post({ text, folderId: 'fld_writer' });
+    expect(made.status).toBe(201);
+    const { id, title } = (await made.json()) as { id: string; title: string };
+    expect(title).toBe('Pasted plan');
+    expect(await row('SELECT kind, capture_mode, source, title, transcript, folder_id, app_name, saved_by_connection_id, device_id, r2_key FROM captures WHERE id = ?', id)).toEqual({
+      kind: 'note',
+      capture_mode: 'note',
+      source: 'web',
+      title: 'Pasted plan',
+      transcript: text,
+      folder_id: 'fld_writer',
+      // Written by the user: no assistant is named on it, so no connection can change it.
+      app_name: null,
+      saved_by_connection_id: null,
+      device_id: null,
+      r2_key: `users/user_writer/captures/${id}.md`,
+    });
+    expect(await (await testEnv.AUDIO_BUCKET.get(`users/user_writer/captures/${id}.md`))?.text()).toBe(text);
+    // It is in the web library, and the user's Mac is offered it.
+    const listed = ((await (await call(CapturesRoute, 'GET', '/api/captures')).json()) as { items: { id: string }[] }).items;
+    expect(listed.map((item) => item.id)).toContain(id);
+    const offered = await call(DeviceCapturesRoute, 'GET', '/api/devices/captures', { headers: { authorization: `Bearer ${mac}` } });
+    expect(((await offered.json()) as { items: { id: string; kind: string }[] }).items).toEqual([expect.objectContaining({ id, kind: 'note' })]);
+
+    // A title of its own, and no project at all.
+    const titled = (await (await post({ text: 'body', title: '  My   own title ' })).json()) as { id: string };
+    expect(await row('SELECT title, folder_id FROM captures WHERE id = ?', titled.id)).toEqual({ title: 'My own title', folder_id: null });
+
+    // Refused, and nothing stored: empty, too long, another user's project, a body that is not a note.
+    const before = await row(`SELECT count(*) AS n FROM captures WHERE user_id = 'user_writer'`);
+    expect((await post({ text: '   ' })).status).toBe(400);
+    expect((await post({ text: 'x'.repeat(1024 * 1024 + 1) })).status).toBe(400);
+    expect((await post({ text: 'é'.repeat(600_000) })).status).toBe(413);
+    expect((await post({ text: 'hi', folderId: 'fld_not_mine' })).status).toBe(404);
+    expect((await post({ words: 'hi' })).status).toBe(400);
+    expect(await row(`SELECT count(*) AS n FROM captures WHERE user_id = 'user_writer'`)).toEqual(before);
+    expect((await testEnv.AUDIO_BUCKET.list({ prefix: 'users/user_writer/' })).objects).toHaveLength(2);
+    // The projects this test added, which the shared reset does not clear.
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`DELETE FROM captures WHERE user_id = 'user_writer'`),
+      testEnv.DB.prepare(`DELETE FROM folders WHERE id IN ('fld_writer', 'fld_not_mine')`),
+    ]);
+    actor.userId = USER;
+  });
+
+  it('names a quick note after its first line, and keeps a title someone chose', async () => {
+    const mac = await insertDeviceActor('user_titles', 'device_titles');
+    const clientId = crypto.randomUUID();
+    const send = (method: 'POST' | 'PUT', text: string, title: string | null) => {
+      const body = new TextEncoder().encode(text);
+      return call(DeviceCapturesRoute, method, '/api/devices/captures', {
+        headers: {
+          authorization: `Bearer ${mac}`,
+          'content-type': 'text/markdown; charset=utf-8',
+          'content-length': String(body.byteLength),
+          'x-client-capture-id': clientId,
+          ...(title ? { 'x-title': title } : {}),
+        },
+        body: requestBody(body),
+      });
+    };
+    const titleOf = async (id: string) => ((await row('SELECT title FROM captures WHERE id = ?', id)) as { title: string }).title;
+
+    // The Mac calls every quick note "Note".
+    const created = await send('POST', 'Repackify checkout audit\n\nTwo issues left.', 'Note');
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(await titleOf(id)).toBe('Repackify checkout audit');
+
+    // Edited on the Mac, which sends "Note" again: the title follows the new first line.
+    expect((await send('PUT', 'Repackify checkout: done\n\nNo issues left.', 'Note')).status).toBe(200);
+    expect(await titleOf(id)).toBe('Repackify checkout: done');
+
+    // Renamed by hand in the web app, then edited on the Mac and on the web: the chosen title stays.
+    actor.userId = 'user_titles';
+    expect((await call(CaptureRoute, 'PATCH', `/api/captures/${id}`, jsonInit({ title: 'Checkout log' }), { id })).status).toBe(200);
+    expect((await send('PUT', 'Something else entirely', 'Note')).status).toBe(200);
+    expect(await titleOf(id)).toBe('Checkout log');
+    expect((await call(CaptureRoute, 'PATCH', `/api/captures/${id}`, jsonInit({ text: 'And again' }), { id })).status).toBe(200);
+    expect(await titleOf(id)).toBe('Checkout log');
+    expect(((await row('SELECT transcript FROM captures WHERE id = ?', id)) as { transcript: string }).transcript).toBe('And again');
+    actor.userId = USER;
+  });
 });
 
 describe('templates', () => {

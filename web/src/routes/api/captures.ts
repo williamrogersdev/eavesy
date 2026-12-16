@@ -14,6 +14,15 @@ import { resolveActor } from '@/server/auth';
 import { publishSync } from '@/server/drops-hub';
 import { captureKey, deleteObject, mediaProxyUrl, putObject } from '@/server/r2';
 import { emitWebhookEvent, webhookEnv, webhookItem } from '@/server/webhooks';
+import { z } from 'zod';
+import { createNote } from '@/server/captures/create-note';
+import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
+
+const noteSchema = z.object({
+  text: z.string().max(NOTE_MAX_BYTES),
+  title: z.string().max(200).optional(),
+  folderId: z.string().min(1).nullable().optional(),
+});
 
 const KIND_EXT: Record<string, { kind: 'image' | 'video'; ext: string }> = {
   'image/png': { kind: 'image', ext: 'png' },
@@ -59,6 +68,17 @@ export const Route = createFileRoute('/api/captures')({
         }
 
         const rawType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+        // A note written, pasted or dropped in the web app arrives as JSON, not as a file.
+        if (rawType === 'application/json') {
+          const parsed = noteSchema.safeParse(await request.json().catch(() => null));
+          if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
+          const made = await createNote({ userId: actor.userId, ...parsed.data });
+          if (made.ok) return Response.json({ id: made.id, title: made.title, folderId: made.folderId, createdAt: made.createdAt }, { status: 201 });
+          if (made.reason === 'quota') return made.response;
+          if (made.reason === 'too_large') return Response.json({ error: 'too_large' }, { status: 413 });
+          if (made.reason === 'no_project') return Response.json({ error: 'project not found' }, { status: 404 });
+          return Response.json({ error: 'invalid_request' }, { status: 400 });
+        }
         const mapped = KIND_EXT[rawType];
         if (!mapped) {
           return Response.json({ error: `unsupported media type: ${rawType || 'unknown'}` }, { status: 415 });

@@ -1,4 +1,5 @@
 import { getDb } from '@/db/client';
+import { noteTitleAfterEdit } from '@/lib/captures/note-title';
 import { pid } from '@/db/ids';
 import * as capturesRepo from '@/db/repo/captures';
 import type { Capture } from '@/db/repo/captures';
@@ -62,6 +63,8 @@ export async function editNote(args: {
         r2Key,
         ifR2Key: current.r2Key,
         ifNotUpdatedAfter: ifUpdatedAt,
+        // A title that was only ever the first line follows it; one someone chose is kept.
+        title: noteTitleAfterEdit({ current: note.title, before: note.transcript, after: text }),
       });
       if (updatedAt !== null) {
         const replaced = current.r2Key;
