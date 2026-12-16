@@ -443,7 +443,7 @@ private struct Screen {
             let needsReview = reviewNeeded(plan: plan, step: index, display: screen.display)
             let routine = routineButton(bundle: app.bundleIdentifier, path: app.bundleURL?.path, name: name)
             // Calculator steps are generated from arithmetic and checked against
-            // the expected result. Keep the existing nonzero-display review.
+            // the expected result. Review All Clear if the display is nonzero.
             if (needsReview || (agentProposed && !isMath)) && !routine {
                 try await review {
                     guard app.isActive else { throw DoError("Focus changed. Stopped.") }

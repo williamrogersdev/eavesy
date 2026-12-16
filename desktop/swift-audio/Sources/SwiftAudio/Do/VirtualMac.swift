@@ -43,7 +43,7 @@ import Foundation
             bootTask?.cancel()
             notify(.stopped)
         } else {
-            status = "Waiting for the guest to confirm cancellation…"
+            status = "Waiting for cancellation. If the guest stalls, open its desktop, save work and stop the virtual Mac."
             if ready { sendCancellation() }
         }
     }

@@ -8,7 +8,7 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## For local MCP clients
 
-On macOS, open **Settings → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex or Gemini CLI and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
+On macOS, open **Settings → AI and agents → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex or Gemini CLI and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
 
 The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes six tools. It cannot search recordings or files, launch a host app, approve actions or select saved profiles. The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
 

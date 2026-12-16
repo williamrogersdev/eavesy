@@ -1157,8 +1157,15 @@ function WorkspaceAccess({ command, enabled, onChange }: {
   };
   const copy = async () => {
     setError('');
+    let config: string;
     try {
-      await copyText(workspaceConfig(command, client));
+      config = workspaceConfig(command, client);
+    } catch {
+      setError('Reopen Eavesy from Applications to refresh its location.');
+      return;
+    }
+    try {
+      await copyText(config);
       setCopied(client);
       window.setTimeout(() => setCopied(null), 1800);
     } catch {
