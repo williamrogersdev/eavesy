@@ -1,6 +1,7 @@
 'use client';
 
 import './preferences.css';
+import { workspaceConfig, type WorkspaceClient } from './workspace-config';
 
 import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Bot, Cable, Check, Disc3, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -31,6 +32,7 @@ import {
   checkForUpdates,
   getAppInfo,
   getLocalMcpInfo,
+  setWorkspaceStdio,
   getScreenshotFolder,
   installUpdate,
   setAutoImportScreenshots,
@@ -1125,6 +1127,69 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
 }
 
 
+const workspaceDestinations = {
+  claude: 'Merge the server into Claude Code’s .mcp.json or Claude Desktop’s config.',
+  gemini: 'Merge the server into ~/.gemini/settings.json.',
+  codex: 'Add the server entry to ~/.codex/config.toml.',
+};
+
+function WorkspaceAccess({ command, enabled, onChange }: {
+  command: string;
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const [client, setClient] = useState<WorkspaceClient>('claude');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<WorkspaceClient | null>(null);
+  const [error, setError] = useState('');
+  const change = async (next: boolean) => {
+    setBusy(true);
+    setError('');
+    setCopied(null);
+    try {
+      await setWorkspaceStdio(next);
+      onChange(next);
+    } catch {
+      setError('Couldn’t save workspace access. Try the switch again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    setError('');
+    let config: string;
+    try {
+      config = workspaceConfig(command, client);
+    } catch {
+      setError('Reopen Eavesy from Applications to refresh its location.');
+      return;
+    }
+    try {
+      await copyText(config);
+      setCopied(client);
+      window.setTimeout(() => setCopied(null), 1800);
+    } catch {
+      setError('Couldn’t copy the setup. Try copying again.');
+    }
+  };
+  return (
+    <Section title="Agent workspaces">
+      <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
+        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, check progress and request a stop. You review tasks in Do and choose what to share." />
+      {enabled && (
+        <Row label="Connect an agent" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
+          <div className="flex items-center gap-2">
+            <Select label="Agent" value={client} onChange={setClient}
+              options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }]} />
+            <Button variant="outline" size="sm" onClick={() => void copy()}>{copied === client ? 'Copied' : 'Copy setup'}</Button>
+          </div>
+        </Row>
+      )}
+      {error && <p role="alert" className="ev-set-hint">{error}</p>}
+    </Section>
+  );
+}
+
 function LocalMcpCard({ active }: { active: boolean }) {
   const [info, setInfo] = useState<LocalMcpInfo | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -1172,7 +1237,12 @@ function LocalMcpCard({ active }: { active: boolean }) {
   const failed = loaded && (!info || !info.running);
 
   return (
-    <Section title="Local Spotlight MCP (AI Agents)">
+    <>
+    {info?.workspaceCommand && (
+      <WorkspaceAccess command={info.workspaceCommand} enabled={!!info.workspaceEnabled}
+        onChange={(workspaceEnabled) => setInfo((prev) => prev && { ...prev, workspaceEnabled })} />
+    )}
+    <Section title="Local Spotlight MCP">
       <Row
         label={
           info?.running
@@ -1181,7 +1251,7 @@ function LocalMcpCard({ active }: { active: boolean }) {
               ? 'Local MCP server not running'
               : 'Starting local MCP server…'
         }
-        hint="Lets AI agents search apps, files, and Eavesy captures/uploads on this Mac. URL includes your private local auth token."
+        hint="This separate connection can search files and recordings, open apps and request tasks. The URL and JSON include a private token."
       >
         <div className="flex items-center gap-2">
           <StatusDisc status={info?.running ? 'granted' : 'pending'} />
@@ -1200,5 +1270,6 @@ function LocalMcpCard({ active }: { active: boolean }) {
         </div>
       </Row>
     </Section>
+    </>
   );
 }

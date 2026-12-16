@@ -60,6 +60,8 @@ final class GuestBridgeTests: XCTestCase {
         XCTAssertEqual(parser.consume(Data("agent.pressed\ndraft.run".utf8)), [])
         XCTAssertEqual(parser.consume(Data("ning\ndraft.failed extra\n".utf8)), [.running])
         XCTAssertEqual(parser.consume(Data(repeating: 65, count: 8192)), [])
-        XCTAssertEqual(parser.consume(Data("draft.failed\ndraft.finished\ndraft.stopped\n".utf8)), [.finished, .stopped])
+        XCTAssertEqual(parser.consume(Data("draft.running\ndraft.st".utf8)), [])
+        XCTAssertEqual(parser.consume(Data("opped\n".utf8)), [.stopped])
+        XCTAssertEqual(parser.consume(Data("ignored\ndraft.finished\ndraft.stopped\n".utf8)), [.finished, .stopped])
     }
 }

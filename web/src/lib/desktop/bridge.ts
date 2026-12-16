@@ -1648,7 +1648,13 @@ export interface SpotlightSnapshot {
   refreshedAtMs: number;
 }
 
+export async function setWorkspaceStdio(enabled: boolean): Promise<void> {
+  await invoke('set_workspace_stdio', { enabled });
+}
+
 export interface LocalMcpInfo {
+  workspaceCommand?: string | null;
+  workspaceEnabled?: boolean;
   running: boolean;
   address: string;
   url: string;

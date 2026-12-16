@@ -133,6 +133,8 @@ pub struct Settings {
     #[serde(default = "new_local_mcp_token")]
     pub local_mcp_token: String,
     #[serde(default)]
+    pub workspace_stdio: bool,
+    #[serde(default)]
     pub setup_completed: bool,
     #[serde(default)]
     pub recordings_root: Option<String>,
@@ -473,6 +475,7 @@ impl Default for Settings {
             undo_last_hotkey: default_undo_last_hotkey(),
             device_id: new_device_id(),
             local_mcp_token: new_local_mcp_token(),
+            workspace_stdio: false,
             setup_completed: false,
             recordings_root: None,
             launcher_position: LauncherPosition::default(),

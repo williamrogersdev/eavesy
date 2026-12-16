@@ -8,7 +8,13 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## For local MCP clients
 
-Use the existing authenticated Eavesy local MCP connection on the Mac. Prefer a site-specific connector when it can do the work directly. For browser tasks use the following sequence.
+On macOS, open **Settings → AI and agents → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex or Gemini CLI and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
+
+The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes six tools. It cannot search recordings or files, launch a host app, approve actions or select saved profiles. The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
+
+If Eavesy moves, copy the setup again. For Claude Code and Gemini CLI the entry goes under `mcpServers` in `.mcp.json` and `~/.gemini/settings.json` respectively. Codex uses `~/.codex/config.toml`. For hosted clients such as ChatGPT, use the [cloud connection](cloud-browser.md) for public research. A remote connector cannot start an executable on your Mac.
+
+Prefer a site-specific connector when it can do the work directly. For browser tasks use the following sequence.
 
 1. Call `browser_propose` with `{"steps":"Visit www.python.org then type asyncio into Search"}`. Save the returned job ID. Proposals can contain up to 12 steps in a single line. Never send a password. A timeout leaves the outcome uncertain. Use the ID in the timeout error with browser_status and check Do before resubmitting.
 2. Call `browser_status` with `{"job":"<returned UUID>"}`. Wait at least five seconds between checks. For `awaiting_user`, point the user to Do. Only the native controls can start a proposal or approve a click or fill. Agent jobs always start in Private. Leave a paused job to the user.
@@ -35,10 +41,10 @@ The host sends one draft per launch. It has no remote approval tool, VM provisio
 
 ### Delegating a native task
 
-Use the authenticated desktop MCP server on macOS with a matching guest build. The cloud server and the recordings-only connection do not offer these tools. Proposals share the four-slot review inbox with browser requests. One virtual Mac can run alongside background browsers.
+Use Workspace access or the authenticated desktop MCP server on macOS with a matching guest build. The cloud server and the recordings-only connection do not offer these tools. Proposals share the four-slot review inbox with browser requests. One virtual Mac can run alongside background browsers.
 
 1. Call `virtual_mac_propose` with `{"steps":"Calculate 24 times 7 then write the result into TextEdit"}`. Send one line of supported Do steps, up to 3,000 UTF-8 bytes. Keep secrets out. Save the job ID, including on timeout.
-2. The user chooses **Decline** or **Send to virtual Mac** in Do. Sending starts the guest. Open the guest desktop and review the read-only draft before pressing **Run**. Each draft runs at most once. Watch for any additional approvals in the guest.
+2. The user chooses **Decline** or **Send to virtual Mac** in Do. Sending starts the guest. Open the guest desktop and review the read-only draft before pressing **Run**. Each draft runs at most once. Review each proposed web click or fill and each non-routine native button in the guest. Generated Calculator keystrokes run together after review.
 3. Use `virtual_mac_status` with `{"job":"<returned UUID>"}`. Leave at least five seconds between checks. Wait for the user at `awaiting_user` or `awaiting_guest`. Only status comes back. A finished workflow does not verify a third party accepted a change.
 4. To withdraw or request cancellation, use `virtual_mac_stop` with the same job ID. Pending requests become `withdrawn`. A running request can still finish while cancellation is in transit. Check status until the guest responds. If disconnected, inspect the guest before retrying. Cancellation leaves the guest running and cannot undo previous actions. Save work and stop the guest from Do before starting another draft.
 
