@@ -1443,9 +1443,14 @@ export async function onDragDrop(cb: (payload: DragDropPayload) => void): Promis
   return webview.getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
 }
 
-/** Saves a typed note from the composer as a Note capture. */
-export async function saveNote(text: string): Promise<void> {
-  await invoke('save_note', { text });
+/** Saves a typed note from the composer as a Note capture, and returns its id. */
+export async function saveNote(text: string): Promise<string> {
+  return invoke<string>('save_note', { text });
+}
+
+/** Opens the panel on one capture, with it selected and open to read. */
+export async function showCapture(id: string): Promise<void> {
+  if (isDesktop()) await invoke('show_capture', { id });
 }
 
 export async function dictionaryRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: Record<string, unknown>): Promise<T> {

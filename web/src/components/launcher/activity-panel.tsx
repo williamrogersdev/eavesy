@@ -3,7 +3,7 @@ import { ArrowLeft, CircleHelp, Sparkles } from 'lucide-react';
 import {
   type VoicePrompt, askEavesy, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
   getAccountInfo, getAppInfo, getSettings, getSyncStatus, hideSpotlight, openSettingsWindow,
-  pasteToFrontmost, readClip, saveNote, showLauncher, startAudioCapture, startScreenCapture,
+  pasteToFrontmost, readClip, saveNote, showCapture, showLauncher, startAudioCapture, startScreenCapture,
 } from '@/lib/desktop/bridge';
 import { loadRecordingDetails, loadRecordingPage } from '@/lib/launcher/data';
 import type { Recording } from '@/lib/launcher/types';
@@ -155,7 +155,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
   }, [activity, refresh]);
 
   // The note just saved, kept on screen until the next one is started.
-  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
 
   function run(action: () => unknown, success = '') {
     if (busy) return;
@@ -208,11 +208,11 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('Record screen', () => leave(() => startScreenCapture(true)))}
       </div>
       <label>Quick note<textarea className={field + ' mt-2'} disabled={busy} rows={5} value={draft} onChange={e => setDraft(e.target.value)} /></label>
-      {button('Save note', () => run(async () => { await saveNote(draft); setSavedNote(draft); setDraft(''); }), empty)}
+      {button('Save note', () => run(async () => { const id = await saveNote(draft); setSavedNote({ text: draft, id }); setDraft(''); }), empty)}
       <span className="text-xs text-muted-foreground">Notes follow your account sync settings.</span>
-      {savedNote !== null && !draft && <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-[var(--ev-leaf-soft)] px-3 py-2 text-sm">
-        <span className="min-w-0 flex-1"><strong className="block">Note saved</strong><span className="block truncate text-xs text-muted-foreground">{savedNote.trim().split('\n')[0]}</span></span>
-        {button('Open in history', () => leave(showLauncher))}
+      {savedNote !== null && <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-[var(--ev-leaf-soft)] px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1"><strong className="block">Note saved</strong><span className="block truncate text-xs text-muted-foreground">{savedNote.text.trim().split('\n')[0]}</span></span>
+        {button('Open note', () => leave(() => savedNote.id ? showCapture(savedNote.id) : showLauncher()))}
       </div>}
     </>}
     {activity === 'Find' && <>

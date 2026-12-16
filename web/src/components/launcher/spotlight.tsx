@@ -71,6 +71,7 @@ import {
   revealInFinder,
   searchSpotlightFiles,
   showClipboard,
+  showCapture,
   showLauncher,
   openSettingsWindow,
   startAudioCapture,
@@ -414,7 +415,8 @@ export function Spotlight() {
   const [actionsSel, setActionsSel] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   // The note just saved: shown until the next keystroke, so saving never looks like the words vanished.
-  const [savedNote, setSavedNote] = useState<string | null>(null);
+  // The note just saved, kept on screen with the way back to it until the next save or Dismiss.
+  const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
   const [openMode, setOpenMode] = useState<'note' | null>(null);
   // A note pasted into the search, kept whole: the field can only show one line.
@@ -492,6 +494,8 @@ export function Spotlight() {
             setActivity(opened.prompt ? 'Ask' : null);
             setQuery(opened.query ?? '');
             setOpenMode(opened.mode ?? null);
+            // A confirmation from an earlier visit is no longer news.
+            setSavedNote(null);
             setFiles([]);
             setSelected(0);
           }
@@ -1005,9 +1009,9 @@ export function Spotlight() {
             await hideSpotlight();
             await askEavesy(row.text);
           } else {
-            await saveNote(row.text);
+            const id = await saveNote(row.text);
             setQuery('');
-            setSavedNote(row.text);
+            setSavedNote({ text: row.text, id });
           }
           return;
         }
@@ -1107,11 +1111,11 @@ export function Spotlight() {
             label: 'Save as note',
             icon: <StickyNote className="h-4 w-4" />,
             run: async () => {
-              await saveNote(currentRow.text);
+              const id = await saveNote(currentRow.text);
               setQuery('');
               setOpenMode(null);
               close();
-              setSavedNote(currentRow.text);
+              setSavedNote({ text: currentRow.text, id });
             },
           },
           {
@@ -1586,7 +1590,6 @@ export function Spotlight() {
             onChange={(e) => {
               setQuery(e.target.value);
               setSelected(0);
-              if (e.target.value) setSavedNote(null);
             }}
             placeholder="Write a note"
             onPaste={(e) => {
@@ -1628,7 +1631,6 @@ export function Spotlight() {
             onChange={(e) => {
               setQuery(e.target.value);
               setSelected(0);
-              if (e.target.value) setSavedNote(null);
             }}
             placeholder={openMode === 'note' ? 'Write a note' : 'Search captures, apps and files'}
             onPaste={(e) => {
@@ -1658,6 +1660,18 @@ export function Spotlight() {
             className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
           )}
+          {openMode === 'note' && query.trim() && currentRow && (
+            // The one place that always says what saves: the key changes with the note, the button doesn't.
+            <button
+              type="button"
+              onClick={() => runTask(() => executeRow(currentRow))}
+              title={query.includes('\n') ? 'Save note (⌘Return). Return starts a new line.' : 'Save note (Return). Shift-Return starts a new line.'}
+              className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-[var(--sp-chip-bg)] px-2 text-xs font-semibold text-foreground transition-colors hover:bg-[var(--sp-row-hover)]"
+            >
+              Save
+              <kbd className="font-sans text-[11px] font-medium text-muted-foreground">{query.includes('\n') ? '⌘↵' : '↵'}</kbd>
+            </button>
+          )}
           {query && (
             <button
               type="button"
@@ -1679,21 +1693,23 @@ export function Spotlight() {
             <StickyNote className="h-4 w-4 shrink-0 text-[var(--ev-leaf)]" />
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-semibold text-foreground">Note saved</span>
-              <span className="block truncate text-xs text-muted-foreground">{savedNote.trim().split('\n')[0]}</span>
+              <span className="block truncate text-xs text-muted-foreground">{savedNote.text.trim().split('\n')[0]}</span>
             </span>
             <button
               type="button"
               onClick={() =>
                 runTask(async () => {
+                  const { id } = savedNote;
                   setSavedNote(null);
                   await hideSpotlight();
-                  // History lists newest first, so the note is the top row.
-                  await showLauncher();
+                  // The panel opens on this note, selected and open to read or edit.
+                  if (id) await showCapture(id);
+                  else await showLauncher();
                 })
               }
               className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-[var(--sp-row-hover)]"
             >
-              Open in history
+              Open note
             </button>
             <button
               type="button"
@@ -1735,7 +1751,7 @@ export function Spotlight() {
                     </span>
                     {openMode === 'note' && (
                       <span className="text-[10px] text-muted-foreground/70">
-                        {query.includes('\n') ? '⌘↵ saves · ↵ new line' : '↵ saves · ⇧↵ new line'}
+                        {query.includes('\n') ? '⌘↵ saves · ↵ adds a line' : '↵ saves · ⇧↵ adds a line · ⌘↵ always saves'}
                       </span>
                     )}
                     {row.section === 'files' && filesLoading && (
@@ -1834,7 +1850,7 @@ export function Spotlight() {
               className="flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-foreground transition-colors hover:bg-[var(--sp-row-hover)] disabled:opacity-40"
             >
               <span>{primaryActionLabel(currentRow)}</span>
-              <kbd className="sp-kbd">↵</kbd>
+              <kbd className="sp-kbd">{openMode === 'note' && query.includes('\n') ? '⌘↵' : '↵'}</kbd>
             </button>
             <span className="h-3.5 w-px bg-[var(--sp-border)]" aria-hidden="true" />
             <button
