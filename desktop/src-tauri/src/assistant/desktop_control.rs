@@ -3,8 +3,8 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::os::fd::AsRawFd;
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -71,7 +71,7 @@ use tauri::AppHandle;
 
 struct Panel {
     generation: Uuid,
-    sender: SyncSender<String>,
+    pipe: ChildStdin,
 }
 static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
 
@@ -90,13 +90,16 @@ pub fn show(app: &AppHandle) {
 
 fn open(app: &AppHandle, line: &str) -> Result<(), String> {
     let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(current) = panel.as_ref() {
-        match current.sender.try_send(line.to_owned()) {
+    if let Some(current) = panel.as_mut() {
+        match send_line(&mut current.pipe, line) {
             Ok(()) => return Ok(()),
-            Err(TrySendError::Full(_)) => {
-                return Err("Do is busy. Wait for the current requests.".into())
+            Err(std::io::ErrorKind::WouldBlock) => {
+                return Err("Do is busy. Try again later.".into())
             }
-            Err(TrySendError::Disconnected(_)) => {}
+            Err(_) => {
+                *panel = None;
+                return Err("Do input unavailable. Check the Do menu before retrying.".into());
+            }
         }
     }
     let mut child = Command::new(crate::audio::capture_bin(app)?)
@@ -107,20 +110,12 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         .spawn()
         .map_err(|error| error.to_string())?;
     let mut pipe = child.stdin.take().ok_or("Do input unavailable")?;
-    let (sender, receiver) = sync_channel::<String>(16);
-    sender
-        .try_send(line.to_owned())
-        .map_err(|e| e.to_string())?;
+    let result = send_line(&mut pipe, line);
     let generation = Uuid::new_v4();
-    *panel = Some(Panel { generation, sender });
+    if result.is_ok() {
+        *panel = Some(Panel { generation, pipe });
+    }
     drop(panel);
-    std::thread::spawn(move || {
-        for line in receiver {
-            if pipe.write_all(line.as_bytes()).is_err() {
-                break;
-            }
-        }
-    });
     std::thread::spawn(move || {
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
@@ -171,7 +166,25 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         }
         let _ = child.wait();
     });
-    Ok(())
+    result.map_err(|_| "Could not deliver the request to Do.".into())
+}
+
+// A full pipe must never queue a stale request for later delivery. Drop the
+// connection on a partial frame so a subsequent request cannot complete it.
+fn send_line(pipe: &mut ChildStdin, line: &str) -> Result<(), std::io::ErrorKind> {
+    let fd = pipe.as_raw_fd();
+    // SAFETY: the caller holds the only writer and the fd lives for this call.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return Err(std::io::ErrorKind::Other);
+        }
+    }
+    match pipe.write(line.as_bytes()) {
+        Ok(n) if n == line.len() => Ok(()),
+        Ok(_) => Err(std::io::ErrorKind::WriteZero),
+        Err(e) => Err(e.kind()),
+    }
 }
 
 #[cfg(test)]

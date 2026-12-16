@@ -105,13 +105,27 @@ import Foundation
         channel = child
         pipe = input
         let payload = try JSONEncoder().encode(command) + Data([10])
-        try input.fileHandleForWriting.write(contentsOf: payload)
         status = "Waiting for Eavesy inside the guest…"
         DispatchQueue.global().async { [weak self] in
-            let data = response.fileHandleForReading.readData(ofLength: 12)
+            do { try input.fileHandleForWriting.write(contentsOf: payload) }
+            catch {
+                Task { @MainActor [weak self] in
+                    guard let self, self.channel === child else { return }
+                    self.status = "Guest input closed. Check the virtual Mac before retrying."
+                }
+                return
+            }
+            let expected = Data("draft-ready\n".utf8)
+            var data = Data()
+            while data.count < expected.count {
+                let bytes = response.fileHandleForReading.readData(ofLength: expected.count - data.count)
+                if bytes.isEmpty { break }
+                data.append(bytes)
+            }
+            let confirmed = data == expected
             Task { @MainActor [weak self] in
                 guard let self, self.channel === child, child.isRunning else { return }
-                if data == Data("draft-ready\n".utf8) {
+                if confirmed {
                     self.ready = true
                     self.status = "Open the guest desktop to review and run the draft."
                 } else {
@@ -154,6 +168,14 @@ import Foundation
             }
             try child.run()
         } catch { status = error.localizedDescription }
+    }
+
+    func shutdown() async {
+        guard let vm = machine else { return }
+        stop()
+        for _ in 0..<100 where vm.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        if vm.isRunning { vm.interrupt() }
+        for _ in 0..<50 where vm.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     func stop() {

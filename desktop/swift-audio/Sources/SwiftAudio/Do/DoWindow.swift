@@ -67,6 +67,7 @@ import SwiftUI
     var controller: Controller?
 
     static func run(showInitially: Bool, draft: String? = nil) -> Never {
+        signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let owner = DoWindow()
@@ -100,8 +101,10 @@ import SwiftUI
                 }
             }
             // Parent exited. Never leave an unattended controller behind.
-            DispatchQueue.main.async {
-                owner.virtualMac.stop()
+            Task { @MainActor in
+                owner.controller?.cancel()
+                for job in owner.jobs where !job.gate.completed { job.stop() }
+                await owner.virtualMac.shutdown()
                 exit(0)
             }
         }
