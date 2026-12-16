@@ -23,8 +23,12 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--do-draft"]) {
         if byte == 10 { break }
         line.append(UInt8(byte))
     }
-    guard line.count <= 80000,
-          let draft = try? JSONDecoder().decode(String.self, from: line),
+    guard line.count <= 80000 else { exit(2) }
+    if let proposal = try? JSONDecoder().decode(GuestProposal.self, from: line) {
+        guard let validated = try? GuestProposal(id: proposal.id, steps: proposal.steps, inGuest: true) else { exit(2) }
+        MainActor.assumeIsolated { DoWindow.run(showInitially: true, draft: validated.steps, agent: true) }
+    }
+    guard let draft = try? JSONDecoder().decode(String.self, from: line),
           draft.utf8.count <= 12000 else { exit(2) }
     MainActor.assumeIsolated { DoWindow.run(showInitially: true, draft: draft) }
 }

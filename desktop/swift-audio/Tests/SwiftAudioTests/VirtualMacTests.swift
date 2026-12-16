@@ -30,11 +30,23 @@ final class VirtualMacTests: XCTestCase {
     }
 
     @MainActor func testDisposableGuest() async throws {
+        try await checkGuest(agent: false)
+    }
+
+    @MainActor func testDisposableAgentGuest() async throws {
+        try await checkGuest(agent: true)
+    }
+
+    @MainActor private func checkGuest(agent: Bool) async throws {
         guard ProcessInfo.processInfo.environment["EAVESY_TEST_DISPOSABLE_WORKSPACE"] == "1" else {
             throw XCTSkip("Requires a disposable, prepared eavesy-workspace guest.")
         }
         let vm = VirtualMac()
-        vm.start("Calculate 24 times 7 then write the result into TextEdit")
+        let steps = "Calculate 24 times 7 then write the result into TextEdit"
+        var phases: [GuestPhase] = []
+        if agent {
+            vm.start(steps, proposal: try GuestProposal(id: UUID(), steps: steps)) { phases.append($0) }
+        } else { vm.start(steps) }
         defer { if vm.running { vm.stop() } }
         for _ in 0..<120 where vm.running && !vm.ready {
             try await Task.sleep(for: .seconds(1))
@@ -43,8 +55,18 @@ final class VirtualMacTests: XCTestCase {
         guard vm.ready else { return }
         try await Task.sleep(for: .seconds(3))
         XCTAssertTrue(vm.ready, vm.status)
+        if agent {
+            XCTAssertEqual(phases, [.awaitingGuest])
+            vm.cancelDraft()
+            for _ in 0..<100 where phases.last == .awaitingGuest {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(phases, [.awaitingGuest, .stopped], vm.status)
+            XCTAssertTrue(vm.running)
+        }
         vm.stop()
         for _ in 0..<30 where vm.running { try await Task.sleep(for: .seconds(1)) }
         XCTAssertFalse(vm.running, vm.status)
+        if agent { XCTAssertEqual(phases.last, .stopped) }
     }
 }

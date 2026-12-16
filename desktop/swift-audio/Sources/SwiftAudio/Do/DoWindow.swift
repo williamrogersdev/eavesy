@@ -8,6 +8,9 @@ import SwiftUI
     @Published var message = ""
     let voice = Voice()
     let virtualMac = VirtualMac()
+    @Published var guests = GuestInbox()
+    private(set) var guestAgent = false
+    @Published private(set) var guestDone = false
     var isGuest = false
     let browser = DoBrowser()
     @Published var background = true
@@ -20,7 +23,7 @@ import SwiftUI
     @objc func openJobs() { show() }
 
     func updateStatus() {
-        if jobs.isEmpty && proposals.isEmpty {
+        if jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil
             return
@@ -31,9 +34,10 @@ import SwiftUI
             status?.button?.action = #selector(openJobs)
         }
         let active = jobs.filter { !$0.gate.completed }
-        let review = !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
-        status?.button?.title = review ? "Do • Review" : active.isEmpty ? "Do ✓" : "Do · " + String(active.count)
-        status?.button?.toolTip = jobs.map { $0.profile + " · " + $0.summary }.joined(separator: "\n")
+        let count = active.count + (guests.active == nil ? 0 : 1)
+        let review = !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
+        status?.button?.title = review ? "Do • Review" : count == 0 ? "Do ✓" : "Do · " + String(count)
+        status?.button?.toolTip = (jobs.map { $0.profile + " · " + $0.summary } + (guests.active == nil ? [] : [virtualMac.status])).joined(separator: "\n")
     }
 
     func start(_ plan: DoWorkflow, proposal: BrowserProposal? = nil) throws {
@@ -66,7 +70,7 @@ import SwiftUI
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     var controller: Controller?
 
-    static func run(showInitially: Bool, draft: String? = nil) -> Never {
+    static func run(showInitially: Bool, draft: String? = nil, agent: Bool = false) -> Never {
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -74,15 +78,21 @@ import SwiftUI
         if let draft {
             owner.command = draft
             owner.isGuest = true
+            owner.guestAgent = agent
             owner.background = false
-            owner.message = "Virtual Mac draft. Review the steps before running here."
+            owner.message = agent ? "" : "Virtual Mac draft. Review the steps before running here."
         }
         owner.panel.delegate = owner
         owner.panel.title = "Eavesy Do"
         owner.panel.isReleasedWhenClosed = false
         owner.panel.hidesOnDeactivate = false
         owner.panel.level = .normal
-        owner.panel.contentView = NSHostingView(rootView: DoView(owner: owner))
+        if agent {
+            owner.panel.title = "Eavesy Do · Virtual Mac"
+            owner.panel.contentView = NSHostingView(rootView: GuestReview(owner: owner))
+        } else {
+            owner.panel.contentView = NSHostingView(rootView: DoView(owner: owner))
+        }
         owner.panel.center()
         let edit = NSMenu(title: "Edit")
         for (key, action) in [("x","cut:"), ("c","copy:"), ("v","paste:"), ("a","selectAll:")] {
@@ -96,7 +106,9 @@ import SwiftUI
             while let line = readLine() {
                 // Selecting Do again stops an active run or raises the idle panel.
                 DispatchQueue.main.async {
-                    if line == "show" { owner.show() }
+                    if agent {
+                        if line == "cancel-draft" { owner.cancelGuestDraft() }
+                    } else if line == "show" { owner.show() }
                     else { owner.receive(line) }
                 }
             }
@@ -129,7 +141,7 @@ import SwiftUI
         listening = false
         planningJob?.cancel()
         planning = false
-        if jobs.isEmpty && proposals.isEmpty && !virtualMac.running { exit(0) }
+        if jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil && !virtualMac.running { exit(0) }
     }
 
     func speak() {
@@ -176,8 +188,23 @@ import SwiftUI
         message = "Planning requires Apple Intelligence on macOS 26. Use the examples to run steps directly."
     }
 
+    private func finishGuest(_ phase: GuestPhase) {
+        guard guestAgent, !guestDone else { return }
+        guestDone = true
+        print("draft." + phase.rawValue)
+    }
+
+    private func cancelGuestDraft() {
+        guard guestAgent, !guestDone else { return }
+        if let controller { controller.cancel() }
+        else {
+            message = "The agent withdrew this draft."
+            finishGuest(.stopped)
+        }
+    }
+
     func perform() {
-        guard controller == nil, !listening, !planning else { return }
+        guard !guestDone, controller == nil, !listening, !planning else { return }
         do {
             let plan = try DoWorkflow.parse(command)
             if background && plan.browserOnly {
@@ -187,15 +214,23 @@ import SwiftUI
             guard !background else { throw DoError("This task uses Mac apps. Turn off Background browser to run it in the foreground.") }
             guard jobs.allSatisfy({ $0.gate.completed }) else { throw DoError("Finish or stop background tasks before controlling Mac apps.") }
             let runner = Controller()
+            runner.agentProposed = guestAgent
+            if guestAgent { print("draft.running") }
             controller = runner
             panel.orderOut(nil)
             runner.job = Task {
-                do { message = try await runner.execute(plan, browser: browser) }
-                catch { message = runner.stage + " · " + (runner.cancelled ? "Stopped." : error.localizedDescription) }
+                do {
+                    message = try await runner.execute(plan, browser: browser)
+                    finishGuest(.finished)
+                }
+                catch {
+                    message = runner.stage + " · " + (runner.cancelled ? "Stopped." : error.localizedDescription)
+                    finishGuest(runner.cancelled ? .stopped : .failed)
+                }
                 controller = nil
                 show()
             }
-        } catch { message = error.localizedDescription }
+        } catch { message = error.localizedDescription; finishGuest(.failed) }
     }
 }
 
@@ -247,6 +282,9 @@ private struct DoView: View {
             if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                ForEach(owner.guests.pending) { draft in
+                    GuestProposalRow(owner: owner, vm: owner.virtualMac, draft: draft)
+                }
                 ForEach(owner.proposals) { proposal in
                     ProposalRow(owner: owner, proposal: proposal)
                 }

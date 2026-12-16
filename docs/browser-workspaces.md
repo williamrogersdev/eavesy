@@ -33,4 +33,13 @@ For native tasks, you can send the current draft to a dedicated Tart VM on this 
 
 The host sends one draft per launch. It has no remote approval tool, VM provisioning wizard or hosted execution yet. The Mac needs to stay awake.
 
-For a disposable test installation only, run `EAVESY_TEST_DISPOSABLE_WORKSPACE=1 swift test --filter VirtualMacTests` in `desktop/swift-audio`. The opt-in test starts the named guest, waits for a draft acknowledgement and stops the VM. It does not run the proposed actions.
+### Delegating a native task
+
+Use the authenticated desktop MCP server on macOS with a matching guest build. The cloud server and the recordings-only connection do not offer these tools. Proposals share the four-slot review inbox with browser requests. One virtual Mac can run alongside background browsers.
+
+1. Call `virtual_mac_propose` with `{"steps":"Calculate 24 times 7 then write the result into TextEdit"}`. Send one line of supported Do steps, up to 3,000 UTF-8 bytes. Keep secrets out. Save the job ID, including on timeout.
+2. The user chooses **Decline** or **Send to virtual Mac** in Do. Sending starts the guest. Open the guest desktop and review the read-only draft before pressing **Run**. Each draft runs at most once. Watch for any additional approvals in the guest.
+3. Use `virtual_mac_status` with `{"job":"<returned UUID>"}`. Leave at least five seconds between checks. Wait for the user at `awaiting_user` or `awaiting_guest`. Only status comes back. A finished workflow does not verify a third party accepted a change.
+4. To withdraw or request cancellation, use `virtual_mac_stop` with the same job ID. Pending requests become `withdrawn`. A running request can still finish while cancellation is in transit. Check status until the guest responds. If disconnected, inspect the guest before retrying. Cancellation leaves the guest running and cannot undo previous actions. Save work and stop the guest from Do before starting another draft.
+
+For a disposable test installation only, run `EAVESY_TEST_DISPOSABLE_WORKSPACE=1 swift test --filter VirtualMacTests` in `desktop/swift-audio`. The opt-in tests start and stop the named guest twice, check both draft types and confirm agent cancellation without running the proposed actions.
