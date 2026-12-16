@@ -1,3 +1,4 @@
+import { FreightSearch } from '@/components/freight-search';
 import { BrowserHandoff } from '@/components/browser-handoff';
 import { createFileRoute } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -92,6 +93,7 @@ function BrowserPage() {
       <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
       <div><button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button></div>
     </section>
+    <FreightSearch />
     <div><button className={appButton('secondary', 'sm')} onClick={() => void refresh()}>Refresh jobs</button></div>
     {refreshFailed && <p role="alert">Could not refresh jobs. Try again.</p>}
     {error && <p role="alert" className="text-ev-warn-ink">{error}</p>}

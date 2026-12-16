@@ -6,6 +6,12 @@ Eavesy sends the approved addresses to Cloudflare Browser Run. The browser loads
 
 Choose **Pause** to keep saved pages and discard any unfinished response. **Resume** retries the first unsaved address. A request already sent may reach the site twice. Only the owner can resume, up to 12 times an hour. Pausing does not extend the expiry. After a job ends, choose **View results** and **Download CSV** for a spreadsheet with source addresses, status and labeled page text. Failed pages stay in the export.
 
+## Find freight companies
+
+Enter a US city and two-letter state under **Find freight companies**, select a cargo group and download the matches as CSV. A read-enabled MCP client can call `find_freight_companies` with `{"city":"Dallas","state":"TX","category":"pallet"}`. The location and filter go to the [FMCSA Company Census](https://data.transportation.gov/Trucking-and-Motorcoaches/Company-Census-File/az4n-8mr2). Searches are limited to 20 per account each hour. Eavesy can reuse public registry responses for 15 minutes.
+
+Eavesy considers the latest 1,000 matching active registrations with a private property classification in that exact city. It requires positive power units, prioritizes filings from the past three years and ranks by fleet size within each group. It returns up to 50 distinct names and USDOT numbers. The pallet filter includes produce, paper products, beverages and refrigerated food. Other categories are food, materials and agriculture. Check each filing before outreach. Cargo does not establish purchasing intent or the receiving location.
+
 ## Delegating from an agent
 
 Use a write-enabled Eavesy remote MCP connection. Give the agent a list of public pages and ask it to prepare a cloud job. The agent can use three tools.
