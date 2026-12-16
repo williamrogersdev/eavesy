@@ -29,46 +29,52 @@ export function isDeviceShared(kind: CaptureKind): boolean {
  */
 export const TRANSCRIPT_CLAIM_TTL_MS = 15 * 60 * 1_000;
 
-export async function create(
-  db: AppDb,
-  args: {
-    /** Given when the caller already named the R2 object after it. */
-    id?: string;
-    userId: string;
-    kind: CaptureKind;
-    captureMode: CaptureMode;
-    source?: Capture['source'];
-    title: string;
-    r2Key: string;
-    contentType: string;
-    bytes: number;
-    durationSec?: number | null;
-    width?: number | null;
-    height?: number | null;
-    folderId?: string | null;
-    transcript?: string | null;
-    transcriptStatus?: TranscriptStatus;
-    transcriptError?: string | null;
-    appName?: string | null;
-    /** The assistant connection (mcp_tokens.id) that saved a note. */
-    savedByConnectionId?: string | null;
-    /** 'person' on a note a person wrote in Eavesy. */
-    noteAuthor?: 'person' | null;
-    bundleId?: string | null;
-    windowTitle?: string | null;
-    pageUrl?: string | null;
-    selectedText?: string | null;
-    axText?: string | null;
-    userNote?: string | null;
-    contextMd?: string | null;
-    clientCaptureId?: string | null;
-    deviceId?: string | null;
-    createdAt?: number;
-  },
-): Promise<string> {
+export type CreateCaptureArgs = {
+  /** Given when the caller already named the R2 object after it. */
+  id?: string;
+  userId: string;
+  kind: CaptureKind;
+  captureMode: CaptureMode;
+  source?: Capture['source'];
+  title: string;
+  r2Key: string;
+  contentType: string;
+  bytes: number;
+  durationSec?: number | null;
+  width?: number | null;
+  height?: number | null;
+  folderId?: string | null;
+  transcript?: string | null;
+  transcriptStatus?: TranscriptStatus;
+  transcriptError?: string | null;
+  appName?: string | null;
+  /** The assistant connection (mcp_tokens.id) that saved a note. */
+  savedByConnectionId?: string | null;
+  /** 'person' on a note a person wrote in Eavesy. */
+  noteAuthor?: 'person' | null;
+  bundleId?: string | null;
+  windowTitle?: string | null;
+  pageUrl?: string | null;
+  selectedText?: string | null;
+  axText?: string | null;
+  userNote?: string | null;
+  contextMd?: string | null;
+  clientCaptureId?: string | null;
+  deviceId?: string | null;
+  createdAt?: number;
+};
+
+export async function create(db: AppDb, args: CreateCaptureArgs): Promise<string> {
+  const { id, insert } = createStatement(db, args);
+  await insert;
+  return id;
+}
+
+/** The insert `create` runs, to put in a `db.batch` with what must land with it. */
+export function createStatement(db: AppDb, args: CreateCaptureArgs) {
   const id = args.id ?? pid('cap');
   const now = Date.now();
-  await db.insert(captures).values({
+  const insert = db.insert(captures).values({
     id,
     userId: args.userId,
     kind: args.kind,
@@ -100,7 +106,7 @@ export async function create(
     createdAt: args.createdAt ?? now,
     updatedAt: now,
   });
-  return id;
+  return { id, insert };
 }
 
 /** A desktop upload already received under this Mac-side id, deleted or not. */

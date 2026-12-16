@@ -7,7 +7,7 @@ import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 import { publishSync } from '@/server/drops-hub';
 import { captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
-import { emitWebhookEvent, webhookEnv, webhookItem } from '@/server/webhooks';
+import { flushOutboxEvent, outboxEvent, webhookEnv, webhookItem } from '@/server/webhooks';
 
 export type CreateNoteResult =
   | { ok: true; id: string; title: string; folderId: string | null; createdAt: number }
@@ -36,9 +36,11 @@ export async function createNote(args: { userId: string; text: string; title?: s
   const id = pid('cap');
   const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
   const title = args.title?.replace(/\s+/g, ' ').trim() || noteTitleFromText(text);
+  // Its capture.created event is written with the note, so it goes out even if this request dies next.
+  const created = outboxEvent(db, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt: chargedAt }), chargedAt);
   try {
     await putObject(r2Key, body, 'text/markdown');
-    await capturesRepo.create(db, {
+    const note = capturesRepo.createStatement(db, {
       id,
       userId,
       kind: 'note',
@@ -55,12 +57,13 @@ export async function createNote(args: { userId: string; text: string; title?: s
       folderId,
       createdAt: chargedAt,
     });
+    await db.batch([note.insert, created.insert]);
   } catch (error) {
     await deleteObject(r2Key).catch((cause: unknown) => console.warn('[captures] orphan cleanup failed', r2Key, cause));
     await refundUserQuota(userId, 'capture-sync', chargedAt);
     throw error;
   }
   await publishSync(userId, null);
-  await emitWebhookEvent(webhookEnv(), userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt: chargedAt }));
+  await flushOutboxEvent(webhookEnv(), created.row);
   return { ok: true, id, title, folderId, createdAt: chargedAt };
 }

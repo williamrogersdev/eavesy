@@ -1,8 +1,8 @@
-import { and, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 import type { D1Database } from '@cloudflare/workers-types';
 import * as schema from '@/db/schema';
-import { mcpTokens, webhookEndpoints } from '@/db/schema';
+import { mcpTokens, webhookEndpoints, webhookOutbox } from '@/db/schema';
 import { pid } from '@/db/ids';
 import { isRecord } from '@/lib/json';
 import { reportError } from '@/server/observability';
@@ -385,6 +385,78 @@ export async function deliverWebhook(db: Db, queue: QueueLike, delivery: Webhook
       disabledReason: sql`CASE WHEN ${failing} THEN ${`Turned off after ${WEBHOOK_DISABLE_AFTER} events in a row could not be delivered.`} ELSE ${webhookEndpoints.disabledReason} END`,
     })
     .where(eq(webhookEndpoints.id, endpoint.id));
+}
+
+/**
+ * An event that must not be lost with the worker writing it. The insert goes
+ * into the same `db.batch` as the change it reports; then `flushOutboxEvent`
+ * queues it at once, and `sweepWebhookOutbox` queues whatever that missed.
+ */
+export function outboxEvent(db: Db, userId: string, type: WebhookEventType, data: WebhookItem, now = Date.now()) {
+  const row = { id: pid('evt', now), userId, type, dataJson: JSON.stringify(data), createdAt: now };
+  return { row, insert: db.insert(webhookOutbox).values(row) };
+}
+
+type OutboxRow = Pick<typeof webhookOutbox.$inferSelect, 'id' | 'userId' | 'type' | 'dataJson' | 'createdAt'>;
+
+/**
+ * Queues an outbox event and deletes its row once it is queued. Never throws:
+ * an event left in the outbox goes out with the next sweep, under the same id.
+ */
+export async function flushOutboxEvent(env: WebhookEnv, row: OutboxRow): Promise<boolean> {
+  const type = row.type as WebhookEventType;
+  let data: WebhookItem;
+  try {
+    data = JSON.parse(row.dataJson) as WebhookItem;
+  } catch (error) {
+    reportError('webhook outbox row unreadable', error, { event_id: row.id });
+    return false;
+  }
+  if (!(await emitWebhookEvent(env, row.userId, type, data, row.createdAt, { eventId: row.id }))) return false;
+  try {
+    await drizzle(env.DB, { schema }).delete(webhookOutbox).where(eq(webhookOutbox.id, row.id));
+  } catch (error) {
+    // Queued: the sweep would only send it again, which a receiver drops by its webhook-id.
+    reportError('webhook outbox row not cleared', error, { event_id: row.id });
+  }
+  return true;
+}
+
+/** Left alone this long, so a sweep never races the writer's own flush. */
+export const OUTBOX_SWEEP_AFTER_MS = 5 * 60 * 1_000;
+/** An event no sweep could queue in this long is dropped, and reported. */
+export const OUTBOX_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1_000;
+export const OUTBOX_SWEEP_LIMIT = 200;
+
+/** The hourly sweep: queues outbox events their writer did not, oldest first. */
+export async function sweepWebhookOutbox(env: WebhookEnv, now = Date.now()) {
+  const db = drizzle(env.DB, { schema });
+  const stale = await db
+    .select({ id: webhookOutbox.id, userId: webhookOutbox.userId, type: webhookOutbox.type, createdAt: webhookOutbox.createdAt })
+    .from(webhookOutbox)
+    .where(lt(webhookOutbox.createdAt, now - OUTBOX_GIVE_UP_MS))
+    .limit(OUTBOX_SWEEP_LIMIT);
+  if (stale.length) {
+    reportError('webhook events dropped after a week unqueued', new Error(`${stale.length} webhook events never queued`), {
+      event_ids: stale.map((row) => row.id).join(','),
+    });
+    await db.delete(webhookOutbox).where(inArray(webhookOutbox.id, stale.map((row) => row.id)));
+  }
+  const due = await db
+    .select()
+    .from(webhookOutbox)
+    .where(lt(webhookOutbox.createdAt, now - OUTBOX_SWEEP_AFTER_MS))
+    .orderBy(asc(webhookOutbox.createdAt))
+    .limit(OUTBOX_SWEEP_LIMIT);
+  let queued = 0;
+  for (const row of due) {
+    if (await flushOutboxEvent(env, row)) {
+      queued++;
+    } else {
+      await db.update(webhookOutbox).set({ attempts: sql`${webhookOutbox.attempts} + 1` }).where(eq(webhookOutbox.id, row.id));
+    }
+  }
+  return { queued, failed: due.length - queued, dropped: stale.length };
 }
 
 /** The bindings emitWebhookEvent needs, from inside a web app request. */
