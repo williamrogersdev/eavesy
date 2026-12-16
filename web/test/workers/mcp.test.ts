@@ -2121,6 +2121,30 @@ describe('cloud browser jobs', () => {
     await expect(status()).rejects.toThrow('Unknown');
   });
 
+  it('resumes at the first unsaved page and keeps paused excerpts private', async () => {
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    const enqueue = vi.fn(async () => {});
+    const decide = (action: 'approve' | 'pause' | 'resume') => decideBrowserJob(db, 'user_mcp', id, action, enqueue);
+    await expect(decide('resume')).rejects.toThrow();
+    await decide('approve');
+    await expect(decideBrowserJob(db, 'other', id, 'pause', enqueue)).rejects.toThrow();
+    const render = vi.fn(async (_: string, options: { url: string }) => {
+      if (render.mock.calls.length === 2) await decide('pause');
+      return Response.json({ success: true, result: options.url });
+    });
+    const run = () => runBrowserJob(db, { quickAction: render } as unknown as BrowserRun, id);
+    await run();
+    await run();
+    expect(await invoke(token, 'cloud_browser_status', { id })).toEqual({ id, total: 2, completed: 1, state: 'paused' });
+    enqueue.mockRejectedValueOnce(new Error('offline'));
+    await expect(decide('resume')).rejects.toThrow('Could not resume');
+    await decide('resume');
+    await run();
+    expect(render.mock.calls.map((call) => call[1].url)).toEqual([...pages, pages[1]]);
+    expect(await invoke(token, 'cloud_browser_status', { id })).toMatchObject({ state: 'complete', completed: 2 });
+  });
+
   it('only the requesting connection can withdraw a pending job', async () => {
     const first = await mint(['write']);
     const second = await mint(['write']);

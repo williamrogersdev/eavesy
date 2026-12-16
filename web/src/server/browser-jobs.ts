@@ -74,20 +74,40 @@ export async function listBrowserJobs(db: D1Database, user: string, id?: string,
   return rows.results.map(present);
 }
 
-export async function decideBrowserJob(db: D1Database, user: string, id: string, action: 'approve' | 'stop' | 'delete',
+export async function decideBrowserJob(db: D1Database, user: string, id: string, action: 'approve' | 'pause' | 'resume' | 'stop' | 'delete',
   enqueue: (id: string) => Promise<void>) {
   if (action === 'delete') {
     await db.prepare('DELETE FROM browser_jobs WHERE user_id=? AND id=?').bind(user, id).run();
     return;
   }
   if (action === 'stop') {
-    await db.prepare("UPDATE browser_jobs SET state='stopped' WHERE user_id=? AND id=? AND state IN ('review','queued','running')")
+    await db.prepare("UPDATE browser_jobs SET state='stopped' WHERE user_id=? AND id=? AND state IN ('review','queued','running','paused')")
       .bind(user, id).run();
+    return;
+  }
+  if (action === 'pause') {
+    const paused = await db.prepare("UPDATE browser_jobs SET state='paused',lease=NULL WHERE user_id=? AND id=? AND state IN ('queued','running') AND expires_at>?")
+      .bind(user, id, Date.now()).run();
+    if (!paused.meta.changes) throw new BrowserJobError('Job already changed. Refresh the list.');
     return;
   }
   const reviewTime = Date.now();
   const job = await db.prepare(selectJob(false) + ' WHERE j.user_id=? AND j.id=? AND ' + active)
     .bind(user, id, reviewTime, reviewTime).first<Row>();
+  if (action === 'resume') {
+    if (job?.state !== 'paused') throw new BrowserJobError('Job expired, changed or disconnected.');
+    const rate = await consumeRateLimit(db, { key: 'browser-resumes:' + user, windowSec: 3600, limit: 12, failMode: 'closed' });
+    if (!rate.allowed) throw new BrowserJobError('Too many resumes. Try again later.');
+    const queued = await db.prepare("UPDATE browser_jobs SET state='queued' WHERE user_id=? AND id=? AND state='paused' AND expires_at>?")
+      .bind(user, id, Date.now()).run();
+    if (!queued.meta.changes) throw new BrowserJobError('Job already changed. Refresh the list.');
+    try { await enqueue(id); }
+    catch {
+      await db.prepare("UPDATE browser_jobs SET state='paused' WHERE id=? AND state='queued'").bind(id).run();
+      throw new BrowserJobError('Could not resume. Refresh the list and try again.');
+    }
+    return;
+  }
   if (job?.state !== 'review') throw new BrowserJobError('Request expired or already handled.');
   const policy = { key: 'browser-runs:' + user, windowSec: 86400, limit: 10, failMode: 'closed' as const };
   const rate = await consumeRateLimit(db, policy, reviewTime);
