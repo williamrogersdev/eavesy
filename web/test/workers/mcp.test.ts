@@ -2082,7 +2082,34 @@ describe('cloud browser jobs', () => {
       'https://2130706433/', 'https://[::1]/', 'https://example.org:8080/', 'https://example.org/\n']) {
       expect(() => publicPages([bad])).toThrow();
     }
-    expect(() => publicPages(Array(9).fill(pages[0]))).toThrow();
+    expect(() => publicPages(Array(51).fill(pages[0]))).toThrow();
+  });
+
+  it('processes 50 sources over seven deliveries and pages the results', async () => {
+    await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
+    const { token } = await mint(['write']);
+    const urls = Array.from({ length: 50 }, (_, i) => 'https://example.org/company/' + i);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls });
+    const enqueue = vi.fn(async () => {});
+    await decideBrowserJob(db, 'user_mcp', id, 'approve', enqueue);
+    const second = await invoke(token, 'cloud_browser_propose', { urls });
+    await expect(decideBrowserJob(db, 'user_mcp', second.id, 'approve', enqueue)).rejects.toThrow('Daily limit');
+    const render = vi.fn(async () => Response.json({ success: true, result: 'page' }));
+    const run = () => runBrowserJob(db, { quickAction: render } as unknown as BrowserRun, id, enqueue);
+    enqueue.mockRejectedValueOnce(new Error('offline'));
+    await expect(run()).rejects.toThrow('offline');
+    for (let i = 0; i < 6; i++) await run();
+    expect(render).toHaveBeenCalledTimes(50);
+    expect(enqueue).toHaveBeenCalledTimes(7);
+    const sources: string[] = [];
+    for (let offset = 0; offset < 50; offset += 8) {
+      const response = await invoke(token, 'cloud_browser_status', { id, offset });
+      expect(response.state).toBe('complete');
+      expect(response.nextOffset).toBe(offset === 48 ? undefined : offset + 8);
+      for (const page of response.untrustedPages) sources.push(page.url);
+    }
+    expect(sources).toEqual(urls);
+    await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
   });
 
   it('requires owner review, isolates connections, saves progress and ignores redelivery', async () => {

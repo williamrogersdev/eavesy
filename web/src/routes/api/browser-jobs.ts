@@ -6,7 +6,7 @@ import { enqueue } from '@/server/queue';
 import { BrowserJobError, decideBrowserJob, listBrowserJobs, proposeBrowserJob } from '@/server/browser-jobs';
 
 const action = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('prepare'), urls: z.array(z.string().max(300)).min(1).max(8) }),
+  z.object({ action: z.literal('prepare'), urls: z.array(z.string().max(300)).min(1).max(50) }),
   z.object({ action: z.enum(['approve', 'pause', 'resume', 'stop', 'delete']), id: z.string().uuid() }),
 ]);
 

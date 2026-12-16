@@ -1,6 +1,6 @@
 # Cloud browser
 
-Open Integrations → Review cloud browser jobs in the Eavesy web app. Add up to eight public HTTPS pages, one per line. Review the canonical addresses, then choose **Run in cloud**. You can close the Mac once the job is queued. Return to the same page to inspect progress, open a text excerpt or stop the remaining work.
+Open Integrations → Review cloud browser jobs in the Eavesy web app. Add up to 50 public HTTPS pages, one per line. Review the canonical addresses, then choose **Run in cloud**. You can close the Mac once the job is queued. Return to the same page to inspect progress, open a text excerpt or stop the remaining work.
 
 Eavesy sends the approved addresses to Cloudflare Browser Run. The browser loads only each named document, without JavaScript or a personal browser profile. Public pages with redirects, scripts, login requirements or bot restrictions can fail or return limited text. Never include private URLs, codes or account links. Each page returns up to 4,000 characters. Stop prevents later results from being published. It cannot recall a request that already reached a site.
 
@@ -16,7 +16,7 @@ Use a write-enabled Eavesy remote MCP connection. Give the agent a list of publi
 
 The owner reviews each proposal on the signed-in web page. Approval allows the requesting connection to read saved results after the job ends, including partial results after cancellation. Other connections cannot read or stop that job. Jobs created directly in the web app have no agent connection. Delete results to remove them from Eavesy sooner. Copies already delivered to an agent are outside Eavesy's control.
 
-Pending reviews expire after one hour. Approved jobs expire 24 hours after approval. The hourly cleanup removes expired rows. The initial service limit is ten starts per account per day. The browser runs on Eavesy's processing queue, so the agent and Mac can disconnect after approval.
+Pending reviews expire after one hour. Approved jobs expire 24 hours after approval. The hourly cleanup removes expired rows. The initial service limit is ten batches per account per day, rounded up to one batch per eight addresses in each job. The browser runs on Eavesy's processing queue, so the agent and Mac can disconnect after approval.
 
 ## Developer verification
 
@@ -34,3 +34,5 @@ The hosted MCP endpoint is https://mcp.eavesy.com. A read-only grant hides all t
 ### First run
 
 Check that the client lists all three tools. Try “Use Eavesy to prepare a cloud job for https://www.python.org/ and wait for my review.” Check the displayed site and connection before approving. Decline once and check that the agent reports stopped. With a new job, approve the same page and ask for its title and source. If the tools are missing, check the selected connection and grant before retrying. Built-in computer use remains separate.
+
+For company research, use available search tools to find candidate websites first. Verify the company and location, deduplicate sources and submit only public addresses. When cloud_browser_status returns nextOffset, pass it as offset with the same id until no nextOffset remains. Distinguish potential customers from confirmed buyers. Report missing evidence and link to the job for CSV download.

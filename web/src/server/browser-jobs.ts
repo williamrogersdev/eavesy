@@ -24,7 +24,7 @@ interface Row {
 }
 
 export function publicPages(raw: unknown): string[] {
-  if (!Array.isArray(raw) || !raw.length || raw.length > 8) throw new BrowserJobError('Choose 1–8 public HTTPS pages.');
+  if (!Array.isArray(raw) || !raw.length || raw.length > 50) throw new BrowserJobError('Choose 1–50 public HTTPS pages.');
   const pages = raw.map((input) => {
     if (typeof input === 'string' && input.length <= 300 &&
         /^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~/-]*)?$/i.test(input)) {
@@ -114,7 +114,7 @@ export async function decideBrowserJob(db: D1Database, user: string, id: string,
     return;
   }
   if (job?.state !== 'review') throw new BrowserJobError('Request expired or already handled.');
-  const policy = { key: 'browser-runs:' + user, windowSec: 86400, limit: 10, failMode: 'closed' as const };
+  const policy = { key: 'browser-runs:' + user, units: Math.ceil(publicPages(JSON.parse(job.urls)).length / 8), windowSec: 86400, limit: 10, failMode: 'closed' as const };
   const rate = await consumeRateLimit(db, policy, reviewTime);
   if (!rate.allowed) throw new BrowserJobError('Daily limit reached. Try again tomorrow.');
   const now = Date.now();
@@ -156,7 +156,7 @@ export async function readPublicPage(browser: BrowserRun, url: string): Promise<
 
 export class BrowserBusyError extends Error {}
 
-export async function runBrowserJob(db: D1Database, browser: BrowserRun | undefined, id: string) {
+export async function runBrowserJob(db: D1Database, browser: BrowserRun | undefined, id: string, enqueue?: () => Promise<unknown>) {
   if (!browser) throw new Error('Missing browser binding');
   // One owner per delivery. A crashed worker can be replaced after the
   // maximum queue execution window, resuming at the first unsaved page.
@@ -188,6 +188,14 @@ export async function runBrowserJob(db: D1Database, browser: BrowserRun | undefi
       const saved = await db.prepare("UPDATE browser_jobs SET state=?,results=? WHERE id=? AND state='running' AND lease=? AND results=?")
         .bind(state, JSON.stringify(results), id, lease, row.results).run();
       if (!saved.meta.changes || state !== 'running') return;
+    }
+    // Release between batches. If sending fails, the original message retries
+    // and continues at the first unsaved page. Paused jobs stay paused.
+    const released = await db.prepare("UPDATE browser_jobs SET state='queued',lease=NULL WHERE id=? AND state='running' AND lease=?")
+      .bind(id, lease).run();
+    if (released.meta.changes) {
+      if (!enqueue) throw new Error('Missing browser continuation');
+      await enqueue();
     }
   } catch (error) {
     await db.prepare("UPDATE browser_jobs SET lease=NULL WHERE id=? AND lease=? AND state='running'").bind(id, lease).run();

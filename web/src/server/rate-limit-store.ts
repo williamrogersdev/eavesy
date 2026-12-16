@@ -28,6 +28,7 @@ export interface RateLimitPolicy {
   limit: number;
   windowSec: number;
   failMode: FailMode;
+  units?: number;
 }
 
 export async function consumeRateLimit(
@@ -52,16 +53,18 @@ export async function consumeRateLimit(
       ? { allowed: true, remaining: policy.limit, retryAfterSec: 0 }
       : { allowed: false, remaining: 0, retryAfterSec };
   };
+  const units = policy.units ?? 1;
+  if (!Number.isSafeInteger(units) || units < 1 || units > policy.limit) return { allowed: false, remaining: 0, retryAfterSec };
   if (!db) return unavailable();
 
   try {
     const row = await db
       .prepare(
-        `INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1, ?)
-         ON CONFLICT(key) DO UPDATE SET count = count + 1 WHERE count < ?
+        `INSERT INTO rate_limits (key, count, expires_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET count = count + excluded.count WHERE count + excluded.count <= ?
          RETURNING count`,
       )
-      .bind(`${policy.key}:${windowId}`, windowEnd, policy.limit)
+      .bind(`${policy.key}:${windowId}`, units, windowEnd, policy.limit)
       .first<{ count: number }>();
     if (!row || row.count > policy.limit) return { allowed: false, remaining: 0, retryAfterSec };
     return { allowed: true, remaining: policy.limit - row.count, retryAfterSec: 0 };
@@ -126,7 +129,7 @@ export function userQuotaPolicy(scope: QuotaScope, userId: string, vars: Record<
 }
 
 /**
- * Gives back one use counted by `consumeRateLimit` for a request that ended up
+ * Gives back the units counted by `consumeRateLimit` for a request that ended up
  * doing nothing (an interrupted upload, a duplicate, a failed model call).
  * `chargedAt` is the `now` the use was counted at, so the refund lands in
  * that window even when the request ends in the next one. Best effort: a
@@ -134,14 +137,14 @@ export function userQuotaPolicy(scope: QuotaScope, userId: string, vars: Record<
  */
 export async function refundRateLimit(
   db: D1Database | null | undefined,
-  policy: Pick<RateLimitPolicy, 'key' | 'windowSec'>,
+  policy: Pick<RateLimitPolicy, 'key' | 'windowSec' | 'units'>,
   chargedAt: number,
 ): Promise<void> {
   if (!db) return;
   const windowId = Math.floor(chargedAt / (policy.windowSec * 1000));
   try {
-    await db.prepare('UPDATE rate_limits SET count = count - 1 WHERE key = ? AND count > 0')
-      .bind(`${policy.key}:${windowId}`).run();
+    await db.prepare('UPDATE rate_limits SET count = MAX(0, count - ?) WHERE key = ? AND count > 0')
+      .bind(policy.units ?? 1, `${policy.key}:${windowId}`).run();
   } catch (error) {
     console.warn(JSON.stringify({ message: 'rate limit refund failed', key: policy.key.split(':')[0], error: error instanceof Error ? error.message : 'unknown error' }));
   }

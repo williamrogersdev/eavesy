@@ -85,7 +85,7 @@ function BrowserPage() {
   return <AppPage width="reading">
     <AppPageHeader title="Cloud browser" description="Read public pages while your Mac is closed. Review every address before starting." />
     <section className="grid gap-3 rounded-2xl border border-ev-line p-5">
-      <label className="text-sm font-semibold" htmlFor="pages">Public HTTPS addresses · one per line, up to eight</label>
+      <label className="text-sm font-semibold" htmlFor="pages">Public HTTPS addresses · one per line, up to 50</label>
       <textarea id="pages" rows={3} className={appInput} value={pages} disabled={busy}
         placeholder="https://www.python.org/" onChange={(event) => setPages(event.target.value)} />
       <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
@@ -114,7 +114,7 @@ function BrowserPage() {
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs">{result.text}</pre></details>}
           </div>;
         })}
-        {job.state === 'review' && <p className="text-sm text-ev-ink-2">Cloudflare will load these pages. {job.connection
+        {job.state === 'review' && <p className="text-sm text-ev-ink-2">Cloudflare will load these pages. This uses {Math.ceil(job.urls.length / 8)} of 10 daily batches. {job.connection
           ? 'The requesting agent can read the saved results when the job ends, including pages saved before you stop it.' : 'Only your account can view the results.'}</p>}
         <div className="flex flex-wrap gap-2">
           {['queued', 'running'].includes(job.state) && <button className={appButton('secondary')} disabled={busy}
