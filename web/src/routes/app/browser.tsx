@@ -1,9 +1,18 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
+import { browserCsv } from '@/lib/browser-export';
 import type { BrowserJob } from '@/server/browser-jobs';
 
 export const Route = createFileRoute('/app/browser')({ component: BrowserPage });
+
+function downloadResults(job: BrowserJob) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([browserCsv(job.results)], { type: 'text/csv;charset=utf-8' }));
+  link.download = 'eavesy-' + job.id + '.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
 
 function BrowserPage() {
   const [jobs, setJobs] = useState<BrowserJob[] | null>(null);
@@ -87,16 +96,19 @@ function BrowserPage() {
     {error && <p role="alert" className="text-ev-warn-ink">{error}</p>}
     {jobs === null ? <p>Loading jobs…</p> : !jobs.length ? <p>No recent jobs.</p> : null}
     {jobs?.map((job) => {
-      const active = ['review', 'running', 'queued'].includes(job.state);
+      const active = ['review', 'running', 'queued', 'paused'].includes(job.state);
       return <section key={job.id} id={job.id} className="grid gap-3 rounded-2xl border border-ev-line p-5">
         <div className="flex flex-wrap justify-between gap-2 text-sm">
           <strong>{job.connection ? <>Agent · <bdi>{job.connection}</bdi></> : 'Your request'} · {job.id.slice(0, 8)}</strong>
           <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.completed}/{job.urls.length}</span>
         </div>
+        {job.state !== 'review' && <progress className="w-full accent-current" aria-label="Pages processed" value={job.completed} max={job.urls.length} />}
+        {job.state === 'paused' && <p className="text-sm">Resume retries the first unfinished page. Saved pages stay in place.</p>}
         {job.urls.map((url, i) => {
           const result = detail?.id === job.id ? detail.results[i] : undefined;
           return <div key={url} className="break-all font-mono text-sm">
             {url}
+            {job.state === 'running' && i === job.completed && <span className="font-sans"> · Reading…</span>}
             {result?.failed && <span className="text-ev-warn-ink"> · Couldn’t read this page</span>}
             {result?.text && <details><summary className="cursor-pointer font-sans">Page text{result.truncated ? ' · excerpt' : ''}</summary>
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs">{result.text}</pre></details>}
@@ -104,7 +116,13 @@ function BrowserPage() {
         })}
         {job.state === 'review' && <p className="text-sm text-ev-ink-2">Cloudflare will load these pages. {job.connection
           ? 'The requesting agent can read the saved results when the job ends, including pages saved before you stop it.' : 'Only your account can view the results.'}</p>}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {['queued', 'running'].includes(job.state) && <button className={appButton('secondary')} disabled={busy}
+            onClick={() => void submit('pause', job.id)}>Pause</button>}
+          {job.state === 'paused' && <button className={appButton('primary')} disabled={busy}
+            onClick={() => void submit('resume', job.id)}>Resume</button>}
+          {!active && detail?.id === job.id && <button className={appButton('secondary')} disabled={busy}
+            onClick={() => downloadResults(detail)}>Download CSV</button>}
           {!active && job.completed > 0 && <button className={appButton('secondary')} disabled={busy}
             onClick={() => detail?.id === job.id ? setDetail(null) : void loadResult(job.id)}>
             {detail?.id === job.id ? 'Hide results' : 'View results'}
