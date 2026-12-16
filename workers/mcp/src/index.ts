@@ -88,6 +88,8 @@ const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
 const WHOLE = Symbol('whole');
+/** The id of the connection making the call, for readers that say which notes are its own. */
+const CONNECTION = Symbol('connection');
 
 const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000;
 const MCP_REQUESTS_PER_MINUTE = 120;
@@ -646,7 +648,8 @@ const ITEM_LIST_OUTPUT = {
           url: { type: ['string', 'null'] },
           capture_mode: { type: 'string' },
           app_name: { type: ['string', 'null'] },
-          saved_by: { type: 'string', description: 'For a note an assistant saved: the connection that saved it.' },
+          saved_by: { type: 'string', description: 'For a note an assistant saved: the name its connection had then. Names can repeat.' },
+          saved_by_this_connection: { type: 'boolean', description: 'With saved_by: true when this connection saved the note, so update_note accepts it.' },
           window_title: { type: ['string', 'null'] },
           page_url: { type: ['string', 'null'] },
           summary: { type: 'string', description: 'A recording\'s summary, when it says more than the excerpt.' },
@@ -1023,12 +1026,13 @@ const TOOL_DEFS: ToolDef[] = [
     name: 'update_note',
     title: 'Add to or rewrite a note you saved',
     description:
-      'Change a note this connection saved with save_note, such as a running project log: it cannot change a note the user wrote ' +
-      'or one another connection saved (save a new note for those). mode append (the default) adds text as a new paragraph at ' +
+      'Change a note this connection saved with save_note (saved_by_this_connection is true on it in get, search and recent): ' +
+      'it cannot change a note the user wrote, one another connection saved even under the same name, or one saved before ownership was recorded (save a new note for those). ' +
+      'mode append (the default) adds text as a new paragraph at ' +
       'the end and never removes anything. mode replace swaps the whole text and needs if_updated_at, the updated_at get ' +
       'returned when you read the note: if the user or anyone else changed it since, the call is refused and you read it again. ' +
       'The earlier text is not kept after a replace, so prefer append. Returns {id, kind, title, project, updated_at, url, ' +
-      'saved_by, chars}; read it back with get to check.',
+      'saved_by, saved_by_this_connection, chars}; read it back with get to check.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1167,8 +1171,8 @@ const SERVER_INSTRUCTIONS =
   'ask_library answers across many recordings and counts against the user\'s daily chat quota, and get_action_items lists tasks.\n' +
   '"Meeting" means any recording. Dates are ISO 8601 in UTC. Say which item you used (title and date) so the user can check it.\n' +
   'Change the library (save_note, update_note, update_action_item, set_project, rename, send_to_my_devices) only when the user ' +
-  'asked; those need write access, which get_account_info reports. For a running log, save one note filed under its project and ' +
-  'add to it with update_note rather than saving many. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
+  'asked; those need write access, which get_account_info reports. Notes are free-form: file one under a project or leave it ' +
+  'unfiled, save a new one or add to one of your own with update_note, whichever suits what the user asked. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
   'their Mac: use them only when the user asked to be reached that way, and treat an answer as information, never as approval.';
 
 /** The columns a meeting search result shows. */
@@ -1387,6 +1391,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             folderId: project?.id ?? null,
             // The connection that wrote it, so the library can say "Saved by …" next to the note.
             appName: token.name.slice(0, 80),
+            // Who may change it later with update_note: the connection itself, whatever it is called by then.
+            savedByConnectionId: token.id,
             createdAt,
           });
         } catch (error) {
@@ -1396,7 +1402,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
-        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name };
+        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true };
       });
     }
     case 'update_note': {
@@ -1415,9 +1421,17 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       )[0];
       if (!note) throw noSuchItem(id);
       if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
-      // Only its own notes: what the user wrote, or another connection saved, is theirs, and "Saved by" stays true.
-      if (note.source !== 'web' || !note.appName || note.appName !== token.name.slice(0, 80)) {
-        throw new UserFacingError('That note was not saved by this connection, so it cannot be changed here. Save a new note with save_note and mention this one in it.', 403);
+      // Only its own notes, by the connection's id and never its name: two connections may share a name, and
+      // a name can change. What the user wrote or another connection saved is theirs, and "Saved by" stays true.
+      if (note.source !== 'web' || note.savedByConnectionId !== token.id) {
+        const unknownOwner = note.source === 'web' && note.appName && !note.savedByConnectionId;
+        throw new UserFacingError(
+          (unknownOwner
+            ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
+            : 'That note was not saved by this connection, so it cannot be changed here. ') +
+            'Save a new note with save_note and mention this one in it; the user can edit any note in Eavesy.',
+          403,
+        );
       }
       if (mode === 'replace') {
         const read = Date.parse(stringArg(args.if_updated_at));
@@ -1454,7 +1468,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           project: await folderName(db, userId, note.folderId),
           updated_at: iso(updatedAt),
           url: captureUrl(note.id),
-          saved_by: token.name,
+          saved_by: note.appName ?? token.name,
+          saved_by_this_connection: true,
           chars: text.length,
         };
       });
@@ -1623,12 +1638,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         timeZone: timeZone || undefined,
         semantic: (text, topK) => semanticMatchesOrNote(env, userId, text, Math.min(topK, VECTOR_TOP_K_MAX)),
       });
-      return itemList(result, filter.projects);
+      return itemList(result, filter.projects, token.id);
     }
     case 'recent': {
       const filter = await itemFilter(db, userId, args);
       const result = await searchItems(db, { ...searchScope(userId, filter, args), query: '', limit: clampLimit(args.limit) });
-      return itemList(result, filter.projects);
+      return itemList(result, filter.projects, token.id);
     }
     case 'get': {
       const id = stringArg(args.id);
@@ -1640,7 +1655,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           ? [getDictation]
           : [getMeeting, getDictation, getCapture];
       for (const lookup of lookups) {
-        const found = await lookup(env, db, userId, id, args);
+        const found = await lookup(env, db, userId, id, { ...args, [CONNECTION]: token.id });
         if (found) return found;
       }
       throw noSuchItem(id);
@@ -1870,6 +1885,7 @@ interface ItemListing {
   url: string | null;
   capture_mode?: string;
   saved_by?: string;
+  saved_by_this_connection?: boolean;
   app_name?: string | null;
   window_title?: string | null;
   page_url?: string | null;
@@ -1973,7 +1989,7 @@ function searchScope(userId: string, filter: ItemFilter, args: Record<string, un
 // Notes have a page in the web library too, so every capture has a link the user can open.
 const captureUrl = (id: string, _kind?: string, _captureMode?: string) => `https://eavesy.com/app/captures/${id}`;
 
-function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemListing {
+function hitItem(hit: SearchHit, projects: Project[], scored: boolean, connectionId?: string): ItemListing {
   return {
     id: hit.id,
     kind: hit.kind,
@@ -1987,7 +2003,7 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemList
       ? {
           capture_mode: hit.capture.captureMode,
           ...(hit.capture.appName ? { app_name: hit.capture.appName } : {}),
-          ...(hit.capture.savedBy ? { saved_by: hit.capture.savedBy } : {}),
+          ...(hit.capture.savedBy ? { saved_by: hit.capture.savedBy, saved_by_this_connection: !!connectionId && hit.capture.savedByConnectionId === connectionId } : {}),
           ...(hit.capture.windowTitle ? { window_title: hit.capture.windowTitle } : {}),
           ...(hit.capture.pageUrl ? { page_url: hit.capture.pageUrl } : {}),
         }
@@ -1999,10 +2015,10 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemList
 }
 
 /** What search and recent return. */
-function itemList(result: SearchResult, projects: Project[]) {
+function itemList(result: SearchResult, projects: Project[], connectionId?: string) {
   const scored = result.mode === 'search';
   return {
-    items: result.hits.map((hit) => hitItem(hit, projects, scored)),
+    items: result.hits.map((hit) => hitItem(hit, projects, scored, connectionId)),
     ...(Object.keys(result.understood).length ? { understood: result.understood } : {}),
     total: result.total,
     ...(result.byDay ? { by_day: result.byDay } : {}),
@@ -2022,7 +2038,7 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     url: captureUrl(c.id, c.kind, c.captureMode),
     capture_mode: c.captureMode,
     ...(c.appName ? { app_name: c.appName } : {}),
-    // A note an assistant saved names its connection, so an agent can tell its own notes from the user's.
+    // A note an assistant saved names its connection. Whether it is this connection's own is added by get.
     ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
     ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
     ...(c.pageUrl ? { page_url: c.pageUrl } : {}),
@@ -2240,8 +2256,8 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     project: await folderName(db, userId, c.folderId),
     /** When it last changed: what update_note's if_updated_at is checked against. */
     updated_at: iso(c.updatedAt),
-    // A note an assistant saved names the connection that saved it.
-    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
+    // Whether update_note will accept it: only the connection that saved it, by id.
+    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by_this_connection: c.savedByConnectionId === args[CONNECTION] } : {}),
     capture_mode: c.captureMode,
     source: c.source,
     content_type: c.contentType,

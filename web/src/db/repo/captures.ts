@@ -50,6 +50,8 @@ export async function create(
     transcriptStatus?: TranscriptStatus;
     transcriptError?: string | null;
     appName?: string | null;
+    /** The assistant connection (mcp_tokens.id) that saved a note. */
+    savedByConnectionId?: string | null;
     bundleId?: string | null;
     windowTitle?: string | null;
     pageUrl?: string | null;
@@ -81,6 +83,7 @@ export async function create(
     transcriptStatus: args.transcriptStatus ?? 'none',
     transcriptError: args.transcriptError ?? null,
     appName: args.appName ?? null,
+    savedByConnectionId: args.savedByConnectionId ?? null,
     bundleId: args.bundleId ?? null,
     windowTitle: args.windowTitle ?? null,
     pageUrl: args.pageUrl ?? null,

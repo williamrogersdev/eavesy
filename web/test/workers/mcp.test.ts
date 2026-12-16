@@ -839,7 +839,7 @@ describe('MCP write tools', () => {
   it('save a note that search, get and the user’s Macs can read', async () => {
     const { token } = await mint(['write']);
     const saved = await call(token, 'save_note', { text: '## Launch plan\n\n- Ship Friday', project: 'eavesy' });
-    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String) });
+    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String), saved_by_this_connection: true });
     expect(await row('SELECT app_name FROM captures WHERE id = ?', saved.id)).toEqual({ app_name: saved.saved_by });
     expect(await row('SELECT kind, source, title, transcript, folder_id, device_id, client_capture_id, r2_key FROM captures WHERE id = ?', saved.id)).toEqual({
       kind: 'note',
@@ -884,18 +884,76 @@ describe('MCP write tools', () => {
     const replaced = await call(token, 'update_note', { id: saved.id, text: '# Repackify log\n\nRewritten.', mode: 'replace', if_updated_at: added.updated_at });
     expect(await call(token, 'get', { id: saved.id })).toMatchObject({ text: '# Repackify log\n\nRewritten.', updated_at: replaced.updated_at });
 
-    // The user's own note, another connection's note and anything that isn't a note are refused.
-    const insert = (id: string, source: string, appName: string | null) => testEnv.DB.prepare(
-      `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, app_name, created_at, updated_at)
-       VALUES (?, 'user_mcp', 'note', 'note', ?, 'Mine', ?, 'text/markdown', 4, 'mine', 'complete', ?, 1, 1)`,
-    ).bind(id, source, `users/user_mcp/captures/${id}.md`, appName).run();
-    await insert('cap_users_own', 'mac', null);
-    await insert('cap_other_agent', 'web', 'Some other connection');
-    expect(await error(token, 'update_note', { id: 'cap_users_own', text: 'x' })).toContain('not saved by this connection');
-    expect(await error(token, 'update_note', { id: 'cap_other_agent', text: 'x' })).toContain('not saved by this connection');
     expect(await error(token, 'update_note', { id: 'meet_one', text: 'x' })).toContain('No item has the id');
     expect(await error(token, 'update_note', { id: saved.id, text: '  ' })).toBe('text is required');
-    expect(await row(`SELECT transcript FROM captures WHERE id = 'cap_users_own'`)).toEqual({ transcript: 'mine' });
+    expect(await error(token, 'update_note', { id: saved.id, text: 'x', mode: 'merge' })).toBe('mode must be append or replace');
+  });
+
+  it('know a note’s owner by the connection’s id, not its name', async () => {
+    // Two connections, both named "Claude".
+    const first = await mint(['write']);
+    const second = await mint(['write']);
+    const saved = await call(first.token, 'save_note', { text: 'First connection’s log' });
+    expect(saved).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: true });
+    expect(await row('SELECT saved_by_connection_id, app_name FROM captures WHERE id = ?', saved.id)).toEqual({ saved_by_connection_id: first.id, app_name: 'Claude' });
+
+    // The namesake reads it and sees it is not its own, in get and in a list, and cannot change it.
+    expect(await call(second.token, 'get', { id: saved.id })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
+    expect((await call(second.token, 'recent', { kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by_this_connection: false })]);
+    expect((await call(second.token, 'search', { query: 'log', kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by_this_connection: false })]);
+    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x' })).toContain('not saved by this connection');
+    const read = await call(second.token, 'get', { id: saved.id });
+    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x', mode: 'replace', if_updated_at: read.updated_at })).toContain('not saved by this connection');
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', saved.id)).toEqual({ transcript: 'First connection’s log' });
+
+    // Renamed, the owner still owns it, and a connection that takes its old name gains nothing.
+    await testEnv.DB.prepare(`UPDATE mcp_tokens SET name = 'Skydive' WHERE id = ?`).bind(first.id).run();
+    expect((await call(first.token, 'recent', { kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by: 'Claude', saved_by_this_connection: true })]);
+    expect(await call(first.token, 'update_note', { id: saved.id, text: 'After the rename.' })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: true });
+    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x' })).toContain('not saved by this connection');
+    expect(await row('SELECT transcript, app_name, saved_by_connection_id FROM captures WHERE id = ?', saved.id)).toEqual({
+      transcript: 'First connection’s log\n\nAfter the rename.\n',
+      app_name: 'Claude',
+      saved_by_connection_id: first.id,
+    });
+  });
+
+  it('refuse a note whose owner is unknown, the user’s own notes and a note they edited since', async () => {
+    const { token, id: connectionId } = await mint(['write']);
+    const insert = (id: string, source: string, appName: string | null, owner: string | null) => testEnv.DB.prepare(
+      `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, app_name, saved_by_connection_id, created_at, updated_at)
+       VALUES (?, 'user_mcp', 'note', 'note', ?, 'Mine', ?, 'text/markdown', 4, 'mine', 'complete', ?, ?, 1, 1)`,
+    ).bind(id, source, `users/user_mcp/captures/${id}.md`, appName, owner).run();
+    // Saved before the owner was recorded, under this very connection's name: it may be a namesake's, so it is refused.
+    await insert('cap_legacy', 'web', 'Claude', null);
+    // Written by the user on a Mac, and in the web app.
+    await insert('cap_mac', 'mac', null, null);
+    await insert('cap_web', 'web', null, null);
+    // Another connection's, and one whose connection has since been removed.
+    await insert('cap_other', 'web', 'Claude', 'mcp_someone_else');
+    // An owner id on a note that did not come from a connection counts for nothing.
+    await insert('cap_forged', 'mac', null, connectionId);
+
+    expect(await call(token, 'get', { id: 'cap_legacy' })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
+    expect(await error(token, 'update_note', { id: 'cap_legacy', text: 'x' })).toContain('before Eavesy recorded which connection');
+    for (const id of ['cap_mac', 'cap_web', 'cap_other', 'cap_forged']) {
+      expect(await error(token, 'update_note', { id, text: 'x' })).toContain('not saved by this connection');
+    }
+    const human = await call(token, 'get', { id: 'cap_mac' });
+    expect(human.saved_by).toBeUndefined();
+    expect(human.saved_by_this_connection).toBeUndefined();
+    expect(await row(`SELECT count(*) AS n FROM captures WHERE transcript = 'mine'`)).toEqual({ n: 5 });
+    // A refused call spends none of the day's allowance.
+    expect(await row(`SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'budget:user:capture:%'`)).toEqual({ n: 0 });
+
+    // The user edits the agent's note in the web app: a rewrite from the older read is refused, an append still lands after theirs.
+    const saved = await call(token, 'save_note', { text: 'Agent draft' });
+    const read = await call(token, 'get', { id: saved.id });
+    await testEnv.DB.prepare(`UPDATE captures SET transcript = 'Agent draft, fixed by me', updated_at = updated_at + 5000 WHERE id = ?`).bind(saved.id).run();
+    expect(await error(token, 'update_note', { id: saved.id, text: 'Rewrite', mode: 'replace', if_updated_at: read.updated_at })).toContain('Read it again');
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', saved.id)).toEqual({ transcript: 'Agent draft, fixed by me' });
+    await call(token, 'update_note', { id: saved.id, text: 'One more line.' });
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', saved.id)).toEqual({ transcript: 'Agent draft, fixed by me\n\nOne more line.\n' });
   });
 
   it('refuse a note that is empty, too large or for a project that is not there, and store nothing', async () => {

@@ -426,6 +426,12 @@ export const captures = sqliteTable(
       .default('none'),
     transcriptError: text('transcript_error'),
     appName: text('app_name'),
+    /**
+     * For a note an assistant saved: the id of the connection (mcp_tokens.id) that saved it. It stays the
+     * same when the connection is renamed or its OAuth token is renewed. Null on notes saved before this
+     * column existed, whose owner is unknown, and on everything a person captured.
+     */
+    savedByConnectionId: text('saved_by_connection_id'),
     bundleId: text('bundle_id'),
     windowTitle: text('window_title'),
     pageUrl: text('page_url'),

@@ -1,0 +1,1 @@
+ALTER TABLE `captures` ADD `saved_by_connection_id` text;
