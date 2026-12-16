@@ -18,6 +18,46 @@ import Foundation
     private var output: Pipe?
     private var shuttingDown = false
 
+    private var phaseChanged: ((GuestPhase) -> Void)?
+    private var cancelRequested = false
+    private var events = GuestEvents()
+
+    private func notify(_ phase: GuestPhase) {
+        guard let callback = phaseChanged else { return }
+        if phase.terminal { phaseChanged = nil }
+        switch phase {
+        case .running: if !cancelRequested { status = "Running inside the virtual Mac." }
+        case .finished: status = "Draft finished in the virtual Mac."
+        case .failed: status = "Draft failed. Check the virtual Mac."
+        case .stopped: status = "Draft stopped. The virtual Mac is still running."
+        case .disconnected: status = "Lost contact. Check the guest before retrying."
+        default: break
+        }
+        callback(phase)
+    }
+
+    func cancelDraft() {
+        guard phaseChanged != nil, !cancelRequested else { return }
+        cancelRequested = true
+        if channel == nil {
+            bootTask?.cancel()
+            notify(.stopped)
+        } else {
+            status = "Waiting for the guest to confirm cancellation…"
+            if ready { sendCancellation() }
+        }
+    }
+
+    private func sendCancellation() {
+        guard let pipe, let channel else { notify(.disconnected); return }
+        do { try pipe.fileHandleForWriting.write(contentsOf: Data("cancel-draft\n".utf8)) }
+        catch { notify(.disconnected); return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if self?.channel === channel { self?.notify(.disconnected) }
+        }
+    }
+
     static var executable: URL? {
         ["/opt/homebrew/bin/tart", "/usr/local/bin/tart", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/tart").path]
             .first(where: FileManager.default.isExecutableFile(atPath:))
@@ -35,9 +75,12 @@ import Foundation
         return child
     }
 
-    func start(_ command: String) {
-        guard !running, !shuttingDown else { return }
-        guard command.utf8.count <= 12000 else { status = "Shorten the draft."; return }
+    func start(_ command: String, proposal: GuestProposal? = nil, onPhase: ((GuestPhase) -> Void)? = nil) {
+        guard !running, !shuttingDown else { onPhase?(.failed); return }
+        guard command.utf8.count <= 12000 else { status = "Shorten the draft."; onPhase?(.failed); return }
+        phaseChanged = onPhase
+        cancelRequested = false
+        events = GuestEvents()
         do {
             let vm = try process(Self.boot)
             vm.terminationHandler = { [weak self] child in
@@ -61,7 +104,7 @@ import Foundation
                         if try await probe() {
                             try Task.checkCancellation()
                             guard machine === vm, vm.isRunning else { return }
-                            try present(command)
+                            try present(command, proposal: proposal)
                             return
                         }
                     }
@@ -69,10 +112,11 @@ import Foundation
                 } catch is CancellationError {
                 } catch {
                     guard machine === vm else { return }
+                    notify(.failed)
                     status = error.localizedDescription
                 }
             }
-        } catch { status = error.localizedDescription }
+        } catch { notify(.failed); status = error.localizedDescription }
     }
 
     private func probe() async throws -> Bool {
@@ -88,7 +132,9 @@ import Foundation
         }
     }
 
-    private func present(_ command: String) throws {
+    private func present(_ command: String, proposal: GuestProposal?) throws {
+        let encoder = JSONEncoder()
+        let payload = try (proposal.map { try encoder.encode($0) } ?? encoder.encode(command)) + Data([10])
         let child = try process(Self.launch)
         let input = Pipe()
         child.standardInput = input
@@ -102,19 +148,20 @@ import Foundation
                 self.pipe = nil
                 self.closeOutput()
                 self.status = "Guest Do closed. Open the desktop to inspect the result."
+                self.notify(.disconnected)
             }
         }
         try child.run()
         channel = child
         pipe = input
         output = response
-        let payload = try JSONEncoder().encode(command) + Data([10])
         status = "Waiting for Eavesy inside the guest…"
         DispatchQueue.global().async { [weak self] in
             do { try input.fileHandleForWriting.write(contentsOf: payload) }
             catch {
                 Task { @MainActor [weak self] in
                     guard let self, self.channel === child else { return }
+                    self.notify(.disconnected)
                     self.status = "Guest input closed. Check the virtual Mac before retrying."
                 }
                 return
@@ -122,23 +169,30 @@ import Foundation
             let confirmed = Self.confirmed(response.fileHandleForReading)
             Task { @MainActor [weak self] in
                 guard let self, self.channel === child, child.isRunning else { return }
-                // Guest Activity events are private to the guest. Discard them
-                // asynchronously, without a polling loop or a blocked writer.
-                response.fileHandleForReading.readabilityHandler = { handle in
-                    if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+                response.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                    let data = handle.availableData
+                    if data.isEmpty { handle.readabilityHandler = nil }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.channel === child, self.phaseChanged != nil else { return }
+                        if data.isEmpty { self.notify(.disconnected); return }
+                        for event in self.events.consume(data) { self.notify(event) }
+                    }
                 }
                 if confirmed {
                     self.ready = true
-                    self.status = "Open the guest desktop to review and run the draft."
+                    if self.cancelRequested { self.sendCancellation() }
+                    else {
+                        self.status = "Open the guest desktop to review and run the draft."
+                        self.notify(.awaitingGuest)
+                    }
                 } else {
+                    self.notify(.disconnected)
                     self.status = "No guest acknowledgement. Check Eavesy inside the VM."
                 }
             }
         }
     }
 
-    // Only the initial acknowledgement is part of this protocol. Keep the
-    // read end open for the guest lifetime without dedicating a reader to it.
     nonisolated static func confirmed(_ handle: FileHandle, timeout: TimeInterval = 20) -> Bool {
         let expected = Data("draft-ready\n".utf8)
         var data = Data()
@@ -217,6 +271,7 @@ import Foundation
     }
 
     private func cleanup() {
+        notify(.disconnected)
         bootTask?.cancel()
         bootTask = nil
         pipe = nil

@@ -212,7 +212,7 @@ import WebKit
             let action = text.map { "Enter “" + $0 + "” into " + label } ?? ("Click “" + label + "”")
             let destination = link.map { " → " + $0.absoluteString } ?? ""
             try await workspace.checkpoint(review: action + " on " + (page.host ?? "") + destination)
-        } else if text == nil && !automatic {
+        } else if runner.agentProposed || (text == nil && !automatic) {
             try await runner.review { try self.checkFocus() }
         } else { try await Task.sleep(for: .milliseconds(650)) }
         try checkFocus()

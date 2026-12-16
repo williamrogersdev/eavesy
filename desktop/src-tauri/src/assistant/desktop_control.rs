@@ -1,4 +1,4 @@
-//! The native menu opens Do. MCP can queue browser proposals for local
+//! The native menu opens Do. MCP can queue workspace proposals for local
 //! review, query their status or stop them. Only the native UI can approve.
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -15,14 +15,14 @@ static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 fn request(name: &str, args: &Value, request_id: Uuid) -> Result<String, String> {
     let mut message = json!({"request":request_id,"operation":name});
     match name {
-        "browser_propose" => {
+        "browser_propose" | "virtual_mac_propose" => {
             let steps = args["steps"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty() && s.len() <= 3000)
-                .ok_or("Provide 1–3000 bytes of browser steps.")?;
+                .ok_or("Provide 1–3000 bytes of workflow steps.")?;
             message["steps"] = json!(steps);
         }
-        "browser_status" | "browser_stop" => {
+        "browser_status" | "browser_stop" | "virtual_mac_status" | "virtual_mac_stop" => {
             let job = args["job"]
                 .as_str()
                 .and_then(|s| Uuid::parse_str(s).ok())
@@ -55,10 +55,11 @@ pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value,
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
     let reply = result.map_err(|_| {
-        if name == "browser_propose" {
-            format!("Submission uncertain. Check browser_status for job {id} and the Do menu before retrying.")
+        let status = if name.starts_with("virtual_mac_") { "virtual_mac_status" } else { "browser_status" };
+        if name.ends_with("_propose") {
+            format!("Submission uncertain. Check {status} for job {id} and the Do menu before retrying.")
         } else {
-            "Do timed out. Check browser_status before retrying.".to_string()
+            format!("Do timed out. Check {status} before retrying.")
         }
     })??;
     if let Some(error) = reply["error"].as_str() {
@@ -202,6 +203,11 @@ mod tests {
             message,
             json!({"request":id,"steps":args["steps"],"operation":"browser_propose"})
         );
+        assert!(request("virtual_mac_propose", &args, id).is_ok());
+        assert!(request("virtual_mac_status", &json!({"job":id}), id).is_ok());
+        assert!(request("virtual_mac_stop", &json!({"job":id}), id).is_ok());
+        assert!(request("virtual_mac_run", &args, id).is_err());
+        assert!(request("virtual_mac_shutdown", &args, id).is_err());
         assert!(request("browser_approve", &args, id).is_err());
         assert!(request("browser_stop", &args, id).is_err());
         assert!(request("browser_status", &json!({"job":id}), id).is_ok());

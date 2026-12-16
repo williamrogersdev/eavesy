@@ -35,7 +35,12 @@ struct DoWorkflow {
         return url
     }
 
-    static func parse(_ raw: String) throws -> DoWorkflow {
+    static func parse(_ raw: String, checkInstalledApps: Bool = true) throws -> DoWorkflow {
+        // A proposed guest app may be absent on the host. Resolve it inside
+        // the guest before Run, without looking up the host's applications.
+        func available(_ name: String) -> Bool {
+            !name.isEmpty && (!checkInstalledApps || appURL(name) != nil)
+        }
         guard raw.count <= 3000 else { throw DoError("Shorten the request to 3,000 characters.") }
         let parts = try split(raw)
         guard (1...12).contains(parts.count) else { throw DoError("Use 1–12 steps.") }
@@ -100,7 +105,7 @@ struct DoWorkflow {
                 app = plan.app
                 onWeb = false
                 steps.append(.native(plan))
-            } else if lower.hasPrefix("open "), appURL(after(5)) != nil {
+            } else if lower.hasPrefix("open "), available(after(5)) {
                 app = after(5)
                 onWeb = false
                 guard after(5).lowercased() != "eavesy" else { throw DoError("Choose another app.") }
@@ -113,7 +118,7 @@ struct DoWorkflow {
         for step in steps {
             switch step {
             case .native(let plan):
-                guard appURL(plan.app) != nil, plan.app.lowercased() != "eavesy" else { throw DoError("Unknown or unsupported app: " + plan.app) }
+                guard available(plan.app), plan.app.lowercased() != "eavesy" else { throw DoError("Unknown or unsupported app: " + plan.app) }
                 if plan.expected != nil { hasResult = true }
             case .note(let value), .fill(_, let value), .search(_, let value):
                 if !hasResult && ["the result", "the answer"].contains(value.lowercased()) {

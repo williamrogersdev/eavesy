@@ -65,8 +65,9 @@ extension DoWindow {
     }
 
     func handle(_ request: BridgeRequest) throws -> [String: Any] {
+        if request.operation.hasPrefix("virtual_mac_") { return try handleGuest(request) }
         if request.operation == "browser_propose", let steps = request.steps {
-            guard proposals.count < 4 else { throw DoError("Review existing requests in Do first.") }
+            guard proposals.count + guests.pending.count < 4 else { throw DoError("Review existing requests in Do first.") }
             guard !proposals.contains(where: { $0.id == request.request }),
                   !jobs.contains(where: { $0.id == request.request }),
                   closedJobs[request.request] == nil else { throw DoError("Duplicate proposal. Check browser_status.") }
