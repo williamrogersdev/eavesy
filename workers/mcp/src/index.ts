@@ -2041,6 +2041,8 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean, connectio
           capture_mode: hit.capture.captureMode,
           ...(hit.capture.appName ? { app_name: hit.capture.appName } : {}),
           ...(hit.capture.savedBy ? { saved_by: hit.capture.savedBy, saved_by_this_connection: !!connectionId && hit.capture.savedByConnectionId === connectionId } : {}),
+          // Saved before Eavesy recorded who saves a web note: by the user or by an assistant, not known which.
+          ...(hit.capture.webNote && !hit.capture.savedBy && !hit.capture.savedByConnectionId && !hit.capture.noteAuthor ? { author_recorded: false } : {}),
           ...(hit.capture.windowTitle ? { window_title: hit.capture.windowTitle } : {}),
           ...(hit.capture.pageUrl ? { page_url: hit.capture.pageUrl } : {}),
         }
