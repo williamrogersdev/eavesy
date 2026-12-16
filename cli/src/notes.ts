@@ -168,7 +168,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
         ...(project ? { project } : {}),
         ...(context ? { context } : {}),
       });
-      const item = await verify(api, saved.id, (stored) => stored === text);
+      const item = await verify(api, saved.id, (stored) => stored === text, 'The note was saved, so do not send it again: that would save a second copy.');
       print({ ...saved, verified: true, updated_at: item.updated_at }, `Saved and read back: "${saved.title}" (${saved.id})\n${filing(saved)}\n${saved.url ?? ''}\n`);
       return 0;
     }
