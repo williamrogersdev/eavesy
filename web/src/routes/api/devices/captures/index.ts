@@ -212,6 +212,10 @@ export const Route = createFileRoute('/api/devices/captures/')({
         const baseHeader = request.headers.get('x-base-sha256');
         const base = baseHeader === null ? undefined : baseSchema.safeParse(baseHeader.trim().toLowerCase());
         if (base && !base.success) return Response.json({ error: 'invalid x-base-sha256' }, { status: 400 });
+        // A note the Mac knows by the server's id was made elsewhere (an agent, the web, another Mac), so others
+        // may have changed it since. An edit to one must say what it started from: Macs that send no base were
+        // always answered 400 for these ids, and still are, rather than now overwriting an agent's addition.
+        if (!base && 'captureId' in ref.data) return Response.json({ error: 'x-base-sha256 required' }, { status: 400 });
         const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
         if (contentType !== 'text/markdown') {
           return Response.json({ error: `unsupported media type: ${contentType || 'unknown'}` }, { status: 415 });
