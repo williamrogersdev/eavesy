@@ -1,3 +1,4 @@
+import { BrowserHandoff } from '@/components/browser-handoff';
 import { createFileRoute } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
@@ -104,13 +105,14 @@ function BrowserPage() {
         </div>
         {job.state !== 'review' && <progress className="w-full accent-current" aria-label="Pages processed" value={job.completed} max={job.urls.length} />}
         {job.state === 'paused' && <p className="text-sm">Resume retries the first unfinished page. This job and its saved pages expire {new Date(job.expiresAt).toLocaleString()}.</p>}
+        {job.state === 'paused' && job.completed < job.urls.length && <BrowserHandoff key={job.completed} job={job} refresh={refresh} />}
         {job.urls.map((url, i) => {
           const result = detail?.id === job.id ? detail.results[i] : undefined;
           return <div key={url} className="break-all font-mono text-sm">
             {url}
             {job.state === 'running' && i === job.completed && <span className="font-sans"> · Reading…</span>}
             {result?.failed && <span className="text-ev-warn-ink"> · Couldn’t read this page</span>}
-            {result?.text && <details><summary className="cursor-pointer font-sans">Page text{result.truncated ? ' · excerpt' : ''}</summary>
+            {result?.text && <details><summary className="cursor-pointer font-sans">{result.manual ? 'Owner note' : 'Page text'}{result.truncated ? ' · excerpt' : ''}</summary>
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs">{result.text}</pre></details>}
           </div>;
         })}
