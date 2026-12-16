@@ -128,10 +128,13 @@ function filing(saved: Saved): string {
  * Reads the note back and compares it with what was sent, so "saved" is only
  * said of text the library now holds.
  */
-async function verify(api: ReturnType<typeof client>, id: string, expected: (text: string) => boolean): Promise<Item> {
+/** The most notes the server lists at once. */
+const MAX_LISTED = 50;
+
+async function verify(api: ReturnType<typeof client>, id: string, expected: (text: string) => boolean, advice = ''): Promise<Item> {
   const item = await api<Item>('GET', `/items/${encodeURIComponent(id)}`);
   if (typeof item.text !== 'string' || !expected(item.text)) {
-    throw new NoteError(`The note ${id} was accepted, but reading it back did not return the text sent. Open ${item.url ?? 'it in Eavesy'} to check.`);
+    throw new NoteError(`The note ${id} was accepted, but reading it back did not return the text sent. Open ${item.url ?? 'it in Eavesy'} to check.${advice ? ` ${advice}` : ''}`);
   }
   return item;
 }
@@ -164,7 +167,8 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       const text = await textFrom(words, io);
       const api = client(io);
       const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text });
-      const item = await verify(api, id, (stored) => stored.trimEnd().endsWith(text.trim()));
+      // Contains, not ends with: another writer may have added to the note right after this.
+      const item = await verify(api, id, (stored) => stored.includes(text.trim()), 'The addition was accepted, so do not send it again: that would add it twice.');
       print({ ...updated, verified: true }, `Added and read back: "${updated.title}" (${id}), now ${item.text?.length ?? 0} characters\n${updated.url ?? ''}\n`);
       return 0;
     }
@@ -180,10 +184,13 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       return 0;
     }
     case 'list': {
-      const query = new URLSearchParams({ kinds: 'note', limit: flag(flags, 'limit') ?? '20' });
+      const limit = Number(flag(flags, 'limit') ?? '20');
+      // --mine filters what the server returns, so it asks for the most it will give, then keeps the first `limit`.
+      const query = new URLSearchParams({ kinds: 'note', limit: String(flags.mine === true ? MAX_LISTED : limit) });
       if (flag(flags, 'project')) query.set('project', flag(flags, 'project') as string);
       const { items } = await client(io)<{ items: Item[] }>('GET', `/items?${query}`);
-      const shown = flags.mine === true ? items.filter((item) => item.saved_by_this_connection) : items;
+      const shown = flags.mine === true ? items.filter((item) => item.saved_by_this_connection).slice(0, limit) : items;
+      if (flags.mine === true && !json) io.err(`Notes this key saved among your ${MAX_LISTED} most recent.\n`);
       if (json) io.out(`${JSON.stringify(shown, null, 2)}\n`);
       else if (shown.length === 0) io.err('No notes.\n');
       else {

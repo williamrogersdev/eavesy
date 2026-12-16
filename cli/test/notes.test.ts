@@ -10,7 +10,7 @@ interface Call {
 }
 
 /** A stand-in for the REST API: one key's notes, with the answers the real routes give. */
-function fakeApi(options: { projects?: Record<string, string[]>; corruptReads?: boolean } = {}) {
+function fakeApi(options: { projects?: Record<string, string[]>; corruptReads?: boolean; appendAfterWrite?: string } = {}) {
   const calls: Call[] = [];
   const notes = new Map<string, { id: string; title: string; text: string; project: string | null; mine: boolean; updated: number }>();
   notes.set('cap_users', { id: 'cap_users', title: 'Mine', text: 'written by hand', project: null, mine: false, updated: 1 });
@@ -55,7 +55,10 @@ function fakeApi(options: { projects?: Record<string, string[]>; corruptReads?: 
       if (!note.mine) return fail(403, 'That note was not saved by this connection, so it cannot be changed here.');
       note.text = `${note.text.trimEnd()}\n\n${String(body?.text).trim()}\n`;
       note.updated += 1000;
-      return json(item(note));
+      const reply = json(item(note));
+      // Another writer adds to the note between this write and the read back.
+      if (options.appendAfterWrite) note.text = `${note.text.trimEnd()}\n\n${options.appendAfterWrite}\n`;
+      return reply;
     }
     if (url.pathname.endsWith('/items')) return json({ items: [...notes.values()].map(item), total: notes.size });
     if (!note) return fail(404, `No item has the id "${noteId}".`);
@@ -148,6 +151,25 @@ describe('eavesy note', () => {
     const mine = await cli(['note', 'list', '--mine'], { fetch: api.fetcher });
     expect(mine.out.trim().split('\n')).toHaveLength(1);
     expect(mine.out).toContain('this key');
+    // It asks for the most the server lists, so notes by others do not crowd its own out.
+    expect(api.calls.at(-1)?.path).toContain('limit=50');
+    expect((await cli(['note', 'list', '--mine', '--limit', '1'], { fetch: api.fetcher })).out.trim().split('\n')).toHaveLength(1);
+  });
+
+  test('an addition read back after someone else added more is still verified', async () => {
+    const api = fakeApi({ appendAfterWrite: 'added by a person' });
+    await cli(['note', 'save', 'Agent log'], { fetch: api.fetcher });
+    const added = await cli(['note', 'add', 'cap_1', 'second entry', '--json'], { fetch: api.fetcher });
+    expect(added.code).toBe(0);
+    expect(JSON.parse(added.out).verified).toBe(true);
+  });
+
+  test('a failed read back says not to send the addition again', async () => {
+    const api = fakeApi({ corruptReads: true });
+    api.notes.set('cap_x', { id: 'cap_x', title: 'Log', text: 'one', project: null, mine: true, updated: 1 });
+    const added = await cli(['note', 'add', 'cap_x', 'two'], { fetch: api.fetcher });
+    expect(added.code).toBe(1);
+    expect(added.err).toContain('do not send it again');
   });
 
   test('without a key nothing is sent, and a wrong key or missing text is explained', async () => {
