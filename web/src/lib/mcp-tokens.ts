@@ -27,7 +27,7 @@ export const CLAUDE_CODE_AGENT_PROMPT = [
 
 /** For any other agent or MCP app to paste into. It sets the server up its own way; we don't guess its config file. */
 export const MCP_AGENT_PROMPT = [
-  'Add Eavesy to this app as a remote MCP server. Eavesy is my library of meetings, dictations and notes.',
+  'Add Eavesy to this app as a remote MCP server. Eavesy is my library of meetings, dictations and notes. A write connection can also propose public pages for me to review before cloud browsing.',
   '',
   '- Name: eavesy',
   `- URL: ${MCP_URL}`,

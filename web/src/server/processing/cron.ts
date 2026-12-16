@@ -47,6 +47,7 @@ export function hourlySweeps(env: ProcessingEnv, now: number): CronStep[] {
     ['purge deleted data', () => purgeDeleted(env, now)],
     ['queue webhook events left in the outbox', () => sweepWebhookOutbox(env, now)],
     ['delete note objects an edit left behind', () => sweepOrphanedNoteObjects(env, now)],
+    ['expire browser jobs', async () => { await env.DB.prepare('DELETE FROM browser_jobs WHERE expires_at<=?').bind(now).run(); }],
     ['prune rate limits', () => pruneRateLimits(env.DB, now)],
     ['stop stalled imports', () => stopStalledImports(env, now)],
     ['free cancelled import audio', () => freeCancelledImports(env, now)],

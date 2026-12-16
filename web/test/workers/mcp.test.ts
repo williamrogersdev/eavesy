@@ -1,8 +1,10 @@
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
-import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+import type { BrowserRun, D1Database, R2Bucket } from '@cloudflare/workers-types';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decideBrowserJob, listBrowserJobs, publicPages, runBrowserJob } from '../../src/server/browser-jobs';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
+import { Route as BrowserJobsRoute } from '../../src/routes/api/browser-jobs';
 import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
 import { MCP_TOKEN_TTL_MS } from '../../src/server/mcp-token-policy';
 import { drizzle } from 'drizzle-orm/d1';
@@ -240,6 +242,9 @@ describe('MCP scopes', () => {
     const { token } = await mint();
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = '["write"]'`).run();
     expect((await rpc(token, 'tools/list')).result?.tools?.map((tool) => tool.name)).toEqual([
+      'cloud_browser_propose',
+      'cloud_browser_stop',
+      'cloud_browser_status',
       'send_to_my_devices',
       'save_note',
       'update_note',
@@ -1511,7 +1516,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.3.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 
@@ -2041,5 +2046,109 @@ describe('MCP action items and projects', () => {
     expect(await api('/projects')).toEqual({ projects: [expect.objectContaining({ name: 'Eavesy' })] });
     const body = await api('/action-items?owner=ada');
     expect(body).toEqual({ action_items: [expect.objectContaining({ text: 'Email Ada', meeting_id: 'm_new' })], truncated: false });
+  });
+});
+
+describe('cloud browser jobs', () => {
+  const db = testEnv.DB;
+  const pages = ['https://www.python.org/', 'https://example.org/docs'];
+  async function invoke(token: string, name: string, args: object) {
+    const response = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } }),
+    }), mcpEnv());
+    const { result } = await response.json<{result: {isError?: boolean; content: {text: string}[]}}>();
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+
+  it('refuses cross-origin approval and uses the authenticated account only', async () => {
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    const post = (BrowserJobsRoute.options as unknown as { server: { handlers: Record<string, RouteHandler> } }).server.handlers.POST;
+    const request = (origin: string) => post({ request: new Request('https://eavesy.test/api/browser-jobs', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'approve', id }),
+    }), params: {} });
+    expect((await request('https://elsewhere.test')).status).toBe(403);
+    actor.userId = 'other';
+    expect((await request('https://eavesy.test')).status).toBe(400);
+    expect((await listBrowserJobs(db, 'user_mcp', id))[0].state).toBe('review');
+  });
+
+  it('accepts only bounded public page lists', () => {
+    expect(publicPages([...pages, ...pages])).toEqual(pages);
+    for (const bad of ['file:///docs', 'https://localhost', 'http://example.org', 'https://127.0.0.1/',
+      'https://foo.local/', 'https://user@example.com/', 'https://example.org/?secret=x', 'https://example.org/#foo',
+      'https://2130706433/', 'https://[::1]/', 'https://example.org:8080/', 'https://example.org/\n']) {
+      expect(() => publicPages([bad])).toThrow();
+    }
+    expect(() => publicPages(Array(9).fill(pages[0]))).toThrow();
+  });
+
+  it('requires owner review, isolates connections, saves progress and ignores redelivery', async () => {
+    const { token } = await mint(['write']);
+    const second = await mint(['write']);
+    const readonly = await mint();
+    await expect(invoke(readonly.token, 'cloud_browser_propose', { urls: pages })).rejects.toThrow('write access');
+    const job = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    expect(job.state).toBe('review');
+    expect(job.review).toContain(job.id);
+    const status = () => invoke(token, 'cloud_browser_status', { id: job.id });
+    await expect(invoke(second.token, 'cloud_browser_status', { id: job.id })).rejects.toThrow('Unknown');
+    const enqueue = vi.fn(async () => {});
+    await expect(decideBrowserJob(db, 'someone_else', job.id, 'approve', enqueue)).rejects.toThrow();
+    const render = vi.fn(async (_: string, options: {url: string}) => {
+      await expect(runBrowserJob(db, browser, job.id)).rejects.toThrow('already running');
+      if (options.url === pages[1]) return new Response(null, { status: 503 });
+      return Response.json({ success: true, result: 'x'.repeat(5000) });
+    });
+    const browser = { quickAction: render } as unknown as BrowserRun;
+    await runBrowserJob(db, browser, job.id);
+    expect(render).not.toHaveBeenCalled();
+    await decideBrowserJob(db, 'user_mcp', job.id, 'approve', enqueue);
+    await expect(decideBrowserJob(db, 'user_mcp', job.id, 'approve', enqueue)).rejects.toThrow();
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(job.id);
+    await runBrowserJob(db, browser, job.id);
+    await runBrowserJob(db, browser, job.id);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(render.mock.calls[0][1]).toMatchObject({ allowResourceTypes: ['document'], setJavaScriptEnabled: false });
+    const result = await status();
+    expect(result).toMatchObject({ state: 'partial', completed: 2 });
+    expect((await listBrowserJobs(db, 'user_mcp'))[0]).toMatchObject({ results: [], completed: 2 });
+    expect(result.untrustedPages[0].text).toHaveLength(4000);
+    expect(result.untrustedPages[1].failed).toBe(true);
+    await decideBrowserJob(db, 'user_mcp', job.id, 'delete', enqueue);
+    await expect(status()).rejects.toThrow('Unknown');
+  });
+
+  it('only the requesting connection can withdraw a pending job', async () => {
+    const first = await mint(['write']);
+    const second = await mint(['write']);
+    const { id } = await invoke(first.token, 'cloud_browser_propose', { urls: pages });
+    await expect(invoke(second.token, 'cloud_browser_stop', { id })).rejects.toThrow('Unknown');
+    expect(await invoke(first.token, 'cloud_browser_status', { id })).toEqual({ id, total: 2, completed: 0, state: 'review' });
+    expect(await invoke(first.token, 'cloud_browser_stop', { id })).toMatchObject({ state: 'stopped' });
+  });
+
+  it('never publishes a late page after stop and ignores revoked connections', async () => {
+    const { token, id } = await mint(['write']);
+    const enqueue = async () => {};
+    for (const stop of [true, false]) {
+      const job = await invoke(token, 'cloud_browser_propose', { urls: pages });
+      await decideBrowserJob(db, 'user_mcp', job.id, 'approve', enqueue);
+      const render = vi.fn(async () => {
+        await decideBrowserJob(db, 'user_mcp', job.id, 'stop', enqueue);
+        return Response.json({ success: true, result: 'late' });
+      });
+      if (!stop) await db.prepare('UPDATE mcp_tokens SET revoked_at=? WHERE id=?').bind(Date.now(), id).run();
+      await runBrowserJob(db, { quickAction: render } as unknown as BrowserRun, job.id);
+      expect(render).toHaveBeenCalledTimes(stop ? 1 : 0);
+      const jobs = await listBrowserJobs(db, 'user_mcp', job.id);
+      if (stop) expect(jobs[0]).toMatchObject({ state: 'stopped', results: [] });
+      else {
+        expect(jobs[0].state).toBe('stopped');
+        expect(await listBrowserJobs(db, 'user_mcp', job.id, id)).toEqual([]);
+      }
+    }
   });
 });
