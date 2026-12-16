@@ -22,9 +22,10 @@ function CaptureDetailPage() {
   const { id } = Route.useParams();
   const router = useRouter();
   const { data: loaded, loading, error, reload } = useCapture(id);
-  // What the note's editor last saved, until the page reads the note again.
-  const [noteEdit, setNoteEdit] = useState<{ id: string; text: string; updatedAt: number | null } | null>(null);
-  const data = loaded && noteEdit?.id === loaded.id
+  // What the note's editor last saved, shown only over the copy that was on the page when it saved: once
+  // the page has read the note again, what the server has now (an agent's addition, say) is what shows.
+  const [noteEdit, setNoteEdit] = useState<{ over: typeof loaded; text: string; updatedAt: number | null } | null>(null);
+  const data = loaded && noteEdit && noteEdit.over === loaded
     ? { ...loaded, transcript: noteEdit.text, updatedAt: noteEdit.updatedAt ?? loaded.updatedAt }
     : loaded;
   const [deleting, setDeleting] = useState(false);
@@ -241,7 +242,7 @@ function CaptureDetailPage() {
               text={data.transcript}
               updatedAt={data.updatedAt ?? null}
               onSaved={(text, updatedAt) => {
-                setNoteEdit({ id, text, updatedAt });
+                setNoteEdit({ over: loaded, text, updatedAt });
                 refreshLibrary();
                 // The size and change time on the page follow the saved text.
                 reload();
