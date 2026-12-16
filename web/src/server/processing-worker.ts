@@ -1,3 +1,4 @@
+import { runBrowserJob } from './browser-jobs';
 import * as schema from '@/db/schema';
 import { drizzle } from 'drizzle-orm/d1';
 import type { MessageBatch } from '@cloudflare/workers-types';
@@ -147,6 +148,9 @@ async function handle(message: ProcessingMessage, env: ProcessingEnv) {
       return;
     case 'check-canary':
       await checkCanary(db, env, message.botId, message.check);
+      return;
+    case 'browser-job':
+      await runBrowserJob(env.DB, env.BROWSER, message.jobId);
       return;
     case 'deliver-webhook':
       await deliverWebhook(db, env.PROCESSING_QUEUE, message);

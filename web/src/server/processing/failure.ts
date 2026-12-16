@@ -32,6 +32,9 @@ const IN_PROGRESS = ['recording', 'queued', 'uploading', 'processing'] as const;
 export async function handleTerminalFailure(message: ProcessingMessage, env: ProcessingEnv, reason: string) {
   const db = drizzle(env.DB, { schema });
   switch (message.kind) {
+    case 'browser-job':
+      await env.DB.prepare("UPDATE browser_jobs SET state='failed' WHERE id=? AND state IN ('queued','running')").bind(message.jobId).run();
+      return;
     case 'transcribe-segment':
       await db
         .update(meetingSegments)

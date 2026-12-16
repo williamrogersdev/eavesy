@@ -4,6 +4,7 @@ import type { BotPlatform } from '@/server/meeting-bots/service';
 import type { WebhookDelivery } from '@/server/webhooks';
 
 export type QueueMessage =
+  | { kind: 'browser-job'; jobId: string }
   | { kind: 'process-recording'; meetingId: string }
   /**
    * `queuedAt` marks a re-index after a transcript edit: the job is skipped

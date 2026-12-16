@@ -1,0 +1,93 @@
+import { createFileRoute } from '@tanstack/react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
+import type { BrowserJob } from '@/server/browser-jobs';
+
+export const Route = createFileRoute('/app/browser')({ component: BrowserPage });
+
+function BrowserPage() {
+  const [jobs, setJobs] = useState<BrowserJob[] | null>(null);
+  const [pages, setPages] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const refresh = useCallback(async () => {
+    const request = ++generation.current;
+    try {
+      const response = await fetch('/api/browser-jobs', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const list: BrowserJob[] = await response.json();
+      if (generation.current === request) {
+        const selected = window.location.hash.slice(1);
+        const index = list.findIndex((entry) => entry.id === selected);
+        if (index > 0) list.unshift(...list.splice(index, 1));
+        setJobs(list);
+      }
+    } catch {
+      if (generation.current === request) setError('Could not load browser jobs. Refresh to try again.');
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  async function submit(action: string, id?: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/browser-jobs', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(id ? { action, id } : { action, urls: pages.split('\n').map((s) => s.trim()).filter(Boolean) }),
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null) as { error?: string } | null;
+        setError(detail?.error || 'Could not update this job.');
+        return;
+      }
+      if (!id) setPages('');
+      await refresh();
+    } catch { setError('Connection interrupted. Check the status before trying again.'); }
+    finally { setBusy(false); }
+  }
+
+  return <AppPage width="reading">
+    <AppPageHeader title="Cloud browser" description="Read public pages while your Mac is closed. Review every address before starting." />
+    <section className="grid gap-3 rounded-2xl border border-ev-line p-5">
+      <label className="text-sm font-semibold" htmlFor="pages">Public HTTPS addresses · one per line, up to eight</label>
+      <textarea id="pages" rows={3} className={appInput} value={pages} disabled={busy}
+        placeholder="https://www.python.org/" onChange={(event) => setPages(event.target.value)} />
+      <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
+      <div><button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button></div>
+    </section>
+    {error && <p role="alert" className="text-ev-warn-ink">{error}</p>}
+    {jobs === null ? <p>Loading jobs…</p> : !jobs.length ? <p>No recent jobs.</p> : null}
+    {jobs?.map((job) => {
+      const active = ['review', 'running', 'queued'].includes(job.state);
+      return <section key={job.id} id={job.id} className="grid gap-3 rounded-2xl border border-ev-line p-5">
+        <div className="flex flex-wrap justify-between gap-2 text-sm">
+          <strong>{job.connection ? <>Agent · <bdi>{job.connection}</bdi></> : 'Your request'} · {job.id.slice(0, 8)}</strong>
+          <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.results.length}/{job.urls.length}</span>
+        </div>
+        {job.urls.map((url, i) => {
+          const result = job.results[i];
+          return <div key={url} className="break-all font-mono text-sm">
+            {url}
+            {result?.failed && <span className="text-ev-warn-ink"> · Couldn’t read this page</span>}
+            {result?.text && <details><summary className="cursor-pointer font-sans">Page text{result.truncated ? ' · excerpt' : ''}</summary>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap p-3 text-xs">{result.text}</pre></details>}
+          </div>;
+        })}
+        {job.state === 'review' && <p className="text-sm text-ev-ink-2">Cloudflare will load these pages. {job.connection
+          ? 'The requesting agent can read the saved results when the job ends, including pages saved before you stop it.' : 'Only your account can view the results.'}</p>}
+        <div className="flex gap-2">
+          {job.state === 'review' && <button className={appButton('primary')} disabled={busy} onClick={() => void submit('approve', job.id)}>Run in cloud</button>}
+          <button className={appButton('secondary')} disabled={busy} onClick={() => void submit(active ? 'stop' : 'delete', job.id)}>
+            {job.state === 'review' ? 'Decline' : active ? 'Stop' : 'Delete results'}
+          </button>
+        </div>
+      </section>;
+    })}
+  </AppPage>;
+}

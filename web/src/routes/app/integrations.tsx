@@ -153,6 +153,7 @@ function IntegrationsPage() {
   return (
     <AppPage width="reading">
       <AppPageHeader title="Integrations" description="Everything Eavesy connects to, in one place." />
+      <div><Link href="/app/browser" className={appButton('secondary')}>Review cloud browser jobs</Link></div>
 
       {error ? <AppAlert>{error}</AppAlert> : null}
       {notice ? <AppAlert tone={notice.kind === 'ok' ? 'success' : 'danger'}>{notice.text}</AppAlert> : null}

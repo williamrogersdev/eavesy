@@ -32,7 +32,7 @@ const worker = {
       )(request, env, ctx);
     if (url.pathname.startsWith('/api/')) return withRequestTiming(request, handle);
     const response = await handle();
-    if (url.pathname.startsWith('/connect/')) {
+    if (url.pathname.startsWith('/connect/') || url.pathname.startsWith('/app/browser')) {
       // Consent pages grant access with one click: never inside someone else's frame.
       const framed = new Response(response.body, response);
       framed.headers.set('x-frame-options', 'DENY');
