@@ -2098,6 +2098,7 @@ describe('cloud browser jobs', () => {
     const enqueue = vi.fn(async () => {});
     await expect(decideBrowserJob(db, 'someone_else', job.id, 'approve', enqueue)).rejects.toThrow();
     const render = vi.fn(async (_: string, options: {url: string}) => {
+      await expect(runBrowserJob(db, browser, job.id)).rejects.toThrow('already running');
       if (options.url === pages[1]) return new Response(null, { status: 503 });
       return Response.json({ success: true, result: 'x'.repeat(5000) });
     });
@@ -2113,6 +2114,7 @@ describe('cloud browser jobs', () => {
     expect(render.mock.calls[0][1]).toMatchObject({ allowResourceTypes: ['document'], setJavaScriptEnabled: false });
     const result = await status();
     expect(result).toMatchObject({ state: 'partial', completed: 2 });
+    expect((await listBrowserJobs(db, 'user_mcp'))[0]).toMatchObject({ results: [], completed: 2 });
     expect(result.untrustedPages[0].text).toHaveLength(4000);
     expect(result.untrustedPages[1].failed).toBe(true);
     await decideBrowserJob(db, 'user_mcp', job.id, 'delete', enqueue);
@@ -2143,7 +2145,10 @@ describe('cloud browser jobs', () => {
       expect(render).toHaveBeenCalledTimes(stop ? 1 : 0);
       const jobs = await listBrowserJobs(db, 'user_mcp', job.id);
       if (stop) expect(jobs[0]).toMatchObject({ state: 'stopped', results: [] });
-      else expect(jobs).toEqual([]);
+      else {
+        expect(jobs[0].state).toBe('stopped');
+        expect(await listBrowserJobs(db, 'user_mcp', job.id, id)).toEqual([]);
+      }
     }
   });
 });

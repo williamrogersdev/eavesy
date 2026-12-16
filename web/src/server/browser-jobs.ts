@@ -1,5 +1,5 @@
 import type { BrowserRun, D1Database } from '@cloudflare/workers-types';
-import { consumeRateLimit } from './rate-limit-store';
+import { consumeRateLimit, refundRateLimit } from './rate-limit-store';
 
 export class BrowserJobError extends Error {}
 export interface PageResult { url: string; text?: string; truncated?: boolean; failed?: boolean }
@@ -10,6 +10,7 @@ export interface BrowserJob {
   results: PageResult[];
   state: string;
   expiresAt: number;
+  completed: number;
 }
 interface Row {
   id: string;
@@ -19,6 +20,7 @@ interface Row {
   results: string;
   state: string;
   expires_at: number;
+  completed: number;
 }
 
 export function publicPages(raw: unknown): string[] {
@@ -42,11 +44,14 @@ export function publicPages(raw: unknown): string[] {
 }
 
 function present(row: Row): BrowserJob {
-  return { id: row.id, connection: row.connection_id ? (row.connection || 'Agent') : null,
+  return { id: row.id, completed: row.completed, connection: row.connection_id ? (row.connection || 'Agent') : null,
     urls: JSON.parse(row.urls) as string[], results: JSON.parse(row.results) as PageResult[], state: row.state, expiresAt: row.expires_at };
 }
 
-const select = 'SELECT j.*, t.name AS connection FROM browser_jobs j LEFT JOIN mcp_tokens t ON j.connection_id=t.id';
+const selectJob = (details: boolean) =>
+  `SELECT j.id,j.state,j.urls,j.connection_id,j.expires_at,t.name AS connection,
+  json_array_length(j.results) AS completed,${details ? 'j.results' : "'[]' AS results"}
+  FROM browser_jobs j LEFT JOIN mcp_tokens t ON j.connection_id=t.id`;
 const active = "j.expires_at > ? AND (j.connection_id IS NULL OR (t.user_id=j.user_id AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at,t.expires_at,t.created_at+7776000000)>? AND EXISTS(SELECT 1 FROM json_each(t.scopes_json) WHERE value='write')))";
 
 export async function proposeBrowserJob(db: D1Database, user: string, connection: string | null, raw: unknown) {
@@ -62,9 +67,10 @@ export async function proposeBrowserJob(db: D1Database, user: string, connection
 
 export async function listBrowserJobs(db: D1Database, user: string, id?: string, connection?: string) {
   const now = Date.now();
-  const rows = await db.prepare(select + ' WHERE j.user_id=? AND ' + active +
+  const visibility = connection ? active : 'j.expires_at > ?';
+  const rows = await db.prepare(selectJob(!!id) + ' WHERE j.user_id=? AND ' + visibility +
     (id ? ' AND j.id=?' : '') + (connection ? ' AND j.connection_id=?' : '') + ' ORDER BY j.created_at DESC LIMIT 100')
-    .bind(user, now, now, ...(id ? [id] : []), ...(connection ? [connection] : [])).all<Row>();
+    .bind(user, now, ...(connection ? [now] : []), ...(id ? [id] : []), ...(connection ? [connection] : [])).all<Row>();
   return rows.results.map(present);
 }
 
@@ -79,17 +85,24 @@ export async function decideBrowserJob(db: D1Database, user: string, id: string,
       .bind(user, id).run();
     return;
   }
-  const [job] = await listBrowserJobs(db, user, id);
+  const reviewTime = Date.now();
+  const job = await db.prepare(selectJob(false) + ' WHERE j.user_id=? AND j.id=? AND ' + active)
+    .bind(user, id, reviewTime, reviewTime).first<Row>();
   if (job?.state !== 'review') throw new BrowserJobError('Request expired or already handled.');
-  const rate = await consumeRateLimit(db, { key: 'browser-runs:' + user, windowSec: 86400, limit: 10, failMode: 'closed' });
+  const policy = { key: 'browser-runs:' + user, windowSec: 86400, limit: 10, failMode: 'closed' as const };
+  const rate = await consumeRateLimit(db, policy, reviewTime);
   if (!rate.allowed) throw new BrowserJobError('Daily limit reached. Try again tomorrow.');
   const now = Date.now();
   const update = await db.prepare("UPDATE browser_jobs SET state='queued',expires_at=? WHERE user_id=? AND id=? AND state='review' AND expires_at>?")
     .bind(now + 86400000, user, id, now).run();
-  if (!update.meta.changes) throw new BrowserJobError('Request expired or already handled.');
+  if (!update.meta.changes) {
+    await refundRateLimit(db, policy, reviewTime);
+    throw new BrowserJobError('Request expired or already handled.');
+  }
   try { await enqueue(id); }
   catch {
-    await db.prepare("UPDATE browser_jobs SET state='failed' WHERE id=? AND state='queued'").bind(id).run();
+    const failed = await db.prepare("UPDATE browser_jobs SET state='failed' WHERE id=? AND state='queued'").bind(id).run();
+    if (failed.meta.changes) await refundRateLimit(db, policy, reviewTime);
     throw new BrowserJobError('Could not queue the request.');
   }
 }
@@ -116,23 +129,43 @@ export async function readPublicPage(browser: BrowserRun, url: string): Promise<
   return { url, text: payload.result.slice(0, 4000), truncated: payload.result.length > 4000 };
 }
 
+export class BrowserBusyError extends Error {}
+
 export async function runBrowserJob(db: D1Database, browser: BrowserRun | undefined, id: string) {
   if (!browser) throw new Error('Missing browser binding');
-  await db.prepare("UPDATE browser_jobs SET state='running' WHERE id=? AND state='queued'").bind(id).run();
-  for (let index = 0; index < 8; index++) {
-    const now = Date.now();
-    const row = await db.prepare(select + " WHERE j.id=? AND j.state='running' AND " + active).bind(id, now, now).first<Row>();
-    if (!row) return;
-    const job = present(row);
-    const pages = publicPages(job.urls);
-    const url = pages[job.results.length];
-    if (!url) return;
-    const page = await readPublicPage(browser, url).catch(() => ({ url, failed: true }));
-    const results = [...job.results, page];
-    const state = results.length < pages.length ? 'running' : results.every((r) => r.failed) ? 'failed' :
-      results.some((r) => r.failed) ? 'partial' : 'complete';
-    const saved = await db.prepare("UPDATE browser_jobs SET state=?,results=? WHERE id=? AND state='running' AND results=?")
-      .bind(state, JSON.stringify(results), id, row.results).run();
-    if (!saved.meta.changes || state !== 'running') return;
+  // One owner per delivery. A crashed worker can be replaced after the
+  // maximum queue execution window, resuming at the first unsaved page.
+  const lease = Date.now();
+  const claim = await db.prepare("UPDATE browser_jobs SET state='running', lease=? WHERE id=? AND (state='queued' OR (state='running' AND (lease IS NULL OR lease<?)))")
+    .bind(lease, id, lease - 15 * 60_000).run();
+  if (!claim.meta.changes) {
+    const busy = await db.prepare("SELECT 1 FROM browser_jobs WHERE id=? AND state='running'").bind(id).first();
+    if (busy) throw new BrowserBusyError('Browser job already running');
+    return;
+  }
+  try {
+    for (let index = 0; index < 8; index++) {
+      const now = Date.now();
+      const row = await db.prepare(selectJob(true) + " WHERE j.id=? AND j.lease=? AND j.state='running' AND " + active)
+        .bind(id, lease, now, now).first<Row>();
+      if (!row) {
+        await db.prepare("UPDATE browser_jobs SET state='stopped' WHERE id=? AND lease=? AND state='running'").bind(id, lease).run();
+        return;
+      }
+      const job = present(row);
+      const pages = publicPages(job.urls);
+      const url = pages[job.results.length];
+      if (!url) return;
+      const page = await readPublicPage(browser, url).catch(() => ({ url, failed: true }));
+      const results = [...job.results, page];
+      const state = results.length < pages.length ? 'running' : results.every((r) => r.failed) ? 'failed' :
+        results.some((r) => r.failed) ? 'partial' : 'complete';
+      const saved = await db.prepare("UPDATE browser_jobs SET state=?,results=? WHERE id=? AND state='running' AND lease=? AND results=?")
+        .bind(state, JSON.stringify(results), id, lease, row.results).run();
+      if (!saved.meta.changes || state !== 'running') return;
+    }
+  } catch (error) {
+    await db.prepare("UPDATE browser_jobs SET lease=NULL WHERE id=? AND lease=? AND state='running'").bind(id, lease).run();
+    throw error;
   }
 }

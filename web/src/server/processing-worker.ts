@@ -1,4 +1,4 @@
-import { runBrowserJob } from './browser-jobs';
+import { BrowserBusyError, runBrowserJob } from './browser-jobs';
 import * as schema from '@/db/schema';
 import { drizzle } from 'drizzle-orm/d1';
 import type { MessageBatch } from '@cloudflare/workers-types';
@@ -34,7 +34,7 @@ export async function queue(batch: MessageBatch<ProcessingMessage>, env: Process
       await handle(message.body, env);
       message.ack();
     } catch (error) {
-      if (error instanceof ClaimBusyError) {
+      if (error instanceof ClaimBusyError || error instanceof BrowserBusyError) {
         // Another job holds the claim (a segment, or the final summary). Check
         // back after it should have finished; by then the work is done or the
         // claim is stale and reclaimable.

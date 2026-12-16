@@ -3,7 +3,7 @@ title: Connect an agent over MCP
 description: Add Eavesy to Claude, ChatGPT or Claude Code by URL so your agent can search your recordings and dictations.
 category: Agents
 order: 41
-modified: 2026-12-05
+modified: 2026-12-16
 ---
 
 Eavesy runs a hosted [MCP](https://modelcontextprotocol.io) server at
@@ -296,3 +296,16 @@ For a local walkthrough, use the [separate local connection](/guides/local-recor
 | Connected but intended recording absent | Account, recording completion, and retrieval scope |
 | Local screenshot missing | Local file/image access or local walkthrough MCP |
 | Answer has unsupported details | Source excerpt and surrounding passage |
+
+
+## Read public pages in the background
+
+With a write-enabled connection, ask your agent to prepare a cloud browser job for up to eight public HTTPS pages.
+For example, “Use Eavesy to read https://www.python.org/ while my Mac is closed.”
+Review the exact addresses in [Cloud browser](/app/browser) before selecting **Run in cloud**.
+The requesting connection can read the saved excerpts after the job ends.
+Use public links without sign-in codes, query strings or private data.
+Pages load without JavaScript. You can stop future work and delete results from the same page.
+
+A separately connected local Eavesy desktop server can offer interactive browser steps
+when `browser_propose` appears in its tools. Review those requests in the Mac’s Do menu.

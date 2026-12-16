@@ -8,6 +8,8 @@ export const Route = createFileRoute('/app/browser')({ component: BrowserPage })
 function BrowserPage() {
   const [jobs, setJobs] = useState<BrowserJob[] | null>(null);
   const [pages, setPages] = useState('');
+  const [detail, setDetail] = useState<BrowserJob | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -22,16 +24,34 @@ function BrowserPage() {
         const index = list.findIndex((entry) => entry.id === selected);
         if (index > 0) list.unshift(...list.splice(index, 1));
         setJobs(list);
+        setRefreshFailed(false);
       }
     } catch {
-      if (generation.current === request) setError('Could not load browser jobs. Refresh to try again.');
+      if (generation.current === request) setRefreshFailed(true);
     }
   }, []);
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+  const running = jobs?.some((job) => ['queued', 'running'].includes(job.state));
+  useEffect(() => {
+    if (!running) return;
     const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, running]);
+
+  async function loadResult(id: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/browser-jobs?id=' + encodeURIComponent(id), { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const [item]: BrowserJob[] = await response.json();
+      if (!item) throw new Error();
+      setDetail(item);
+    } catch { setError('Results unavailable. Refresh the job list.'); }
+    finally { setBusy(false); }
+  }
 
   async function submit(action: string, id?: string) {
     setBusy(true);
@@ -47,6 +67,7 @@ function BrowserPage() {
         return;
       }
       if (!id) setPages('');
+      if (action === 'delete') setDetail(null);
       await refresh();
     } catch { setError('Connection interrupted. Check the status before trying again.'); }
     finally { setBusy(false); }
@@ -61,6 +82,8 @@ function BrowserPage() {
       <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
       <div><button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button></div>
     </section>
+    <div><button className={appButton('secondary', 'sm')} onClick={() => void refresh()}>Refresh jobs</button></div>
+    {refreshFailed && <p role="alert">Could not refresh jobs. Try again.</p>}
     {error && <p role="alert" className="text-ev-warn-ink">{error}</p>}
     {jobs === null ? <p>Loading jobs…</p> : !jobs.length ? <p>No recent jobs.</p> : null}
     {jobs?.map((job) => {
@@ -68,10 +91,10 @@ function BrowserPage() {
       return <section key={job.id} id={job.id} className="grid gap-3 rounded-2xl border border-ev-line p-5">
         <div className="flex flex-wrap justify-between gap-2 text-sm">
           <strong>{job.connection ? <>Agent · <bdi>{job.connection}</bdi></> : 'Your request'} · {job.id.slice(0, 8)}</strong>
-          <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.results.length}/{job.urls.length}</span>
+          <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.completed}/{job.urls.length}</span>
         </div>
         {job.urls.map((url, i) => {
-          const result = job.results[i];
+          const result = detail?.id === job.id ? detail.results[i] : undefined;
           return <div key={url} className="break-all font-mono text-sm">
             {url}
             {result?.failed && <span className="text-ev-warn-ink"> · Couldn’t read this page</span>}
@@ -82,6 +105,10 @@ function BrowserPage() {
         {job.state === 'review' && <p className="text-sm text-ev-ink-2">Cloudflare will load these pages. {job.connection
           ? 'The requesting agent can read the saved results when the job ends, including pages saved before you stop it.' : 'Only your account can view the results.'}</p>}
         <div className="flex gap-2">
+          {!active && job.completed > 0 && <button className={appButton('secondary')} disabled={busy}
+            onClick={() => detail?.id === job.id ? setDetail(null) : void loadResult(job.id)}>
+            {detail?.id === job.id ? 'Hide results' : 'View results'}
+          </button>}
           {job.state === 'review' && <button className={appButton('primary')} disabled={busy} onClick={() => void submit('approve', job.id)}>Run in cloud</button>}
           <button className={appButton('secondary')} disabled={busy} onClick={() => void submit(active ? 'stop' : 'delete', job.id)}>
             {job.state === 'review' ? 'Decline' : active ? 'Stop' : 'Delete results'}

@@ -5,7 +5,7 @@ From this directory, create a fresh archive with the manifest at the expected pa
 Use a new output filename for each release so old files cannot carry over.
 
 ```sh
-zip -X /tmp/eavesy-1.0.0.zip .codex-plugin/plugin.json .mcp.json assets/icon.png skills/eavesy/SKILL.md
+zip -X /tmp/eavesy-1.1.0.zip .codex-plugin/plugin.json .mcp.json assets/icon.png skills/eavesy/SKILL.md
 ```
 
 Upload the ZIP in the OpenAI plugins dashboard. Confirm OAuth dynamic client
@@ -26,3 +26,8 @@ Connect with read access and run the five positive and three negative prompts in
 Record the walkthrough and add its URL and reviewer login instructions privately
 in the dashboard. Keep credentials out of the ZIP and repository. Check each
 platform's validation findings and review status before announcing availability.
+
+For a separate write-enabled check, ask Eavesy to research https://www.python.org/
+in the cloud. Verify that the agent returns a review link, that no page loads
+before you approve, and that the requesting connection can retrieve an excerpt.
+Decline a second proposal and verify it remains stopped.

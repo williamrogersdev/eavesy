@@ -1227,6 +1227,7 @@ export const browserJobs = sqliteTable(
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     connectionId: text('connection_id').references(() => mcpTokens.id, { onDelete: 'cascade' }),
     urls: text('urls').notNull(),
+    lease: integer('lease'),
     state: text('state').notNull(),
     results: text('results').notNull().default('[]'),
     createdAt: integer('created_at').notNull(),

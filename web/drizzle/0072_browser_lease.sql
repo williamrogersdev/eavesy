@@ -1,0 +1,1 @@
+ALTER TABLE `browser_jobs` ADD `lease` integer;

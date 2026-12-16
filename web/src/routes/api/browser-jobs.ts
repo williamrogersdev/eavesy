@@ -13,10 +13,12 @@ const action = z.discriminatedUnion('action', [
 export const Route = createFileRoute('/api/browser-jobs')({
   server: {
     handlers: {
-      GET: async () => {
+      GET: async ({ request }) => {
         const actor = await resolveActor().catch(() => null);
         if (!actor) return new Response(null, { status: 401 });
-        return Response.json(await listBrowserJobs(getD1(), actor.userId), { headers: { 'cache-control': 'private, no-store' } });
+        const id = new URL(request.url).searchParams.get('id');
+        if (id !== null && !z.string().uuid().safeParse(id).success) return new Response(null, { status: 400 });
+        return Response.json(await listBrowserJobs(getD1(), actor.userId, id ?? undefined), { headers: { 'cache-control': 'private, no-store' } });
       },
       POST: async ({ request }) => {
         const actor = await resolveActor().catch(() => null);

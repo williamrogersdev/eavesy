@@ -33,7 +33,7 @@ export async function handleTerminalFailure(message: ProcessingMessage, env: Pro
   const db = drizzle(env.DB, { schema });
   switch (message.kind) {
     case 'browser-job':
-      await env.DB.prepare("UPDATE browser_jobs SET state='failed' WHERE id=? AND state IN ('queued','running')").bind(message.jobId).run();
+      await env.DB.prepare("UPDATE browser_jobs SET state='failed' WHERE id=? AND state IN ('queued','running') AND lease IS NULL").bind(message.jobId).run();
       return;
     case 'transcribe-segment':
       await db

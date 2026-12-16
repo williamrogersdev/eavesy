@@ -505,6 +505,13 @@
       "when": 1797454362478,
       "tag": "0071_browser_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797455736166,
+      "tag": "0072_browser_lease",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "eavesy",
-  "version": "1.0.0",
-  "description": "Find decisions, quotes and follow-ups in your Eavesy recordings and notes.",
+  "version": "1.1.0",
+  "description": "Search Eavesy recordings and notes or propose public pages for background research.",
   "author": {
     "name": "Eavesy",
     "email": "hello@eavesy.com",
@@ -15,7 +15,7 @@
   "interface": {
     "displayName": "Eavesy",
     "shortDescription": "Find decisions and follow-ups",
-    "longDescription": "Search your Eavesy recordings, notes and dictations. Recap a call, check a quote against the transcript or prepare for a meeting with open action items and links to the original recordings. Sign in with Eavesy. Library changes such as saving a note require optional write access.",
+    "longDescription": "Search your Eavesy recordings, notes and dictations. Recap a call, check a quote against the transcript or prepare for a meeting with open action items and links to the original recordings. Sign in with Eavesy. Library changes such as saving a note require optional write access. With write access you can also propose public pages for research. You review the addresses in Eavesy before browsing begins.",
     "developerName": "Eavesy",
     "category": "Productivity",
     "websiteURL": "https://eavesy.com",
@@ -33,13 +33,14 @@
       "Search recordings and notes",
       "Read transcripts",
       "Review action items",
-      "Save notes"
+      "Save notes",
+      "Propose public pages for review"
     ]
   },
   "extensions": {
     "com.openai": {
       "publication": {
-        "release_notes": "Initial release with recording recaps, library search, meeting preparation and action items."
+        "release_notes": "Adds reviewed cloud browser jobs for public page research."
       },
       "review": {
         "test_cases": {
