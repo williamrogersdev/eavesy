@@ -49,8 +49,16 @@ export function NoteComposer({ projects, defaultProjectId, onSaved, onClose }: {
     if (busy || !draft.trim()) return;
     setBusy(true);
     setError(null);
-    const result = await createNote({ text: draft, folderId: projectId || null });
-    setBusy(false);
+    let result: Awaited<ReturnType<typeof createNote>>;
+    try {
+      result = await createNote({ text: draft, folderId: projectId || null });
+    } catch {
+      // The draft stays in the box to save again.
+      setError("Couldn't reach Eavesy, so the note isn't saved yet. Try again.");
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (!result.ok) { setError(result.message); return; }
     setSaved({ id: result.id, title: result.title });
     setDraft('');

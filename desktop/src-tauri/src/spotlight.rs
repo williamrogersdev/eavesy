@@ -1548,7 +1548,7 @@ pub fn is_front(frontmost: Option<&str>, app: &MacApp) -> bool {
 }
 
 /// Opens or switches to the one app `target` names and reports what happened.
-/// `Err(candidates)` text when the name fits several apps: nothing is opened.
+/// `Ok(Err(candidates))` when the name fits several apps: nothing is opened.
 pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<AppOpened, Vec<MacApp>>, String> {
     if target.trim().is_empty() {
         return Err("Provide an application name, bundle ID, or path.".to_string());

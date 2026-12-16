@@ -126,15 +126,24 @@ function filing(saved: Saved): string {
   return 'Not filed under a project.';
 }
 
+/** The most notes the server lists at once. */
+const MAX_LISTED = 50;
+
 /**
  * Reads the note back and compares it with what was sent, so "saved" is only
  * said of text the library now holds.
  */
-/** The most notes the server lists at once. */
-const MAX_LISTED = 50;
 
 async function verify(api: ReturnType<typeof client>, id: string, expected: (text: string) => boolean, advice = ''): Promise<Item> {
-  const item = await api<Item>('GET', `/items/${encodeURIComponent(id)}`);
+  let item: Item;
+  try {
+    item = await api<Item>('GET', `/items/${encodeURIComponent(id)}`);
+  } catch (error) {
+    // The write itself was accepted: whoever retries must know that.
+    if (!advice) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new NoteError(`The note ${id} was accepted, but reading it back failed (${reason}). ${advice}`);
+  }
   if (typeof item.text !== 'string' || !expected(item.text)) {
     throw new NoteError(`The note ${id} was accepted, but reading it back did not return the text sent. Open ${item.url ?? 'it in Eavesy'} to check.${advice ? ` ${advice}` : ''}`);
   }

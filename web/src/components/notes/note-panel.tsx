@@ -82,8 +82,16 @@ export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
     if (!dirty) { setEditing(false); return; }
     setBusy(true);
     setProblem(null);
-    const result = await saveNoteText(id, draft, updatedAt);
-    setBusy(false);
+    let result: Awaited<ReturnType<typeof saveNoteText>>;
+    try {
+      result = await saveNoteText(id, draft, updatedAt);
+    } catch {
+      // The edit stays open with the draft, to save again.
+      setProblem({ message: "Couldn't reach Eavesy, so this edit isn't saved yet. Try again.", conflict: false });
+      return;
+    } finally {
+      setBusy(false);
+    }
     if (!result.ok) {
       setProblem({ message: result.message, conflict: result.reason === 'conflict' });
       return;

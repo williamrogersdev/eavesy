@@ -414,7 +414,6 @@ export function Spotlight() {
   const [actionsQuery, setActionsQuery] = useState('');
   const [actionsSel, setActionsSel] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
-  // The note just saved: shown until the next keystroke, so saving never looks like the words vanished.
   // The note just saved, kept on screen with the way back to it until the next save or Dismiss.
   const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
@@ -1600,9 +1599,13 @@ export function Spotlight() {
               if (wordsOverFiles(text, e.clipboardData.files)) {
                 e.preventDefault();
                 // The note keeps its own line breaks: this field shows them.
-                const { selectionStart, selectionEnd } = e.currentTarget;
-                setQuery(query.slice(0, selectionStart ?? query.length) + text.trim() + query.slice(selectionEnd ?? query.length));
+                const field = e.currentTarget;
+                const { selectionStart, selectionEnd } = field;
+                const before = query.slice(0, selectionStart ?? query.length) + text.trim();
+                setQuery(before + query.slice(selectionEnd ?? query.length));
                 setSelected(0);
+                // The caret stays at the end of what was pasted, not at the end of the note.
+                requestAnimationFrame(() => field.setSelectionRange(before.length, before.length));
                 return;
               }
               if (!desktop || images.length === 0) return;
