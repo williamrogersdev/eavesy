@@ -186,6 +186,19 @@ describe('capture.created after a note is saved', () => {
     expect(await outbox()).toEqual([]);
   });
 
+  it('drops events no sweep could queue for a week, more than one D1 statement can name at once', async () => {
+    const old = Date.now() - 8 * 24 * 60 * 60 * 1_000;
+    const rows = Array.from({ length: 150 }, (_, i) =>
+      testEnv.DB.prepare(
+        `INSERT INTO webhook_outbox (id, user_id, type, data_json, created_at) VALUES (?, ?, 'capture.created', '{}', ?)`,
+      ).bind(`evt_old_${String(i).padStart(3, '0')}`, USER, old),
+    );
+    await testEnv.DB.batch(rows);
+    expect(await sweepWebhookOutbox(sweepEnv(), Date.now())).toMatchObject({ dropped: 150, queued: 0 });
+    expect(await outbox()).toEqual([]);
+    expect(deliveries()).toEqual([]);
+  });
+
   it('a note made in the web app takes the same path', async () => {
     queue.down = true;
     const made = await createNote({ userId: USER, text: 'Synthetic web note.' });

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, like, lte } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import {
@@ -182,7 +182,9 @@ export const NOTE_OBJECT_SWEEP_LIMIT = 200;
  * Deletes the Markdown objects an edit left behind. Editing a note writes its
  * text to a new object, moves the row onto it, then deletes the old one; a
  * worker that dies between the last two leaves the old object with no row
- * naming it. Only notes changed recently are looked at, and only their own
+ * naming it. Only edited notes changed recently are looked at (the newest
+ * NOTE_OBJECT_SWEEP_LIMIT each hour; only storage is at stake if a busy hour
+ * skips some), and only their own
  * `.md` objects: `<id>.md` and the `<id>-v_<ulid>.md` versions edits write.
  * An object is deleted only when it is older than NOTE_OBJECT_GRACE_MS and,
  * read again just before, no capture row names it.
@@ -192,7 +194,8 @@ export async function sweepOrphanedNoteObjects(env: ProcessingEnv, now = Date.no
   const notes = await db
     .select({ id: captures.id, userId: captures.userId, r2Key: captures.r2Key })
     .from(captures)
-    .where(and(eq(captures.kind, 'note'), gt(captures.updatedAt, now - NOTE_OBJECT_SWEEP_WINDOW_MS)))
+    // Only an edited note (its row on a `-v_` object) can have left one behind; the matcher below decides.
+    .where(and(eq(captures.kind, 'note'), gt(captures.updatedAt, now - NOTE_OBJECT_SWEEP_WINDOW_MS), like(captures.r2Key, '%-v_%')))
     .orderBy(desc(captures.updatedAt))
     .limit(NOTE_OBJECT_SWEEP_LIMIT);
   let deleted = 0;

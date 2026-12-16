@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, lt, sql } from 'drizzle-orm';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 import type { D1Database } from '@cloudflare/workers-types';
 import * as schema from '@/db/schema';
@@ -431,16 +431,17 @@ export const OUTBOX_SWEEP_LIMIT = 200;
 /** The hourly sweep: queues outbox events their writer did not, oldest first. */
 export async function sweepWebhookOutbox(env: WebhookEnv, now = Date.now()) {
   const db = drizzle(env.DB, { schema });
-  const stale = await db
-    .select({ id: webhookOutbox.id, userId: webhookOutbox.userId, type: webhookOutbox.type, createdAt: webhookOutbox.createdAt })
-    .from(webhookOutbox)
-    .where(lt(webhookOutbox.createdAt, now - OUTBOX_GIVE_UP_MS))
-    .limit(OUTBOX_SWEEP_LIMIT);
+  // The subquery keeps the statement to two bound values, under D1's limit.
+  const dropped = await env.DB.prepare(
+    'DELETE FROM webhook_outbox WHERE id IN (SELECT id FROM webhook_outbox WHERE created_at < ? LIMIT ?) RETURNING id',
+  )
+    .bind(now - OUTBOX_GIVE_UP_MS, OUTBOX_SWEEP_LIMIT)
+    .all<{ id: string }>();
+  const stale = dropped.results;
   if (stale.length) {
     reportError('webhook events dropped after a week unqueued', new Error(`${stale.length} webhook events never queued`), {
       event_ids: stale.map((row) => row.id).join(','),
     });
-    await db.delete(webhookOutbox).where(inArray(webhookOutbox.id, stale.map((row) => row.id)));
   }
   const due = await db
     .select()
