@@ -33,23 +33,23 @@ export function freightQuery(input: Record<string, unknown>) {
   url.searchParams.set('status_code', 'A');
   url.searchParams.set('$where', "classdef like '%PRIVATE PROPERTY%' AND (" + columns.map((key) => key + "='X'").join(' OR ') + ')');
   url.searchParams.set('$order', 'mcs150_date DESC NULL LAST,dot_number ASC');
-  url.searchParams.set('$limit', '1000');
+  url.searchParams.set('$limit', '1001');
   return { url, city, state, category: category as Category, columns };
 }
 
 export function rankFreight(query: ReturnType<typeof freightQuery>, rows: unknown): FreightReport {
   if (!Array.isArray(rows)) throw new FreightError('The federal registry returned an unexpected response.');
   const prospects: Prospect[] = [];
-  for (const raw of rows as unknown[]) {
+  for (const raw of rows.slice(0, 1000) as unknown[]) {
     if (!raw || typeof raw !== 'object') continue;
     const row = raw as Record<string, unknown>;
     const name = typeof row.legal_name === 'string' ? row.legal_name.trim() : '';
-    const dot = row.dot_number;
+    const dot = typeof row.dot_number === 'number' ? String(row.dot_number) : row.dot_number;
     const cargo = query.columns.filter((k) => row[k] === 'X').map((k) => fields[k]);
     const powerUnits = Number(row.power_units);
     if (!name || typeof dot !== 'string' || !/^\d{1,10}$/.test(dot) || !cargo.length ||
         !Number.isSafeInteger(powerUnits) || powerUnits < 1 ||
-        typeof row.classdef !== 'string' || !row.classdef.split(';').includes('PRIVATE PROPERTY')) continue;
+        typeof row.classdef !== 'string' || !row.classdef.split(';').map((s) => s.trim()).includes('PRIVATE PROPERTY')) continue;
     const date = typeof row.mcs150_date === 'string' && /^\d{8}$/.test(row.mcs150_date) ? row.mcs150_date : '';
     prospects.push({ name, dot, cargo, powerUnits,
       filed: date ? date.slice(0, 4) + '-' + date.slice(4, 6) + '-' + date.slice(6) : '',
@@ -69,6 +69,8 @@ export function rankFreight(query: ReturnType<typeof freightQuery>, rows: unknow
     return true;
   });
   return { city: query.city, state: query.state, category: query.category, retrieved: new Date().toISOString(),
+    coverage: rows.length > 1000 ? 'Ranked only the 1,000 most recent matching registrations.' :
+      'Reviewed ' + rows.length + ' matching registrations.',
     prospects: unique.slice(0, 50), caveat: 'FMCSA private property carrier. Purchasing activity unverified.' };
 }
 
@@ -77,10 +79,17 @@ export async function findFreight(db: D1Database, owner: string, input: Record<s
   const rate = await consumeRateLimit(db, { key: 'freight:' + owner, limit: 20, windowSec: 3600, failMode: 'closed' });
   if (!rate.allowed) throw new FreightError('Search limit reached. Try again later.');
   try {
-    const response = await fetch(query.url.href, { signal: AbortSignal.timeout(15000), redirect: 'manual' });
+    // Only the public registry response is cacheable. The authenticated
+    // endpoint and its account-specific limits still run for each request.
+    const response = await fetch(query.url.href, {
+      signal: AbortSignal.timeout(15000), redirect: 'manual',
+      cf: { cacheEverything: true, cacheTtlByStatus: { '200': 900, '300-599': -1 } },
+    });
+    if (response.status === 429) throw new FreightError('The FMCSA registry is limiting requests. Try again later.');
     if (!response.ok) throw new Error();
     return rankFreight(query, await response.json());
-  } catch {
+  } catch (error) {
+    if (error instanceof FreightError) throw error;
     throw new FreightError('The FMCSA registry is unavailable. Try again later.');
   }
 }

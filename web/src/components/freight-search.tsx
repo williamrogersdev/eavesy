@@ -24,8 +24,8 @@ export function FreightSearch() {
         body: JSON.stringify({ action: 'discover', ...Object.fromEntries(data) }),
       });
       if (!response.ok) {
-        const failure = await response.json<{ error?: string }>();
-        setError(failure.error || 'Could not search. Check your location.');
+        const failure = await response.json<{ error?: string }>().catch(() => null);
+        setError(response.status === 401 ? 'Sign in to search.' : failure?.error || 'Could not search. Check your location.');
         return;
       }
       setReport(await response.json<FreightReport>());
@@ -51,7 +51,7 @@ export function FreightSearch() {
         <strong role="status">{report.prospects.length} matches · {report.city}, {report.state}</strong>
         {!!report.prospects.length && <button className={appButton('secondary', 'sm')} onClick={() => download(report)}>Download companies CSV</button>}
       </div>
-      <p className="text-sm text-ev-ink-2">{categories[report.category]} · Checked {report.retrieved.slice(0, 10)} UTC. Filings from the past three years come first, then larger fleets.</p>
+      <p className="text-sm text-ev-ink-2">{categories[report.category]} · Checked {report.retrieved.slice(0, 10)} UTC. {report.coverage} Filings from the past three years come first, then larger fleets.</p>
       <div className="max-h-80 divide-y divide-ev-line overflow-y-auto text-sm">
         {report.prospects.map((p) => <div key={p.dot} className="grid gap-1 py-3">
           <a href={p.source} target="_blank" rel="noopener noreferrer" className="font-medium underline">{p.name} · USDOT {p.dot}</a>

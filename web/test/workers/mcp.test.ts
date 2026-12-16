@@ -2085,7 +2085,7 @@ describe('cloud browser jobs', () => {
     }])).mockResolvedValueOnce(new Response(null, { status: 429 }));
     expect(await search()).toMatchObject({ city: 'DALLAS', prospects: [{ dot: '321', name: 'Example' }] });
     expect(String(remote.mock.calls[0][0])).toContain('https://data.transportation.gov/resource/az4n-8mr2.json');
-    await expect(search()).rejects.toThrow('unavailable');
+    await expect(search()).rejects.toThrow('limiting requests');
   });
 
   it('accepts only bounded public page lists', () => {

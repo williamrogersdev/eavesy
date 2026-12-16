@@ -33,3 +33,11 @@ test('exports fifty rows with quoted text and no executable formula prefix', () 
   expect(csv).toContain("\"'=X, \"\"A\"\"");
   expect(csv.trim().split('\r\n')).toHaveLength(51);
 });
+
+test('discloses limited coverage and excludes the extra record used to detect it', () => {
+  const more = { ...example, legal_name: 'Outside', dot_number: 999, power_units: '10000' };
+  const result = rankFreight(query, [...Array(1000).fill(example), more]);
+  expect(result.coverage).toContain('1,000 most recent');
+  expect(result.prospects.map((p) => p.name)).toEqual(['Company A']);
+  expect(rankFreight(query, [more]).prospects[0].dot).toBe('999');
+});

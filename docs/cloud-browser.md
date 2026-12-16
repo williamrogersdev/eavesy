@@ -8,7 +8,7 @@ Choose **Pause** to keep saved pages and discard any unfinished response. **Resu
 
 ## Find freight companies
 
-Enter a US city and two-letter state under **Find freight companies**, select a cargo group and download the matches as CSV. A read-enabled MCP client can call `find_freight_companies` with `{"city":"Dallas","state":"TX","category":"pallet"}`. The location and filter go to the [FMCSA Company Census](https://data.transportation.gov/Trucking-and-Motorcoaches/Company-Census-File/az4n-8mr2). Searches are limited to 20 per account each hour.
+Enter a US city and two-letter state under **Find freight companies**, select a cargo group and download the matches as CSV. A read-enabled MCP client can call `find_freight_companies` with `{"city":"Dallas","state":"TX","category":"pallet"}`. The location and filter go to the [FMCSA Company Census](https://data.transportation.gov/Trucking-and-Motorcoaches/Company-Census-File/az4n-8mr2). Searches are limited to 20 per account each hour. Eavesy can reuse public registry responses for 15 minutes.
 
 Eavesy considers the latest 1,000 matching active registrations with a private property classification in that exact city. It requires positive power units, prioritizes filings from the past three years and ranks by fleet size within each group. It returns up to 50 distinct names and USDOT numbers. The pallet filter includes produce, paper products, beverages and refrigerated food. Other categories are food, materials and agriculture. Check each filing before outreach. Cargo does not establish purchasing intent or the receiving location.
 

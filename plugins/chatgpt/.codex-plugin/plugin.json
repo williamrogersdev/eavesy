@@ -15,7 +15,7 @@
   "interface": {
     "displayName": "Eavesy",
     "shortDescription": "Find decisions and follow-ups",
-    "longDescription": "Search your Eavesy recordings, notes and dictations. Recap a call, check a quote against the transcript or prepare for a meeting with open action items and links to the original recordings. Sign in with Eavesy. Library changes such as saving a note require optional write access. With write access you can also propose public pages for research. You review the addresses in Eavesy before browsing begins.",
+    "longDescription": "Search your Eavesy recordings, notes and dictations. Recap a call, check a quote against the transcript or prepare for a meeting with open action items and links to the original recordings. Sign in with Eavesy. Find US freight companies by location and cargo through the public FMCSA registry. Library changes such as saving a note require optional write access. With write access you can also propose public pages for research. You review the addresses in Eavesy before browsing begins.",
     "developerName": "Eavesy",
     "category": "Productivity",
     "websiteURL": "https://eavesy.com",
@@ -31,6 +31,7 @@
     "logo": "./assets/icon.png",
     "capabilities": [
       "Search recordings and notes",
+      "Find US freight companies",
       "Read transcripts",
       "Review action items",
       "Save notes",
@@ -40,7 +41,7 @@
   "extensions": {
     "com.openai": {
       "publication": {
-        "release_notes": "Adds reviewed cloud browser jobs for public page research."
+        "release_notes": "Adds freight company discovery with public FMCSA records."
       },
       "review": {
         "test_cases": {
