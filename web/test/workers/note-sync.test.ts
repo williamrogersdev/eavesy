@@ -226,3 +226,44 @@ describe('who saved a web note', () => {
     await expect(tool(token, 'update_note', { id: made.id, text: 'more' })).rejects.toThrow('not saved by this connection');
   });
 });
+
+describe('one note from capture to agent and back', () => {
+  it('a person writes Markdown on the web, a Mac and an agent both edit it, and nothing is lost', async () => {
+    const mac = await insertDeviceActor(USER, 'device_flow');
+    const agent = await mintWriteKey('Skydive');
+    const markdown = '# Trip plan\n\n- [ ] book flights\n  - window seat\n1. pack\n\n```\ncode stays as typed\n```\n';
+
+    // Written on the web: the text is stored exactly, the page says it was saved, and it is the person's.
+    const made = (await (await call(CapturesRoute, 'POST', '/api/captures', json({ text: markdown }))).json()) as { id: string };
+    expect(await stored(made.id)).toBe(markdown);
+    const page = (await (await call(CaptureRoute, 'GET', `/api/captures/${made.id}`, {}, { id: made.id })).json()) as { title: string; transcript: string };
+    expect(page).toMatchObject({ title: 'Trip plan', transcript: markdown });
+
+    // An agent finds it by a word in it and reads it exactly.
+    const found = await tool<{ id: string }[] | { items: { id: string }[] }>(agent, 'search', { query: 'flights' });
+    const hits = Array.isArray(found) ? found : found.items;
+    expect(hits.map((hit) => hit.id)).toContain(made.id);
+    expect((await tool<{ text: string }>(agent, 'get', { id: made.id })).text).toBe(markdown);
+
+    // The Mac brings it in by its server id and edits it from the text it read.
+    const listed = ((await (await call(DeviceCapturesRoute, 'GET', '/api/devices/captures', { headers: { authorization: `Bearer ${mac}` } })).json()) as { items: { id: string }[] }).items;
+    expect(listed.map((item) => item.id)).toContain(made.id);
+    const macText = `${markdown}- [x] hotel\n`;
+    expect((await macPut(mac, made.id, macText, await sha256(markdown))).status).toBe(200);
+    expect((await tool<{ text: string }>(agent, 'get', { id: made.id })).text).toBe(macText);
+
+    // The agent cannot change a person's note; it leaves its own beside it, and adds to that.
+    await expect(tool(agent, 'update_note', { id: made.id, text: 'x' })).rejects.toThrow('not saved by this connection');
+    const own = await tool<{ id: string }>(agent, 'save_note', { text: `Checked ${made.id}: flights still to book.` });
+    await tool(agent, 'update_note', { id: own.id, text: 'Hotel is booked.' });
+    const ownText = await stored(own.id);
+    expect(ownText).toContain('flights still to book');
+    expect(ownText).toContain('Hotel is booked.');
+
+    // A Mac that missed the agent's addition is refused, and given the text to keep both.
+    const stale = await macPut(mac, own.id, 'overwrite from an old copy', await sha256(`Checked ${made.id}: flights still to book.`));
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as { text: string }).text).toBe(ownText);
+    expect(await stored(own.id)).toBe(ownText);
+  });
+});
