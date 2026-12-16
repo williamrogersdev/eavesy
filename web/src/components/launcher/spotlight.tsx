@@ -2007,6 +2007,8 @@ function SpotlightItemRow({
         </span>
       );
       title = row.app.name;
+      // Says what Return will do: switch to an open app, or start one.
+      subtitle = row.app.isActive ? 'In front' : row.app.isRunning ? 'Running' : null;
       kindLabel = 'Application';
       indices = row.indices;
       break;
