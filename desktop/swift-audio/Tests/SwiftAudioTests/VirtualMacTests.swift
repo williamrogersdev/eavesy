@@ -2,6 +2,15 @@ import XCTest
 @testable import SwiftAudio
 
 final class VirtualMacTests: XCTestCase {
+    func testAcknowledgementTimesOutWithoutClosingTheGuest() throws {
+        let pipe = Pipe()
+        let input = pipe.fileHandleForReading
+        try pipe.fileHandleForWriting.write(contentsOf: Data("draft-".utf8))
+        XCTAssertFalse(VirtualMac.confirmed(input, timeout: 0.02))
+        try pipe.fileHandleForWriting.write(contentsOf: Data("draft-ready\n".utf8))
+        XCTAssertTrue(VirtualMac.confirmed(input, timeout: 0.2))
+    }
+
     func testScreenSharingUsesOnlyPrivateGuestAddresses() {
         XCTAssertEqual(VirtualMac.desktopURL("192.168.64.2")?.absoluteString, "vnc://192.168.64.2")
         XCTAssertNotNil(VirtualMac.desktopURL("172.16.2.1"))

@@ -15,6 +15,8 @@ import Foundation
     private var channel: Process?
     private var bootTask: Task<Void, Never>?
     private var pipe: Pipe?
+    private var output: Pipe?
+    private var shuttingDown = false
 
     static var executable: URL? {
         ["/opt/homebrew/bin/tart", "/usr/local/bin/tart", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/tart").path]
@@ -34,7 +36,7 @@ import Foundation
     }
 
     func start(_ command: String) {
-        guard !running else { return }
+        guard !running, !shuttingDown else { return }
         guard command.utf8.count <= 12000 else { status = "Shorten the draft."; return }
         do {
             let vm = try process(Self.boot)
@@ -98,12 +100,14 @@ import Foundation
                 self.ready = false
                 self.channel = nil
                 self.pipe = nil
+                self.output = nil
                 self.status = "Guest Do closed. Open the desktop to inspect the result."
             }
         }
         try child.run()
         channel = child
         pipe = input
+        output = response
         let payload = try JSONEncoder().encode(command) + Data([10])
         status = "Waiting for Eavesy inside the guest…"
         DispatchQueue.global().async { [weak self] in
@@ -115,14 +119,7 @@ import Foundation
                 }
                 return
             }
-            let expected = Data("draft-ready\n".utf8)
-            var data = Data()
-            while data.count < expected.count {
-                let bytes = response.fileHandleForReading.readData(ofLength: expected.count - data.count)
-                if bytes.isEmpty { break }
-                data.append(bytes)
-            }
-            let confirmed = data == expected
+            let confirmed = Self.confirmed(response.fileHandleForReading)
             Task { @MainActor [weak self] in
                 guard let self, self.channel === child, child.isRunning else { return }
                 if confirmed {
@@ -132,13 +129,26 @@ import Foundation
                     self.status = "No guest acknowledgement. Check Eavesy inside the VM."
                 }
             }
-            while !response.fileHandleForReading.availableData.isEmpty {}
         }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
-            guard let self, channel === child, !ready else { return }
-            status = "Guest did not confirm receipt. Check that the guest has the same Eavesy version."
+    }
+
+    // Only the initial acknowledgement is part of this protocol. Keep the
+    // read end open for the guest lifetime without dedicating a reader to it.
+    nonisolated static func confirmed(_ handle: FileHandle, timeout: TimeInterval = 20) -> Bool {
+        let expected = Data("draft-ready\n".utf8)
+        var data = Data()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var fd = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        while data.count < expected.count {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0, poll(&fd, 1, Int32(remaining * 1000)) > 0 else { return false }
+            // Foundation can wait to fill the requested count on pipes. A
+            // single POSIX read consumes just the bytes ready after poll.
+            var byte: UInt8 = 0
+            guard Darwin.read(fd.fd, &byte, 1) == 1 else { return false }
+            data.append(byte)
         }
+        return data == expected
     }
 
     nonisolated static func desktopURL(_ address: String) -> URL? {
@@ -171,11 +181,15 @@ import Foundation
     }
 
     func shutdown() async {
+        shuttingDown = true
         guard let vm = machine else { return }
         stop()
         for _ in 0..<100 where vm.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
         if vm.isRunning { vm.interrupt() }
-        for _ in 0..<50 where vm.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+        while vm.isRunning {
+            status = "Waiting for the guest to shut down…"
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     func stop() {
@@ -190,6 +204,7 @@ import Foundation
         bootTask?.cancel()
         bootTask = nil
         pipe = nil
+        output = nil
         if let channel, channel.isRunning { channel.terminate() }
         channel = nil
         machine = nil

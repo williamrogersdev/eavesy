@@ -8,6 +8,10 @@ final class WorkspaceTests: XCTestCase {
         for id in ids { history.record(id, "dismissed") }
         XCTAssertNil(history[ids[0]])
         for id in ids.dropFirst() { XCTAssertEqual(history[id], "dismissed") }
+        history.record(ids[1], "withdrawn")
+        history.record(UUID(), "dismissed")
+        XCTAssertNil(history[ids[2]])
+        XCTAssertEqual(history[ids[1]], "withdrawn")
     }
 
     func testAgentStepLimitAndCorrelation() throws {

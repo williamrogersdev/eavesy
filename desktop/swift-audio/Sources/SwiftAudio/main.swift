@@ -16,8 +16,15 @@ setvbuf(stdout, nil, _IONBF, 0)
 StartClock.mark()
 
 if CommandLine.arguments.dropFirst().elementsEqual(["--do-draft"]) {
-    guard let line = readLine(), line.utf8.count <= 80000,
-          let draft = try? JSONDecoder().decode(String.self, from: Data(line.utf8)),
+    var line = Data()
+    while line.count <= 80000 {
+        let byte = getchar()
+        if byte == EOF { exit(2) }
+        if byte == 10 { break }
+        line.append(UInt8(byte))
+    }
+    guard line.count <= 80000,
+          let draft = try? JSONDecoder().decode(String.self, from: line),
           draft.utf8.count <= 12000 else { exit(2) }
     MainActor.assumeIsolated { DoWindow.run(showInitially: true, draft: draft) }
 }
