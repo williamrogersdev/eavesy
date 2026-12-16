@@ -7,7 +7,7 @@ import { BrowserJobError, decideBrowserJob, listBrowserJobs, proposeBrowserJob }
 
 const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('prepare'), urls: z.array(z.string().max(300)).min(1).max(8) }),
-  z.object({ action: z.enum(['approve', 'stop', 'delete']), id: z.string().uuid() }),
+  z.object({ action: z.enum(['approve', 'pause', 'resume', 'stop', 'delete']), id: z.string().uuid() }),
 ]);
 
 export const Route = createFileRoute('/api/browser-jobs')({

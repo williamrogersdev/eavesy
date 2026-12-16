@@ -1458,13 +1458,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
     case 'cloud_browser_status': {
       if (typeof args.id !== 'string' || !/^[a-f0-9-]{36}$/.test(args.id)) throw new UserFacingError('Supply the returned job ID.');
       if (name === 'cloud_browser_stop') {
-        await env.DB.prepare("UPDATE browser_jobs SET state='stopped' WHERE id=? AND user_id=? AND connection_id=? AND state IN ('review','queued','running')")
+        await env.DB.prepare("UPDATE browser_jobs SET state='stopped' WHERE id=? AND user_id=? AND connection_id=? AND state IN ('review','queued','running','paused')")
           .bind(args.id, userId, token.id).run();
       }
       const [job] = await listBrowserJobs(env.DB, userId, args.id, token.id);
       if (!job) throw new UserFacingError('Unknown or expired browser job.');
       const summary = { id: job.id, state: job.state, total: job.urls.length, completed: job.results.length };
-      return name === 'cloud_browser_stop' || ['review','queued','running'].includes(job.state)
+      return name === 'cloud_browser_stop' || ['review','queued','running','paused'].includes(job.state)
         ? summary : { ...summary, untrustedPages: job.results };
     }
     case 'send_to_human': {
