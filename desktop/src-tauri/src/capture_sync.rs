@@ -537,12 +537,23 @@ fn keep_both<R: Runtime>(
     theirs_hash: &str,
 ) -> Result<(), String> {
     let id = recording.id.as_str();
+    // Typed into since the edit was sent: nothing is done now, and the next pass sends the newer text.
+    let unchanged = || -> Result<bool, String> {
+        let now = store::get(app, id)?.and_then(|recording| note_text(&recording));
+        Ok(now.is_some_and(|text| text_hash(&text) == mine_hash))
+    };
+    if !unchanged()? {
+        return Ok(());
+    }
     let copied = load_state(app)?.conflict_copies.get(id).is_some_and(|hash| hash == mine_hash);
     if !copied && mine_hash != theirs_hash {
         let title = format!("{} (this Mac's version)", recording.title.trim());
         let copy = write_local_note(app, root, &title, mine)?;
         tracing::info!(%id, %copy, "capture sync: kept this Mac's edit as its own note; the note took the newer text");
         update_state(app, |state| state.conflict_copies.insert(id.to_string(), mine_hash.to_string()))?;
+    }
+    if !unchanged()? {
+        return Ok(());
     }
     take_server_text(app, id, theirs, theirs_hash)?;
     update_state(app, |state| {
@@ -1592,6 +1603,29 @@ mod tests {
         let folder = PathBuf::from(copies[0].folder_path.as_deref().unwrap());
         assert_eq!(std::fs::read_to_string(folder.join("note.md")).unwrap(), "# Log\n\nFirst pass, corrected.");
         assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "nothing more to send for the note");
+    }
+
+    #[tokio::test]
+    async fn text_typed_while_a_conflicting_edit_was_in_flight_is_never_overwritten() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        server_note(handle, &root, server_id.as_str(), "base");
+        store::save_preview_transcript(handle, server_id.as_str(), "mine").unwrap();
+        let api = Api::new("http://unused".to_string()).unwrap();
+        let plan = plan_edits(handle, &fingerprint("token"), now_ms()).unwrap().unwrap();
+        assert_eq!(plan.items.len(), 1);
+        // Typed into after the edit went up, before its 409 came back.
+        store::save_preview_transcript(handle, server_id.as_str(), "mine, and more").unwrap();
+        let recording = plan.items[0].recording.clone();
+        keep_both(handle, &root, &recording, "mine", &sha("mine"), "theirs", &sha("theirs")).unwrap();
+
+        assert_eq!(store::get(handle, server_id.as_str()).unwrap().unwrap().transcript.as_deref(), Some("mine, and more"));
+        assert!(notes_titled(handle, "Note (this Mac's version)").is_empty(), "nothing copied yet: the next pass sends the newer text");
+        let state = load_state(handle).unwrap();
+        assert!(state.edited.contains(server_id.as_str()) && !state.note_hashes.contains_key(server_id.as_str()));
+        drop(api);
     }
 
     #[tokio::test]

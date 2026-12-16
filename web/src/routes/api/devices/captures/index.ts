@@ -12,7 +12,7 @@ import { eq } from 'drizzle-orm';
 import * as capturesRepo from '@/db/repo/captures';
 import { resolveIngestActor } from '@/server/device-auth';
 import { publishSync } from '@/server/drops-hub';
-import { captureKey, deleteObject, putObject } from '@/server/r2';
+import { bucket, captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
 import { emitWebhookEvent, webhookEnv, webhookItem } from '@/server/webhooks';
 
@@ -248,15 +248,21 @@ export const Route = createFileRoute('/api/devices/captures/')({
         // Changed since the Mac read it (an agent added to it, or it was edited on the
         // web or another Mac): nothing is overwritten. The Mac gets the text that is
         // there now, so it can keep both without asking again.
+        // A note's text is on its row; a note stored before that was kept has it only in R2.
+        const textOf = async (note: typeof existing) => note.transcript ?? (await (await bucket().get(note.r2Key))?.text()) ?? null;
         const conflict = async (note: typeof existing) => {
           if (ifUpdatedAt !== undefined && note.updatedAt > ifUpdatedAt) return true;
-          return base?.success === true && (await sha256Hex(note.transcript ?? '')) !== base.data;
+          if (base?.success !== true) return false;
+          // Text that cannot be read cannot be shown to match: refused, never overwritten.
+          const now = await textOf(note);
+          return now === null || (await sha256Hex(now)) !== base.data;
         };
-        const conflictReply = async (note: typeof existing) =>
-          Response.json(
-            { error: 'conflict', id: note.id, updatedAt: note.updatedAt, text: note.transcript ?? '', sha256: await sha256Hex(note.transcript ?? '') },
-            { status: 409 },
-          );
+        const conflictReply = async (note: typeof existing) => {
+          const now = await textOf(note);
+          // Without the text the Mac tries again later, rather than take an empty note for the real one.
+          if (now === null) return Response.json({ error: 'conflict', id: note.id, updatedAt: note.updatedAt }, { status: 409 });
+          return Response.json({ error: 'conflict', id: note.id, updatedAt: note.updatedAt, text: now, sha256: await sha256Hex(now) }, { status: 409 });
+        };
         if (await conflict(existing)) return conflictReply(existing);
 
         const chargedAt = Date.now();

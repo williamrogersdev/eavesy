@@ -194,6 +194,26 @@ describe('a Mac edit that started from older text', () => {
   });
 });
 
+describe('a note whose text is only in R2', () => {
+  it('is checked against the R2 text, so a stale edit is refused with it and a current one is taken', async () => {
+    const mac = await insertDeviceActor(USER, 'device_r2');
+    const id = 'cap_01JR2ANY00000000000000000A';
+    await testEnv.AUDIO_BUCKET.put('r2only/note.md', 'kept in R2');
+    await testEnv.DB.prepare(
+      `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, created_at, updated_at)
+       VALUES (?, ?, 'note', 'note', 'mac', 'Old', 'r2only/note.md', 'text/markdown', 10, NULL, 'none', 1, 1)`,
+    ).bind(id, USER).run();
+
+    const stale = await macPut(mac, id, 'from an empty copy', await sha256(''));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ text: 'kept in R2', sha256: await sha256('kept in R2') });
+    expect(await (await testEnv.AUDIO_BUCKET.get('r2only/note.md'))?.text()).toBe('kept in R2');
+
+    expect((await macPut(mac, id, 'kept in R2, then more', await sha256('kept in R2'))).status).toBe(200);
+    expect(await stored(id)).toBe('kept in R2, then more');
+  });
+});
+
 describe('who saved a web note', () => {
   it('a note saved before that was recorded is labelled so, never taken for the user or an assistant, and stays read-only to connections', async () => {
     await insertDeviceActor(USER, 'device_owner');
@@ -208,6 +228,10 @@ describe('who saved a web note', () => {
     const got = await tool<{ author_recorded?: boolean; saved_by?: string }>(token, 'get', { id: 'cap_01JLEGACY0000000000000000A' });
     expect(got.author_recorded).toBe(false);
     expect(got.saved_by).toBeUndefined();
+    // Listed the same way, so `eavesy note list` does not call it the user's.
+    const listed = await tool<{ items: { id: string; author_recorded?: boolean }[] } | { id: string; author_recorded?: boolean }[]>(token, 'recent', { kinds: ['note'] });
+    const rows = Array.isArray(listed) ? listed : listed.items;
+    expect(rows.find((item) => item.id === 'cap_01JLEGACY0000000000000000A')?.author_recorded).toBe(false);
     const page = (await (await call(CaptureRoute, 'GET', '/api/captures/cap_01JLEGACY0000000000000000A', {}, { id: 'cap_01JLEGACY0000000000000000A' })).json()) as { authorRecorded?: boolean };
     expect(page.authorRecorded).toBe(false);
     await expect(tool(token, 'update_note', { id: 'cap_01JLEGACY0000000000000000A', text: 'more' })).rejects.toThrow('saved before Eavesy recorded');
@@ -221,6 +245,10 @@ describe('who saved a web note', () => {
     expect(await row('SELECT note_author FROM captures WHERE id = ?', made.id)).toEqual({ note_author: 'person' });
     const got = await tool<{ author_recorded?: boolean }>(token, 'get', { id: made.id });
     expect(got.author_recorded).toBeUndefined();
+    const listed = await tool<{ items: { id: string; author_recorded?: boolean }[] } | { id: string; author_recorded?: boolean }[]>(token, 'recent', { kinds: ['note'] });
+    const rows = Array.isArray(listed) ? listed : listed.items;
+    expect(rows.find((item) => item.id === made.id)).toBeDefined();
+    expect(rows.find((item) => item.id === made.id)?.author_recorded).toBeUndefined();
     const page = (await (await call(CaptureRoute, 'GET', `/api/captures/${made.id}`, {}, { id: made.id })).json()) as { authorRecorded?: boolean };
     expect(page.authorRecorded).toBeUndefined();
     await expect(tool(token, 'update_note', { id: made.id, text: 'more' })).rejects.toThrow('not saved by this connection');
