@@ -65,7 +65,7 @@ import { apiError, apiJson, CORS_HEADERS as API_CORS_HEADERS, routeApi } from '.
 import { ACTION_ITEMS_DEFAULT, ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
 import { openApiDocument } from './openapi';
 import type { QueueMessage } from '../../../web/src/server/queue';
-import { emitWebhookEvent, webhookItem } from '../../../web/src/server/webhooks';
+import { flushOutboxEvent, outboxEvent, webhookItem } from '../../../web/src/server/webhooks';
 
 interface Env {
   DB: D1Database;
@@ -1534,10 +1534,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
         const createdAt = Date.now();
         await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
+        // Its capture.created event is written with the note, so it goes out even if this worker dies next.
+        const created = outboxEvent(db, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
         try {
           claim.writing();
           // No device and no Mac-side id, so every signed-in Mac pulls it as a note from the web.
-          await capturesRepo.create(db, {
+          const note = capturesRepo.createStatement(db, {
             id,
             userId,
             kind: 'note',
@@ -1556,18 +1558,17 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             savedByConnectionId: token.id,
             createdAt,
           });
+          await db.batch([note.insert, created.insert]);
         } catch (error) {
           await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
           throw error;
         }
         const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
         await claim.commit(saved);
-        // The note is saved and its answer kept: telling devices and webhooks is best effort, so a
-        // failure there is logged, never reported as a failed save that a caller would send again.
-        await afterNoteWrite('save_note', [
-          () => publishSync(userId, null),
-          () => emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt),
-        ]);
+        // The note is saved and its answer kept: telling devices is best effort, so a failure there is
+        // logged, never reported as a failed save that a caller would send again. An event not queued
+        // now stays in the outbox for the hourly sweep.
+        await afterNoteWrite('save_note', [() => publishSync(userId, null), () => flushOutboxEvent(env, created.row)]);
         return saved;
       }), () => publishSync(userId, null));
     }
