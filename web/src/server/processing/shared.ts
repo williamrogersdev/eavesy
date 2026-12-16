@@ -12,6 +12,7 @@ import type { EmailEnv } from '@/server/email/resend';
 
 export interface ProcessingEnv extends WorkersAiEnv, MeetingBotsEnv, CanaryEnv, EmailEnv {
   DB: D1Database;
+  BROWSER?: import('@cloudflare/workers-types').BrowserRun;
   AUDIO_BUCKET: R2Bucket;
   VECTORIZE: VectorizeIndex;
   PROCESSING_QUEUE: Queue<QueueMessage>;

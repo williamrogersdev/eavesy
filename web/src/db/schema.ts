@@ -1218,3 +1218,20 @@ export const teamInvites = sqliteTable(
   },
   (t) => [uniqueIndex('team_invites_team_email_uq').on(t.teamId, t.email), index('team_invites_email_idx').on(t.email)],
 );
+
+/** Agent proposals become runnable only through the account owner's review page. */
+export const browserJobs = sqliteTable(
+  'browser_jobs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').references(() => mcpTokens.id, { onDelete: 'cascade' }),
+    urls: text('urls').notNull(),
+    lease: integer('lease'),
+    state: text('state').notNull(),
+    results: text('results').notNull().default('[]'),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [index('browser_jobs_user_idx').on(t.userId, t.createdAt), index('browser_jobs_expiry_idx').on(t.expiresAt)],
+);

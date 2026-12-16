@@ -101,6 +101,7 @@ export const ACCOUNT_TABLES = [
   'personal_dictionary',
   'snippets',
   'webhook_endpoints',
+  'browser_jobs',
   'mcp_tokens',
   'oauth_codes',
   'device_tokens',

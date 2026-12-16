@@ -60,3 +60,6 @@ deleted_classes = ["MeetingRoom"]
 [triggers]
 # Hourly sweeps; daily, the notetaker canary (web/src/server/meeting-bots/canary.ts, CANARY_CRON).
 crons = ["0 * * * *", "20 7 * * *"]
+
+[browser]
+binding = "BROWSER"

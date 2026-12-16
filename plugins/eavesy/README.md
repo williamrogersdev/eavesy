@@ -97,3 +97,9 @@ The optional [local CLI](../../cli/README.md) reads the Mac app’s Recordings
 folder over stdio. Build it from the checkout and register it as
 `eavesy-local` using the CLI instructions. The hosted plugin works without it.
 Local tools are read-only. Content returned to a client can enter its chat.
+
+### Background research
+
+Try `/eavesy:browser Research https://www.python.org/ while my Mac is closed`.
+Use a write-enabled connection and review the link in Eavesy. Only public pages
+are supported. Reopen the same conversation to check the job or stop it.
