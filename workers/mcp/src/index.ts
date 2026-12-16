@@ -1240,24 +1240,36 @@ const REQUEST_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** A write still unanswered after this long never will be: its outcome is unknown. */
 const REQUEST_STALLED_MS = 2 * 60 * 1000;
 
-type Committed = (result: Record<string, unknown>) => Promise<void>;
+/**
+ * What a note write tells the claim on its request_id. `writing()` is called just before
+ * the step that changes the library: from then on an error may have followed a write that
+ * landed, so the id stays claimed and a retry is never written again. `notWritten()` takes
+ * that back for an error known to have changed nothing. `commit` keeps the answer for a retry.
+ */
+interface Claim {
+  writing(): void;
+  notWritten(): void;
+  commit(result: Record<string, unknown>): Promise<void>;
+}
 
 /**
  * Runs a note write at most once per request_id. A retry of the same call gets the
- * first answer back (with replayed: true) and writes nothing. The id is claimed before
- * the write and its answer kept as soon as the write lands (`commit`), so a reply lost
- * after that is replayed too. Reusing an id for a different call is refused, and so is a
- * retry while the first is still running or whose outcome was never recorded: both
- * are 409s that say what to check, never a second write.
+ * first answer back (with replayed: true) and writes nothing, and `replayed` runs again so
+ * the user's devices hear of the change even if the first call stopped before telling them.
+ * The id is claimed before the write and its answer kept as soon as the write lands
+ * (`commit`). Reusing an id for a different call is refused, and so is a retry while the
+ * first is unanswered: a 409 that says the first write may have landed, never a second write.
+ * The id is freed only when the call failed before it started writing.
  */
 async function onceByRequestId<T extends Record<string, unknown>>(
   db: Db,
   key: { userId: string; connectionId: string; tool: 'save_note' | 'update_note' },
   rawId: unknown,
   args: unknown,
-  write: (commit: Committed) => Promise<T>,
+  write: (claim: Claim) => Promise<T>,
+  replayed: () => Promise<void> = async () => undefined,
 ): Promise<T> {
-  if (rawId === undefined || rawId === null) return write(async () => undefined);
+  if (rawId === undefined || rawId === null) return write({ writing: () => undefined, notWritten: () => undefined, commit: async () => undefined });
   if (typeof rawId !== 'string' || !REQUEST_ID.test(rawId)) {
     throw new UserFacingError('request_id must be 8 to 128 letters, digits, dots, colons, dashes or underscores, such as a UUID.');
   }
@@ -1281,30 +1293,45 @@ async function onceByRequestId<T extends Record<string, unknown>>(
     if (prior.tool !== tool || prior.argsHash !== argsHash) {
       throw new UserFacingError('That request_id was already used for a different call, so nothing was written. Use a new request_id for each new change.', 409);
     }
-    if (prior.result) return { ...(JSON.parse(prior.result) as T), replayed: true };
+    if (prior.result) {
+      await replayed().catch(() => undefined);
+      return { ...(JSON.parse(prior.result) as T), replayed: true };
+    }
+    const check = tool === 'update_note' ? 'read the note with get to see whether the text is there' : 'look for the note with recent';
     if (now - prior.createdAt < REQUEST_STALLED_MS) {
-      throw new UserFacingError('The first call with this request_id is still running, so nothing more was written. Wait a moment, then send it again.', 409);
+      throw new UserFacingError(
+        'The first call with this request_id has not reported yet, so this one wrote nothing. Its write may still land: ' +
+          `wait a minute and send this again with the same request_id, or ${check} before writing it again with a new one.`,
+        409,
+      );
     }
     throw new UserFacingError(
-      'The first call with this request_id never reported whether it wrote, so this one wrote nothing. ' +
-        (tool === 'update_note' ? 'Read the note with get to see whether the text is there' : 'Look for the note with recent') +
-        ' before writing again, with a new request_id.',
+      'The first call with this request_id never reported whether it wrote, so this one wrote nothing. Its write may have landed: ' +
+        `${check} before writing it again, with a new request_id.`,
       409,
     );
   }
-  let committed = false;
-  const commit: Committed = async (result) => {
-    await db
-      .update(schema.noteRequests)
-      .set({ result: JSON.stringify(result), captureId: typeof result.id === 'string' ? result.id : null })
-      .where(row);
-    committed = true;
+  let started = false;
+  const claim: Claim = {
+    writing: () => {
+      started = true;
+    },
+    notWritten: () => {
+      started = false;
+    },
+    commit: async (result) => {
+      await db
+        .update(schema.noteRequests)
+        .set({ result: JSON.stringify(result), captureId: typeof result.id === 'string' ? result.id : null })
+        .where(row);
+    },
   };
   try {
-    return await write(commit);
+    return await write(claim);
   } catch (error) {
-    // Nothing was written, so the id is free for the retry. Once written, it stays: a retry replays the answer.
-    if (!committed) await db.delete(schema.noteRequests).where(row).catch(() => undefined);
+    // Failed before writing: the id is free for the retry. Failed once writing began, it stays
+    // claimed, unanswered or answered, so a retry never writes a second time.
+    if (!started) await db.delete(schema.noteRequests).where(row).catch(() => undefined);
     throw error;
   }
 }
@@ -1491,12 +1518,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             ? { note: 'No project matches the context, so the note was saved without one.' }
             : {};
       const saveArgs = { text, title: args.title ?? null, project: args.project ?? null, context: args.context ?? null };
-      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'save_note' }, args.request_id, saveArgs, (commit) => withQuota(env, userId, 'capture', async () => {
+      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'save_note' }, args.request_id, saveArgs, (claim) => withQuota(env, userId, 'capture', async () => {
         const id = pid('cap');
         const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
         const createdAt = Date.now();
         await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
         try {
+          claim.writing();
           // No device and no Mac-side id, so every signed-in Mac pulls it as a note from the web.
           await capturesRepo.create(db, {
             id,
@@ -1522,12 +1550,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           throw error;
         }
         const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
-        await commit(saved);
+        await claim.commit(saved);
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
         return saved;
-      }));
+      }), () => publishSync(userId, null));
     }
     case 'update_note': {
       const id = stringArg(args.id);
@@ -1538,7 +1566,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (mode !== 'append' && mode !== 'replace') throw new UserFacingError('mode must be append or replace');
       const updateArgs = { id, text: added, mode, if_updated_at: args.if_updated_at ?? null };
       // A retry is answered before the note is read: after the first call's own write, if_updated_at no longer matches.
-      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'update_note' }, args.request_id, updateArgs, async (commit) => {
+      return onceByRequestId(db, { userId, connectionId: token.id, tool: 'update_note' }, args.request_id, updateArgs, async (claim) => {
         const note = (
           await db
             .select()
@@ -1580,12 +1608,15 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
           let updatedAt: number | null;
           try {
+            claim.writing();
             updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled });
           } catch (error) {
             await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
             throw error;
           }
           if (updatedAt === null) {
+            // Refused by the guarded write itself: nothing changed, so the id is free again.
+            claim.notWritten();
             await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
             throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
           }
@@ -1600,13 +1631,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             saved_by_this_connection: true,
             chars: text.length,
           };
-          await commit(updated);
+          await claim.commit(updated);
           await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
           // The user's Macs fetch the new text now.
           await publishSync(userId, null);
           return updated;
         });
-      });
+      }, () => publishSync(userId, null));
     }
     case 'update_action_item': {
       const meetingId = stringArg(args.meeting_id);

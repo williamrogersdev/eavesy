@@ -111,7 +111,14 @@ function client(io: NoteIo) {
     if (!response.ok) {
       const message = parsed?.error?.message ?? `the request failed (${response.status})`;
       const hint =
-        response.status === 401 ? ' Check EAVESY_API_KEY.' : response.status === 403 && /read-only|write access/i.test(message) ? ' The key needs write access.' : '';
+        response.status === 401
+          ? ' Check EAVESY_API_KEY.'
+          : response.status === 403 && /read-only|write access/i.test(message)
+            ? ' The key needs write access.'
+            : // A write sent again after a dropped connection: the first one may have landed.
+              response.status === 409 && tries > 1 && /request_id/.test(message)
+              ? ' The first attempt may already have been saved: check with `eavesy note list --mine` before running this again, as running it again sends it as a new change.'
+              : '';
       throw new NoteError(`${message}${hint}`);
     }
     return parsed as T;

@@ -105,7 +105,7 @@ describe('note writes with a request_id', () => {
     expect(again).toEqual({ ...first, replayed: true });
     expect(await notesNamed('# Plan\n\n- one')).toBe(1);
     // The retry spends no quota of its own.
-    expect(await count(`SELECT count n FROM rate_limits WHERE key LIKE ?`, `%:capture:${USER}:%`)).toBe(1);
+    expect(await count(`SELECT count AS n FROM rate_limits WHERE key LIKE ?`, `%:capture:${USER}:%`)).toBe(1);
     // Without a request_id each call is a new note, as before.
     await call(token, 'save_note', { text: 'plain' });
     await call(token, 'save_note', { text: 'plain' });
@@ -162,28 +162,29 @@ describe('note writes with a request_id', () => {
     expect((await call(token, 'get', { id: saved.id })).text).toBe('x');
   });
 
-  it('a retry while the first call runs, or after it never reported, writes nothing and says what to check', async () => {
-    const { id: connectionId, token } = await mint();
+  it('a write that lands but cannot record its answer keeps its id: the retry writes nothing and says to check', async () => {
+    const { token } = await mint();
     const saved = await call(token, 'save_note', { text: 'Log' });
-    const hash = async (args: unknown) => {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(args)));
-      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    };
-    const args = { id: saved.id, text: 'More', mode: 'append', if_updated_at: null };
-    const claim = (requestId: string, createdAt: number) =>
-      testEnv.DB.prepare(
-        `INSERT INTO note_requests (user_id, connection_id, request_id, tool, args_hash, created_at) VALUES (?, ?, ?, 'update_note', ?, ?)`,
-      )
-        .bind(USER, connectionId, requestId, '', createdAt)
-        .run();
-    const argsHash = await hash(args);
-    await claim('running-0001', Date.now());
-    await testEnv.DB.prepare(`UPDATE note_requests SET args_hash = ? WHERE request_id = 'running-0001'`).bind(argsHash).run();
-    expect(await error(token, 'update_note', { id: saved.id, text: 'More', request_id: 'running-0001' })).toContain('still running');
-    await claim('stalled-0001', Date.now() - 10 * 60 * 1000);
-    await testEnv.DB.prepare(`UPDATE note_requests SET args_hash = ? WHERE request_id = 'stalled-0001'`).bind(argsHash).run();
-    expect(await error(token, 'update_note', { id: saved.id, text: 'More', request_id: 'stalled-0001' })).toContain('never reported whether it wrote');
-    expect((await call(token, 'get', { id: saved.id })).text).toBe('Log');
+    // The write lands, then storing its answer fails, as a dropped D1 connection would.
+    await testEnv.DB.prepare(`CREATE TRIGGER answer_lost BEFORE UPDATE ON note_requests BEGIN SELECT RAISE(ABORT, 'connection lost'); END`).run();
+    try {
+      expect(await error(token, 'save_note', { text: 'Once', request_id: 'lost-save-0001' })).toBeTruthy();
+      expect(await error(token, 'update_note', { id: saved.id, text: 'More', request_id: 'lost-append-0001' })).toBeTruthy();
+    } finally {
+      await testEnv.DB.prepare('DROP TRIGGER answer_lost').run();
+    }
+    expect(await notesNamed('Once')).toBe(1);
+    expect((await call(token, 'get', { id: saved.id })).text).toBe('Log\n\nMore\n');
+
+    // Retried at once: not answered yet, so nothing is written and the caller is told it may have landed.
+    expect(await error(token, 'save_note', { text: 'Once', request_id: 'lost-save-0001' })).toContain('has not reported yet');
+    expect(await error(token, 'update_note', { id: saved.id, text: 'More', request_id: 'lost-append-0001' })).toContain('may still land');
+    // Retried later: still nothing written, and told to check before writing again.
+    await testEnv.DB.prepare('UPDATE note_requests SET created_at = ?').bind(Date.now() - 10 * 60 * 1000).run();
+    expect(await error(token, 'save_note', { text: 'Once', request_id: 'lost-save-0001' })).toContain('look for the note with recent');
+    expect(await error(token, 'update_note', { id: saved.id, text: 'More', request_id: 'lost-append-0001' })).toContain('read the note with get');
+    expect(await notesNamed('Once')).toBe(1);
+    expect((await call(token, 'get', { id: saved.id })).text).toBe('Log\n\nMore\n');
   });
 
   it('answers older than a week are forgotten, and malformed ids are refused', async () => {

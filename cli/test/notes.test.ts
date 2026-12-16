@@ -211,6 +211,20 @@ describe('eavesy note', () => {
     expect([...api.notes.values()].filter((note) => note.text === 'Lost')).toHaveLength(1);
   });
 
+  test('a retry the server holds back as unanswered says the first may have landed, not to send it again', async () => {
+    const held = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') throw new Error('unexpected');
+      held.posts += 1;
+      if (held.posts === 1) throw new TypeError('connection reset');
+      return new Response(JSON.stringify({ error: { message: 'The first call with this request_id has not reported yet, so this one wrote nothing.' } }), { status: 409 });
+    }) as typeof fetch & { posts: number };
+    held.posts = 0;
+    const result = await cli(['note', 'save', 'Held'], { fetch: held, sleep: async () => undefined });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('may already have been saved');
+    expect(result.err).toContain('eavesy note list --mine');
+  });
+
   test('each write gets its own request id', async () => {
     const api = fakeApi();
     await cli(['note', 'save', 'First'], { fetch: api.fetcher });
