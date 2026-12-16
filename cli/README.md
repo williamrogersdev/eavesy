@@ -3,8 +3,9 @@
 Search your local [Eavesy](https://eavesy.com) captures (meetings, clipboard
 notes, pasted images, screenshots) from the terminal or from any MCP client.
 It reads the Recordings folder the Mac app writes, so it can reach captures that
-never upload. It only reads: nothing is sent anywhere and no credentials are
-used.
+never upload. The search, get, recent and `mcp` commands only read: nothing is sent anywhere
+and no credentials are used. The `note` commands are separate and opt-in: they
+talk to the Eavesy API with a key you supply.
 
 It isn't published to npm or bundled in the Mac app yet. Run it from a checkout:
 
@@ -14,6 +15,29 @@ node dist/eavesy.js recent --kind screenshot
 node dist/eavesy.js search onboarding checklist
 node dist/eavesy.js get <id>                # id, 8+ char id prefix, or folder name
 ```
+
+## Notes
+
+The Mac app only indexes what it wrote itself, so a note written into the
+Recordings folder from outside would never be seen or synced. `eavesy note`
+therefore saves through the [REST API](https://eavesy.com/docs/api-and-webhooks),
+with an API key that has write access (Settings → AI apps and API keys in the
+web app) in `EAVESY_API_KEY`. The key is sent only to `eavesy.com` (or to
+`localhost` when `EAVESY_API_URL` points there).
+
+```bash
+eavesy note save "Checkout audit done, two issues left"   # or: git log -5 | eavesy note save
+eavesy note add cap_01ABC "Fixed the first issue"         # only a note this key saved
+eavesy note show cap_01ABC
+eavesy note list --mine
+```
+
+- `save` reads the note back and only then says it was saved.
+- Without `--project`, the folder's name is offered as `--context`. The note is
+  filed only when exactly one of your projects matches that word (its match
+  words, or its name); otherwise it is saved unfiled and the output says so.
+  `--no-context` skips this.
+- `add` cannot change a note you wrote yourself or one another key saved.
 
 ## MCP
 

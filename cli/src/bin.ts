@@ -6,6 +6,15 @@ run(process.argv.slice(2), {
   out: (text) => process.stdout.write(text),
   err: (text) => process.stderr.write(text),
   env: process.env,
+  cwd: process.cwd(),
+  // Only what was piped in: a terminal is never waited on.
+  readStdin: async () => {
+    if (process.stdin.isTTY) return undefined;
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    for await (const chunk of process.stdin) text += chunk;
+    return text;
+  },
 }).then(
   (code) => {
     process.exitCode = code;
