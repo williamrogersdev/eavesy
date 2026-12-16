@@ -89,7 +89,7 @@ export type AskAbout = (id: string, load: () => Promise<AskCapture>) => void;
 const NO_IDS: ReadonlySet<string> = new Set();
 /** Why a note says "Not synced": the server refused its latest edit for good. */
 const UNSYNCED_HINT =
-  'Eavesy did not take this edit (the note may have been deleted elsewhere, or it is too large), so your other devices and agents still have the earlier text. It is kept on this Mac; edit the note to try again.';
+  'Eavesy did not save this edit: the note may have been deleted elsewhere, or it is too large. It is kept on this Mac only; edit the note to try again.';
 
 const ICON: Record<Recording['source'], LucideIcon> = {
   mic: AudioLines,
@@ -699,7 +699,7 @@ const CaptureRow = memo(function CaptureRow({
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
             {timed && <span>· {clock(rec.durationSec)}</span>}
             {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
-            {rec.unsynced && <span className="ev-rh-unsynced" title={UNSYNCED_HINT}>· Not synced</span>}
+            {rec.unsynced && <span className="ev-rh-unsynced" title={UNSYNCED_HINT}>· Not synced<span className="ev-visually-hidden">. {UNSYNCED_HINT}</span></span>}
             <span className="ev-rh-end">
               <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
               {actionControls}
