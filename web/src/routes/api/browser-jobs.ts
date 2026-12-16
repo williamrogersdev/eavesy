@@ -5,7 +5,14 @@ import { resolveActor } from '@/server/auth';
 import { enqueue } from '@/server/queue';
 import { BrowserJobError, decideBrowserJob, listBrowserJobs, proposeBrowserJob } from '@/server/browser-jobs';
 
+import { getCloudflareContext } from '@/server/cloudflare-context';
+import type { BrowserWorker } from '@cloudflare/puppeteer';
+import { openLivePage, saveNote } from '@/server/browser-handoff';
+
+const page = { id: z.string().uuid(), index: z.number().int().min(0).max(49), url: z.string().max(300) };
 const action = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('live'), ...page }),
+  z.object({ action: z.literal('note'), ...page, text: z.string().trim().min(1).max(4000) }),
   z.object({ action: z.literal('prepare'), urls: z.array(z.string().max(300)).min(1).max(50) }),
   z.object({ action: z.enum(['approve', 'pause', 'resume', 'stop', 'delete']), id: z.string().uuid() }),
 ]);
@@ -31,6 +38,13 @@ export const Route = createFileRoute('/api/browser-jobs')({
         if (!parsed.success) return Response.json({ error: 'Check the addresses and try again.' }, { status: 400 });
         const input = parsed.data;
         try {
+          if (input.action === 'live') {
+            return await openLivePage(getD1(), actor.userId, input, getCloudflareContext<{ BROWSER: BrowserWorker }>().env.BROWSER);
+          }
+          if (input.action === 'note') {
+            await saveNote(getD1(), actor.userId, input, input.text);
+            return Response.json({ ok: true });
+          }
           if (input.action === 'prepare') {
             return Response.json(await proposeBrowserJob(getD1(), actor.userId, null, input.urls));
           }

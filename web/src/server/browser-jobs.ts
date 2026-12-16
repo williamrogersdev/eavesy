@@ -2,7 +2,7 @@ import type { BrowserRun, D1Database } from '@cloudflare/workers-types';
 import { consumeRateLimit, refundRateLimit } from './rate-limit-store';
 
 export class BrowserJobError extends Error {}
-export interface PageResult { url: string; text?: string; truncated?: boolean; failed?: boolean }
+export interface PageResult { url: string; text?: string; manual?: boolean; truncated?: boolean; failed?: boolean }
 export interface BrowserJob {
   id: string;
   connection: string | null;

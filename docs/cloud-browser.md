@@ -36,3 +36,11 @@ The hosted MCP endpoint is https://mcp.eavesy.com. A read-only grant hides all t
 Check that the client lists all three tools. Try “Use Eavesy to prepare a cloud job for https://www.python.org/ and wait for my review.” Check the displayed site and connection before approving. Decline once and check that the agent reports stopped. With a new job, approve the same page and ask for its title and source. If the tools are missing, check the selected connection and grant before retrying. Built-in computer use remains separate.
 
 For company research, use available search tools to find candidate websites first. Verify the company and location, deduplicate sources and submit only public addresses. When cloud_browser_status returns nextOffset, pass it as offset with the same id until no nextOffset remains. Distinguish potential customers from confirmed buyers. Report missing evidence and link to the job for CSV download.
+
+## Review a paused page yourself
+
+Choose **Pause**, then **Start live tab**. This opens a fresh Cloudflare browser for the next unfinished address with scripts enabled and HTTP requests limited to that hostname. Resources on other domains may be missing. Choose **Take over in Cloudflare** within one minute. Keep the original Eavesy page open. The tab has a two-minute review window and each account can start five tabs per day. Use public information only. Never share the live link, sign in or enter private details.
+
+Choose Done in Cloudflare or disconnect from Eavesy. The job remains paused. Choose **Resume** to read the page again automatically or save your own note in place of the excerpt. The final note finishes the job. With pages remaining, choose **Resume** to continue. The CSV identifies owner notes. For agent requests, the requesting connection receives saved notes with the other results when the job ends. It never gets the live tab link.
+
+The hosted viewer requires [Cloudflare Live View](https://developers.cloudflare.com/browser-run/features/live-view/) and [human handoff](https://developers.cloudflare.com/browser-run/features/human-in-the-loop/). If live view is unavailable, the manual note and normal job controls remain available.

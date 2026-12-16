@@ -1,3 +1,4 @@
+import { openLivePage, saveNote } from '../../src/server/browser-handoff';
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
 import type { BrowserRun, D1Database, R2Bucket } from '@cloudflare/workers-types';
@@ -2111,6 +2112,44 @@ describe('cloud browser jobs', () => {
     expect(sources).toEqual(urls);
     await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
   });
+
+  it('limits live review to the owner and records only explicit notes once', async () => {
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    const input = { id, index: 0, url: pages[0] };
+    const enqueue = async () => {};
+    const close = vi.fn(async () => {});
+    const goto = vi.fn(async () => {});
+    const send = vi.fn(async () => ({ devtoolsFrontendUrl: 'https://live.browser.run/ui/view' }));
+    const start = vi.fn(async () => ({
+      newPage: async () => ({ goto, createCDPSession: async () => ({ send }) }), close,
+    }));
+    const live = (user: string) => openLivePage(db, user, input, {} as never, start as never);
+    await expect(live('user_mcp')).rejects.toThrow('paused');
+    await decideBrowserJob(db, 'user_mcp', id, 'approve', enqueue);
+    await decideBrowserJob(db, 'user_mcp', id, 'pause', enqueue);
+    await expect(live('other')).rejects.toThrow('paused');
+    await expect(saveNote(db, 'other', input, 'private')).rejects.toThrow();
+    await expect(saveNote(db, 'user_mcp', { ...input, url: pages[1] }, 'wrong')).rejects.toThrow();
+    expect(start).not.toHaveBeenCalled();
+    const response = await live('user_mcp');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('https://live.browser.run/ui/view');
+    expect(start).toHaveBeenCalledWith('www.python.org', {});
+    expect(goto).toHaveBeenCalledWith(pages[0], expect.anything());
+    await reader.cancel();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce(), { timeout: 4800 });
+    const write = () => saveNote(db, 'user_mcp', input, 'Reviewed');
+    await write();
+    await expect(write()).rejects.toThrow();
+    expect(await invoke(token, 'cloud_browser_status', { id })).toEqual({ id, total: 2, completed: 1, state: 'paused' });
+    await saveNote(db, 'user_mcp', { id, index: 1, url: pages[1] }, 'Second');
+    expect(await invoke(token, 'cloud_browser_status', { id })).toEqual({
+      id, total: 2, completed: 2, state: 'complete',
+      untrustedPages: [{ url: pages[0], text: 'Reviewed', manual: true }, { url: pages[1], text: 'Second', manual: true }],
+    });
+  }, 10000);
 
   it('requires owner review, isolates connections, saves progress and ignores redelivery', async () => {
     const { token } = await mint(['write']);
