@@ -264,6 +264,12 @@ pub fn origins<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
     load_state(app).map(|state| state.origins).unwrap_or_default()
 }
 
+/// Notes whose latest edit here the server refused for good (deleted elsewhere,
+/// too large, not a note): the text stays on this Mac only, and the library says so.
+pub fn unsent_edits<R: Runtime>(app: &AppHandle<R>) -> BTreeSet<String> {
+    load_state(app).map(|state| state.unsent_edits.into_keys().collect()).unwrap_or_default()
+}
+
 /// Called when a note's text was edited on this Mac: the new text goes to the
 /// user's other Macs on the next pass, which starts now.
 pub fn note_edited<R: Runtime>(app: &AppHandle<R>, id: &str) {
@@ -1613,6 +1619,8 @@ mod tests {
             let state = load_state(handle).unwrap();
             assert_ne!(state.note_hashes.get(server_id.as_str()), Some(&sha("edited here")), "{status}: not synced");
             assert_eq!(state.unsent_edits.get(server_id.as_str()), Some(&sha("edited here")), "{status}");
+            // The library marks it, so it is not taken for synced.
+            assert!(unsent_edits(handle).contains(server_id.as_str()), "{status}: shown as not synced");
             assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "{status}: not sent again unchanged");
 
             // A change from elsewhere does not write over it.
@@ -1627,6 +1635,7 @@ mod tests {
             Mock::given(method("PUT")).and(path("/api/devices/captures")).respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
             assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1, "{status}");
             assert!(load_state(handle).unwrap().unsent_edits.is_empty(), "{status}");
+            assert!(unsent_edits(handle).is_empty(), "{status}: no longer marked");
         }
     }
 

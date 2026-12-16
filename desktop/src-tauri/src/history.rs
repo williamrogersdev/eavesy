@@ -49,6 +49,9 @@ pub struct RecordingPreview {
     /// The other device it was recorded on, for meetings brought in from the cloud.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// A note edit the server refused for good: it is on this Mac only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unsynced: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -563,6 +566,7 @@ impl History {
                     revision: r.get(10)?,
                     summary: r.get::<_, Option<String>>(11)?.filter(|summary| !summary.trim().is_empty()),
                     device: None,
+                    unsynced: false,
                 })
             })
             .map_err(error)?

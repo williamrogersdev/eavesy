@@ -93,3 +93,10 @@ test('refresh batches pairs of pages and preserves an odd final boundary', async
   expect((await reloadRecordingPages(5, '', 'all')).nextOffset).toBe(250);
   expect(calls).toEqual([[0, 100], [100, 100], [200, 50]]);
 });
+
+test('a note whose edit the server refused is marked unsynced, and only that one', async () => {
+  install(async () => ({ items: [{ ...native, id: 'kept', source: 'note', unsynced: true }, { ...native, id: 'fine', source: 'note' }], next_offset: null, counts: { all: 2, voice: 0, meetings: 0, screens: 0, notes: 2 } }));
+  const page = await loadRecordingPage(0, '', 'all');
+  expect(page.items.map((row) => [row.id, row.unsynced])).toEqual([['kept', true], ['fine', undefined]]);
+  expect('unsynced' in page.items[1]).toBe(false);
+});
