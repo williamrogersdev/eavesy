@@ -32,10 +32,11 @@ export async function editNote(args: {
 }): Promise<EditNoteResult> {
   const { userId, note, text, ifUpdatedAt } = args;
   if (note.kind !== 'note' || note.deletedAt !== null) return { ok: false, reason: 'not_found' };
+  // Already this text (a save retried after its reply was lost): nothing is overwritten, so it is not a conflict.
+  if (note.transcript === text) return { ok: true, updatedAt: note.updatedAt, unchanged: true };
   if (ifUpdatedAt !== undefined && note.updatedAt > ifUpdatedAt) {
     return { ok: false, reason: 'conflict', updatedAt: note.updatedAt };
   }
-  if (note.transcript === text) return { ok: true, updatedAt: note.updatedAt, unchanged: true };
   const body = new TextEncoder().encode(text);
   if (body.byteLength > NOTE_MAX_BYTES) return { ok: false, reason: 'too_large' };
 

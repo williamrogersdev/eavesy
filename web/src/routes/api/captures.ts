@@ -50,7 +50,12 @@ export const Route = createFileRoute('/api/captures')({
         const beforeParam = Number(search.get('before'));
         const before = Number.isFinite(beforeParam) && beforeParam > 0 ? beforeParam : undefined;
         const rows = await capturesRepo.listSummariesForUser(getDb(), { userId: actor.userId, limit, before });
-        const items = rows.map(({ r2Key, ...c }) => ({ ...c, url: mediaProxyUrl(r2Key) }));
+        const items = rows.map(({ r2Key, savedByConnectionId, noteAuthor, ...c }) => ({
+          ...c,
+          url: mediaProxyUrl(r2Key),
+          // A web note saved before Eavesy recorded whether the user or an assistant saved it.
+          ...(c.kind === 'note' && c.source === 'web' && !c.appName && !savedByConnectionId && !noteAuthor ? { authorRecorded: false } : {}),
+        }));
         const nextBefore = rows.length === limit ? rows[rows.length - 1]?.createdAt ?? null : null;
         return Response.json({ items, nextBefore });
       },

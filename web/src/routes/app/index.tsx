@@ -265,6 +265,7 @@ function LibraryRow({ item, projectName, showProject }: { item: LibItem; project
             </span>
           ) : null}
           {item.savedBy ? <span className="text-ev-ink-3">Saved by {item.savedBy}</span> : null}
+          {item.authorUnknown ? <span className="text-ev-ink-3">Author not recorded</span> : null}
           {working ? <span className="text-ev-coat">Writing it down…</span> : null}
           {failed ? <span className="text-ev-warn-ink">Didn&apos;t finish</span> : null}
         </span>

@@ -331,6 +331,8 @@ export async function listSummariesForUser(db: AppDb, args: { userId: string; li
       folderId: captures.folderId,
       source: captures.source,
       appName: captures.appName,
+      savedByConnectionId: captures.savedByConnectionId,
+      noteAuthor: captures.noteAuthor,
       excerpt: sql<string | null>`case when ${captures.kind} = 'note' then substr(${captures.transcript}, 1, 240) end`,
       createdAt: captures.createdAt,
     })

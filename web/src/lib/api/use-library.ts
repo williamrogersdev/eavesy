@@ -35,6 +35,8 @@ export interface LibItem {
   projectId?: string | null;
   /** Who wrote a note when it wasn't typed by hand, e.g. the assistant connection that saved it. */
   savedBy?: string;
+  /** A web note saved before Eavesy recorded whether the user or an assistant saved it. */
+  authorUnknown?: true;
 }
 
 export interface UseLibraryResult {
@@ -111,6 +113,7 @@ function fromCapture(x: CaptureItem): LibItem {
     projectId: x.folderId ?? null,
     // A web note carrying an app name was saved by that assistant connection (the MCP server's save_note).
     savedBy: x.kind === 'note' && x.source === 'web' && x.appName ? x.appName : undefined,
+    ...(x.authorRecorded === false ? { authorUnknown: true as const } : {}),
     mediaKind: x.kind,
     captureMode: x.captureMode,
   };
