@@ -215,6 +215,10 @@ With write access, an agent can also keep what it writes and tidy what is
 there:
 
 - `save_note` keeps Markdown, such as a plan or a decision log, as a note.
+  It can name a `project`, or give a `context` (the repository or topic it is
+  working on) instead: the note is filed only when exactly one project's
+  match words appear in that context, and is otherwise saved unfiled, with
+  the answer saying which happened. A note needs no project at all.
   Without a `title`, the first line is used. Notes are up to 1 MB and count
   against your daily capture limit.
 - `update_note` adds a paragraph to the end of a note the same connection

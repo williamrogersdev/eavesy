@@ -16,6 +16,7 @@ import { createTextDrop, DropTooLargeError } from '../../../web/src/server/creat
 import { publishSync } from '../../../web/src/server/drops-hub';
 import * as capturesRepo from '../../../web/src/db/repo/captures';
 import * as projectsRepo from '../../../web/src/db/repo/projects';
+import { projectsNamedIn } from '../../../web/src/lib/projects';
 import * as teamsRepo from '../../../web/src/db/repo/teams';
 import { pid } from '../../../web/src/db/ids';
 import { captureKey } from '../../../web/src/server/r2';
@@ -87,6 +88,8 @@ const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 /** What `initialize` and the GET listing report. Bump it when the tool list changes. */
 const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
+/** The longest context save_note reads to choose a project. */
+const CONTEXT_MAX_CHARS = 300;
 const WHOLE = Symbol('whole');
 /** The id of the connection making the call, for readers that say which notes are its own. */
 const CONNECTION = Symbol('connection');
@@ -739,6 +742,7 @@ const PROJECTS_OUTPUT = {
         properties: {
           name: { type: 'string' },
           about: { type: ['string', 'null'] },
+          match: { type: 'array', items: { type: 'string' }, description: 'Words that file an item here when they appear in save_note\'s context. With none, the project\'s name is the word.' },
           recordings: { type: 'integer' },
           shared_with_team: { type: 'boolean' },
         },
@@ -1009,13 +1013,20 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       "Save Markdown as a new note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
       'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note: to add to one you saved, use update_note. ' +
-      `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, url, saved_by}: give the user the url so they can open it.`,
+      `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, url, saved_by}, plus, when context was given without project, either project_from_context true with project_matched_on (the word that chose it), or a note saying nothing matched, or project_candidates when several did and it was left unfiled. Tell the user where it was filed and give them the url so they can open it.`,
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', minLength: 1, description: 'The note, in Markdown.' },
         title: { type: 'string', maxLength: TITLE_MAX_CHARS, description: 'Optional. Without one, the first line of the text is used.' },
-        project: { type: 'string', description: 'Optional project to file it under (by name, see list_projects).' },
+        project: { type: 'string', description: 'Optional project to file it under (by name, see list_projects). Leave out for a note that belongs to no project.' },
+        context: {
+          type: 'string',
+          maxLength: CONTEXT_MAX_CHARS,
+          description:
+            'Optional, and only used without project: where the note comes from, in a few words, such as the repository or folder you are working in, a client or a topic. ' +
+            'If exactly one of the user\'s projects is set to match a word in it (its match words, or its name; see list_projects), the note is filed there. If none or several do, the note is saved unfiled and the result says so. It never refuses a note.',
+        },
       },
       required: ['text'],
     },
@@ -1368,7 +1379,26 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       // Checked before the quota, so an oversized call doesn't spend one.
       if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: the limit is ${NOTE_MAX_BYTES / 1024 / 1024} MB`);
       const title = titleArg(args.title) || noteTitle(text);
-      const { project } = await projectArg(db, userId, args.project);
+      let { project } = await projectArg(db, userId, args.project);
+      // No project named: the words each project is set to match (as the Mac matches a window title), looked
+      // for in the words the agent gave. Filed only when exactly one project matches. Two or more, and the
+      // note is saved unfiled with their names, so it is never put under a guess.
+      if (args.context !== undefined && typeof args.context !== 'string') throw new UserFacingError('context must be text');
+      const context = stringArg(args.context);
+      if (context.length > CONTEXT_MAX_CHARS) throw new UserFacingError(`context must be at most ${CONTEXT_MAX_CHARS} characters`);
+      const named = !project && context ? projectsNamedIn(await projectsRepo.listForUser(db, userId), context) : [];
+      const fromContext = named.length === 1 ? named[0] : null;
+      if (fromContext) project = { id: fromContext.project.id, name: fromContext.project.name };
+      const filing = fromContext
+        ? { project_from_context: true, project_matched_on: fromContext.term }
+        : named.length > 1
+          ? {
+              project_candidates: named.map((match) => ({ project: match.project.name, matched_on: match.term })),
+              note: 'The context matches more than one project, so the note was saved without one. Ask the user which, then file it with set_project.',
+            }
+          : !project && context
+            ? { note: 'No project matches the context, so the note was saved without one.' }
+            : {};
       return withQuota(env, userId, 'capture', async () => {
         const id = pid('cap');
         const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
@@ -1402,7 +1432,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
-        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true };
+        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
       });
     }
     case 'update_note': {
@@ -1716,6 +1746,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           about: project.about,
           terms: project.vocabulary,
           people: project.people,
+          // The words that file things here on their own: a window title on the Mac, or save_note's context.
+          ...(project.match.length ? { match: project.match } : {}),
           recordings: project.recordingCount,
           ...(project.shared ? { shared_with_team: true } : {}),
         })),

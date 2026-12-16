@@ -100,6 +100,10 @@ function CaptureDetailPage() {
                 {data.durationSec ? ` · ${formatDuration(data.durationSec * 1000)}` : ''}
                 {data.width && data.height ? ` · ${data.width}×${data.height}` : ''}
                 {data.kind === 'note' && data.source === 'web' && data.appName ? ` · Saved by ${data.appName}` : ''}
+                {/* A note can be added to later, by its assistant or by hand: say when it last changed. */}
+                {data.kind === 'note' && data.updatedAt && data.updatedAt - data.createdAt > 60_000
+                  ? ` · Updated ${new Date(data.updatedAt).toLocaleString()}`
+                  : ''}
               </p>
               <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
                 <ProjectPicker

@@ -889,6 +889,89 @@ describe('MCP write tools', () => {
     expect(await error(token, 'update_note', { id: saved.id, text: 'x', mode: 'merge' })).toBe('mode must be append or replace');
   });
 
+  it('file a note by the context the agent gives only when exactly one project matches, and say what it did', async () => {
+    const { token } = await mint(['write']);
+    const folder = (id: string, userId: string, name: string, match: string[], teamId: string | null = null) =>
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, match_json, team_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)`)
+        .bind(id, userId, name, JSON.stringify(match), teamId).run();
+    await testEnv.DB.prepare(`UPDATE folders SET match_json = '["eavesy"]' WHERE id = 'p1'`).run();
+    await folder('p_rp', 'user_mcp', 'Repackify', []);
+    await folder('p_desk', 'user_mcp', 'Mac app', ['eavesy-desktop']);
+    expect((await call(token, 'list_projects', {})).projects).toContainEqual(expect.objectContaining({ name: 'Eavesy', match: ['eavesy'] }));
+    const filedUnder = async (id: string) => ((await row('SELECT folder_id FROM captures WHERE id = ?', id)) as { folder_id: string | null }).folder_id;
+
+    // Exact: a match word, or the name of a project that has none, as a whole word, in any case.
+    const exact = await call(token, 'save_note', { text: 'a', context: 'repo ~/Developer/eavesy, branch main' });
+    expect(exact).toMatchObject({ project: 'Eavesy', project_from_context: true, project_matched_on: 'eavesy' });
+    expect(await filedUnder(exact.id)).toBe('p1');
+    // The result can be checked by reading the note back.
+    expect(await call(token, 'get', { id: exact.id })).toMatchObject({ project: 'Eavesy', saved_by_this_connection: true });
+    expect(await call(token, 'save_note', { text: 'b', context: 'Working on REPACKIFY checkout' })).toMatchObject({ project: 'Repackify', project_matched_on: 'Repackify' });
+    // A longer word that contains a shorter one is the more exact of the two, not a tie.
+    expect(await call(token, 'save_note', { text: 'c', context: 'cwd eavesy-desktop/src' })).toMatchObject({ project: 'Mac app', project_matched_on: 'eavesy-desktop' });
+
+    // Missing: part of a word is no match, and no match means saved unfiled, never refused.
+    const missing = await call(token, 'save_note', { text: 'd', context: 'repackifying the garage' });
+    expect(missing).toMatchObject({ project: null, note: expect.stringContaining('No project matches') });
+    expect(missing.project_from_context).toBeUndefined();
+    expect(await filedUnder(missing.id)).toBeNull();
+
+    // Ambiguous: two unrelated projects named in one context. Unfiled, with both named.
+    const both = await call(token, 'save_note', { text: 'e', context: 'moving repackify billing into eavesy' });
+    expect(both).toMatchObject({
+      project: null,
+      project_candidates: [{ project: 'Eavesy', matched_on: 'eavesy' }, { project: 'Repackify', matched_on: 'Repackify' }],
+      note: expect.stringContaining('more than one project'),
+    });
+    expect(both.project_from_context).toBeUndefined();
+    expect(await filedUnder(both.id)).toBeNull();
+    // The user says which, and set_project files it.
+    expect(await call(token, 'set_project', { id: both.id, project: 'Repackify' })).toMatchObject({ project: 'Repackify' });
+    expect(await filedUnder(both.id)).toBe('p_rp');
+
+    // Duplicate: two projects that answer to the same word (the user's own and one their team shares). Unfiled.
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO users (id, default_transcription_engine, default_language, is_anonymous, created_at, updated_at) VALUES ('user_lead', 'whisper', 'en', 0, 1, 1)`),
+      testEnv.DB.prepare(`INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES ('team_dup', 'Acme', 'user_lead', 1, 1)`),
+      testEnv.DB.prepare(`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ('team_dup', 'user_lead', 'owner', 1), ('team_dup', 'user_mcp', 'member', 1)`),
+    ]);
+    await folder('p_team_rp', 'user_lead', 'Repackify', [], 'team_dup');
+    const duplicate = await call(token, 'save_note', { text: 'f', context: 'repackify' });
+    expect(duplicate).toMatchObject({ project: null, project_candidates: [{ project: 'Repackify' }, { project: 'Repackify' }] });
+    expect(await filedUnder(duplicate.id)).toBeNull();
+
+    // Override: a named project wins over any context, with no context fields in the answer; a wrong name is still refused.
+    const named = await call(token, 'save_note', { text: 'g', project: 'Eavesy', context: 'repackify' });
+    expect(named).toMatchObject({ project: 'Eavesy' });
+    expect(named).not.toHaveProperty('project_from_context');
+    expect(named).not.toHaveProperty('project_candidates');
+    expect(named).not.toHaveProperty('note');
+    expect(await filedUnder(named.id)).toBe('p1');
+    expect(await error(token, 'save_note', { text: 'h', project: 'nope', context: 'eavesy' })).toContain('No project is named "nope"');
+
+    // No project and no context: a plain unfiled note, with nothing said about filing.
+    const plain = await call(token, 'save_note', { text: 'i' });
+    expect(plain).toMatchObject({ project: null });
+    expect(plain).not.toHaveProperty('note');
+
+    // A project the user cannot see never matches, and a context that is too long or not text is refused before anything is stored.
+    await testEnv.DB.prepare(`INSERT INTO users (id, default_transcription_engine, default_language, is_anonymous, created_at, updated_at) VALUES ('user_x', 'whisper', 'en', 0, 1, 1)`).run();
+    await folder('p_x', 'user_x', 'Secret', []);
+    expect(await call(token, 'save_note', { text: 'j', context: 'secret' })).toMatchObject({ project: null, note: expect.stringContaining('No project matches') });
+    const before = await row(`SELECT count(*) AS n FROM captures WHERE kind = 'note'`);
+    expect(await error(token, 'save_note', { text: 'k', context: 'x'.repeat(301) })).toBe('context must be at most 300 characters');
+    expect(await error(token, 'save_note', { text: 'k', context: 5 })).toBe('context must be text');
+    expect(await row(`SELECT count(*) AS n FROM captures WHERE kind = 'note'`)).toEqual(before);
+
+    // What this test added that the shared reset does not clear.
+    await testEnv.DB.batch([
+      testEnv.DB.prepare('DELETE FROM captures'),
+      testEnv.DB.prepare(`DELETE FROM folders WHERE id IN ('p_rp', 'p_desk', 'p_team_rp', 'p_x')`),
+      testEnv.DB.prepare(`DELETE FROM team_members WHERE team_id = 'team_dup'`),
+      testEnv.DB.prepare(`DELETE FROM teams WHERE id = 'team_dup'`),
+    ]);
+  });
+
   it('know a note’s owner by the connection’s id, not its name', async () => {
     // Two connections, both named "Claude".
     const first = await mint(['write']);

@@ -103,6 +103,28 @@ export function matchProject<T extends Pick<Project, 'name' | 'match'>>(
 }
 
 /**
+ * Every project a free text points at: those whose match terms (or, with none
+ * set, name) appear in it as a whole word, each with the word that matched.
+ * A project is left out when its word sits inside a longer matched word of
+ * another project, so "eavesy-desktop" leaves only the project matching that
+ * and not the one matching "eavesy". More than one result means the text does
+ * not say which project, and the caller must not pick one.
+ */
+export function projectsNamedIn<T extends Pick<Project, 'name' | 'match'>>(projects: T[], text: string): { project: T; term: string }[] {
+  if (!text.trim()) return [];
+  const found: { project: T; term: string }[] = [];
+  for (const project of projects) {
+    const terms = (project.match.length > 0 ? project.match : [project.name]).filter((term) => containsTerm(text, term));
+    if (terms.length === 0) continue;
+    found.push({ project, term: terms.reduce((longest, term) => (term.length > longest.length ? term : longest)) });
+  }
+  const lower = (term: string) => term.trim().toLowerCase();
+  return found.filter(
+    (one) => !found.some((other) => other !== one && lower(other.term).length > lower(one.term).length && lower(other.term).includes(lower(one.term))),
+  );
+}
+
+/**
  * The words a project wants spelled right: its vocabulary, then the names in
  * its people line. Transcription puts them ahead of the user's own words.
  */
