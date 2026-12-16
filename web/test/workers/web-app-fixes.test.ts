@@ -533,6 +533,28 @@ describe('captures', () => {
     expect(((await web.json()) as { items: unknown[] }).items).toEqual([
       expect.objectContaining({ id, kind: 'note', title: 'Groceries', folderId: null, excerpt: '# Groceries\n\n- oat milk ☕️' }),
     ]);
+
+    // The note is edited on the web: its text moves, and the Mac that reads it next gets the new words.
+    const edit = (body: unknown) => call(CaptureRoute, 'PATCH', `/api/captures/${id}`, jsonInit(body), { id });
+    const opened = (await (await call(CaptureRoute, 'GET', `/api/captures/${id}`, {}, { id })).json()) as { updatedAt: number };
+    const edited = '# Groceries\n\n- oat milk ☕️\n- [ ] bread';
+    const saved = await edit({ text: edited, ifUpdatedAt: opened.updatedAt });
+    expect(saved.status).toBe(200);
+    const { updatedAt } = (await saved.json()) as { updatedAt: number };
+    expect(updatedAt).toBeGreaterThan(opened.updatedAt);
+    const after = (await row('SELECT transcript, r2_key, bytes FROM captures WHERE id = ?', id)) as { transcript: string; r2_key: string; bytes: number };
+    expect(after.transcript).toBe(edited);
+    expect(after.bytes).toBe(new TextEncoder().encode(edited).byteLength);
+    expect(after.r2_key).not.toBe(`users/user_notes/captures/${id}.md`);
+    const pulled = await call(DeviceCaptureRoute, 'GET', `/api/devices/captures/${id}`, { headers: { authorization: `Bearer ${otherMac}` } }, { id });
+    expect(new TextDecoder().decode(await pulled.arrayBuffer())).toBe(edited);
+    // An editor that opened the note before that change does not overwrite it.
+    expect((await edit({ text: 'stale', ifUpdatedAt: opened.updatedAt })).status).toBe(409);
+    expect((await edit({ text: '   ' })).status).toBe(400);
+    expect(((await row('SELECT transcript FROM captures WHERE id = ?', id)) as { transcript: string }).transcript).toBe(edited);
+    // Someone else's note is not there to edit.
+    actor.userId = USER;
+    expect((await edit({ text: 'theirs' })).status).toBe(404);
   });
 });
 

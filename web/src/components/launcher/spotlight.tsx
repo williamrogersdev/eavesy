@@ -40,6 +40,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useLayoutEffect,
 } from 'react';
 import {
   askEavesy,
@@ -95,6 +96,9 @@ import { cn, formatDuration } from '@/lib/utils';
 /* -------------------------------------------------------------------------- */
 /*  Spotlight Row & Action Models                                              */
 /* -------------------------------------------------------------------------- */
+
+/** A quick note grows to about eight lines, then scrolls inside. */
+const NOTE_FIELD_MAX = 200;
 
 type SectionKey =
   | 'live'
@@ -421,7 +425,14 @@ export function Spotlight() {
   // Bumped when captures change, so the capture search runs again.
   const [capturesStamp, setCapturesStamp] = useState(0);
 
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  // A quick note is written in a field that wraps and grows, so a long one stays readable.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!(el instanceof HTMLTextAreaElement)) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, NOTE_FIELD_MAX)}px`;
+  }, [openMode, query]);
   const actionsInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileSearchSeq = useRef(0);
@@ -1417,6 +1428,13 @@ export function Spotlight() {
         return;
       }
 
+      // Writing a note: the arrows move through its lines, ⇧Return starts a new
+      // line, and once it has several lines Return does too (⌘Return saves).
+      if (openMode === 'note' && e.target === inputRef.current) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return;
+        if (e.key === 'Enter' && !composing && (e.shiftKey || e.altKey || (query.includes('\n') && !meta))) return;
+      }
+
       // Tab from the search box moves into the selected result's own actions.
       if (e.key === 'Tab' && !e.shiftKey && !meta && e.target === inputRef.current) {
         e.preventDefault();
@@ -1536,21 +1554,70 @@ export function Spotlight() {
         {/* Top Search Bar */}
         <header
           data-tauri-drag-region
-          className="flex h-[54px] shrink-0 items-center gap-3 border-b border-[var(--sp-border-subtle)] px-4"
+          className={cn(
+            'flex shrink-0 gap-3 border-b border-[var(--sp-border-subtle)] px-4',
+            openMode === 'note' ? 'min-h-[54px] items-start py-[15px]' : 'h-[54px] items-center',
+          )}
         >
           <span
             data-tauri-drag-region
             className="grid h-6 w-6 shrink-0 place-items-center text-muted-foreground"
             aria-hidden="true"
           >
-            <Search className="h-[18px] w-[18px]" strokeWidth={2.2} />
+            {openMode === 'note'
+              ? <StickyNote className="h-[18px] w-[18px]" strokeWidth={2.2} />
+              : <Search className="h-[18px] w-[18px]" strokeWidth={2.2} />}
           </span>
           <label htmlFor={inputId} className="sr-only">
             {openMode === 'note' ? 'Write a note' : 'Search your captures, apps and files'}
           </label>
+          {openMode === 'note' ? (
+          <textarea
+            id={inputId}
+            ref={inputRef as React.RefObject<HTMLTextAreaElement>}
+            rows={1}
+            aria-multiline="true"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-activedescendant={currentRow ? `sp-opt-${selected}` : undefined}
+            aria-autocomplete="list"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+              if (e.target.value) setSavedNote(null);
+            }}
+            placeholder="Write a note"
+            onPaste={(e) => {
+              const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
+              // A note copied from a spreadsheet or a document brings a picture of itself along: the note wins.
+              // Beside a picture, one short line is its name or its link, so the picture is what is kept.
+              const text = e.clipboardData.getData('text/plain');
+              if (wordsOverFiles(text, e.clipboardData.files)) {
+                e.preventDefault();
+                // The note keeps its own line breaks: this field shows them.
+                const { selectionStart, selectionEnd } = e.currentTarget;
+                setQuery(query.slice(0, selectionStart ?? query.length) + text.trim() + query.slice(selectionEnd ?? query.length));
+                setSelected(0);
+                return;
+              }
+              if (!desktop || images.length === 0) return;
+              e.preventDefault();
+              runTask(async () => {
+                for (const image of images) await saveImage(image);
+                flash(images.length === 1 ? 'Saved image' : `Saved ${images.length} images`);
+              }, 'Couldn’t save that image');
+            }}
+            spellCheck
+            autoComplete="off"
+            autoCapitalize="sentences"
+            className="min-w-0 flex-1 resize-none bg-transparent text-[16px] font-normal leading-6 tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
+          />
+          ) : (
           <input
             id={inputId}
-            ref={inputRef}
+            ref={inputRef as React.RefObject<HTMLInputElement>}
             type="text"
             role="combobox"
             aria-expanded="true"
@@ -1590,6 +1657,7 @@ export function Spotlight() {
             autoCapitalize="off"
             className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
+          )}
           {query && (
             <button
               type="button"
@@ -1649,7 +1717,7 @@ export function Spotlight() {
           {rows.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
               {openMode === 'note' ? <StickyNote className="h-6 w-6 opacity-40" /> : <Search className="h-6 w-6 opacity-40" />}
-              <p>{openMode === 'note' ? 'Press Return to save a note' : filesLoading ? 'Searching…' : `No matches for “${query}”`}</p>
+              <p>{openMode === 'note' ? 'Return saves the note. Shift-Return starts a new line.' : filesLoading ? 'Searching…' : `No matches for “${query}”`}</p>
             </div>
           )}
 
@@ -1665,6 +1733,11 @@ export function Spotlight() {
                     <span className="text-[11px] font-semibold text-[var(--ev-ink-3)]" style={{ font: 'var(--ev-t-small)' }}>
                       {openMode === 'note' ? 'Quick note' : SECTION_TITLES[row.section]}
                     </span>
+                    {openMode === 'note' && (
+                      <span className="text-[10px] text-muted-foreground/70">
+                        {query.includes('\n') ? '⌘↵ saves · ↵ new line' : '↵ saves · ⇧↵ new line'}
+                      </span>
+                    )}
                     {row.section === 'files' && filesLoading && (
                       <span className="text-[10px] text-muted-foreground/70">Searching…</span>
                     )}

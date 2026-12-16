@@ -4,6 +4,7 @@ import { Link } from '@/components/ui/app-link';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { useState } from 'react';
 import { TranscriptPanel } from '@/components/transcript/transcript-panel';
+import { NotePanel } from '@/components/notes/note-panel';
 import { useCapture } from '@/lib/api/use-captures';
 import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
@@ -20,7 +21,12 @@ export const Route = createFileRoute('/app/captures/$id')({
 function CaptureDetailPage() {
   const { id } = Route.useParams();
   const router = useRouter();
-  const { data, loading, error } = useCapture(id);
+  const { data: loaded, loading, error, reload } = useCapture(id);
+  // What the note's editor last saved, until the page reads the note again.
+  const [noteEdit, setNoteEdit] = useState<{ id: string; text: string; updatedAt: number | null } | null>(null);
+  const data = loaded && noteEdit?.id === loaded.id
+    ? { ...loaded, transcript: noteEdit.text, updatedAt: noteEdit.updatedAt ?? loaded.updatedAt }
+    : loaded;
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -103,6 +109,8 @@ function CaptureDetailPage() {
                   onSaved={(next) => {
                     setProjectOverride(next);
                     refreshLibrary();
+                    // Filing moves the note's change time: the editor starts from the new one.
+                    if (data.kind === 'note') { setNoteEdit(null); reload(); }
                   }}
                 />
               </p>
@@ -223,12 +231,25 @@ function CaptureDetailPage() {
             </div>
           )}
 
-          <TranscriptPanel
+          {data.kind === 'note' && data.captureMode !== 'context_snapshot' && data.transcript?.trim() ? (
+            <NotePanel
+              id={id}
+              text={data.transcript}
+              updatedAt={data.updatedAt ?? null}
+              onSaved={(text, updatedAt) => {
+                setNoteEdit({ id, text, updatedAt });
+                refreshLibrary();
+                // The size and change time on the page follow the saved text.
+                reload();
+              }}
+              onReload={() => { setNoteEdit(null); reload(); }}
+            />
+          ) : <TranscriptPanel
             title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? (data.captureMode === 'context_snapshot' ? 'Context Markdown' : 'Note') : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}
-          />
+          />}
         </>
       )}
     </AppPage>

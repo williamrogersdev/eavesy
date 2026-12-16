@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isRecord } from '@/lib/json';
 import { createResource } from './shared-resource';
 
@@ -28,6 +28,8 @@ export interface CaptureItem {
   contextMd?: string | null;
   /** The project it is filed under. */
   folderId?: string | null;
+  /** When it last changed: what a note's editor starts from. */
+  updatedAt?: number | null;
   /** Where it was made: 'web' also covers notes an assistant saved. */
   source?: string | null;
   /** A note's opening lines (list only). */
@@ -49,10 +51,13 @@ export function useCapture(id: string) {
   const [data, setData] = useState<CaptureItem | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
+  // Bumped to read the capture again without blanking the page.
+  const [version, setVersion] = useState(0);
+  const loadedId = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    if (loadedId.current !== id) setLoading(true);
     setError(null);
     fetch(`/api/captures/${id}`)
       .then(async (r) => {
@@ -63,7 +68,10 @@ export function useCapture(id: string) {
       .then((json) => {
         const capture = parseCaptureItem(json);
         if (!capture) throw new Error('Server returned an invalid capture');
-        if (!cancelled) setData(capture);
+        if (!cancelled) {
+          loadedId.current = id;
+          setData(capture);
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) setError(asError(error));
@@ -74,9 +82,10 @@ export function useCapture(id: string) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, version]);
 
-  return { data, loading, error };
+  const reload = useCallback(() => setVersion((n) => n + 1), []);
+  return { data, loading, error, reload };
 }
 
 export function parseCaptureList(value: unknown): CaptureItem[] {
@@ -128,6 +137,7 @@ function parseCaptureItem(value: unknown): CaptureItem | null {
     source: nullableString(value.source),
     excerpt: nullableString(value.excerpt),
     createdAt: value.createdAt,
+    updatedAt: nullableNumber(value.updatedAt),
   };
 }
 
@@ -156,4 +166,29 @@ function nullableNumber(value: unknown): number | null {
 
 function nullableString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+export type SaveNoteResult =
+  | { ok: true; updatedAt: number | null }
+  | { ok: false; reason: 'conflict' | 'too_large' | 'failed'; message: string };
+
+/** Saves a note's text. A note changed elsewhere since `ifUpdatedAt` is not overwritten. */
+export async function saveNoteText(id: string, text: string, ifUpdatedAt?: number | null): Promise<SaveNoteResult> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/captures/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, ...(typeof ifUpdatedAt === 'number' ? { ifUpdatedAt } : {}) }),
+    });
+  } catch {
+    return { ok: false, reason: 'failed', message: 'Couldn’t reach Eavesy. Your changes are still here.' };
+  }
+  if (res.status === 409) {
+    return { ok: false, reason: 'conflict', message: 'This note was changed somewhere else while you were editing.' };
+  }
+  if (res.status === 413) return { ok: false, reason: 'too_large', message: 'That note is too long (over 1 MB).' };
+  if (!res.ok) return { ok: false, reason: 'failed', message: `Couldn’t save (${res.status}). Your changes are still here.` };
+  const json: unknown = await res.json().catch(() => null);
+  return { ok: true, updatedAt: isRecord(json) && typeof json.updatedAt === 'number' ? json.updatedAt : null };
 }

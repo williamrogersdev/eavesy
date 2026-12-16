@@ -1464,6 +1464,16 @@ export async function snippetsRequest<T>(method: 'GET' | 'PUT' | 'DELETE', body?
   return result as T;
 }
 
+/**
+ * Saves new text for a note the user wrote. The same store write that brings in
+ * an edit from another Mac, so it syncs like one; a note is not dictation, so
+ * nothing in it teaches the dictionary.
+ */
+export async function saveNoteEdit(id: string, text: string): Promise<void> {
+  if (!isDesktop()) throw new Error('Notes are edited in the Eavesy app.');
+  await invoke('save_preview_transcript', { sessionId: id, text, learn: false });
+}
+
 export async function correctTranscript(id: string, original: string, corrected: string): Promise<{ learned: number; warning?: string }> {
   if (isDesktop()) return invoke('correct_recording', { id, original, corrected });
   return dictionaryRequest('POST', { dictationId: id, original, corrected });
