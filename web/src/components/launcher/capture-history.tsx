@@ -89,7 +89,7 @@ export type AskAbout = (id: string, load: () => Promise<AskCapture>) => void;
 const NO_IDS: ReadonlySet<string> = new Set();
 /** Why a note says "Not synced": the server refused its latest edit for good. */
 const UNSYNCED_HINT =
-  'Eavesy did not save this edit: the note may have been deleted elsewhere, or it is too large. It is kept on this Mac only; edit the note to try again.';
+  'Eavesy did not save this edit: the note may have been deleted elsewhere, or it is too large. The text is kept on this Mac only.';
 
 const ICON: Record<Recording['source'], LucideIcon> = {
   mic: AudioLines,

@@ -320,7 +320,7 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<bool, String>
         state.pulled.remove(id);
         state.origins.remove(id);
         state.edited.remove(id);
-        state.unsent_edits.remove(id);
+        // unsent_edits is kept: undismiss restores the note, and a deleted note is not listed.
         state.dismissed.insert(id.to_string());
     })?;
     Ok(true)
