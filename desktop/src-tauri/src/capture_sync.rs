@@ -147,6 +147,16 @@ struct SyncState {
     /// here was last synced as its `note.md`.
     #[serde(default)]
     note_hashes: BTreeMap<String, String>,
+    /// Edits the server refused for good (no such note, too large, not a note),
+    /// by the hash of the refused text: not sent again unless the text changes.
+    /// The hash is never recorded as synced, so the edit is never overwritten.
+    #[serde(default)]
+    unsent_edits: BTreeMap<String, String>,
+    /// A note whose edit here met a newer one elsewhere, by the hash of this
+    /// Mac's text, once that text is safe in a note of its own: a pass cut short
+    /// before the note took the newer text does not copy it twice.
+    #[serde(default)]
+    conflict_copies: BTreeMap<String, String>,
     /// When every shared note was last checked for an edit not yet sent.
     #[serde(default)]
     edits_swept_at: Option<i64>,
@@ -302,15 +312,24 @@ pub fn undismiss<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String>
 /// back sooner when more are waiting.
 pub(crate) async fn run<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root: &Path) -> Result<usize> {
     let sent = upload(app, api, token).await?;
-    let edits_sent = send_edits(app, api, token).await?;
+    let edits_sent = send_edits(app, api, token, root).await?;
     let arrived = pull(app, api, token, root).await?;
     let edits_in = pull_edits(app, api, token).await?;
     Ok(sent + edits_sent + arrived + edits_in)
 }
 
-/// Notes edited here to send this pass, each with its text now.
+/// A note edited here, to send this pass.
+struct EditItem {
+    recording: StoredRecording,
+    /// Its text now.
+    text: String,
+    /// The hash of the text the edit started from: what the server last had from, or gave, this Mac.
+    base: Option<String>,
+}
+
+/// Notes edited here to send this pass.
 struct EditPlan {
-    items: Vec<(StoredRecording, String)>,
+    items: Vec<EditItem>,
 }
 
 /// The edited notes to send this pass, or `None` while the server asked us to
@@ -353,11 +372,18 @@ fn plan_edits<R: Runtime>(app: &AppHandle<R>, credential: &str, now: i64) -> Res
             settled.push(id.clone());
             continue;
         };
-        if synced_hash(&state, &recording).as_deref() == Some(text_hash(&text).as_str()) {
+        let hash = text_hash(&text);
+        let base = synced_hash(&state, &recording);
+        if base.as_deref() == Some(hash.as_str()) {
             settled.push(id.clone());
             continue;
         }
-        items.push((recording, text));
+        // Refused for good: kept here, sent again only once it changes.
+        if state.unsent_edits.get(id) == Some(&hash) {
+            settled.push(id.clone());
+            continue;
+        }
+        items.push(EditItem { recording, text, base });
     }
     let swept = sweep && complete;
     if !settled.is_empty() || swept {
@@ -374,7 +400,12 @@ fn plan_edits<R: Runtime>(app: &AppHandle<R>, credential: &str, now: i64) -> Res
 }
 
 /// Sends the new text of notes edited on this Mac. Returns how many went up.
-async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str) -> Result<usize> {
+///
+/// A note's text is recorded as synced only when the server took it. An edit
+/// that started from text the server no longer has (an agent added to the
+/// note, or it was edited elsewhere) overwrites nothing: this Mac's text is
+/// kept as a note of its own and the note takes the server's text.
+async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root: &Path) -> Result<usize> {
     let now = now_ms();
     let credential = fingerprint(token);
     let plan = {
@@ -384,19 +415,45 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str) -> R
     };
     let Some(plan) = plan else { return Ok(0) };
     let mut sent = 0;
-    for (recording, text) in plan.items {
-        let id = recording.id.clone();
-        let hash = text_hash(&text);
-        let recorded = match put_note(api, token, &id, &text).await {
+    for item in plan.items {
+        let id = item.recording.id.clone();
+        let hash = text_hash(&item.text);
+        match put_note(api, token, &id, &item.text, item.base.as_deref()).await {
             // The hash is recorded, not the queue cleared: an edit made since
             // this text was read is then sent next pass.
-            Ok(true) => {
+            Ok(PutOutcome::Taken) => {
                 sent += 1;
-                hash
+                let app = app.clone();
+                crate::sync::blocking(move || {
+                    update_state(&app, |state| {
+                        state.unsent_edits.remove(&id);
+                        state.conflict_copies.remove(&id);
+                        state.note_hashes.insert(id, hash)
+                    })
+                })
+                .await?;
             }
             // The server has no such note (deleted elsewhere) or won't take this
-            // text: never sent again unless it changes once more.
-            Ok(false) => hash,
+            // text: not sent again unless it changes, and never taken as synced,
+            // so nothing from elsewhere is written over it.
+            Ok(PutOutcome::Refused) => {
+                tracing::warn!(%id, "capture sync: the server refused a note edit; it stays on this Mac");
+                let app = app.clone();
+                crate::sync::blocking(move || update_state(&app, |state| state.unsent_edits.insert(id, hash))).await?;
+            }
+            Ok(PutOutcome::Conflict { text, sha256 }) => {
+                let (app, root) = (app.clone(), root.to_path_buf());
+                let recording = item.recording.clone();
+                let mine = item.text.clone();
+                let kept = crate::sync::blocking(move || keep_both(&app, &root, &recording, &mine, &hash, &text, &sha256)).await;
+                match kept {
+                    Ok(()) => sent += 1,
+                    Err(error) => {
+                        tracing::warn!(%id, "capture sync: could not keep both sides of a note edit: {error}");
+                        FAILED.mark(&id);
+                    }
+                }
+            }
             Err(error) if error.downcast_ref::<crate::sync::Unauthorized>().is_some() => return Err(error),
             Err(error) if error.downcast_ref::<RateLimited>().is_some() || error.downcast_ref::<Refused>().is_some() => {
                 let pause = error.downcast_ref::<RateLimited>().map(|limited| limited.0);
@@ -413,39 +470,134 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str) -> R
             Err(error) => {
                 tracing::warn!(%id, "capture sync: could not send a note edit: {error:#}");
                 FAILED.mark(&id);
-                continue;
             }
-        };
-        let app = app.clone();
-        crate::sync::blocking(move || update_state(&app, |state| state.note_hashes.insert(id, recorded))).await?;
+        }
     }
     Ok(sent)
 }
 
-/// Replaces the note's text on the server. `Ok(false)` when the server never
-/// will take it: it has no such note, or refuses the text.
-async fn put_note(api: &Api, token: &str, id: &str, text: &str) -> Result<bool> {
-    let response = api
+/// What the server did with a note edit.
+#[derive(Debug, PartialEq)]
+enum PutOutcome {
+    Taken,
+    /// Never will take it: no such note, or not this text.
+    Refused,
+    /// The note changed since this Mac last had it: its text and hash now.
+    Conflict { text: String, sha256: String },
+}
+
+#[derive(Deserialize)]
+struct ConflictBody {
+    text: String,
+    sha256: String,
+}
+
+/// Replaces the note's text on the server, only if it is still `base`.
+async fn put_note(api: &Api, token: &str, id: &str, text: &str, base: Option<&str>) -> Result<PutOutcome> {
+    let mut request = api
         .client
         .put(api.url("/api/devices/captures"))
         .bearer_auth(token)
         .timeout(upload_timeout(text.len() as u64))
         .header("content-type", NOTE_TYPE)
-        .header("x-client-capture-id", id)
-        .body(text.to_string())
-        .send()
-        .await
-        .context("send note edit")?;
+        // The Mac's own id for a note it made, the server's for one it brought in.
+        .header("x-client-capture-id", id);
+    if let Some(base) = base {
+        request = request.header("x-base-sha256", base);
+    }
+    let response = request.body(text.to_string()).send().await.context("send note edit")?;
     let status = response.status();
     if status.is_success() {
-        return Ok(true);
+        return Ok(PutOutcome::Taken);
     }
     match status.as_u16() {
-        400 | 404 | 413 | 415 => Ok(false),
+        400 | 404 | 413 | 415 => Ok(PutOutcome::Refused),
+        // With the text that is there now. Without it the note was being edited at
+        // that very moment: sent again next pass.
+        409 => match response.json::<ConflictBody>().await {
+            Ok(now) if text_hash(&now.text) == now.sha256 => Ok(PutOutcome::Conflict { text: now.text, sha256: now.sha256 }),
+            _ => Err(anyhow!("the note was being changed elsewhere; trying again later")),
+        },
         429 => Err(anyhow!(RateLimited(retry_after(&response, now_ms())))),
         403 => Err(anyhow!(Refused)),
         _ => Err(crate::sync::http_error("send note edit", response).await),
     }
+}
+
+/// This Mac's edit met a newer one elsewhere. Neither is written over: this
+/// Mac's text becomes a note of its own, sent up like any new note, then the
+/// note takes the server's text. Run again after a failure, it copies once.
+fn keep_both<R: Runtime>(
+    app: &AppHandle<R>,
+    root: &Path,
+    recording: &StoredRecording,
+    mine: &str,
+    mine_hash: &str,
+    theirs: &str,
+    theirs_hash: &str,
+) -> Result<(), String> {
+    let id = recording.id.as_str();
+    let copied = load_state(app)?.conflict_copies.get(id).is_some_and(|hash| hash == mine_hash);
+    if !copied && mine_hash != theirs_hash {
+        let title = format!("{} (this Mac's version)", recording.title.trim());
+        let copy = write_local_note(app, root, &title, mine)?;
+        tracing::info!(%id, %copy, "capture sync: kept this Mac's edit as its own note; the note took the newer text");
+        update_state(app, |state| state.conflict_copies.insert(id.to_string(), mine_hash.to_string()))?;
+    }
+    take_server_text(app, id, theirs, theirs_hash)?;
+    update_state(app, |state| {
+        state.conflict_copies.remove(id);
+        state.unsent_edits.remove(id);
+    })?;
+    if let Err(error) = app.emit("recordings:updated", ()) {
+        tracing::warn!("capture sync: could not announce a kept edit: {error}");
+    }
+    Ok(())
+}
+
+/// Puts the server's text into the note here, recorded as synced first so the
+/// save's own edit mark finds nothing to send back.
+fn take_server_text<R: Runtime>(app: &AppHandle<R>, id: &str, text: &str, hash: &str) -> Result<(), String> {
+    let before = update_state(app, |state| state.note_hashes.insert(id.to_string(), hash.to_string()))?;
+    if let Err(error) = store::save_preview_transcript(app, id, text) {
+        // Put back, or this Mac's older text would look like it was synced.
+        update_state(app, |state| match before {
+            Some(before) => state.note_hashes.insert(id.to_string(), before),
+            None => state.note_hashes.remove(id),
+        })?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// A new note in this Mac's history, as if typed here: it uploads on the next pass.
+fn write_local_note<R: Runtime>(app: &AppHandle<R>, root: &Path, title: &str, text: &str) -> Result<String, String> {
+    let now = chrono::Utc::now();
+    let folder = fs_writer::allocate_recording_folder(root, title, now)?;
+    let recording = StoredRecording {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: title.to_string(),
+        started_at_ms: now.timestamp_millis(),
+        duration_sec: 0,
+        source: "note".into(),
+        status: "complete".into(),
+        summary: None,
+        transcript: Some(text.to_string()),
+        notes: None,
+        has_audio: false,
+        has_video: false,
+        folder_path: Some(folder.to_string_lossy().into_owned()),
+    };
+    let written = std::fs::write(folder.join("note.md"), text)
+        .map_err(|error| error.to_string())
+        .and_then(|()| serde_json::to_vec_pretty(&recording).map_err(|error| error.to_string()))
+        .and_then(|json| std::fs::write(folder.join("capture.json"), json).map_err(|error| error.to_string()))
+        .and_then(|()| store::append(app, recording.clone()));
+    if let Err(error) = written {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(error);
+    }
+    Ok(recording.id)
 }
 
 /// Brings in edits made on the user's other devices to notes this Mac has.
@@ -539,16 +691,7 @@ async fn apply_edit<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, chan
             update_state(&app, |state| state.note_hashes.insert(id.clone(), hash))?;
             return Ok(false);
         }
-        // Recorded first, so the save's own edit mark finds nothing to send back.
-        let before = update_state(&app, |state| state.note_hashes.insert(id.clone(), hash))?;
-        if let Err(error) = store::save_preview_transcript(&app, &id, &text) {
-            // Put back, or this Mac's older text would look like an edit to send.
-            update_state(&app, |state| match before {
-                Some(before) => state.note_hashes.insert(id.clone(), before),
-                None => state.note_hashes.remove(&id),
-            })?;
-            return Err(error);
-        }
+        take_server_text(&app, &id, &text, &hash)?;
         Ok(true)
     })
     .await
@@ -1279,7 +1422,7 @@ mod tests {
         let server = MockServer::start().await;
         let id = uploaded_note(handle, &root, &server, "first").await;
         let api = Api::new(server.uri()).unwrap();
-        assert_eq!(send_edits(handle, &api, "token").await.unwrap(), 0, "nothing edited yet");
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "nothing edited yet");
 
         store::save_preview_transcript(handle, &id, "first, then more").unwrap();
         assert!(load_state(handle).unwrap().edited.contains(&id));
@@ -1293,8 +1436,8 @@ mod tests {
             .mount(&server)
             .await;
 
-        assert_eq!(send_edits(handle, &api, "token").await.unwrap(), 1);
-        assert_eq!(send_edits(handle, &api, "token").await.unwrap(), 0, "already sent");
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1);
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "already sent");
         assert!(!load_state(handle).unwrap().edited.contains(&id));
     }
 
@@ -1319,7 +1462,7 @@ mod tests {
         let state = load_state(handle).unwrap();
         assert_eq!(state.note_changes_since, Some(1_700_000_500_000));
         assert_eq!(state.note_changes_after.as_deref(), Some("cap_1"));
-        assert_eq!(send_edits(handle, &api, "token").await.unwrap(), 0, "not sent back");
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "not sent back");
         assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0, "already here");
     }
 
@@ -1338,6 +1481,188 @@ mod tests {
         assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0);
         assert_eq!(store::get(handle, &id).unwrap().unwrap().transcript.as_deref(), Some("edited here"));
         assert!(load_state(handle).unwrap().edited.contains(&id), "still to send");
+    }
+
+    /// A note made on the server (by an agent, the web app or another Mac) and brought in here: no id of this Mac's own.
+    fn server_note(handle: &AppHandle<MockRuntime>, root: &Path, id: &str, text: &str) {
+        note(handle, root, id, text);
+        update_state(handle, |state| state.pulled.insert(id.to_string())).unwrap();
+    }
+
+    fn sha(text: &str) -> String {
+        text_hash(text)
+    }
+
+    fn notes_titled(handle: &AppHandle<MockRuntime>, title: &str) -> Vec<StoredRecording> {
+        store::ids(handle).unwrap().into_iter().filter_map(|id| store::get(handle, &id).unwrap()).filter(|recording| recording.title == title).collect()
+    }
+
+    /// A server id of its own for each test: the retry gate is shared by tests running at once.
+    fn server_id() -> String {
+        format!("cap_{}", &uuid::Uuid::new_v4().simple().to_string().to_uppercase()[..26])
+    }
+
+    #[tokio::test]
+    async fn an_edit_to_a_note_from_the_server_goes_up_by_its_server_id_from_the_text_it_started_from() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        server_note(handle, &root, server_id.as_str(), "from the agent");
+        store::save_preview_transcript(handle, server_id.as_str(), "from the agent, then the Mac").unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/devices/captures"))
+            .and(header("x-client-capture-id", server_id.as_str()))
+            .and(header("x-base-sha256", sha("from the agent").as_str()))
+            .and(wiremock::matchers::body_string("from the agent, then the Mac"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": server_id, "updatedAt": 2 })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1);
+        assert_eq!(load_state(handle).unwrap().note_hashes.get(server_id.as_str()), Some(&sha("from the agent, then the Mac")));
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "sent once");
+    }
+
+    #[tokio::test]
+    async fn an_edit_the_server_refuses_is_never_taken_as_synced_or_written_over() {
+        for status in [400_u16, 404, 413, 415] {
+            let (app, scratch) = app();
+            let handle = app.handle();
+            let root = scratch.0.join("Recordings");
+            let server_id = server_id();
+            server_note(handle, &root, server_id.as_str(), "first");
+            store::save_preview_transcript(handle, server_id.as_str(), "edited here").unwrap();
+            let server = MockServer::start().await;
+            Mock::given(method("PUT")).and(path("/api/devices/captures")).respond_with(ResponseTemplate::new(status)).expect(1).mount(&server).await;
+            let api = Api::new(server.uri()).unwrap();
+
+            assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "{status}");
+            let state = load_state(handle).unwrap();
+            assert_ne!(state.note_hashes.get(server_id.as_str()), Some(&sha("edited here")), "{status}: not synced");
+            assert_eq!(state.unsent_edits.get(server_id.as_str()), Some(&sha("edited here")), "{status}");
+            assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "{status}: not sent again unchanged");
+
+            // A change from elsewhere does not write over it.
+            Mock::given(method("GET")).and(path("/api/devices/captures")).respond_with(listing(serde_json::json!([{ "id": server_id, "clientCaptureId": null, "title": "Note", "contentType": "text/markdown", "createdAt": 1_700_000_000_000_i64, "updatedAt": 1_700_000_900_000_i64 }]))).mount(&server).await;
+            Mock::given(method("GET")).and(path(format!("/api/devices/captures/{server_id}"))).respond_with(ResponseTemplate::new(200).set_body_bytes(b"agent appended".to_vec())).mount(&server).await;
+            assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0, "{status}");
+            assert_eq!(store::get(handle, server_id.as_str()).unwrap().unwrap().transcript.as_deref(), Some("edited here"), "{status}");
+
+            // Changed again, it is sent again.
+            store::save_preview_transcript(handle, server_id.as_str(), "edited here, twice").unwrap();
+            server.reset().await;
+            Mock::given(method("PUT")).and(path("/api/devices/captures")).respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
+            assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1, "{status}");
+            assert!(load_state(handle).unwrap().unsent_edits.is_empty(), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_met_a_newer_one_keeps_both_and_copies_once() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        server_note(handle, &root, server_id.as_str(), "# Log\n\nFirst pass.");
+        store::save_preview_transcript(handle, server_id.as_str(), "# Log\n\nFirst pass, corrected.").unwrap();
+        let theirs = "# Log\n\nFirst pass.\n\nSecond pass.\n";
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/devices/captures"))
+            .and(header("x-base-sha256", sha("# Log\n\nFirst pass.").as_str()))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({ "error": "conflict", "text": theirs, "sha256": sha(theirs), "updatedAt": 5 })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1);
+        // The note holds the newer text, synced; this Mac's edit is a note of its own, still to upload.
+        assert_eq!(store::get(handle, server_id.as_str()).unwrap().unwrap().transcript.as_deref(), Some(theirs));
+        let state = load_state(handle).unwrap();
+        assert_eq!(state.note_hashes.get(server_id.as_str()), Some(&sha(theirs)));
+        assert!(state.conflict_copies.is_empty());
+        let copies = notes_titled(handle, "Note (this Mac's version)");
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].transcript.as_deref(), Some("# Log\n\nFirst pass, corrected."));
+        let folder = PathBuf::from(copies[0].folder_path.as_deref().unwrap());
+        assert_eq!(std::fs::read_to_string(folder.join("note.md")).unwrap(), "# Log\n\nFirst pass, corrected.");
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "nothing more to send for the note");
+    }
+
+    #[tokio::test]
+    async fn a_conflict_cut_short_after_the_copy_does_not_copy_twice() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        server_note(handle, &root, server_id.as_str(), "base");
+        store::save_preview_transcript(handle, server_id.as_str(), "mine").unwrap();
+        // The copy was made, then the app quit before the note took the newer text.
+        write_local_note(handle, &root, "Note (this Mac's version)", "mine").unwrap();
+        update_state(handle, |state| state.conflict_copies.insert(server_id.clone(), sha("mine"))).unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({ "text": "theirs", "sha256": sha("theirs") })))
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1);
+        assert_eq!(notes_titled(handle, "Note (this Mac's version)").len(), 1);
+        assert_eq!(store::get(handle, server_id.as_str()).unwrap().unwrap().transcript.as_deref(), Some("theirs"));
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_could_not_go_up_stays_to_send_and_is_never_taken_as_synced() {
+        let responses = [
+            ResponseTemplate::new(409).set_body_json(serde_json::json!({ "error": "note is being edited elsewhere" })),
+            // A conflict body that does not hash to its text is not trusted.
+            ResponseTemplate::new(409).set_body_json(serde_json::json!({ "text": "theirs", "sha256": "0".repeat(64) })),
+            ResponseTemplate::new(500),
+            ResponseTemplate::new(429).insert_header("retry-after", "60"),
+            ResponseTemplate::new(403),
+        ];
+        for (n, response) in responses.into_iter().enumerate() {
+            let (app, scratch) = app();
+            let handle = app.handle();
+            let root = scratch.0.join("Recordings");
+            let server_id = server_id();
+            server_note(handle, &root, server_id.as_str(), "base");
+            store::save_preview_transcript(handle, server_id.as_str(), "mine").unwrap();
+            let server = MockServer::start().await;
+            Mock::given(method("PUT")).respond_with(response).mount(&server).await;
+            let api = Api::new(server.uri()).unwrap();
+
+            assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "case {n}");
+            let state = load_state(handle).unwrap();
+            assert!(state.edited.contains(server_id.as_str()), "case {n}: still to send");
+            assert_eq!(state.note_hashes.get(server_id.as_str()), None, "case {n}: not synced");
+            assert!(state.unsent_edits.is_empty() && state.conflict_copies.is_empty(), "case {n}");
+            assert_eq!(store::get(handle, server_id.as_str()).unwrap().unwrap().transcript.as_deref(), Some("mine"), "case {n}");
+            assert!(notes_titled(handle, "Note (this Mac's version)").is_empty(), "case {n}");
+            FAILED.forget(server_id.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_failure_leaves_the_edit_to_send() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server_id = server_id();
+        server_note(handle, &root, server_id.as_str(), "base");
+        store::save_preview_transcript(handle, server_id.as_str(), "mine").unwrap();
+        // Nothing listens there.
+        let api = Api::new("http://127.0.0.1:9".to_string()).unwrap();
+        assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0);
+        let state = load_state(handle).unwrap();
+        assert!(state.edited.contains(server_id.as_str()) && !state.note_hashes.contains_key(server_id.as_str()));
+        FAILED.forget(server_id.as_str());
     }
 
     #[tokio::test]
