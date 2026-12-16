@@ -1500,12 +1500,25 @@ pub fn choose_app(apps: &[MacApp], target: &str) -> AppChoice {
     let next = by_name.get(1).map_or(0.0, |(score, _)| *score);
     // Or it is inside one app's name ("gpt" in ChatGPT) and nothing else comes near.
     let alone = best >= 480.0 && best - next >= 250.0;
+    // Another app carries the name as a whole word: "word" is Microsoft Word as much as
+    // WordPress, and "code" Visual Studio Code as much as Code Runner. Asked, never guessed.
+    let rival = by_name.iter().skip(1).any(|(_, other)| has_word(&other.name, trimmed));
+    if rival {
+        let mut candidates = vec![app.clone()];
+        candidates.extend(others);
+        return AppChoice::Unclear { candidates };
+    }
     if alone || (best >= CLEAR_NAME_SCORE && best - next >= CLEAR_NAME_LEAD) {
         return AppChoice::Closest { app: app.clone(), others };
     }
     let mut candidates = vec![app.clone()];
     candidates.extend(others);
     AppChoice::Unclear { candidates }
+}
+
+/// Whether `word` is one of the words of `name`, ignoring case: "Word" in "Microsoft Word", not in "WordPress".
+fn has_word(name: &str, word: &str) -> bool {
+    name.split(|c: char| !c.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
 }
 
 /// What opening an app by name did, for a caller that cannot see the screen.
@@ -1850,6 +1863,50 @@ mod tests {
         assert!(matches!(choose_app(&apps, "tinyspeck"), AppChoice::Unclear { .. }));
         assert!(matches!(choose_app(&apps, "photoshop"), AppChoice::NotFound));
         assert!(matches!(choose_app(&apps, "   "), AppChoice::NotFound));
+    }
+
+    #[test]
+    fn a_name_another_app_carries_as_a_whole_word_is_asked_about_not_guessed() {
+        let apps = installed(&[
+            ("Visual Studio Code", "com.microsoft.VSCode"),
+            ("Xcode", "com.apple.dt.Xcode"),
+            ("Code Runner", "com.example.coderunner"),
+            ("Notes", "com.apple.Notes"),
+            ("Notion", "notion.id"),
+            ("Mail", "com.apple.mail"),
+            ("Mailspring", "com.mailspring.mailspring"),
+            ("Messages", "com.apple.MobileSMS"),
+            ("Messenger", "com.facebook.archon"),
+            ("Microsoft Teams", "com.microsoft.teams2"),
+            ("Microsoft Word", "com.microsoft.Word"),
+            ("WordPress", "com.automattic.wordpress"),
+            ("zoom.us", "us.zoom.xos"),
+            ("Terminal", "com.apple.Terminal"),
+            ("iTerm", "com.googlecode.iterm2"),
+        ]);
+        let chosen = |typed: &str| match choose_app(&apps, typed) {
+            AppChoice::Exact { app, .. } | AppChoice::Closest { app, .. } => Some(app.name),
+            _ => None,
+        };
+        let offered = |typed: &str| match choose_app(&apps, typed) {
+            AppChoice::Unclear { candidates } => candidates.into_iter().map(|a| a.name).collect::<Vec<_>>(),
+            other => panic!("{typed} should not pick an app: {other:?}"),
+        };
+
+        // An exact name always wins over a longer lookalike.
+        for (typed, app) in [("notes", "Notes"), ("mail", "Mail"), ("messages", "Messages"), ("terminal", "Terminal"), ("xcode", "Xcode")] {
+            assert_eq!(chosen(typed).as_deref(), Some(app), "{typed}");
+        }
+        // "word" starts WordPress, but is Microsoft Word's own name: both offered, neither opened.
+        let word = offered("word");
+        assert!(word.contains(&"Microsoft Word".to_string()) && word.contains(&"WordPress".to_string()), "{word:?}");
+        let code = offered("code");
+        assert!(code.contains(&"Visual Studio Code".to_string()) && code.contains(&"Code Runner".to_string()), "{code:?}");
+        assert!(matches!(choose_app(&apps, "microsoft"), AppChoice::Unclear { .. }));
+        assert_ne!(chosen("term").as_deref(), Some("iTerm"));
+        // A short name only one app carries still opens it.
+        assert_eq!(chosen("zoom").as_deref(), Some("zoom.us"));
+        assert_eq!(chosen("teams").as_deref(), Some("Microsoft Teams"));
     }
 
     #[test]
