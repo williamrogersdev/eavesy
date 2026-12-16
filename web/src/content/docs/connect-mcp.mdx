@@ -131,6 +131,7 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |
 | `save_note` | Save Markdown as a note in your library, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
+| `update_note` | Add to a note this same connection saved, or rewrite it. It cannot change notes you wrote or another connection saved. Needs write access. |
 | `update_action_item` | Mark an action item done or open again, by the recording's ID and the item's `index` from `get_action_items`. Needs write access. |
 | `set_project` | File a recording, note or capture under a project, or take it out of one. Needs write access. |
 | `rename` | Give a recording, dictation, note or capture a new title. Needs write access. |
@@ -216,6 +217,11 @@ there:
 - `save_note` keeps Markdown, such as a plan or a decision log, as a note.
   Without a `title`, the first line is used. Notes are up to 1 MB and count
   against your daily capture limit.
+- `update_note` adds a paragraph to the end of a note the same connection
+  saved, so an agent can keep one running log per project instead of many
+  notes. Rewriting the whole note needs the `updated_at` that `get` returned,
+  and is refused if you edited the note since. `get`, `search` and `recent`
+  show `saved_by` on notes an agent saved.
 - `update_action_item` ticks off an action item. It takes the recording's ID
   and the item's `index` from `get_action_items`. Pass the item's `text` too:
   if the list has changed since the agent read it, the call is refused rather

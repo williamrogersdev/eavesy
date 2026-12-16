@@ -22,6 +22,9 @@ What the user asked for: $ARGUMENTS
    - To keep and find again later: `save_note` on the `eavesy` MCP server,
      with a `title` like `Handoff: <task> (<date>)` and a `project` when the
      work belongs to one of theirs (`list_projects`).
+     For a log that continues an earlier one (`recent` with `kinds: ["note"]`
+     and the `project`; yours carry your connection's name in `saved_by`),
+     add to that note with `update_note` instead of saving another.
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
    - If no destination was requested, leave the draft in chat and ask where it should go.

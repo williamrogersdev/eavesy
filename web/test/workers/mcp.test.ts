@@ -242,6 +242,7 @@ describe('MCP scopes', () => {
     expect((await rpc(token, 'tools/list')).result?.tools?.map((tool) => tool.name)).toEqual([
       'send_to_my_devices',
       'save_note',
+      'update_note',
       'update_action_item',
       'set_project',
       'rename',
@@ -827,7 +828,7 @@ describe('MCP write tools', () => {
 
   it('are hidden from and refused to a read-only connection', async () => {
     const { token } = await mint();
-    for (const name of ['save_note', 'update_action_item', 'set_project', 'rename']) {
+    for (const name of ['save_note', 'update_note', 'update_action_item', 'set_project', 'rename']) {
       const refused = (await rpc(token, name, {})).result;
       expect(refused?.isError).toBe(true);
       expect(refused?.content?.[0]?.text).toContain('needs write access');
@@ -858,6 +859,43 @@ describe('MCP write tools', () => {
     expect((await call(token, 'save_note', { text: '#\n\n' + 'x'.repeat(100) })).title).toBe(`${'x'.repeat(79)}…`);
     const day = Math.floor(Date.now() / 86_400_000);
     expect(await row('SELECT count FROM rate_limits WHERE key = ?', `budget:user:capture:user_mcp:${day}`)).toEqual({ count: 3 });
+  });
+
+  it('add to or rewrite a note the connection saved, and leave everyone else’s alone', async () => {
+    const { token } = await mint(['write']);
+    const saved = await call(token, 'save_note', { text: '# Repackify log\n\nFirst pass done.', project: 'eavesy' });
+    const read = await call(token, 'get', { id: saved.id });
+    expect(read).toMatchObject({ saved_by: saved.saved_by, updated_at: expect.any(String), project: 'Eavesy' });
+    // It can tell its own notes from the list alone.
+    expect((await call(token, 'recent', { kinds: ['note'], project: 'eavesy' })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by: saved.saved_by })]);
+
+    const added = await call(token, 'update_note', { id: saved.id, text: 'Second pass: checkout audited.' });
+    expect(added).toMatchObject({ id: saved.id, kind: 'note', title: 'Repackify log', project: 'Eavesy', saved_by: saved.saved_by, url: saved.url });
+    const text = '# Repackify log\n\nFirst pass done.\n\nSecond pass: checkout audited.\n';
+    const after = (await row('SELECT transcript, r2_key, app_name, folder_id FROM captures WHERE id = ?', saved.id)) as { transcript: string; r2_key: string };
+    expect(after).toMatchObject({ transcript: text, app_name: saved.saved_by, folder_id: 'p1' });
+    expect(await (await testEnv.AUDIO_BUCKET.get(after.r2_key))?.text()).toBe(text);
+    expect(await testEnv.AUDIO_BUCKET.get(`users/user_mcp/captures/${saved.id}.md`)).toBeNull();
+    expect(await call(token, 'get', { id: saved.id })).toMatchObject({ text, updated_at: added.updated_at });
+
+    // A replace only goes through from the text as last read.
+    expect(await error(token, 'update_note', { id: saved.id, text: 'rewrite', mode: 'replace' })).toContain('replace needs if_updated_at');
+    expect(await error(token, 'update_note', { id: saved.id, text: 'rewrite', mode: 'replace', if_updated_at: read.updated_at })).toContain('Read it again');
+    const replaced = await call(token, 'update_note', { id: saved.id, text: '# Repackify log\n\nRewritten.', mode: 'replace', if_updated_at: added.updated_at });
+    expect(await call(token, 'get', { id: saved.id })).toMatchObject({ text: '# Repackify log\n\nRewritten.', updated_at: replaced.updated_at });
+
+    // The user's own note, another connection's note and anything that isn't a note are refused.
+    const insert = (id: string, source: string, appName: string | null) => testEnv.DB.prepare(
+      `INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, app_name, created_at, updated_at)
+       VALUES (?, 'user_mcp', 'note', 'note', ?, 'Mine', ?, 'text/markdown', 4, 'mine', 'complete', ?, 1, 1)`,
+    ).bind(id, source, `users/user_mcp/captures/${id}.md`, appName).run();
+    await insert('cap_users_own', 'mac', null);
+    await insert('cap_other_agent', 'web', 'Some other connection');
+    expect(await error(token, 'update_note', { id: 'cap_users_own', text: 'x' })).toContain('not saved by this connection');
+    expect(await error(token, 'update_note', { id: 'cap_other_agent', text: 'x' })).toContain('not saved by this connection');
+    expect(await error(token, 'update_note', { id: 'meet_one', text: 'x' })).toContain('No item has the id');
+    expect(await error(token, 'update_note', { id: saved.id, text: '  ' })).toBe('text is required');
+    expect(await row(`SELECT transcript FROM captures WHERE id = 'cap_users_own'`)).toEqual({ transcript: 'mine' });
   });
 
   it('refuse a note that is empty, too large or for a project that is not there, and store nothing', async () => {

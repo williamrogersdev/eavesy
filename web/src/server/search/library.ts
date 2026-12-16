@@ -87,7 +87,8 @@ export interface SearchHit {
   matchedIn: string[];
   /** 0 to 1, higher is better. 0 when listing. */
   score: number;
-  capture?: { captureMode: string; appName: string | null; windowTitle: string | null; pageUrl: string | null };
+  /** savedBy: for a note an assistant saved, the connection that saved it. */
+  capture?: { captureMode: string; appName: string | null; windowTitle: string | null; pageUrl: string | null; savedBy: string | null };
 }
 
 export interface Understood {
@@ -256,7 +257,8 @@ function meetingHit(row: MeetingRow, viewerId: string): SearchHit {
 const CAPTURE_COLUMNS = sql`
   ${captures.id} AS id, ${captures.userId} AS user_id, ${captures.kind} AS kind, ${captures.captureMode} AS capture_mode,
   ${captures.title} AS title, ${captures.durationSec} AS duration_sec, ${captures.folderId} AS folder_id,
-  ${captures.createdAt} AS created_at, ${captures.appName} AS app_name, ${captures.windowTitle} AS window_title, ${captures.pageUrl} AS page_url`;
+  ${captures.createdAt} AS created_at, ${captures.appName} AS app_name, ${captures.windowTitle} AS window_title, ${captures.pageUrl} AS page_url,
+  CASE WHEN ${captures.kind} = 'note' AND ${captures.source} = 'web' THEN ${captures.appName} END AS saved_by`;
 /** A note or context capture's text can run long, so a listing reads only its start. */
 const CAPTURE_OPENING = sql`substr(coalesce(nullif(trim(${captures.userNote}), ''), nullif(trim(${captures.selectedText}), ''), nullif(trim(${captures.transcript}), ''), ${captures.contextMd}), 1, ${EXCERPT_CHARS * 2})`;
 
@@ -270,6 +272,7 @@ interface CaptureRow {
   folder_id: string | null;
   created_at: number;
   app_name: string | null;
+  saved_by?: string | null;
   window_title: string | null;
   page_url: string | null;
   opening: string | null;
@@ -301,7 +304,7 @@ function captureHit(row: CaptureRow): SearchHit {
     excerpt: matchedIn.includes('notes') || matchedIn.includes('text') ? excerpt : clip(row.opening, EXCERPT_CHARS),
     matchedIn,
     score: 0,
-    capture: { captureMode: row.capture_mode, appName: row.app_name, windowTitle: row.window_title, pageUrl: row.page_url },
+    capture: { captureMode: row.capture_mode, appName: row.app_name, windowTitle: row.window_title, pageUrl: row.page_url, savedBy: row.saved_by ?? null },
   };
 }
 

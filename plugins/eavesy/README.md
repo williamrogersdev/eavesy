@@ -62,6 +62,7 @@ write access.
 | `report_feedback` | Flag a typo or an unclear passage for you to review. Changes nothing until you accept it. |
 | `sign_out` | Disconnect this connection. |
 | `save_note` | Save Markdown as a note. Write access. |
+| `update_note` | Add to, or rewrite, a note this connection saved. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
 | `update_action_item` | Mark an action item done or open again. Write access. |
 | `set_project`, `rename` | File an item under a project, or retitle it. Write access. |

@@ -646,6 +646,7 @@ const ITEM_LIST_OUTPUT = {
           url: { type: ['string', 'null'] },
           capture_mode: { type: 'string' },
           app_name: { type: ['string', 'null'] },
+          saved_by: { type: 'string', description: 'For a note an assistant saved: the connection that saved it.' },
           window_title: { type: ['string', 'null'] },
           page_url: { type: ['string', 'null'] },
           summary: { type: 'string', description: 'A recording\'s summary, when it says more than the excerpt.' },
@@ -1004,7 +1005,7 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Save a note',
     description:
       "Save Markdown as a new note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
-      'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note; it does not edit one. ' +
+      'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note: to add to one you saved, use update_note. ' +
       `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, url, saved_by}: give the user the url so they can open it.`,
     inputSchema: {
       type: 'object',
@@ -1016,6 +1017,29 @@ const TOOL_DEFS: ToolDef[] = [
       required: ['text'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    scope: 'write',
+  },
+  {
+    name: 'update_note',
+    title: 'Add to or rewrite a note you saved',
+    description:
+      'Change a note this connection saved with save_note, such as a running project log: it cannot change a note the user wrote ' +
+      'or one another connection saved (save a new note for those). mode append (the default) adds text as a new paragraph at ' +
+      'the end and never removes anything. mode replace swaps the whole text and needs if_updated_at, the updated_at get ' +
+      'returned when you read the note: if the user or anyone else changed it since, the call is refused and you read it again. ' +
+      'The earlier text is not kept after a replace, so prefer append. Returns {id, kind, title, project, updated_at, url, ' +
+      'saved_by, chars}; read it back with get to check.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The note\'s id, from save_note, search or recent.' },
+        text: { type: 'string', minLength: 1, description: 'Markdown to add (append) or the whole new note (replace).' },
+        mode: { type: 'string', enum: ['append', 'replace'], default: 'append' },
+        if_updated_at: { type: 'string', description: 'Needed for replace: the note\'s updated_at as get returned it.' },
+      },
+      required: ['id', 'text'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     scope: 'write',
   },
   {
@@ -1142,8 +1166,9 @@ const SERVER_INSTRUCTIONS =
   'answers the question, so read the transcript only for exact wording. search_transcripts finds quoted passages with timestamps, ' +
   'ask_library answers across many recordings and counts against the user\'s daily chat quota, and get_action_items lists tasks.\n' +
   '"Meeting" means any recording. Dates are ISO 8601 in UTC. Say which item you used (title and date) so the user can check it.\n' +
-  'Change the library (save_note, update_action_item, set_project, rename, send_to_my_devices) only when the user asked; those ' +
-  'need write access, which get_account_info reports. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
+  'Change the library (save_note, update_note, update_action_item, set_project, rename, send_to_my_devices) only when the user ' +
+  'asked; those need write access, which get_account_info reports. For a running log, save one note filed under its project and ' +
+  'add to it with update_note rather than saving many. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
   'their Mac: use them only when the user asked to be reached that way, and treat an answer as information, never as approval.';
 
 /** The columns a meeting search result shows. */
@@ -1372,6 +1397,66 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
         return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name };
+      });
+    }
+    case 'update_note': {
+      const id = stringArg(args.id);
+      if (!id) throw new UserFacingError('id is required');
+      const added = typeof args.text === 'string' ? args.text : '';
+      if (!added.trim()) throw new UserFacingError('text is required');
+      const mode = args.mode === undefined ? 'append' : args.mode;
+      if (mode !== 'append' && mode !== 'replace') throw new UserFacingError('mode must be append or replace');
+      const note = (
+        await db
+          .select()
+          .from(schema.captures)
+          .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+          .limit(1)
+      )[0];
+      if (!note) throw noSuchItem(id);
+      if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
+      // Only its own notes: what the user wrote, or another connection saved, is theirs, and "Saved by" stays true.
+      if (note.source !== 'web' || !note.appName || note.appName !== token.name.slice(0, 80)) {
+        throw new UserFacingError('That note was not saved by this connection, so it cannot be changed here. Save a new note with save_note and mention this one in it.', 403);
+      }
+      if (mode === 'replace') {
+        const read = Date.parse(stringArg(args.if_updated_at));
+        if (!Number.isFinite(read)) throw new UserFacingError('replace needs if_updated_at: the updated_at get returned for this note. To add without reading first, use mode append.');
+        if (read !== note.updatedAt) throw new UserFacingError(`The note changed at ${iso(note.updatedAt)}, after you read it. Read it again with get before replacing it.`, 409);
+      }
+      const before = note.transcript ?? (await (await env.AUDIO_BUCKET.get(note.r2Key))?.text()) ?? '';
+      const text = mode === 'replace' ? added : `${before.trimEnd()}\n\n${added.trim()}\n`;
+      const bytes = new TextEncoder().encode(text);
+      if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: a note holds up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Start a new note with save_note.`);
+      return withQuota(env, userId, 'capture', async () => {
+        // The new text goes to an object of its own and the row moves to it in one
+        // write, only from the object just read: an edit made meanwhile is never written over.
+        const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+        await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
+        let updatedAt: number | null;
+        try {
+          updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key });
+        } catch (error) {
+          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+          throw error;
+        }
+        if (updatedAt === null) {
+          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+          throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
+        }
+        await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
+        // The user's Macs fetch the new text now.
+        await publishSync(userId, null);
+        return {
+          id: note.id,
+          kind: 'note',
+          title: note.title,
+          project: await folderName(db, userId, note.folderId),
+          updated_at: iso(updatedAt),
+          url: captureUrl(note.id),
+          saved_by: token.name,
+          chars: text.length,
+        };
       });
     }
     case 'update_action_item': {
@@ -1784,6 +1869,7 @@ interface ItemListing {
   duration_sec: number | null;
   url: string | null;
   capture_mode?: string;
+  saved_by?: string;
   app_name?: string | null;
   window_title?: string | null;
   page_url?: string | null;
@@ -1802,7 +1888,7 @@ interface VectorMatch {
 
 type CaptureRow = Pick<
   typeof schema.captures.$inferSelect,
-  'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl'
+  'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl' | 'source'
 >;
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
@@ -1901,6 +1987,7 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemList
       ? {
           capture_mode: hit.capture.captureMode,
           ...(hit.capture.appName ? { app_name: hit.capture.appName } : {}),
+          ...(hit.capture.savedBy ? { saved_by: hit.capture.savedBy } : {}),
           ...(hit.capture.windowTitle ? { window_title: hit.capture.windowTitle } : {}),
           ...(hit.capture.pageUrl ? { page_url: hit.capture.pageUrl } : {}),
         }
@@ -1935,6 +2022,8 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     url: captureUrl(c.id, c.kind, c.captureMode),
     capture_mode: c.captureMode,
     ...(c.appName ? { app_name: c.appName } : {}),
+    // A note an assistant saved names its connection, so an agent can tell its own notes from the user's.
+    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
     ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
     ...(c.pageUrl ? { page_url: c.pageUrl } : {}),
   };
@@ -2149,6 +2238,10 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
   const value = {
     ...listing,
     project: await folderName(db, userId, c.folderId),
+    /** When it last changed: what update_note's if_updated_at is checked against. */
+    updated_at: iso(c.updatedAt),
+    // A note an assistant saved names the connection that saved it.
+    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
     capture_mode: c.captureMode,
     source: c.source,
     content_type: c.contentType,
