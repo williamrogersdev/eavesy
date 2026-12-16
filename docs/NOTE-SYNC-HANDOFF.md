@@ -47,13 +47,19 @@ on another Mac.
   2. The original note then takes the server's text and is recorded as synced.
   3. `conflict_copies` makes a pass that was cut short between steps 1 and 2
      copy the text only once.
+- **Hardened in `2caba57d`:**
+  - A note whose text is only in R2 (stored before the row kept it) is checked
+    against the R2 text, never against an empty string.
+  - The Mac re-reads the note before making the copy and again before
+    replacing it. Text typed while the PUT was in flight is never overwritten:
+    the pass does nothing and the next one sends the newer text.
 - **Mac, on anything else:** a 409 without text (a write was in flight), a
   conflict body whose hash does not match its text, 429, 403, 5xx or a
   network failure all leave the edit queued and unsynced.
 
 ### Regression coverage
 
-**Worker tests:** `web/test/workers/note-sync.test.ts` (12 tests) covers:
+**Worker tests:** `web/test/workers/note-sync.test.ts` (13 tests) covers:
 
 - notes from an agent, from the web and from a Mac;
 - ids belonging to another user, and malformed ids;
@@ -62,6 +68,7 @@ on another Mac.
 - a malformed base;
 - the old no-base behaviour;
 - a byte-exact Unicode/CRLF round trip;
+- a note whose text is only in R2;
 - legacy attribution;
 - one end-to-end flow: web Markdown → search → agent read → Mac edit → agent
   note and append → stale Mac refused with the text to keep.
@@ -74,6 +81,7 @@ wiremock server:
   once it changes;
 - a conflict keeps both versions and copies once;
 - a cut-short conflict does not copy twice;
+- text typed while a conflicting edit was in flight is kept;
 - busy 409, a bad conflict body, 500, 429 and 403 leave the edit queued;
 - a network failure leaves the edit queued.
 
@@ -81,7 +89,7 @@ wiremock server:
 
 | Finding | Done |
 | --- | --- |
-| Pre-branch agent notes look like the user's (`unknownOwner` was dead code) | `3f507f57`. Migration **0068** adds the nullable `captures.note_author`, with no backfill. The web composer sets `'person'`. A web note with neither a person mark nor a saving connection is reported as *author not recorded* (MCP/REST `author_recorded: false`, the note page, the CLI) instead of "you". The `update_note` refusal for such a note now says why. Access is unchanged. Nothing historic is guessed. |
+| Pre-branch agent notes look like the user's (`unknownOwner` was dead code) | `3f507f57`, with listings and search in `bde19fd2`. Migration **0068** adds the nullable `captures.note_author`, with no backfill. The web composer sets `'person'`. A web note with neither a person mark nor a saving connection is reported as *author not recorded* (MCP/REST `author_recorded: false`, the note page, the CLI) instead of "you". The `update_note` refusal for such a note now says why. Access is unchanged. Nothing historic is guessed. |
 | "eavesy and eavesy-desktop" filed under the Mac app | `34b82a90`. Only a mention inside a longer match goes to the longer project. An independent mention still counts, so the text is ambiguous and the note is left unfiled with both candidates. |
 | `update_note` never retitled | `319ea58c`. A title that was the first line now follows the text. A title chosen at save is kept. |
 | `note list --mine` filtered after the limit | `ad047d92`. Asks for the server maximum (50) and keeps `--limit`. |
@@ -139,12 +147,12 @@ wiremock server:
 ## Checks run locally
 
 - web: `tsc --noEmit`, `bun run lint`, `bun test src` (1166 pass),
-  `bun run test:workers` (745 pass, 12 skipped), and `bun run build` with CI's
+  `bun run test:workers` (746 pass, 12 skipped), and `bun run build` with CI's
   placeholder Clerk key.
 - cli: `bun test` (43 pass).
 - `scripts/check-migrations.sh` passes.
 - desktop (`SDKROOT=…/MacOSX26.5.sdk`): `cargo clippy --all-targets -D warnings`
-  is clean; `cargo test` passes.
+  is clean; `cargo test` passes (906, 12 ignored).
 
 ## Review steps
 
