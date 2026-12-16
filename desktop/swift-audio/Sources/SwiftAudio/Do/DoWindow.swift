@@ -1,22 +1,70 @@
 import AppKit
 import SwiftUI
 
-/// Only the native menu opens this panel. No action, prompt or target is
-/// accepted from command line arguments, web content or agent sessions.
+/// Agent proposals appear separately and cannot run without local review.
 @MainActor final class DoWindow: NSObject, ObservableObject, NSWindowDelegate {
     @Published var command = ""
     @Published var listening = false
     @Published var message = ""
     let voice = Voice()
     let browser = DoBrowser()
+    @Published var background = true
+    @Published var profile = "Private"
+    @Published var jobs: [BrowserJob] = []
+    @Published var proposals: [BrowserProposal] = []
+    var closedJobs: [UUID: String] = [:]
+    private var status: NSStatusItem?
+
+    @objc func openJobs() { show() }
+
+    func updateStatus() {
+        if jobs.isEmpty && proposals.isEmpty {
+            if let status { NSStatusBar.system.removeStatusItem(status) }
+            status = nil
+            return
+        }
+        if status == nil {
+            status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            status?.button?.target = self
+            status?.button?.action = #selector(openJobs)
+        }
+        let active = jobs.filter { !$0.gate.completed }
+        let review = !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
+        status?.button?.title = review ? "Do • Review" : active.isEmpty ? "Do ✓" : "Do · " + String(active.count)
+        status?.button?.toolTip = jobs.map { $0.profile + " · " + $0.summary }.joined(separator: "\n")
+    }
+
+    func start(_ plan: DoWorkflow, proposal: BrowserProposal? = nil) throws {
+        guard controller == nil, !planning, !listening else { throw DoError("Finish the current request first.") }
+        let profile = proposal == nil ? self.profile : "Private"
+        guard jobs.count < 4 else { throw DoError("Dismiss a finished task to make room. Up to four workspaces can stay open.") }
+        guard profile == "Private" || !jobs.contains(where: { $0.profile == profile }) else {
+            throw DoError("That profile is already open. Dismiss its previous task or choose a different profile.")
+        }
+        let job = try BrowserJob(plan, profile: profile, proposal: proposal)
+        job.onChange = { [weak self] in self?.updateStatus() }
+        if let proposal { proposals.removeAll { $0.id == proposal.id } }
+        jobs.insert(job, at: 0)
+        updateStatus()
+        message = ""
+        panel.orderOut(nil)
+        if !jobs.contains(where: { $0.browser.panel.isVisible }) { NSApp.hide(nil) }
+    }
+
+    func dismiss(_ job: BrowserJob) {
+        if job.proposal != nil { recordClosed(job.id, "dismissed") }
+        job.browser.panel.close()
+        jobs.removeAll { $0 === job }
+        updateStatus()
+    }
     @Published var planning = false
     @Published var original = ""
     var planningJob: Task<Void, Never>?
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 610, height: 420),
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 610, height: 610),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     var controller: Controller?
 
-    static func run() -> Never {
+    static func run(showInitially: Bool) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let owner = DoWindow()
@@ -24,7 +72,7 @@ import SwiftUI
         owner.panel.title = "Eavesy Do"
         owner.panel.isReleasedWhenClosed = false
         owner.panel.hidesOnDeactivate = false
-        owner.panel.level = .floating
+        owner.panel.level = .normal
         owner.panel.contentView = NSHostingView(rootView: DoView(owner: owner))
         owner.panel.center()
         let edit = NSMenu(title: "Edit")
@@ -38,13 +86,15 @@ import SwiftUI
         DispatchQueue.global().async {
             while let line = readLine() {
                 // Selecting Do again stops an active run or raises the idle panel.
-                guard line == "show" else { continue }
-                DispatchQueue.main.async { owner.show() }
+                DispatchQueue.main.async {
+                    if line == "show" { owner.show() }
+                    else { owner.receive(line) }
+                }
             }
             // Parent exited. Never leave an unattended controller behind.
             exit(0)
         }
-        DispatchQueue.main.async { owner.show() }
+        if showInitially { DispatchQueue.main.async { owner.show() } }
         app.run()
         exit(0)
     }
@@ -55,7 +105,13 @@ import SwiftUI
         panel.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { exit(0) }
+    func windowWillClose(_ notification: Notification) {
+        voice.stop()
+        listening = false
+        planningJob?.cancel()
+        planning = false
+        if jobs.isEmpty && proposals.isEmpty { exit(0) }
+    }
 
     func speak() {
         if listening { voice.stop(); listening = false; return }
@@ -105,6 +161,12 @@ import SwiftUI
         guard controller == nil, !listening, !planning else { return }
         do {
             let plan = try DoWorkflow.parse(command)
+            if background && plan.browserOnly {
+                try start(plan)
+                return
+            }
+            guard !background else { throw DoError("This task uses Mac apps. Turn off Background browser to run it in the foreground.") }
+            guard jobs.allSatisfy({ $0.gate.completed }) else { throw DoError("Finish or stop background tasks before controlling Mac apps.") }
             let runner = Controller()
             controller = runner
             panel.orderOut(nil)
@@ -143,18 +205,41 @@ private struct DoView: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(owner.planning || owner.listening || owner.command.isEmpty)
             }.controlSize(.large)
-            Text("Try a sequence").font(.headline)
-            ForEach(["Calculate 24 times 7 then write the result into TextEdit",
-                     "In Calendar, click next month then click Today",
-                     "Visit www.python.org then type asyncio into Search"], id: \.self) { sample in
-                Button(sample) { owner.command = sample; owner.original = ""; owner.message = ""; focus = true }
-                    .buttonStyle(.link).disabled(owner.planning || owner.listening)
+            HStack {
+                Toggle("Background browser", isOn: $owner.background)
+                if owner.background {
+                    Picker("Profile", selection: $owner.profile) {
+                        Text("Private").tag("Private")
+                        if #available(macOS 14, *) {
+                            Text("Work").tag("Work")
+                            Text("Personal").tag("Personal")
+                        }
+                    }.frame(width: 205)
+                }
             }
-            if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
-            Spacer(minLength: 0)
-            Text("Plan turns a request into editable steps. Run starts them. Websites use a separate session and may receive text as you type. Press Esc to stop.")
+            Text(owner.background
+                 ? "Web only. Open Do in the menu bar to watch, approve or stop. Work and Personal keep sign-ins on this Mac."
+                 : "Foreground runs use your Mac. Press Esc to stop.")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(22).frame(width: 610, height: 420)
+            if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                ForEach(owner.proposals) { proposal in
+                    ProposalRow(owner: owner, proposal: proposal)
+                }
+                ForEach(owner.jobs) { job in
+                    JobRow(job: job) { owner.dismiss(job) }
+                }
+                Text("Try a sequence").font(.headline)
+                ForEach(["Calculate 24 times 7 then write the result into TextEdit",
+                         "In Calendar, click next month then click Today",
+                         "Visit www.python.org then type asyncio into Search"], id: \.self) { sample in
+                    Button(sample) { owner.background = sample.hasPrefix("Visit"); owner.command = sample; owner.original = ""; owner.message = ""; focus = true }
+                        .buttonStyle(.link).disabled(owner.planning || owner.listening)
+                }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(22).frame(width: 610, height: 610)
         .onAppear { focus = true }
         .onExitCommand { owner.panel.close() }
     }

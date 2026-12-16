@@ -5,22 +5,31 @@ import WebKit
 /// a label already present in the user's reviewed instructions.
 @MainActor final class DoBrowser: NSObject, WKNavigationDelegate {
     let view: WKWebView
-    let panel: NSWindow
+    let panel: BrowserWindow
     private var error: Error?
     private var page: URL?
     private var allowedHost: String?
     private var lastLoad: WKNavigation?
 
-    override init() {
+    let workspace: WorkspaceGate?
+
+    init(workspace: WorkspaceGate? = nil, store: WKWebsiteDataStore? = nil) {
+        self.workspace = workspace
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store ?? .nonPersistent()
+        if workspace != nil { config.mediaTypesRequiringUserActionForPlayback = .all }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         view = WKWebView(frame: .zero, configuration: config)
-        panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 590),
+        panel = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 590),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init()
+        panel.gate = workspace
         panel.isReleasedWhenClosed = false
-        panel.contentView = view
+        if let workspace {
+            panel.contentView = WorkspaceContent(browser: view, gate: workspace)
+        } else {
+            panel.contentView = view
+        }
         panel.center()
         view.navigationDelegate = self
     }
@@ -68,6 +77,7 @@ import WebKit
 
     func checkFocus() throws {
         try Task.checkCancellation()
+        if workspace != nil { return }
         guard panel.isKeyWindow, panel.isVisible, NSApp.isActive else { throw DoError("Browser focus changed. Stopped.") }
     }
 
@@ -77,8 +87,10 @@ import WebKit
         error = nil
         page = nil
         panel.title = "Eavesy Do · " + (address.host ?? "")
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        if workspace == nil {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
         lastLoad = view.load(URLRequest(url: address))
         guard lastLoad != nil else { throw DoError("Couldn’t start navigation.") }
         try await settle()
@@ -181,11 +193,13 @@ import WebKit
               let rect = Array(info.prefix(4)) as? [Double], let href = info[4] as? String else {
             throw DoError("Could not locate the web control.")
         }
-        let box = CGRect(x: rect[0], y: view.isFlipped ? rect[1] : view.bounds.height - rect[1] - rect[3], width: rect[2], height: rect[3])
-        let absolute = panel.convertToScreen(view.convert(box, to: nil))
-        guard let primary = NSScreen.screens.first else { throw DoError("No display.") }
-        try runner.highlight(CGRect(x: absolute.minX, y: primary.frame.maxY - absolute.maxY,
-                                    width: absolute.width, height: absolute.height))
+        if workspace == nil {
+            let box = CGRect(x: rect[0], y: view.isFlipped ? rect[1] : view.bounds.height - rect[1] - rect[3], width: rect[2], height: rect[3])
+            let absolute = panel.convertToScreen(view.convert(box, to: nil))
+            guard let primary = NSScreen.screens.first else { throw DoError("No display.") }
+            try runner.highlight(CGRect(x: absolute.minX, y: primary.frame.maxY - absolute.maxY,
+                                        width: absolute.width, height: absolute.height))
+        }
         defer { runner.ring.orderOut(nil) }
         let link = href.isEmpty ? nil : try DoWorkflow.website(href)
         // Only ordinary same-host document links run automatically. Never
@@ -194,7 +208,11 @@ import WebKit
         runner.title.stringValue = runner.stage + " · " + (page.host ?? "")
         if let link, link.host != page.host { runner.title.stringValue = "Open " + (link.host ?? "") }
         runner.detail.stringValue = text != nil ? "Type into " + label : label
-        if text == nil && !automatic {
+        if let workspace {
+            let action = text.map { "Enter “" + $0 + "” into " + label } ?? ("Click “" + label + "”")
+            let destination = link.map { " → " + $0.absoluteString } ?? ""
+            try await workspace.checkpoint(review: action + " on " + (page.host ?? "") + destination)
+        } else if text == nil && !automatic {
             try await runner.review { try self.checkFocus() }
         } else { try await Task.sleep(for: .milliseconds(650)) }
         try checkFocus()

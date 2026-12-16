@@ -211,6 +211,7 @@ private struct Screen {
 
     var localMonitor: Any?
     var lastResult: String?
+    var progress: ((Int, String) -> Void)?
     var stage = ""
 
     func report(_ event: String) {
@@ -235,19 +236,24 @@ private struct Screen {
             if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
             if cancelled { browser.view.stopLoading() }
         }
-        let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in self?.cancel() }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-            if event.type == .keyDown || event.window !== self?.hud { self?.cancel() }
-            return event
+        if browser.workspace != nil {
+            guard workflow.browserOnly else { throw DoError("Mac apps require foreground control.") }
+        } else {
+            let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
+            monitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in self?.cancel() }
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                if event.type == .keyDown || event.window !== self?.hud { self?.cancel() }
+                return event
+            }
+            guard monitor != nil, localMonitor != nil else { throw DoError("Couldn’t monitor the stop key. Check Accessibility access.") }
+            approve.isHidden = true
+            hud.center()
+            hud.orderFrontRegardless()
         }
-        guard monitor != nil, localMonitor != nil else { throw DoError("Couldn’t monitor the stop key. Check Accessibility access.") }
-        approve.isHidden = true
-        hud.center()
-        hud.orderFrontRegardless()
         var summary = ""
         for (i, step) in workflow.steps.enumerated() {
             try Task.checkCancellation()
+            try await browser.workspace?.checkpoint()
             stage = "Step \(i+1) of \(workflow.steps.count)"
             title.stringValue = stage
             detail.stringValue = "Preparing…"
@@ -276,13 +282,16 @@ private struct Screen {
                 try await writeNote(resolve(value))
                 summary = "Entered text in a new TextEdit draft."
             case .visit(let url):
+                progress?(i + 1, url.host ?? "Website")
                 detail.stringValue = "Opening " + (url.host ?? "website")
                 try await browser.visit(url)
                 summary = "Opened " + (url.host ?? "website")
             case .fill(let name, let value):
+                progress?(i + 1, "Type into " + name)
                 try await browser.act(label: name, text: resolve(value), runner: self)
                 summary = "Entered text in " + name
             case .click(let label):
+                progress?(i + 1, "Click " + label)
                 try await browser.act(label: label, text: nil, runner: self)
                 summary = "Clicked " + label + ". Check the page for the result."
             }

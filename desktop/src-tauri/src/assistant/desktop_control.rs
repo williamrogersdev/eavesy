@@ -1,8 +1,65 @@
-//! Only reachable from the native menu. The child accepts no command
-//! from IPC. It owns the review UI and exits when our stdin pipe closes.
+//! The native menu opens Do. MCP can queue browser proposals for local
+//! review, query their status or stop them. Only the native UI can approve.
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+type Replies = HashMap<Uuid, oneshot::Sender<Value>>;
+static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
+
+fn request(name: &str, args: &Value, request_id: Uuid) -> Result<String, String> {
+    let mut message = json!({"request":request_id,"operation":name});
+    match name {
+        "browser_propose" => {
+            let steps = args["steps"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 3000)
+                .ok_or("Provide 1–3000 bytes of browser steps.")?;
+            message["steps"] = json!(steps);
+        }
+        "browser_status" | "browser_stop" => {
+            let job = args["job"]
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or("Invalid job ID.")?;
+            message["job"] = json!(job);
+        }
+        _ => return Err("Unknown workspace operation.".into()),
+    }
+    Ok(format!("{message}\n"))
+}
+
+pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
+    let id = Uuid::new_v4();
+    let line = request(name, args, id)?;
+    let (tx, rx) = oneshot::channel();
+    let app = app.clone();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
+        REPLIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, tx);
+        tokio::task::spawn_blocking(move || open(&app, &line))
+            .await
+            .map_err(|e| e.to_string())??;
+        rx.await.map_err(|e| e.to_string())
+    })
+    .await;
+    REPLIES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    let reply = result.map_err(|_| "Do timed out. Check the Do menu before retrying.")??;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    Ok(reply["result"].clone())
+}
+
 use tauri::AppHandle;
 
 static PANEL: Mutex<Option<ChildStdin>> = Mutex::new(None);
@@ -13,40 +70,88 @@ pub fn show(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(error) = open(&app) {
+        if let Err(error) = open(&app, "show\n") {
             use tauri_plugin_dialog::DialogExt;
             app.dialog().message(error).title("Eavesy Do").show(|_| {});
         }
     });
 }
 
-fn open(app: &AppHandle) -> Result<(), String> {
+fn open(app: &AppHandle, line: &str) -> Result<(), String> {
     let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pipe) = panel.as_mut() {
-        if pipe.write_all(b"show\n").is_ok() {
+        if pipe.write_all(line.as_bytes()).is_ok() {
             return Ok(());
         }
     }
     let mut child = Command::new(crate::audio::capture_bin(app)?)
-        .arg("--do")
+        .arg("--do-service")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| error.to_string())?;
-    *panel = child.stdin.take();
+    let mut pipe = child.stdin.take().ok_or("Do input unavailable")?;
+    pipe.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    *panel = Some(pipe);
     std::thread::spawn(move || {
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
-                if event == "typed" {
-                    super::log("You", "desktop.type", "Entered text in Eavesy Do", "accepted", None);
+                if let Ok(reply) = serde_json::from_str::<Value>(&event) {
+                    if let Some(id) = reply["request"]
+                        .as_str()
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                    {
+                        if let Some(tx) = REPLIES
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&id)
+                        {
+                            let _ = tx.send(reply);
+                        }
+                    }
+                } else if event == "typed" {
+                    super::log(
+                        "You",
+                        "desktop.type",
+                        "Entered text in Eavesy Do",
+                        "accepted",
+                        None,
+                    );
                 } else if event == "pressed" {
-                    super::log("You", "desktop.press", "Pressed a button in Eavesy Do", "accepted", None);
+                    super::log(
+                        "You",
+                        "desktop.press",
+                        "Pressed a button in Eavesy Do",
+                        "accepted",
+                        None,
+                    );
                 }
             }
         }
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_propose_status_and_stop_cross_the_pipe() {
+        let id = Uuid::new_v4();
+        let args = json!({"steps": "visit example.org\nshow", "approve":true,"profile":"Work"});
+        let line = request("browser_propose", &args, id).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            message,
+            json!({"request":id,"steps":args["steps"],"operation":"browser_propose"})
+        );
+        assert!(request("browser_approve", &args, id).is_err());
+        assert!(request("browser_stop", &args, id).is_err());
+        assert!(request("browser_status", &json!({"job":id}), id).is_ok());
+    }
 }
