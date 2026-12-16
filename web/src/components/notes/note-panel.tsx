@@ -6,7 +6,7 @@ import { CopyButton } from '@/components/transcript/transcript-panel';
 import { appButton } from '@/components/ui/app-page';
 import { saveNoteText } from '@/lib/api/use-captures';
 import { cn } from '@/lib/utils';
-import { continueList } from './list-continue';
+import { type AutoMarker, autoMarkerOf, continueList, editLikeTyping, settleAutoMarker } from './list-continue';
 import { NoteMarkdown } from './note-markdown';
 
 /**
@@ -31,6 +31,7 @@ export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
+  const autoMarker = useRef<AutoMarker | null>(null);
   const dirty = draft !== text;
 
   useLayoutEffect(() => {
@@ -126,7 +127,24 @@ export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
             dir="auto"
             spellCheck
             readOnly={busy}
-            onChange={(e) => { setDraft(e.target.value); setConfirmDiscard(false); }}
+            onChange={(e) => {
+            const next = e.target.value;
+            // A marker typed or pasted right after the one Return added replaces it.
+            if (autoMarker.current) {
+              const settled = settleAutoMarker(next, e.target.selectionStart, autoMarker.current);
+              autoMarker.current = settled.auto;
+              if (settled.value !== next) {
+                const el = e.target;
+                const typed = next;
+                // After this change has landed, so the removal is its own step for Undo.
+                queueMicrotask(() => {
+                  if (editLikeTyping(el, typed, settled)) return;
+                  caret.current = settled.caret;
+                  setDraft(settled.value);
+                });
+              }
+            }
+            setDraft(next); setConfirmDiscard(false); }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); return; }
@@ -137,8 +155,12 @@ export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
                 const next = continueList(el.value, el.selectionStart);
                 if (!next) return;
                 e.preventDefault();
-                caret.current = next.caret;
-                setDraft(next.value);
+                const before = el.value;
+                if (!editLikeTyping(el, before, next)) {
+                  caret.current = next.caret;
+                  setDraft(next.value);
+                }
+                autoMarker.current = autoMarkerOf(before, next);
               }
             }}
             className="block min-h-[9rem] w-full resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent text-[15px] leading-7 text-ev-ink caret-[var(--ev-coat)] !outline-none placeholder:text-ev-ink-2"

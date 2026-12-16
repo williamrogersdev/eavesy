@@ -7,7 +7,7 @@ import { appButton } from '@/components/ui/app-page';
 import { createNote } from '@/lib/api/use-captures';
 import type { ProjectSummary } from '@/lib/api/projects';
 import { cn } from '@/lib/utils';
-import { continueList } from './list-continue';
+import { type AutoMarker, autoMarkerOf, continueList, editLikeTyping, settleAutoMarker } from './list-continue';
 import { droppedText, NOTE_DROP_MAX_BYTES } from './dropped-text';
 
 /**
@@ -30,6 +30,7 @@ export function NoteComposer({ projects, defaultProjectId, onSaved, onClose }: {
   const [over, setOver] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
+  const autoMarker = useRef<AutoMarker | null>(null);
 
   useEffect(() => { field.current?.focus(); }, []);
   // The field grows with the note, so a long one is read on the page and not in a scrolling box.
@@ -116,7 +117,24 @@ export function NoteComposer({ projects, defaultProjectId, onSaved, onClose }: {
           spellCheck
           readOnly={busy}
           placeholder="Type, paste, or drop a text file here. Markdown works: # heading, - list, - [ ] task."
-          onChange={(e) => { setDraft(e.target.value); if (e.target.value) setSaved(null); }}
+          onChange={(e) => {
+            const next = e.target.value;
+            // A marker typed or pasted right after the one Return added replaces it.
+            if (autoMarker.current) {
+              const settled = settleAutoMarker(next, e.target.selectionStart, autoMarker.current);
+              autoMarker.current = settled.auto;
+              if (settled.value !== next) {
+                const el = e.target;
+                const typed = next;
+                // After this change has landed, so the removal is its own step for Undo.
+                queueMicrotask(() => {
+                  if (editLikeTyping(el, typed, settled)) return;
+                  caret.current = settled.caret;
+                  setDraft(settled.value);
+                });
+              }
+            }
+            setDraft(next); if (next) setSaved(null); }}
           onPaste={(e) => {
             // A copied file is put in as its text; copied words paste as they always do.
             if (e.clipboardData.files.length && !e.clipboardData.getData('text/plain')) {
@@ -134,8 +152,12 @@ export function NoteComposer({ projects, defaultProjectId, onSaved, onClose }: {
               const next = continueList(el.value, el.selectionStart);
               if (!next) return;
               e.preventDefault();
-              caret.current = next.caret;
-              setDraft(next.value);
+              const before = el.value;
+              if (!editLikeTyping(el, before, next)) {
+                caret.current = next.caret;
+                setDraft(next.value);
+              }
+              autoMarker.current = autoMarkerOf(before, next);
             }
           }}
           className="block min-h-[6rem] w-full resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent text-[15px] leading-7 text-ev-ink caret-[var(--ev-coat)] !outline-none placeholder:text-ev-ink-2"
