@@ -96,43 +96,31 @@ wiremock server:
 | CLI `add` verification failed falsely under a concurrent append, and a retry added the text twice | `ad047d92`. Checks that the note contains the addition. A failed read back says not to resend. |
 | Note page kept its saved copy after a reload | `16f20d4a`. The saved text covers only the copy that was on screen when it was saved. |
 
-## Open: decisions and blockers, not shipped silently
+## Fixed after the independent review (issue #554)
 
-1. **Macs older than this branch keep last-write-wins.**
-   - They send no `x-base-sha256`, so they can still overwrite an agent append.
-   - Their edits to server-born notes now succeed instead of being dropped.
-   - Fully closing the gap needs a desktop release, and then refusing PUTs
-     that carry no base. That would break un-updated Macs, so it is a policy
-     choice. **Options:**
-     - (a) keep accepting with no base (current);
-     - (b) refuse no-base PUTs to notes an agent has changed since the Mac's
-       last pull;
-     - (c) refuse all no-base PUTs once most Macs have updated.
-2. **The Mac fix is verified only by unit tests.** The real app was not run.
-   `desktop/scripts/vm-test.sh` (`docs/TESTING-ENVIRONMENTS.md`) should be run
-   before a desktop release, or the release checked by hand:
+| Finding | Done |
+| --- | --- |
+| Macs without `0793713e` could overwrite an agent append once the server took `cap_` ids with no base | `b7c10322`. An edit to a `cap_` ref must carry `x-base-sha256`; without one it is refused (400), exactly as every such edit was before this branch. Mac-born notes (UUID refs) with no base keep last-write-wins for Macs not yet updated. |
+| Edits older builds recorded as synced after a 400 stayed lost after upgrading | `c49c7739`. Once, before the first pull of changes, every pulled `cap_` note with a synced mark is sent with a base that matches nothing (`recheck`). The server answers `unchanged`, or 409 with its text and the Mac keeps both. A pull never overwrites a note still waiting for this. Worst case: an extra "(this Mac's version)" note for a note changed elsewhere since the last pull. |
+| Reconnecting a connection orphaned its notes | `b0586612`. When `exchangeCode` revokes the same client's earlier connection for the same user, notes saved by those rows move to the new row. Matched by connection id, never by name. A connection the user revoked by hand earlier is not carried forward. |
+| The web library list did not mark notes of unknown author | `2c305cfe`. `GET /api/captures` returns `authorRecorded: false` and the list shows "Author not recorded". |
+| The web editor retrying a save whose reply was lost got 409 | `2c305cfe`. Text the note already has returns `unchanged` before the conflict check. |
+| "word" opened WordPress, "code" opened Code Runner | `7ece008c`. When another app carries the name as a whole word, `choose_app` offers both and opens nothing. |
+
+Permanent tests: `web/test/workers/note-sync-safety.test.ts`, `web/test/workers/mcp-oauth-reconnect.test.ts`, `web/src/lib/filing-and-titles.test.ts`, `cli/test/note-list-mine.test.ts`, and the new cases in `capture_sync.rs` and `spotlight.rs`.
+
+## Open: decisions, not shipped silently
+
+1. **Mac-born notes (UUID refs) still accept no-base edits, last write wins.** Refusing them would strand edits from Macs not yet updated. Once most Macs run a build that sends a base, the server can refuse these too.
+2. **The Mac fixes reach users only with a desktop release.** They were verified with unit tests in Tauri's mock runtime, not in the real app. Before the release, run `desktop/scripts/vm-test.sh` (`docs/TESTING-ENVIRONMENTS.md`) or check by hand:
    - edit an agent's note on the Mac and confirm it reaches the web;
-   - append with an agent while the Mac is offline, edit on the Mac, reconnect,
-     and expect two notes.
-3. **The conflict copy is a policy choice.** The current behaviour is a sibling
-   note titled "… (this Mac's version)" and no prompt. **Alternatives:**
-   - a visible conflict state on the note;
-   - an automatic merge when the server text is the base plus a suffix (the
-     common agent-append case);
-   - a copy made on the server.
-4. **Reconnecting a connection orphans its notes.**
-   - OAuth `exchangeCode` makes a new `mcp_tokens` row and revokes the old
-     one. Notes owned by the old id can no longer be changed by the
-     reconnected client.
-   - This fails safe: the client is refused and nothing is lost.
-   - **Options:**
-     - (a) record the successor row when the old one is replaced, and let
-       ownership follow that chain;
-     - (b) own by `(userId, clientId)`. This widens access to any token of
-       that client, so it is not done without a decision.
-5. **The CLI sends the cwd folder name as context by default.** Filing never
-   guesses, because an ambiguous or missing match leaves the note unfiled. The
-   open question is whether the default should be opt-in.
+   - append with an agent while the Mac is offline, edit on the Mac, reconnect, and expect two notes;
+   - upgrade over a build that lost an edit and confirm the edit comes back.
+3. **The conflict copy is a policy choice.** Today it is a sibling note titled "… (this Mac's version)" with no prompt. Alternatives: a visible conflict state, an automatic merge when the server text is the base plus a suffix, or a copy made on the server.
+4. **Whether a real "Reconnect" reuses its OAuth client id is unverified.** The ownership carry-over applies only when it does. A client that registers anew on every reconnect still loses ownership (fail-safe: refused, nothing lost).
+5. **No idempotency key on `save_note` / `update_note`.** A retry after a lost reply appends twice or makes a second note. The CLI warns against resending.
+6. **The CLI sends the cwd folder name as context by default.** Filing never guesses, but whether the default should be opt-in is open. A project with no match words is matched by its bare name, so "my-web-app" files under "Web".
+7. **Edits the server refuses for good (404/413/415)** stay on that Mac, never overwritten, with only a log line.
 
 ## Migrations and rollout
 
@@ -141,8 +129,9 @@ wiremock server:
 - `deploy.yml` runs `db:apply:remote` before deploying any Worker, so the
   columns exist before code reads them.
 - Rolling back the code leaves the unused columns in place, which is harmless.
-- The server changes are backward compatible with every Mac build. Ship the
-  server first, then the desktop release.
+- The server changes keep every Mac build working: old builds' edits to
+  `cap_` notes are refused as they were before this branch. Ship the server
+  first, then the desktop release.
 
 ## Checks run locally
 
