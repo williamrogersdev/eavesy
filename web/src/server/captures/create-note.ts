@@ -1,0 +1,66 @@
+import { getDb } from '@/db/client';
+import { pid } from '@/db/ids';
+import * as capturesRepo from '@/db/repo/captures';
+import * as projectsRepo from '@/db/repo/projects';
+import { noteTitleFromText } from '@/lib/captures/note-title';
+import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
+import { publishSync } from '@/server/drops-hub';
+import { captureKey, deleteObject, putObject } from '@/server/r2';
+import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
+import { emitWebhookEvent, webhookEnv, webhookItem } from '@/server/webhooks';
+
+export type CreateNoteResult =
+  | { ok: true; id: string; title: string; folderId: string | null; createdAt: number }
+  | { ok: false; reason: 'empty' | 'too_large' | 'no_project' }
+  | { ok: false; reason: 'quota'; response: Response };
+
+/**
+ * A note the user wrote, pasted or dropped in the web app. Stored like a note
+ * from one of their Macs (the Markdown in R2, its text on the row for search),
+ * with no device and no app name, so it reads as theirs and every signed-in Mac
+ * brings it in.
+ */
+export async function createNote(args: { userId: string; text: string; title?: string; folderId?: string | null }): Promise<CreateNoteResult> {
+  const { userId, text } = args;
+  if (!text.trim()) return { ok: false, reason: 'empty' };
+  const body = new TextEncoder().encode(text);
+  if (body.byteLength > NOTE_MAX_BYTES) return { ok: false, reason: 'too_large' };
+  const db = getDb();
+  const folderId = args.folderId ?? null;
+  if (folderId && !(await projectsRepo.canUseProject(db, userId, folderId))) return { ok: false, reason: 'no_project' };
+
+  const chargedAt = Date.now();
+  const overQuota = await guardUserQuota(userId, 'capture-sync', chargedAt);
+  if (overQuota) return { ok: false, reason: 'quota', response: overQuota };
+
+  const id = pid('cap');
+  const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
+  const title = args.title?.replace(/\s+/g, ' ').trim() || noteTitleFromText(text);
+  try {
+    await putObject(r2Key, body, 'text/markdown');
+    await capturesRepo.create(db, {
+      id,
+      userId,
+      kind: 'note',
+      captureMode: 'note',
+      source: 'web',
+      // Written by the person in Eavesy, so it is never taken for an assistant's note saved before that was recorded.
+      noteAuthor: 'person',
+      title,
+      r2Key,
+      contentType: 'text/markdown',
+      bytes: body.byteLength,
+      transcript: text,
+      transcriptStatus: 'complete',
+      folderId,
+      createdAt: chargedAt,
+    });
+  } catch (error) {
+    await deleteObject(r2Key).catch((cause: unknown) => console.warn('[captures] orphan cleanup failed', r2Key, cause));
+    await refundUserQuota(userId, 'capture-sync', chargedAt);
+    throw error;
+  }
+  await publishSync(userId, null);
+  await emitWebhookEvent(webhookEnv(), userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt: chargedAt }));
+  return { ok: true, id, title, folderId, createdAt: chargedAt };
+}

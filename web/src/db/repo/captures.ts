@@ -50,6 +50,10 @@ export async function create(
     transcriptStatus?: TranscriptStatus;
     transcriptError?: string | null;
     appName?: string | null;
+    /** The assistant connection (mcp_tokens.id) that saved a note. */
+    savedByConnectionId?: string | null;
+    /** 'person' on a note a person wrote in Eavesy. */
+    noteAuthor?: 'person' | null;
     bundleId?: string | null;
     windowTitle?: string | null;
     pageUrl?: string | null;
@@ -81,6 +85,8 @@ export async function create(
     transcriptStatus: args.transcriptStatus ?? 'none',
     transcriptError: args.transcriptError ?? null,
     appName: args.appName ?? null,
+    savedByConnectionId: args.savedByConnectionId ?? null,
+    noteAuthor: args.noteAuthor ?? null,
     bundleId: args.bundleId ?? null,
     windowTitle: args.windowTitle ?? null,
     pageUrl: args.pageUrl ?? null,
@@ -306,7 +312,7 @@ export async function listForUser(
 
 /**
  * Newest first; `before` (a `createdAt`) pages back through older captures.
- * Notes synced between Macs are left out: the web app has no view for them.
+ * Notes come with the start of their text, since most are titled just "Note".
  */
 export async function listSummariesForUser(db: AppDb, args: { userId: string; limit?: number; before?: number }) {
   return await db
@@ -322,13 +328,18 @@ export async function listSummariesForUser(db: AppDb, args: { userId: string; li
       height: captures.height,
       r2Key: captures.r2Key,
       transcriptStatus: captures.transcriptStatus,
+      folderId: captures.folderId,
+      source: captures.source,
+      appName: captures.appName,
+      savedByConnectionId: captures.savedByConnectionId,
+      noteAuthor: captures.noteAuthor,
+      excerpt: sql<string | null>`case when ${captures.kind} = 'note' then substr(${captures.transcript}, 1, 240) end`,
       createdAt: captures.createdAt,
     })
     .from(captures)
     .where(
       and(
         eq(captures.userId, args.userId),
-        ne(captures.kind, 'note'),
         isNull(captures.deletedAt),
         args.before === undefined ? undefined : lt(captures.createdAt, args.before),
       ),
@@ -353,6 +364,19 @@ export async function get(
     )
     .limit(1);
   return rows[0] ?? null;
+}
+
+/** Files a capture under a project, or under none. False when the capture isn't the user's. */
+export async function setProject(
+  db: AppDb,
+  args: { captureId: string; userId: string; folderId: string | null },
+): Promise<boolean> {
+  const rows = await db
+    .update(captures)
+    .set({ folderId: args.folderId, updatedAt: Date.now() })
+    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId), isNull(captures.deletedAt)))
+    .returning({ id: captures.id });
+  return rows.length > 0;
 }
 
 export async function rename(

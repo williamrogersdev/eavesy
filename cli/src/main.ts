@@ -1,5 +1,6 @@
 import { serveStdio, summarize } from './mcp';
 import { getCapture, isKind, KINDS, RECORDING_TYPES, recent, resolveRoot, search, type Capture, type Kind } from './store';
+import { NoteError, runNote } from './notes';
 import { VERSION } from './version';
 
 export const USAGE = `eavesy ${VERSION}: your local Eavesy captures, for you and your agents
@@ -10,11 +11,21 @@ Usage:
   eavesy get <id>                 Print one capture (id, id prefix or folder name)
   eavesy recent [--kind <kind>]   List recent captures, newest first
 
+Notes in your Eavesy library (these use the Eavesy API and need EAVESY_API_KEY):
+  eavesy note save [text…]        Save a note; with no text, reads what is piped in
+  eavesy note add <id> [text…]    Add to the end of a note this key saved
+  eavesy note show <id>           Print a note, its project and who saved it
+  eavesy note list [--mine]       List notes; --mine keeps the ones this key saved
+
 Options:
   --root <dir>     Recordings folder (default: the app's setting, then ~/Eavesy/Recordings)
   --kind <kind>    ${KINDS.join(' | ')}
   --recording-type <type>  ${RECORDING_TYPES.join(' | ')}
   --limit <n>      Maximum results (default 20)
+  --title <text>   note save: a title (default: the note's first line)
+  --project <name> note save: file it under this project; note list: only that project
+  --context <text> note save: words a project may match (default: this folder's name)
+  --no-context     note save: do not offer a context, so the note stays unfiled
   --json           Machine-readable output
   -h, --help       Show this help
   -v, --version    Show the version
@@ -27,6 +38,10 @@ export interface Io {
   out: (text: string) => void;
   err: (text: string) => void;
   env: Record<string, string | undefined>;
+  /** For `note`: the network, piped input and the working folder. */
+  fetch?: typeof fetch;
+  readStdin?: () => Promise<string | undefined>;
+  cwd?: string;
 }
 
 interface Parsed {
@@ -34,8 +49,8 @@ interface Parsed {
   flags: Record<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type']);
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'version']);
+const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'no-context']);
 
 export function parseArgs(argv: string[]): Parsed {
   const positionals: string[] = [];
@@ -115,6 +130,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (flags.help || !command || command === 'help') {
     io.out(USAGE);
     return command || flags.help ? 0 : 2;
+  }
+
+  // Notes go to the library over the API, so they need no Recordings folder.
+  if (command === 'note') {
+    try {
+      return await runNote(rest, flags, io);
+    } catch (error) {
+      if (error instanceof NoteError) {
+        io.err(`eavesy: ${error.message}\n`);
+        return error.code;
+      }
+      io.err(`eavesy: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
   }
 
   try {

@@ -33,7 +33,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  captureMediaUrl, markRecording,
+  captureMediaUrl, markRecording, saveNoteEdit,
   captureThumbnailUrl,
   contextPending,
   copyCaptureMedia,
@@ -484,6 +484,9 @@ const CaptureRow = memo(function CaptureRow({
     return state?.id === rec.id && (state.status === 'playing' || state.status === 'loading');
   }, () => false);
   const spoken = rec.source !== 'note' && !image && rec.source !== 'upload';
+  // A note the user wrote is theirs to change, as a spoken one is theirs to correct.
+  const written = rec.source === 'note';
+  const editable = (spoken || written) && rec.status !== 'processing';
   // A meeting leads with its name and what it was about; the transcript waits behind a click.
   const meeting = filterOf(rec) === 'meetings' && !video;
   const readable = !meeting && !image && !video && !!text;
@@ -603,8 +606,8 @@ const CaptureRow = memo(function CaptureRow({
             onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
           { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
             onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
-          ...(text && !changed && spoken && rec.status !== 'processing'
-            ? [{ label: 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
+          ...(text && !changed && editable
+            ? [{ label: written ? 'Edit note' : 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
             : []),
           ...(playable
             ? [{
@@ -711,7 +714,8 @@ const CaptureRow = memo(function CaptureRow({
       {readable && expanded && !editing && (
         <NoteReader key={current.id} rec={current} heading={kind.label} text={shownText} changed={changed}
           player={player} track={track} query={query} onBack={() => toggleSelf(false)}
-          onEdit={!changed && spoken && rec.status !== 'processing' ? () => setEditing(true) : undefined} />
+          editLabel={written ? 'Edit note' : undefined}
+          onEdit={!changed && editable ? () => setEditing(true) : undefined} />
       )}
       {onResolveFlags && <ItemFlags items={flags} onDismiss={(ids) => onResolveFlags(ids, 'dismissed')} onFixed={(ids) => onResolveFlags(ids, 'fixed')} />}
       {trayOpen && (
@@ -748,9 +752,10 @@ const CaptureRow = memo(function CaptureRow({
         open={editing}
         onOpenChange={setEditing}
         onCloseFocus={() => moreButton.current?.focus()}
+        note={written ? text => saveNoteEdit(rec.id, text) : undefined}
         onSaved={transcript => {
           setDetail({ ...current, transcript, transcriptTruncated: false });
-          flash('Corrections saved');
+          flash(written ? 'Note saved' : 'Corrections saved');
         }}
       />}
       {trayOpen && translation.error && <p role="alert" className="ev-sub" style={{ color: 'var(--ev-warn-ink)' }}>{translation.error}</p>}

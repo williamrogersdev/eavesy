@@ -181,6 +181,10 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       unauthenticated: SIGNED_IN,
       crossUser: { call: { path: `/api/captures/${CAPTURE}`, params: { id: CAPTURE } }, status: 404 },
     },
+    PATCH: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/captures/${CAPTURE}`, params: { id: CAPTURE }, body: json({ title: 'Mine now' }) }, status: 404 },
+    },
     DELETE: {
       unauthenticated: SIGNED_IN,
       crossUser: { call: { path: `/api/captures/${CAPTURE}`, params: { id: CAPTURE } }, status: 404 },

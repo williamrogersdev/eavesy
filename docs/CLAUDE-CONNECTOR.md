@@ -33,10 +33,10 @@ them when adding a tool; `web/test/workers/mcp.test.ts` checks most of them.
 
 ## The tools
 
-Listed (17): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
+Listed (18): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
 `get_action_items`, `list_projects`, `get_account_info`, `send_to_human`,
 `ask_human`, `report_feedback`, `sign_out`, and with write access
-`send_to_my_devices`, `save_note`, `update_action_item`, `set_project`,
+`send_to_my_devices`, `save_note`, `update_note`, `update_action_item`, `set_project`,
 `rename`.
 
 `search` and `recent` take two optional arguments beyond the filters they
@@ -100,7 +100,7 @@ Both were submitted for review on 2026-12-05 from the Claude organization
 that owns the listing (track them at <https://claude.ai/directory/manage>):
 
 - **Connector** `eavesy`: `https://mcp.eavesy.com`, sign-in always required,
-  OAuth with a client ID metadata document, 17 tools, read and write.
+  OAuth with a client ID metadata document, 18 tools, read and write.
   Categories Productivity and Communication.
 - **Plugin** `plugins/eavesy`, following `main`, auto-publish on.
 

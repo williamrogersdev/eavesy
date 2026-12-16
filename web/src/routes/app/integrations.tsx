@@ -174,6 +174,7 @@ function IntegrationsPage() {
           blurb="Run one command in your terminal, then sign in"
           action={<CopyButton text={CLAUDE_CODE_ADD} label="Copy command" />}
         />
+        <AssistantAbilities />
       </IntegrationGroup>
 
       <IntegrationGroup title="Devices">
@@ -299,5 +300,47 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       {state === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
       <span aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Couldn’t copy' : label}</span>
     </button>
+  );
+}
+
+/** What a connected assistant can do, in plain words: the connector's tools are otherwise invisible from here. */
+const ASSISTANT_READS = [
+  'Search by topic, project, type and time, like “notes in Repackify last week”',
+  'Read a recording’s summary and transcript, and quote a passage with its timestamp and link',
+  'List your projects and open action items',
+];
+const ASSISTANT_WRITES = [
+  'Save a titled note, into a project if you name one; the library shows who saved it',
+  'File a recording, note or screenshot under a project, or rename it',
+  'Tick off an action item, or send text to your devices',
+];
+
+function AssistantAbilities() {
+  return (
+    <div className="grid gap-4 px-4 py-3.5 sm:grid-cols-2">
+      <AbilityList title="Every connection can" items={ASSISTANT_READS} />
+      <AbilityList
+        title="Only with write access"
+        items={ASSISTANT_WRITES}
+        footer="Nothing can be deleted by an assistant. Your connections are listed under API keys below, where you can see each one’s access and revoke it."
+      />
+    </div>
+  );
+}
+
+function AbilityList({ title, items, footer }: { title: string; items: string[]; footer?: string }) {
+  return (
+    <div>
+      <h3 className="font-round text-[12.5px] font-bold text-ev-ink">{title}</h3>
+      <ul className="mt-1.5 flex flex-col gap-1 text-[13px] leading-5 text-ev-ink-2">
+        {items.map((item) => (
+          <li key={item} className="flex gap-2">
+            <span aria-hidden className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-ev-ink-3" />
+            {item}
+          </li>
+        ))}
+      </ul>
+      {footer ? <p className="mt-2 text-xs text-ev-ink-3">{footer}</p> : null}
+    </div>
   );
 }

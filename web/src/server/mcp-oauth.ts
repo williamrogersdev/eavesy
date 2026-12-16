@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, gt, isNull, ne } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { pid } from '../db/ids';
 import * as schema from '../db/schema';
@@ -482,17 +482,27 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     refreshExpiresAt: tokens.refreshExpiresAt,
   });
   // Re-authorizing the same client replaces its earlier connection rather than piling up rows.
-  await db
-    .update(schema.mcpTokens)
-    .set({ revokedAt: now })
-    .where(
-      and(
-        eq(schema.mcpTokens.userId, row.userId),
-        eq(schema.mcpTokens.clientId, clientId),
-        ne(schema.mcpTokens.id, id),
-        isNull(schema.mcpTokens.revokedAt),
+  const earlier = and(
+    eq(schema.mcpTokens.userId, row.userId),
+    eq(schema.mcpTokens.clientId, clientId),
+    ne(schema.mcpTokens.id, id),
+    isNull(schema.mcpTokens.revokedAt),
+  );
+  // The notes that connection saved stay its own: the same client, reconnected by the same user, can
+  // still change them. Matched by connection id only, never by name, so no other client gains any.
+  // One batch, so a connection is never revoked with its notes left behind.
+  await db.batch([
+    db
+      .update(schema.captures)
+      .set({ savedByConnectionId: id })
+      .where(
+        and(
+          eq(schema.captures.userId, row.userId),
+          inArray(schema.captures.savedByConnectionId, db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier)),
+        ),
       ),
-    );
+    db.update(schema.mcpTokens).set({ revokedAt: now }).where(earlier),
+  ]);
   return tokenResponse(tokens, scopes);
 }
 

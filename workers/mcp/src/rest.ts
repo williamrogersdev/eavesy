@@ -187,6 +187,15 @@ export const API_ROUTES: ApiRoute[] = [
     handle: async ({ ctx, body }) => apiJson(await ctx.call('save_note', await body()), 201),
   },
   {
+    method: 'PATCH',
+    path: '/notes/{id}',
+    scope: 'write',
+    handle: async ({ ctx, params, body }) => {
+      const input = await body();
+      return ctx.call('update_note', { id: params.id, text: input.text, mode: input.mode, if_updated_at: input.if_updated_at });
+    },
+  },
+  {
     method: 'GET',
     path: '/action-items',
     scope: 'read',

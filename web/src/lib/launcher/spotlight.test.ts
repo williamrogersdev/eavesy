@@ -69,6 +69,24 @@ describe('fuzzyMatch & ranking helpers', () => {
   });
 });
 
+describe('an app name typed with different spacing', () => {
+  test('"chat gpt" finds ChatGPT, "vscode" finds VS Code, and the letters are highlighted', () => {
+    expect(fuzzyMatch('chat gpt', 'ChatGPT')).toEqual({ score: 980, indices: [0, 1, 2, 3, 4, 5, 6] });
+    expect(fuzzyMatch('chatgpt', 'Chat GPT')?.score).toBe(980);
+    expect(fuzzyMatch('vscode', 'VS Code')).toEqual({ score: 980, indices: [0, 1, 3, 4, 5, 6] });
+    expect(fuzzyMatch('visual studio c', 'Visual Studio Code')!.score).toBeGreaterThan(830);
+  });
+
+  test('it never beats the exact name, and two letters are too few to go on', () => {
+    expect(fuzzyMatch('chatgpt', 'ChatGPT')?.score).toBe(1000);
+    expect(fuzzyMatch('c g', 'ChatGPT')?.score ?? 0).toBeLessThan(600);
+    // Among apps, the spaced name ranks the one it spells first.
+    const apps = ['Chatty', 'ChatGPT', 'GPT Tools', 'Google Chat'];
+    const ranked = apps.map((name) => ({ name, score: fuzzyMatch('chat gpt', name)?.score ?? 0 })).sort((a, b) => b.score - a.score);
+    expect(ranked[0].name).toBe('ChatGPT');
+  });
+});
+
 describe('the one search box', () => {
   test('a question or a sentence goes to Ask Eavesy first; a few words search', () => {
     expect(looksLikeQuestion('what did Sam say about pricing')).toBe(true);

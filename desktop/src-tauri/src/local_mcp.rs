@@ -410,7 +410,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "open_app",
-            "description": "Launch or focus an installed macOS application by name, bundle ID, or full .app path.",
+            "description": "Open an installed macOS app, or switch to it when it is already running, by name, bundle ID, or full .app path. The result says which app was chosen and how (matchedOn: path, bundle_id, name, or closest for a near name such as 'chat gpt'), whether it was already running, and inFront/frontmost: the app macOS reports in front up to 2 s later, so the switch can be checked without a screenshot. A name that fits several apps opens nothing and returns opened: false with candidates; call again with a candidate's bundleId.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -502,13 +502,25 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, S
                 .get("app")
                 .and_then(|v| v.as_str())
                 .ok_or("missing required argument 'app'")?;
-            let launched = spotlight::open_app_by_query(app, target).await?;
-            Ok(json!({
-                "opened": true,
-                "name": launched.name,
-                "path": launched.path,
-                "bundleId": launched.bundle_id,
-            }))
+            let brief = |a: &spotlight::MacApp| json!({ "name": a.name, "bundleId": a.bundle_id, "path": a.path, "isRunning": a.is_running });
+            match spotlight::open_app_checked(app, target).await? {
+                Ok(done) => Ok(json!({
+                    "opened": true,
+                    "name": done.app.name,
+                    "path": done.app.path,
+                    "bundleId": done.app.bundle_id,
+                    "matchedOn": done.matched_on,
+                    "wasRunning": done.app.is_running,
+                    "inFront": done.in_front,
+                    "frontmost": done.frontmost,
+                    "otherMatches": done.others.iter().map(brief).collect::<Vec<_>>(),
+                })),
+                Err(candidates) => Ok(json!({
+                    "opened": false,
+                    "reason": format!("'{}' fits more than one app. Nothing was opened: call open_app again with one candidate's bundleId or path.", target.trim()),
+                    "candidates": candidates.iter().map(brief).collect::<Vec<_>>(),
+                })),
+            }
         }
         "search_files" => {
             let query = args

@@ -12,7 +12,7 @@ export function refreshLibrary() {
 export type LibKind = 'meeting' | 'capture';
 
 /** What the item is, in the words people use (DESIGN.md §2). */
-export type LibVariant = 'voice' | 'meeting' | 'screenshot' | 'video' | 'screen' | 'audio' | 'image';
+export type LibVariant = 'voice' | 'meeting' | 'note' | 'screenshot' | 'video' | 'screen' | 'audio' | 'image';
 
 export interface LibItem {
   id: string;
@@ -31,6 +31,12 @@ export interface LibItem {
   device?: string;
   /** Call app for meetings, e.g. "Zoom". */
   platform?: string;
+  /** The project it is filed under, if any. */
+  projectId?: string | null;
+  /** Who wrote a note when it wasn't typed by hand, e.g. the assistant connection that saved it. */
+  savedBy?: string;
+  /** A web note saved before Eavesy recorded whether the user or an assistant saved it. */
+  authorUnknown?: true;
 }
 
 export interface UseLibraryResult {
@@ -77,12 +83,15 @@ function fromMeeting(x: MeetingListItem): LibItem {
     status: x.status,
     device: x.deviceName || (x.source ? SOURCE_LABELS[x.source] : undefined),
     platform: call,
+    projectId: x.folderId ?? null,
   };
 }
 
 function fromCapture(x: CaptureItem): LibItem {
   const variant: LibVariant =
-    x.captureMode === 'screenshot'
+    x.kind === 'note'
+      ? 'note'
+      : x.captureMode === 'screenshot'
       ? 'screenshot'
       : x.captureMode === 'webcam'
         ? 'video'
@@ -97,12 +106,29 @@ function fromCapture(x: CaptureItem): LibItem {
     variant,
     href: `/app/captures/${x.id}`,
     title: x.title,
+    subtitle: x.kind === 'note' ? notePreview(x.excerpt, x.title) : undefined,
     createdAt: x.createdAt,
     durationSec: x.durationSec,
-    thumbUrl: x.kind === 'audio' ? undefined : x.url,
+    thumbUrl: x.kind === 'audio' || x.kind === 'note' ? undefined : x.url,
+    projectId: x.folderId ?? null,
+    // A web note carrying an app name was saved by that assistant connection (the MCP server's save_note).
+    savedBy: x.kind === 'note' && x.source === 'web' && x.appName ? x.appName : undefined,
+    ...(x.authorRecorded === false ? { authorUnknown: true as const } : {}),
     mediaKind: x.kind,
     captureMode: x.captureMode,
   };
+}
+
+/** A note's opening lines as plain text, without repeating a title that is its first line. */
+export function notePreview(excerpt: string | null | undefined, title: string): string | undefined {
+  if (!excerpt) return undefined;
+  const plain = excerpt
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rest = plain.toLowerCase().startsWith(title.trim().toLowerCase()) ? plain.slice(title.trim().length).trim() : plain;
+  return rest || undefined;
 }
 
 export function useLibraryItems(): UseLibraryResult {

@@ -808,6 +808,19 @@ pub fn fuzzy_match_score(query: &str, title: &str, extra: &str) -> Option<f64> {
         return Some(850.0 + tightness);
     }
 
+    // The same letters with different spacing ("chat gpt" -> "ChatGPT", "vscode" -> "VS Code").
+    let squash = |text: &str| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    let (squashed_query, squashed_title) = (squash(&q), squash(&t));
+    if squashed_query.len() >= 3 && (squashed_query != q || squashed_title != t) {
+        if squashed_title == squashed_query {
+            return Some(980.0);
+        }
+        if squashed_title.starts_with(&squashed_query) {
+            let tightness = (squashed_query.len() as f64 / squashed_title.len().max(1) as f64) * 60.0;
+            return Some(830.0 + tightness);
+        }
+    }
+
     let words: Vec<&str> = t
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -1437,32 +1450,138 @@ pub async fn open_app_exact(app: &AppHandle, target: &str) -> Result<Option<MacA
 }
 
 /// Resolve an app by exact path, bundle ID, or fuzzy name and open it.
-pub async fn open_app_by_query(app: &AppHandle, target: &str) -> Result<MacApp, String> {
+/// How a name an agent gave was matched to an installed app.
+#[derive(Debug, Clone)]
+pub enum AppChoice {
+    /// The path, bundle id or whole name, whichever is in `matched_on`.
+    Exact { app: MacApp, matched_on: &'static str },
+    /// The name is not exact but one app clearly leads; `others` are the runners-up.
+    Closest { app: MacApp, others: Vec<MacApp> },
+    /// Several apps fit about as well: none is opened, the caller picks one.
+    Unclear { candidates: Vec<MacApp> },
+    NotFound,
+}
+
+/// A name must match at least this well (the start of a word in the app's name) to be opened without being exact.
+const CLEAR_NAME_SCORE: f64 = 650.0;
+/// And lead the next app's name match by this much.
+const CLEAR_NAME_LEAD: f64 = 60.0;
+
+/// Picks the app `target` names, and never guesses between near-equal matches:
+/// "chrome" with Google Chrome and Chrome Canary installed is `Unclear`, since
+/// opening the wrong one is worse for an agent than being asked to say which.
+pub fn choose_app(apps: &[MacApp], target: &str) -> AppChoice {
     let trimmed = target.trim();
     if trimmed.is_empty() {
+        return AppChoice::NotFound;
+    }
+    if let Some(app) = apps.iter().find(|a| a.path.eq_ignore_ascii_case(trimmed)) {
+        return AppChoice::Exact { app: app.clone(), matched_on: "path" };
+    }
+    if let Some(app) = apps.iter().find(|a| a.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(trimmed))) {
+        return AppChoice::Exact { app: app.clone(), matched_on: "bundle_id" };
+    }
+    let named: Vec<&MacApp> = apps.iter().filter(|a| a.name.eq_ignore_ascii_case(trimmed)).collect();
+    match named.as_slice() {
+        [app] => return AppChoice::Exact { app: (*app).clone(), matched_on: "name" },
+        [] => {}
+        // Two installs with one name: only a path or bundle id tells them apart.
+        several => return AppChoice::Unclear { candidates: several.iter().map(|a| (*a).clone()).collect() },
+    }
+    let name_score = |a: &MacApp| fuzzy_match_score(trimmed, &a.name, "").unwrap_or(0.0);
+    let mut by_name: Vec<(f64, &MacApp)> = apps.iter().map(|a| (name_score(a), a)).filter(|(score, _)| *score > 0.0).collect();
+    by_name.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    let Some((best, app)) = by_name.first().copied() else {
+        // Nothing in any name: a bundle id fragment or a habit is only ever offered, never opened.
+        let candidates = rank_apps(apps, trimmed, 5);
+        return if candidates.is_empty() { AppChoice::NotFound } else { AppChoice::Unclear { candidates } };
+    };
+    let others: Vec<MacApp> = by_name.iter().skip(1).take(4).map(|(_, a)| (*a).clone()).collect();
+    let next = by_name.get(1).map_or(0.0, |(score, _)| *score);
+    // Or it is inside one app's name ("gpt" in ChatGPT) and nothing else comes near.
+    let alone = best >= 480.0 && best - next >= 250.0;
+    // Another app carries the name as a whole word: "word" is Microsoft Word as much as
+    // WordPress, and "code" Visual Studio Code as much as Code Runner. Asked, never guessed.
+    let rival = by_name.iter().skip(1).any(|(_, other)| has_word(&other.name, trimmed));
+    if rival {
+        let mut candidates = vec![app.clone()];
+        candidates.extend(others);
+        // The app that carries the name as a word is always offered, however far down it ranks.
+        for (_, other) in by_name.iter().skip(1).filter(|(_, other)| has_word(&other.name, trimmed)) {
+            if !candidates.iter().any(|c| c.path == other.path) {
+                candidates.push((*other).clone());
+            }
+        }
+        return AppChoice::Unclear { candidates };
+    }
+    if alone || (best >= CLEAR_NAME_SCORE && best - next >= CLEAR_NAME_LEAD) {
+        return AppChoice::Closest { app: app.clone(), others };
+    }
+    let mut candidates = vec![app.clone()];
+    candidates.extend(others);
+    AppChoice::Unclear { candidates }
+}
+
+/// Whether `word` is one of the words of `name`, ignoring case: "Word" in "Microsoft Word", not in "WordPress".
+fn has_word(name: &str, word: &str) -> bool {
+    name.split(|c: char| !c.is_alphanumeric()).any(|part| part.eq_ignore_ascii_case(word))
+}
+
+/// What opening an app by name did, for a caller that cannot see the screen.
+#[derive(Debug, Clone)]
+pub struct AppOpened {
+    pub app: MacApp,
+    /// "path", "bundle_id", "name" or "closest".
+    pub matched_on: &'static str,
+    /// Other apps the name could have meant, best first.
+    pub others: Vec<MacApp>,
+    /// The app in front shortly after, as macOS reports it. None when it is Eavesy or unknown.
+    pub frontmost: Option<String>,
+    /// Whether that is the app that was asked for.
+    pub in_front: bool,
+}
+
+/// Whether macOS's name for the app in front is the app that was opened.
+pub fn is_front(frontmost: Option<&str>, app: &MacApp) -> bool {
+    let bundle_name = Path::new(&app.path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("");
+    frontmost.is_some_and(|front| front.eq_ignore_ascii_case(&app.name) || front.eq_ignore_ascii_case(bundle_name))
+}
+
+/// Opens or switches to the one app `target` names and reports what happened.
+/// `Ok(Err(candidates))` when the name fits several apps: nothing is opened.
+pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<AppOpened, Vec<MacApp>>, String> {
+    if target.trim().is_empty() {
         return Err("Provide an application name, bundle ID, or path.".to_string());
     }
     let snapshot = build_snapshot(app, false).await?;
-
-    let matched = snapshot
-        .apps
-        .iter()
-        .find(|a| {
-            a.path.eq_ignore_ascii_case(trimmed)
-                || a.bundle_id
-                    .as_deref()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(trimmed))
-                || a.name.eq_ignore_ascii_case(trimmed)
-        })
-        .cloned()
-        .or_else(|| rank_apps(&snapshot.apps, trimmed, 1).into_iter().next());
-
-    let Some(found) = matched else {
-        return Err(format!("No installed application matched '{trimmed}'."));
+    let (found, matched_on, others) = match choose_app(&snapshot.apps, target) {
+        AppChoice::Exact { app, matched_on } => (app, matched_on, Vec::new()),
+        AppChoice::Closest { app, others } => (app, "closest", others),
+        AppChoice::Unclear { candidates } => return Ok(Err(candidates)),
+        AppChoice::NotFound => return Err(format!("No installed application matched '{}'.", target.trim())),
     };
+    open_app_path(app, &found.path, Some(target.trim()), false)?;
+    // macOS brings the app forward a moment after `open` returns: look for up to 2 s.
+    let mut frontmost = None;
+    for _ in 0..10 {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        frontmost = front_app_name();
+        if is_front(frontmost.as_deref(), &found) {
+            break;
+        }
+    }
+    let in_front = is_front(frontmost.as_deref(), &found);
+    Ok(Ok(AppOpened { app: found, matched_on, others, frontmost, in_front }))
+}
 
-    open_app_path(app, &found.path, Some(trimmed), false)?;
-    Ok(found)
+#[cfg(target_os = "macos")]
+fn front_app_name() -> Option<String> {
+    objc2::rc::autoreleasepool(|_| crate::app_menu::frontmost().and_then(|(_, name)| name))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn front_app_name() -> Option<String> {
+    None
 }
 
 pub fn open_file_path(
@@ -1683,6 +1802,152 @@ mod tests {
 
         let ranked = rank_apps(&[safari, slack], "s", 5);
         assert_eq!(ranked[0].name, "Slack");
+    }
+
+    fn installed(names: &[(&str, &str)]) -> Vec<MacApp> {
+        names
+            .iter()
+            .map(|(name, bundle)| {
+                let mut app = sample_app(name, 0, None, false, 0.0, &[]);
+                app.path = format!("/Applications/{name}.app");
+                app.bundle_id = Some((*bundle).to_string());
+                app
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_name_typed_with_different_spacing_still_finds_the_app() {
+        assert_eq!(fuzzy_match_score("chat gpt", "ChatGPT", ""), Some(980.0));
+        assert_eq!(fuzzy_match_score("chatgpt", "Chat GPT", ""), Some(980.0));
+        assert_eq!(fuzzy_match_score("vscode", "VS Code", ""), Some(980.0));
+        assert!(fuzzy_match_score("visual studio c", "Visual Studio Code", "").unwrap() > 830.0);
+        // Spacing alone never beats the exact name, and two letters are too few to go on.
+        assert_eq!(fuzzy_match_score("chatgpt", "ChatGPT", ""), Some(1000.0));
+        assert!(fuzzy_match_score("c g", "ChatGPT", "").unwrap_or(0.0) < 600.0);
+    }
+
+    #[test]
+    fn an_app_is_chosen_only_when_the_name_points_at_one() {
+        let apps = installed(&[
+            ("Google Chrome", "com.google.Chrome"),
+            ("Google Chrome Canary", "com.google.Chrome.canary"),
+            ("ChatGPT", "com.openai.chat"),
+            ("Claude", "com.anthropic.claudefordesktop"),
+            ("Slack", "com.tinyspeck.slackmacgap"),
+        ]);
+        let name = |choice: &AppChoice| match choice {
+            AppChoice::Exact { app, .. } | AppChoice::Closest { app, .. } => app.name.clone(),
+            other => panic!("nothing chosen: {other:?}"),
+        };
+
+        // Exact: the whole name, the bundle id or the path, in any case.
+        assert!(matches!(choose_app(&apps, "google chrome"), AppChoice::Exact { matched_on: "name", .. }));
+        assert_eq!(name(&choose_app(&apps, "Google Chrome")), "Google Chrome");
+        assert!(matches!(choose_app(&apps, "COM.OPENAI.CHAT"), AppChoice::Exact { matched_on: "bundle_id", .. }));
+        assert!(matches!(choose_app(&apps, "/applications/claude.app"), AppChoice::Exact { matched_on: "path", .. }));
+
+        // Close: one app clearly meant.
+        for (typed, app) in [("chat gpt", "ChatGPT"), ("chatg", "ChatGPT"), ("gpt", "ChatGPT"), ("claud", "Claude"), ("slac", "Slack")] {
+            let choice = choose_app(&apps, typed);
+            assert!(matches!(choice, AppChoice::Closest { .. }), "{typed}: {choice:?}");
+            assert_eq!(name(&choice), app, "{typed}");
+        }
+
+        // Unclear: both Chromes fit "chrome", and both are offered, with nothing chosen.
+        for typed in ["chrome", "google", "gc"] {
+            match choose_app(&apps, typed) {
+                AppChoice::Unclear { candidates } => {
+                    let names: Vec<&str> = candidates.iter().map(|a| a.name.as_str()).collect();
+                    assert!(names.contains(&"Google Chrome") && names.contains(&"Google Chrome Canary"), "{typed}: {names:?}");
+                }
+                other => panic!("{typed} should not pick an app: {other:?}"),
+            }
+        }
+
+        // A fragment of a bundle id is offered, never opened.
+        assert!(matches!(choose_app(&apps, "tinyspeck"), AppChoice::Unclear { .. }));
+        assert!(matches!(choose_app(&apps, "photoshop"), AppChoice::NotFound));
+        assert!(matches!(choose_app(&apps, "   "), AppChoice::NotFound));
+    }
+
+    #[test]
+    fn a_name_another_app_carries_as_a_whole_word_is_asked_about_not_guessed() {
+        let apps = installed(&[
+            ("Visual Studio Code", "com.microsoft.VSCode"),
+            ("Xcode", "com.apple.dt.Xcode"),
+            ("Code Runner", "com.example.coderunner"),
+            ("Notes", "com.apple.Notes"),
+            ("Notion", "notion.id"),
+            ("Mail", "com.apple.mail"),
+            ("Mailspring", "com.mailspring.mailspring"),
+            ("Messages", "com.apple.MobileSMS"),
+            ("Messenger", "com.facebook.archon"),
+            ("Microsoft Teams", "com.microsoft.teams2"),
+            ("Microsoft Word", "com.microsoft.Word"),
+            ("WordPress", "com.automattic.wordpress"),
+            ("zoom.us", "us.zoom.xos"),
+            ("Terminal", "com.apple.Terminal"),
+            ("iTerm", "com.googlecode.iterm2"),
+        ]);
+        let chosen = |typed: &str| match choose_app(&apps, typed) {
+            AppChoice::Exact { app, .. } | AppChoice::Closest { app, .. } => Some(app.name),
+            _ => None,
+        };
+        let offered = |typed: &str| match choose_app(&apps, typed) {
+            AppChoice::Unclear { candidates } => candidates.into_iter().map(|a| a.name).collect::<Vec<_>>(),
+            other => panic!("{typed} should not pick an app: {other:?}"),
+        };
+
+        // An exact name always wins over a longer lookalike.
+        for (typed, app) in [("notes", "Notes"), ("mail", "Mail"), ("messages", "Messages"), ("terminal", "Terminal"), ("xcode", "Xcode")] {
+            assert_eq!(chosen(typed).as_deref(), Some(app), "{typed}");
+        }
+        // "word" starts WordPress, but is Microsoft Word's own name: both offered, neither opened.
+        let word = offered("word");
+        assert!(word.contains(&"Microsoft Word".to_string()) && word.contains(&"WordPress".to_string()), "{word:?}");
+        let code = offered("code");
+        assert!(code.contains(&"Visual Studio Code".to_string()) && code.contains(&"Code Runner".to_string()), "{code:?}");
+        assert!(matches!(choose_app(&apps, "microsoft"), AppChoice::Unclear { .. }));
+        assert_ne!(chosen("term").as_deref(), Some("iTerm"));
+        // A short name only one app carries still opens it.
+        assert_eq!(chosen("zoom").as_deref(), Some("zoom.us"));
+        assert_eq!(chosen("teams").as_deref(), Some("Microsoft Teams"));
+    }
+
+    #[test]
+    fn the_app_that_carries_the_name_as_a_word_is_offered_however_far_down_it_ranks() {
+        let apps = installed(&[
+            ("WordPress", "a.wordpress"),
+            ("Wordle", "a.wordle"),
+            ("WordWeb", "a.wordweb"),
+            ("Wordsmith", "a.wordsmith"),
+            ("WordLens", "a.wordlens"),
+            ("Microsoft Word", "com.microsoft.Word"),
+        ]);
+        match choose_app(&apps, "word") {
+            AppChoice::Unclear { candidates } => assert!(candidates.iter().any(|a| a.name == "Microsoft Word"), "{candidates:?}"),
+            other => panic!("word should not pick an app: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_installs_with_one_name_are_told_apart_only_by_path_or_bundle_id() {
+        let mut apps = installed(&[("Notes", "com.apple.Notes"), ("Notes", "com.example.notes")]);
+        apps[1].path = "/Users/me/Applications/Notes.app".into();
+        assert!(matches!(choose_app(&apps, "notes"), AppChoice::Unclear { ref candidates } if candidates.len() == 2));
+        assert!(matches!(choose_app(&apps, "com.example.notes"), AppChoice::Exact { ref app, .. } if app.path.starts_with("/Users/me")));
+    }
+
+    #[test]
+    fn the_app_in_front_is_checked_by_its_name_or_its_bundle_name() {
+        let mut app = installed(&[("Visual Studio Code", "com.microsoft.VSCode")]).remove(0);
+        app.path = "/Applications/Visual Studio Code.app".into();
+        assert!(is_front(Some("Visual Studio Code"), &app));
+        app.name = "VS Code".into();
+        assert!(is_front(Some("visual studio code"), &app), "the name macOS uses can be the bundle's");
+        assert!(!is_front(Some("Google Chrome"), &app));
+        assert!(!is_front(None, &app), "Eavesy in front, or unknown, is not a confirmed switch");
     }
 
     #[test]

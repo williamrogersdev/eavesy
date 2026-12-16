@@ -24,6 +24,17 @@ export function fuzzyMatch(query: string, title: string, extra = ''): FuzzyHit |
     return { score: 850 + tightness, indices: Array.from({ length: q.length }, (_, i) => i) };
   }
 
+  // The same letters with different spacing ("chat gpt" -> "ChatGPT", "vscode" -> "VS Code").
+  const squashedQuery = q.replace(/[^a-z0-9]+/g, '');
+  const squashedTitle = t.replace(/[^a-z0-9]+/g, '');
+  if (squashedQuery.length >= 3 && (squashedQuery !== q || squashedTitle !== t)) {
+    if (squashedTitle === squashedQuery) return { score: 980, indices: lettersIn(t, squashedQuery.length) };
+    if (squashedTitle.startsWith(squashedQuery)) {
+      const tightness = (squashedQuery.length / Math.max(1, squashedTitle.length)) * 60;
+      return { score: 830 + tightness, indices: lettersIn(t, squashedQuery.length) };
+    }
+  }
+
   // Word start positions for acronym & word-prefix matching
   const wordStarts: number[] = [];
   for (let i = 0; i < t.length; i++) {
@@ -85,6 +96,13 @@ export function fuzzyMatch(query: string, title: string, extra = ''): FuzzyHit |
   }
 
   return null;
+}
+
+/** Where the first `count` letters and digits of `t` are. */
+function lettersIn(t: string, count: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < t.length && out.length < count; i++) if (/[a-z0-9]/.test(t[i])) out.push(i);
+  return out;
 }
 
 function subsequenceMatch(q: string, t: string): FuzzyHit | null {

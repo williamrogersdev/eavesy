@@ -6,16 +6,22 @@ import { listProjects, setMeetingProject } from '@/lib/api/projects';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { chooseProject, loadPicker, projectOptions, type PickerState } from './project-options';
 
-/** Which project a recording belongs to; changing it rebuilds the cleaned transcript. */
+/**
+ * Which project an item belongs to. A recording's change rebuilds its cleaned transcript;
+ * pass `assign` to file something else (a note or capture) the same way.
+ */
 export function ProjectPicker({
   meetingId,
   projectId,
   onSaved,
+  assign = setMeetingProject,
 }: {
   meetingId: string;
   projectId: string | null;
-  onSaved: () => void;
+  onSaved: (projectId: string | null) => void;
+  assign?: (id: string, projectId: string | null) => Promise<void>;
 }) {
+  const [saved, setSaved] = useState(false);
   const [state, setState] = useState<PickerState>({ kind: 'loading' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +55,8 @@ export function ProjectPicker({
         onChange={(event) => {
           const select = event.target;
           setError(null);
+          setSaved(false);
+          let chosen: string | null = projectId;
           void chooseProject(meetingId, select.value, {
             manage: () => {
               select.value = projectId ?? '';
@@ -57,14 +65,18 @@ export function ProjectPicker({
             assign: async (id, next) => {
               setSaving(true);
               try {
-                await setMeetingProject(id, next);
+                await assign(id, next);
+                chosen = next;
               } finally {
                 setSaving(false);
               }
             },
           })
             .then((done) => {
-              if (done === 'assigned') onSaved();
+              if (done === 'assigned') {
+                setSaved(true);
+                onSaved(chosen);
+              }
             })
             .catch(() => setError('Could not change the project.'));
         }}
@@ -75,6 +87,7 @@ export function ProjectPicker({
         ))}
       </select>
       {error ? <span role="alert" className="text-ev-warn-ink">{error}</span> : null}
+      {saved && !error ? <span role="status" className="text-ev-ink-3">Saved</span> : null}
     </span>
   );
 }

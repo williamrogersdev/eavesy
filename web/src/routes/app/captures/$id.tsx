@@ -4,12 +4,15 @@ import { Link } from '@/components/ui/app-link';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { useState } from 'react';
 import { TranscriptPanel } from '@/components/transcript/transcript-panel';
+import { NotePanel } from '@/components/notes/note-panel';
 import { useCapture } from '@/lib/api/use-captures';
 import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { refreshLibrary } from '@/lib/api/use-library';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
+import { ProjectPicker } from '@/components/meeting/project-picker';
+import { setCaptureProject } from '@/lib/api/projects';
 
 export const Route = createFileRoute('/app/captures/$id')({
   component: CaptureDetailPage,
@@ -18,11 +21,20 @@ export const Route = createFileRoute('/app/captures/$id')({
 function CaptureDetailPage() {
   const { id } = Route.useParams();
   const router = useRouter();
-  const { data, loading, error } = useCapture(id);
+  const { data: loaded, loading, error, reload } = useCapture(id);
+  // What the note's editor last saved, shown only over the copy that was on the page when it saved: once
+  // the page has read the note again, what the server has now (an agent's addition, say) is what shows.
+  const [noteEdit, setNoteEdit] = useState<{ over: typeof loaded; text: string; updatedAt: number | null } | null>(null);
+  const data = loaded && noteEdit && noteEdit.over === loaded
+    ? { ...loaded, transcript: noteEdit.text, updatedAt: noteEdit.updatedAt ?? loaded.updatedAt }
+    : loaded;
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [copiedAgent, setCopiedAgent] = useState(false);
+  // undefined: as loaded; otherwise what the picker last saved.
+  const [projectOverride, setProjectOverride] = useState<string | null | undefined>(undefined);
+  const projectId = projectOverride !== undefined ? projectOverride : data?.folderId ?? null;
 
   async function handleCopyForAgent() {
     if (!data) return;
@@ -56,7 +68,7 @@ function CaptureDetailPage() {
       const res = await fetch(`/api/captures/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
       refreshLibrary();
-      await router.push('/app?filter=screens');
+      await router.push(data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens');
     } catch (err) {
       setDeleting(false);
       setDeleteError(err instanceof Error ? err.message : 'delete failed');
@@ -66,7 +78,7 @@ function CaptureDetailPage() {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href="/app?filter=screens"
+        href={data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
@@ -88,6 +100,26 @@ function CaptureDetailPage() {
                 {new Date(data.createdAt).toLocaleString()} · {formatBytes(data.bytes)}
                 {data.durationSec ? ` · ${formatDuration(data.durationSec * 1000)}` : ''}
                 {data.width && data.height ? ` · ${data.width}×${data.height}` : ''}
+                {data.kind === 'note' && data.source === 'web' && data.appName ? ` · Saved by ${data.appName}` : ''}
+                {/* Saved before Eavesy recorded who saves a web note: you or an assistant, and it does not guess. */}
+                {data.authorRecorded === false ? ' · Author not recorded' : ''}
+                {/* A note can be added to later, by its assistant or by hand: say when it last changed. */}
+                {data.kind === 'note' && data.updatedAt && data.updatedAt - data.createdAt > 60_000
+                  ? ` · Updated ${new Date(data.updatedAt).toLocaleString()}`
+                  : ''}
+              </p>
+              <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
+                <ProjectPicker
+                  meetingId={id}
+                  projectId={projectId}
+                  assign={setCaptureProject}
+                  onSaved={(next) => {
+                    setProjectOverride(next);
+                    refreshLibrary();
+                    // Filing moves the note's change time: the editor starts from the new one.
+                    if (data.kind === 'note') { setNoteEdit(null); reload(); }
+                  }}
+                />
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -206,12 +238,25 @@ function CaptureDetailPage() {
             </div>
           )}
 
-          <TranscriptPanel
-            title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? 'Context Markdown' : 'Transcript'}
+          {data.kind === 'note' && data.captureMode !== 'context_snapshot' && data.transcript?.trim() ? (
+            <NotePanel
+              id={id}
+              text={data.transcript}
+              updatedAt={data.updatedAt ?? null}
+              onSaved={(text, updatedAt) => {
+                setNoteEdit({ over: loaded, text, updatedAt });
+                refreshLibrary();
+                // The size and change time on the page follow the saved text.
+                reload();
+              }}
+              onReload={() => { setNoteEdit(null); reload(); }}
+            />
+          ) : <TranscriptPanel
+            title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? (data.captureMode === 'context_snapshot' ? 'Context Markdown' : 'Note') : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}
-          />
+          />}
         </>
       )}
     </AppPage>

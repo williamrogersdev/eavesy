@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cleanList, combinedContext, matchProject, PROJECT_LIMITS, projectTerms, projectWords, wordsToFields } from './projects';
+import { cleanList, combinedContext, matchProject, PROJECT_LIMITS, projectsNamedIn, projectTerms, projectWords, wordsToFields } from './projects';
 
 const eavesy = { name: 'eavesy', match: [] as string[] };
 const desktop = { name: 'Desktop app', match: ['eavesy-desktop'] };
@@ -67,3 +67,48 @@ test('wordsToFields keeps every word exactly as typed, up to the limit', () => {
   const words = Array.from({ length: PROJECT_LIMITS.vocabulary + 2 }, (_, index) => `w${index}`);
   expect(wordsToFields(words)).toEqual({ vocabulary: words.slice(0, PROJECT_LIMITS.vocabulary), people: null });
 });
+
+describe('projectsNamedIn', () => {
+  test('finds the one project a text names, with the word that matched', () => {
+    expect(projectsNamedIn([eavesy, pallet], 'repo ~/dev/Repackify')).toEqual([{ project: pallet, term: 'repackify' }]);
+  });
+
+  test('keeps only the longer word when one matched word contains another', () => {
+    expect(projectsNamedIn([eavesy, desktop], 'cwd eavesy-desktop/src')).toEqual([{ project: desktop, term: 'eavesy-desktop' }]);
+  });
+
+  test('returns every project when the text names unrelated ones', () => {
+    expect(projectsNamedIn([eavesy, desktop, pallet], 'eavesy and repackify').map((match) => match.project)).toEqual([eavesy, pallet]);
+  });
+
+  test('returns both of two projects that answer to the same word', () => {
+    const twin = { name: 'EAVESY', match: [] as string[] };
+    expect(projectsNamedIn([eavesy, twin], 'eavesy')).toHaveLength(2);
+  });
+
+  test('matches nothing in part of a word or an empty text', () => {
+    expect(projectsNamedIn([eavesy], 'eavesydropping')).toEqual([]);
+    expect(projectsNamedIn([eavesy], '   ')).toEqual([]);
+  });
+});
+
+describe('a mention inside a longer one, and one standing on its own', () => {
+  const p = (name: string, match: string[] = []) => ({ name, match });
+  const projects = [p('Eavesy', ['eavesy']), p('Mac app', ['eavesy-desktop']), p('Web'), p('Notes')];
+  const named = (text: string) => projectsNamedIn(projects, text).map((m) => `${m.project.name}:${m.term}`);
+
+  test('a word inside a longer project word is that project’s only', () => {
+    expect(named('working in eavesy-desktop')).toEqual(['Mac app:eavesy-desktop']);
+  });
+
+  test('the same word on its own elsewhere still names its project, so the text is ambiguous', () => {
+    expect(named('eavesy and eavesy-desktop')).toEqual(['Eavesy:eavesy', 'Mac app:eavesy-desktop']);
+    expect(named('eavesy web and eavesy-desktop')).toEqual(['Eavesy:eavesy', 'Mac app:eavesy-desktop', 'Web:Web']);
+  });
+
+  test('a bare folder name that is a project name matches it', () => {
+    expect(named('web')).toEqual(['Web:Web']);
+    expect(named('notes')).toEqual(['Notes:Notes']);
+  });
+});
+

@@ -16,6 +16,8 @@ import { createTextDrop, DropTooLargeError } from '../../../web/src/server/creat
 import { publishSync } from '../../../web/src/server/drops-hub';
 import * as capturesRepo from '../../../web/src/db/repo/captures';
 import * as projectsRepo from '../../../web/src/db/repo/projects';
+import { projectsNamedIn } from '../../../web/src/lib/projects';
+import { noteTitleAfterEdit, noteTitleFromText } from '../../../web/src/lib/captures/note-title';
 import * as teamsRepo from '../../../web/src/db/repo/teams';
 import { pid } from '../../../web/src/db/ids';
 import { captureKey } from '../../../web/src/server/r2';
@@ -87,7 +89,11 @@ const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 /** What `initialize` and the GET listing report. Bump it when the tool list changes. */
 const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.2.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
+/** The longest context save_note reads to choose a project. */
+const CONTEXT_MAX_CHARS = 300;
 const WHOLE = Symbol('whole');
+/** The id of the connection making the call, for readers that say which notes are its own. */
+const CONNECTION = Symbol('connection');
 
 const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000;
 const MCP_REQUESTS_PER_MINUTE = 120;
@@ -646,6 +652,8 @@ const ITEM_LIST_OUTPUT = {
           url: { type: ['string', 'null'] },
           capture_mode: { type: 'string' },
           app_name: { type: ['string', 'null'] },
+          saved_by: { type: 'string', description: 'For a note an assistant saved: the name its connection had then. Names can repeat.' },
+          saved_by_this_connection: { type: 'boolean', description: 'With saved_by: true when this connection saved the note, so update_note accepts it.' },
           window_title: { type: ['string', 'null'] },
           page_url: { type: ['string', 'null'] },
           summary: { type: 'string', description: 'A recording\'s summary, when it says more than the excerpt.' },
@@ -735,6 +743,7 @@ const PROJECTS_OUTPUT = {
         properties: {
           name: { type: 'string' },
           about: { type: ['string', 'null'] },
+          match: { type: 'array', items: { type: 'string' }, description: 'Words that file an item here when they appear in save_note\'s context. With none, the project\'s name is the word.' },
           recordings: { type: 'integer' },
           shared_with_team: { type: 'boolean' },
         },
@@ -1004,18 +1013,49 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Save a note',
     description:
       "Save Markdown as a new note in the user's Eavesy library, such as a plan, a decision log or a summary of this session. " +
-      'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note; it does not edit one. ' +
-      `Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at}.`,
+      'It shows up in search, recent and get, and on every Mac where they are signed in. Each call makes a new note: to add to one you saved, use update_note. ' +
+      `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, url, saved_by}, plus, when context was given without project, either project_from_context true with project_matched_on (the word that chose it), or a note saying nothing matched, or project_candidates when several did and it was left unfiled. Tell the user where it was filed and give them the url so they can open it.`,
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', minLength: 1, description: 'The note, in Markdown.' },
         title: { type: 'string', maxLength: TITLE_MAX_CHARS, description: 'Optional. Without one, the first line of the text is used.' },
-        project: { type: 'string', description: 'Optional project to file it under (by name, see list_projects).' },
+        project: { type: 'string', description: 'Optional project to file it under (by name, see list_projects). Leave out for a note that belongs to no project.' },
+        context: {
+          type: 'string',
+          maxLength: CONTEXT_MAX_CHARS,
+          description:
+            'Optional, and only used without project: where the note comes from, in a few words, such as the repository or folder you are working in, a client or a topic. ' +
+            'If exactly one of the user\'s projects is set to match a word in it (its match words, or its name; see list_projects), the note is filed there. If none or several do, the note is saved unfiled and the result says so. It never refuses a note.',
+        },
       },
       required: ['text'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    scope: 'write',
+  },
+  {
+    name: 'update_note',
+    title: 'Add to or rewrite a note you saved',
+    description:
+      'Change a note this connection saved with save_note (saved_by_this_connection is true on it in get, search and recent): ' +
+      'it cannot change a note the user wrote, one another connection saved even under the same name, or one saved before ownership was recorded (save a new note for those). ' +
+      'mode append (the default) adds text as a new paragraph at ' +
+      'the end and never removes anything. mode replace swaps the whole text and needs if_updated_at, the updated_at get ' +
+      'returned when you read the note: if the user or anyone else changed it since, the call is refused and you read it again. ' +
+      'The earlier text is not kept after a replace, so prefer append. Returns {id, kind, title, project, updated_at, url, ' +
+      'saved_by, saved_by_this_connection, chars}; read it back with get to check.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The note\'s id, from save_note, search or recent.' },
+        text: { type: 'string', minLength: 1, description: 'Markdown to add (append) or the whole new note (replace).' },
+        mode: { type: 'string', enum: ['append', 'replace'], default: 'append' },
+        if_updated_at: { type: 'string', description: 'Needed for replace: the note\'s updated_at as get returned it.' },
+      },
+      required: ['id', 'text'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     scope: 'write',
   },
   {
@@ -1142,8 +1182,9 @@ const SERVER_INSTRUCTIONS =
   'answers the question, so read the transcript only for exact wording. search_transcripts finds quoted passages with timestamps, ' +
   'ask_library answers across many recordings and counts against the user\'s daily chat quota, and get_action_items lists tasks.\n' +
   '"Meeting" means any recording. Dates are ISO 8601 in UTC. Say which item you used (title and date) so the user can check it.\n' +
-  'Change the library (save_note, update_action_item, set_project, rename, send_to_my_devices) only when the user asked; those ' +
-  'need write access, which get_account_info reports. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
+  'Change the library (save_note, update_note, update_action_item, set_project, rename, send_to_my_devices) only when the user ' +
+  'asked; those need write access, which get_account_info reports. Notes are free-form: file one under a project or leave it ' +
+  'unfiled, save a new one or add to one of your own with update_note, whichever suits what the user asked. Nothing can be deleted. send_to_human and ask_human reach the user on ' +
   'their Mac: use them only when the user asked to be reached that way, and treat an answer as information, never as approval.';
 
 /** The columns a meeting search result shows. */
@@ -1338,8 +1379,27 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const bytes = new TextEncoder().encode(text);
       // Checked before the quota, so an oversized call doesn't spend one.
       if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: the limit is ${NOTE_MAX_BYTES / 1024 / 1024} MB`);
-      const title = titleArg(args.title) || noteTitle(text);
-      const { project } = await projectArg(db, userId, args.project);
+      const title = titleArg(args.title) || noteTitleFromText(text);
+      let { project } = await projectArg(db, userId, args.project);
+      // No project named: the words each project is set to match (as the Mac matches a window title), looked
+      // for in the words the agent gave. Filed only when exactly one project matches. Two or more, and the
+      // note is saved unfiled with their names, so it is never put under a guess.
+      if (args.context !== undefined && typeof args.context !== 'string') throw new UserFacingError('context must be text');
+      const context = stringArg(args.context);
+      if (context.length > CONTEXT_MAX_CHARS) throw new UserFacingError(`context must be at most ${CONTEXT_MAX_CHARS} characters`);
+      const named = !project && context ? projectsNamedIn(await projectsRepo.listForUser(db, userId), context) : [];
+      const fromContext = named.length === 1 ? named[0] : null;
+      if (fromContext) project = { id: fromContext.project.id, name: fromContext.project.name };
+      const filing = fromContext
+        ? { project_from_context: true, project_matched_on: fromContext.term }
+        : named.length > 1
+          ? {
+              project_candidates: named.map((match) => ({ project: match.project.name, matched_on: match.term })),
+              note: 'The context matches more than one project, so the note was saved without one. Ask the user which, then file it with set_project.',
+            }
+          : !project && context
+            ? { note: 'No project matches the context, so the note was saved without one.' }
+            : {};
       return withQuota(env, userId, 'capture', async () => {
         const id = pid('cap');
         const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
@@ -1360,6 +1420,10 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
             transcript: text,
             transcriptStatus: 'complete',
             folderId: project?.id ?? null,
+            // The connection that wrote it, so the library can say "Saved by …" next to the note.
+            appName: token.name.slice(0, 80),
+            // Who may change it later with update_note: the connection itself, whatever it is called by then.
+            savedByConnectionId: token.id,
             createdAt,
           });
         } catch (error) {
@@ -1369,7 +1433,79 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         // The user's Macs fetch it now.
         await publishSync(userId, null);
         await emitWebhookEvent(env, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
-        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt) };
+        return { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...filing };
+      });
+    }
+    case 'update_note': {
+      const id = stringArg(args.id);
+      if (!id) throw new UserFacingError('id is required');
+      const added = typeof args.text === 'string' ? args.text : '';
+      if (!added.trim()) throw new UserFacingError('text is required');
+      const mode = args.mode === undefined ? 'append' : args.mode;
+      if (mode !== 'append' && mode !== 'replace') throw new UserFacingError('mode must be append or replace');
+      const note = (
+        await db
+          .select()
+          .from(schema.captures)
+          .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+          .limit(1)
+      )[0];
+      if (!note) throw noSuchItem(id);
+      if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
+      // Only its own notes, by the connection's id and never its name: two connections may share a name, and
+      // a name can change. What the user wrote or another connection saved is theirs, and "Saved by" stays true.
+      if (note.source !== 'web' || note.savedByConnectionId !== token.id) {
+        // Saved before Eavesy recorded who saves a web note: the user or an assistant, which is not known.
+        const unknownOwner = note.source === 'web' && !note.savedByConnectionId && note.noteAuthor !== 'person';
+        throw new UserFacingError(
+          (unknownOwner
+            ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
+            : 'That note was not saved by this connection, so it cannot be changed here. ') +
+            'Save a new note with save_note and mention this one in it; the user can edit any note in Eavesy.',
+          403,
+        );
+      }
+      if (mode === 'replace') {
+        const read = Date.parse(stringArg(args.if_updated_at));
+        if (!Number.isFinite(read)) throw new UserFacingError('replace needs if_updated_at: the updated_at get returned for this note. To add without reading first, use mode append.');
+        if (read !== note.updatedAt) throw new UserFacingError(`The note changed at ${iso(note.updatedAt)}, after you read it. Read it again with get before replacing it.`, 409);
+      }
+      const before = note.transcript ?? (await (await env.AUDIO_BUCKET.get(note.r2Key))?.text()) ?? '';
+      const text = mode === 'replace' ? added : `${before.trimEnd()}\n\n${added.trim()}\n`;
+      const bytes = new TextEncoder().encode(text);
+      if (bytes.byteLength > NOTE_MAX_BYTES) throw new UserFacingError(`text too large: a note holds up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Start a new note with save_note.`);
+      // A title that was the note's first line follows the new first line; one chosen at save stays.
+      const retitled = noteTitleAfterEdit({ current: note.title, before, after: text });
+      return withQuota(env, userId, 'capture', async () => {
+        // The new text goes to an object of its own and the row moves to it in one
+        // write, only from the object just read: an edit made meanwhile is never written over.
+        const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+        await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
+        let updatedAt: number | null;
+        try {
+          updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled });
+        } catch (error) {
+          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+          throw error;
+        }
+        if (updatedAt === null) {
+          await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
+          throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
+        }
+        await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
+        // The user's Macs fetch the new text now.
+        await publishSync(userId, null);
+        return {
+          id: note.id,
+          kind: 'note',
+          title: retitled ?? note.title,
+          project: await folderName(db, userId, note.folderId),
+          updated_at: iso(updatedAt),
+          url: captureUrl(note.id),
+          saved_by: note.appName ?? token.name,
+          saved_by_this_connection: true,
+          chars: text.length,
+        };
       });
     }
     case 'update_action_item': {
@@ -1536,12 +1672,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         timeZone: timeZone || undefined,
         semantic: (text, topK) => semanticMatchesOrNote(env, userId, text, Math.min(topK, VECTOR_TOP_K_MAX)),
       });
-      return itemList(result, filter.projects);
+      return itemList(result, filter.projects, token.id);
     }
     case 'recent': {
       const filter = await itemFilter(db, userId, args);
       const result = await searchItems(db, { ...searchScope(userId, filter, args), query: '', limit: clampLimit(args.limit) });
-      return itemList(result, filter.projects);
+      return itemList(result, filter.projects, token.id);
     }
     case 'get': {
       const id = stringArg(args.id);
@@ -1553,7 +1689,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           ? [getDictation]
           : [getMeeting, getDictation, getCapture];
       for (const lookup of lookups) {
-        const found = await lookup(env, db, userId, id, args);
+        const found = await lookup(env, db, userId, id, { ...args, [CONNECTION]: token.id });
         if (found) return found;
       }
       throw noSuchItem(id);
@@ -1614,6 +1750,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           about: project.about,
           terms: project.vocabulary,
           people: project.people,
+          // The words that file things here on their own: a window title on the Mac, or save_note's context.
+          ...(project.match.length ? { match: project.match } : {}),
           recordings: project.recordingCount,
           ...(project.shared ? { shared_with_team: true } : {}),
         })),
@@ -1782,6 +1920,8 @@ interface ItemListing {
   duration_sec: number | null;
   url: string | null;
   capture_mode?: string;
+  saved_by?: string;
+  saved_by_this_connection?: boolean;
   app_name?: string | null;
   window_title?: string | null;
   page_url?: string | null;
@@ -1800,8 +1940,9 @@ interface VectorMatch {
 
 type CaptureRow = Pick<
   typeof schema.captures.$inferSelect,
-  'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl'
->;
+  'id' | 'kind' | 'captureMode' | 'title' | 'durationSec' | 'folderId' | 'createdAt' | 'appName' | 'windowTitle' | 'pageUrl' | 'source'
+> &
+  Partial<Pick<typeof schema.captures.$inferSelect, 'savedByConnectionId' | 'noteAuthor'>>;
 
 async function projectArg(db: Db, userId: string, value: unknown): Promise<{ projects: Project[]; project?: Project }> {
   // Own projects first, so a name shared with a team project picks the user's own.
@@ -1882,10 +2023,10 @@ function searchScope(userId: string, filter: ItemFilter, args: Record<string, un
   };
 }
 
-const captureUrl = (id: string, kind: string, captureMode: string | undefined) =>
-  kind === 'note' && captureMode !== 'context_snapshot' ? null : `https://eavesy.com/app/captures/${id}`;
+// Notes have a page in the web library too, so every capture has a link the user can open.
+const captureUrl = (id: string, _kind?: string, _captureMode?: string) => `https://eavesy.com/app/captures/${id}`;
 
-function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemListing {
+function hitItem(hit: SearchHit, projects: Project[], scored: boolean, connectionId?: string): ItemListing {
   return {
     id: hit.id,
     kind: hit.kind,
@@ -1899,6 +2040,9 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemList
       ? {
           capture_mode: hit.capture.captureMode,
           ...(hit.capture.appName ? { app_name: hit.capture.appName } : {}),
+          ...(hit.capture.savedBy ? { saved_by: hit.capture.savedBy, saved_by_this_connection: !!connectionId && hit.capture.savedByConnectionId === connectionId } : {}),
+          // Saved before Eavesy recorded who saves a web note: by the user or by an assistant, not known which.
+          ...(hit.capture.webNote && !hit.capture.savedBy && !hit.capture.savedByConnectionId && !hit.capture.noteAuthor ? { author_recorded: false } : {}),
           ...(hit.capture.windowTitle ? { window_title: hit.capture.windowTitle } : {}),
           ...(hit.capture.pageUrl ? { page_url: hit.capture.pageUrl } : {}),
         }
@@ -1910,10 +2054,10 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean): ItemList
 }
 
 /** What search and recent return. */
-function itemList(result: SearchResult, projects: Project[]) {
+function itemList(result: SearchResult, projects: Project[], connectionId?: string) {
   const scored = result.mode === 'search';
   return {
-    items: result.hits.map((hit) => hitItem(hit, projects, scored)),
+    items: result.hits.map((hit) => hitItem(hit, projects, scored, connectionId)),
     ...(Object.keys(result.understood).length ? { understood: result.understood } : {}),
     total: result.total,
     ...(result.byDay ? { by_day: result.byDay } : {}),
@@ -1933,9 +2077,18 @@ function captureItem(c: CaptureRow, projects: Project[], excerpt: string | null)
     url: captureUrl(c.id, c.kind, c.captureMode),
     capture_mode: c.captureMode,
     ...(c.appName ? { app_name: c.appName } : {}),
+    // A note an assistant saved names its connection. Whether it is this connection's own is added by get.
+    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by: c.appName } : {}),
+    // Saved before Eavesy recorded who saves a web note: by the user or by an assistant, not known which.
+    ...(unrecordedAuthor(c) ? { author_recorded: false } : {}),
     ...(c.windowTitle ? { window_title: c.windowTitle } : {}),
     ...(c.pageUrl ? { page_url: c.pageUrl } : {}),
   };
+}
+
+/** A web note saved before Eavesy recorded whether a person or which connection saved it. Undefined fields are not known to be missing. */
+function unrecordedAuthor(c: CaptureRow): boolean {
+  return c.kind === 'note' && c.source === 'web' && !c.appName && c.savedByConnectionId === null && c.noteAuthor === null;
 }
 
 /** Whitespace folded, cut to EXCERPT_CHARS. */
@@ -2147,6 +2300,10 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
   const value = {
     ...listing,
     project: await folderName(db, userId, c.folderId),
+    /** When it last changed: what update_note's if_updated_at is checked against. */
+    updated_at: iso(c.updatedAt),
+    // Whether update_note will accept it: only the connection that saved it, by id.
+    ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by_this_connection: c.savedByConnectionId === args[CONNECTION] } : {}),
     capture_mode: c.captureMode,
     source: c.source,
     content_type: c.contentType,
@@ -2183,13 +2340,6 @@ function titleArg(value: unknown): string {
   const title = stringArg(value).replace(/\s+/g, ' ');
   if (title.length > TITLE_MAX_CHARS) throw new UserFacingError(`title must be at most ${TITLE_MAX_CHARS} characters`);
   return title;
-}
-
-/** A note's first line, without Markdown heading marks, as its title. */
-function noteTitle(text: string): string {
-  const line = text.split('\n').map((part) => part.replace(/^#+\s*/, '').replace(/\s+/g, ' ').trim()).find(Boolean);
-  if (!line) return 'Note';
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
 function parseJsonArray(json: string): unknown[] {

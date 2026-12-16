@@ -1,9 +1,26 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { getDb } from '@/db/client';
 import * as activityRepo from '@/db/repo/activity';
+import { z } from 'zod';
 import * as capturesRepo from '@/db/repo/captures';
+import * as projectsRepo from '@/db/repo/projects';
 import { resolveActor } from '@/server/auth';
 import { deleteObject, mediaProxyUrl } from '@/server/r2';
+import { editNote, NOTE_MAX_BYTES } from '@/server/captures/edit-note';
+
+/**
+ * What the capture page may change: the title, the project it is filed under
+ * (null: none), and a note's own text. `ifUpdatedAt` is the change time the
+ * editor opened the note at, so an edit made elsewhere since is not overwritten.
+ */
+const patchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    folderId: z.string().min(1).nullable().optional(),
+    text: z.string().max(NOTE_MAX_BYTES).refine((text) => text.trim().length > 0).optional(),
+    ifUpdatedAt: z.number().int().nonnegative().optional(),
+  })
+  .refine((body) => body.title !== undefined || body.folderId !== undefined || body.text !== undefined);
 
 export const Route = createFileRoute('/api/captures/$id')({
   server: {
@@ -34,6 +51,10 @@ export const Route = createFileRoute('/api/captures/$id')({
           transcriptStatus: capture.transcriptStatus,
           transcriptError: capture.transcriptError,
           appName: capture.appName,
+          // A web note saved before Eavesy recorded whether the user or an assistant saved it.
+          ...(capture.kind === 'note' && capture.source === 'web' && !capture.appName && !capture.savedByConnectionId && !capture.noteAuthor
+            ? { authorRecorded: false }
+            : {}),
           bundleId: capture.bundleId,
           windowTitle: capture.windowTitle,
           pageUrl: capture.pageUrl,
@@ -41,7 +62,54 @@ export const Route = createFileRoute('/api/captures/$id')({
           axText: capture.axText,
           userNote: capture.userNote,
           contextMd: capture.contextMd,
+          source: capture.source,
+          folderId: capture.folderId,
           createdAt: capture.createdAt,
+          updatedAt: capture.updatedAt,
+        });
+      },
+
+      PATCH: async ({ params, request }) => {
+        const { id } = params;
+        let actor;
+        try {
+          actor = await resolveActor();
+        } catch {
+          return Response.json({ error: 'unauthenticated' }, { status: 401 });
+        }
+        const parsed = patchSchema.safeParse(await request.json().catch(() => null));
+        if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
+        const { title, folderId, text, ifUpdatedAt } = parsed.data;
+        const db = getDb();
+        const capture = await capturesRepo.get(db, { captureId: id, userId: actor.userId });
+        if (!capture) return Response.json({ error: 'not found' }, { status: 404 });
+        // A project the user can't see is refused, not silently dropped.
+        if (folderId && !(await projectsRepo.canUseProject(db, actor.userId, folderId))) {
+          return Response.json({ error: 'project_not_found' }, { status: 404 });
+        }
+        // Only a written note has text of the user's own to edit: a transcript or a context snapshot is a record.
+        if (text !== undefined && (capture.kind !== 'note' || capture.captureMode === 'context_snapshot')) {
+          return Response.json({ error: 'not_editable' }, { status: 400 });
+        }
+        let updatedAt = capture.updatedAt;
+        if (text !== undefined) {
+          const edit = await editNote({ userId: actor.userId, note: capture, text, ifUpdatedAt });
+          if (!edit.ok) {
+            if (edit.reason === 'quota') return edit.response;
+            if (edit.reason === 'conflict') return Response.json({ error: 'conflict', updatedAt: edit.updatedAt }, { status: 409 });
+            if (edit.reason === 'too_large') return Response.json({ error: 'note_too_large' }, { status: 413 });
+            return Response.json({ error: 'not found' }, { status: 404 });
+          }
+          updatedAt = edit.updatedAt;
+        }
+        if (folderId !== undefined) await capturesRepo.setProject(db, { captureId: id, userId: actor.userId, folderId });
+        if (title !== undefined) await capturesRepo.rename(db, { captureId: id, userId: actor.userId, title });
+        return Response.json({
+          ok: true,
+          title: title ?? capture.title,
+          folderId: folderId === undefined ? capture.folderId : folderId,
+          // Renaming or filing moves the change time too; the editor reads it again when it needs it.
+          ...(text !== undefined && folderId === undefined && title === undefined ? { updatedAt } : {}),
         });
       },
 

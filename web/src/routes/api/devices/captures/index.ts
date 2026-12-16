@@ -1,7 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { isAutomaticNoteTitle, noteTitleAfterEdit, noteTitleFromText } from '@/lib/captures/note-title';
 import { clampLimit } from '@/lib/http/clamp-limit';
 import { headerText } from '@/lib/http/header-text';
 import { readCappedBody } from '@/lib/http/cap-body';
+import { sha256Hex } from '@/lib/sha256';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { pid } from '@/db/ids';
@@ -10,7 +12,7 @@ import { eq } from 'drizzle-orm';
 import * as capturesRepo from '@/db/repo/captures';
 import { resolveIngestActor } from '@/server/device-auth';
 import { publishSync } from '@/server/drops-hub';
-import { captureKey, deleteObject, putObject } from '@/server/r2';
+import { bucket, captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
 import { emitWebhookEvent, webhookEnv, webhookItem } from '@/server/webhooks';
 
@@ -30,6 +32,17 @@ const TYPES: Record<string, { ext: string } & (typeof IMAGE | typeof NOTE)> = {
 };
 
 const clientIdSchema = z.string().uuid();
+/**
+ * How a Mac names a note it edits: the id it gave a note it made, or the
+ * server's id for a note it brought in from the web, an agent or another Mac,
+ * which has no id of the Mac's own.
+ */
+const noteRefSchema = z.union([
+  z.string().uuid().transform((clientCaptureId) => ({ clientCaptureId })),
+  z.string().regex(/^cap_[0-9A-HJKMNP-TV-Z]{26}$/).transform((captureId) => ({ captureId })),
+]);
+/** The SHA-256 of the text an edit started from, in hex. */
+const baseSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 // What an image was taken with, when the uploader says. Without it, a screenshot.
 const imageModeSchema = z.enum(['photo', 'screenshot']);
@@ -108,7 +121,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
         const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
         if (overQuota) return overQuota;
 
-        const title = headerText(request.headers.get('x-title')) || type.title;
+        // A quick note leaves the Mac titled "Note"; it is named after its first line once the text is read.
+        let title = headerText(request.headers.get('x-title')) || type.title;
         const capturedAt = Math.floor(Number(request.headers.get('x-captured-at')));
         const createdAt = Number.isFinite(capturedAt) && capturedAt > 0 && capturedAt <= Date.now() + 60_000 ? capturedAt : Date.now();
 
@@ -125,6 +139,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
             // Lossy on purpose, as the Mac reads notes: bad bytes become U+FFFD in the
             // searchable copy rather than stopping the note syncing. R2 keeps the original.
             noteText = new TextDecoder().decode(body);
+            if (isAutomaticNoteTitle(title, noteText)) title = noteTitleFromText(noteText);
             await putObject(r2Key, body, contentType);
           } else {
             const { readable, writable } = new FixedLengthStream(bytes);
@@ -191,8 +206,16 @@ export const Route = createFileRoute('/api/devices/captures/')({
         } catch {
           return Response.json({ error: 'unauthenticated' }, { status: 401 });
         }
-        const clientId = clientIdSchema.safeParse(request.headers.get('x-client-capture-id'));
-        if (!clientId.success) return Response.json({ error: 'invalid x-client-capture-id' }, { status: 400 });
+        const ref = noteRefSchema.safeParse(request.headers.get('x-client-capture-id'));
+        if (!ref.success) return Response.json({ error: 'invalid x-client-capture-id' }, { status: 400 });
+        // The text the Mac's edit started from. Without it (Macs built before it was sent) the last write wins.
+        const baseHeader = request.headers.get('x-base-sha256');
+        const base = baseHeader === null ? undefined : baseSchema.safeParse(baseHeader.trim().toLowerCase());
+        if (base && !base.success) return Response.json({ error: 'invalid x-base-sha256' }, { status: 400 });
+        // A note the Mac knows by the server's id was made elsewhere (an agent, the web, another Mac), so others
+        // may have changed it since. An edit to one must say what it started from: Macs that send no base were
+        // always answered 400 for these ids, and still are, rather than now overwriting an agent's addition.
+        if (!base && 'captureId' in ref.data) return Response.json({ error: 'x-base-sha256 required' }, { status: 400 });
         const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
         if (contentType !== 'text/markdown') {
           return Response.json({ error: `unsupported media type: ${contentType || 'unknown'}` }, { status: 415 });
@@ -210,12 +233,13 @@ export const Route = createFileRoute('/api/devices/captures/')({
         }
 
         const db = getDb();
-        const existing = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
+        const lookup = () =>
+          'clientCaptureId' in ref.data
+            ? capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: ref.data.clientCaptureId })
+            : capturesRepo.get(db, { userId: actor.userId, captureId: ref.data.captureId });
+        const existing = await lookup();
         if (!existing || existing.deletedAt !== null || existing.kind !== 'note') {
           return Response.json({ error: 'not found' }, { status: 404 });
-        }
-        if (ifUpdatedAt !== undefined && existing.updatedAt > ifUpdatedAt) {
-          return Response.json({ error: 'conflict', updatedAt: existing.updatedAt }, { status: 409 });
         }
         // Read (at most 1 MB) before anything is charged or stored. Null when the
         // body runs past content-length; any other failure is left to throw.
@@ -223,8 +247,27 @@ export const Route = createFileRoute('/api/devices/captures/')({
         if (!body || body.byteLength !== bytes) return Response.json({ error: 'upload interrupted' }, { status: 400 });
         const text = new TextDecoder().decode(body);
         // The same text again (a retry whose reply was lost): nothing to store or
-        // announce, and nothing charged.
+        // announce, and nothing charged, whatever it started from.
         if (existing.transcript === text) return Response.json({ id: existing.id, updatedAt: existing.updatedAt, unchanged: true });
+        // Changed since the Mac read it (an agent added to it, or it was edited on the
+        // web or another Mac): nothing is overwritten. The Mac gets the text that is
+        // there now, so it can keep both without asking again.
+        // A note's text is on its row; a note stored before that was kept has it only in R2.
+        const textOf = async (note: typeof existing) => note.transcript ?? (await (await bucket().get(note.r2Key))?.text()) ?? null;
+        const conflict = async (note: typeof existing) => {
+          if (ifUpdatedAt !== undefined && note.updatedAt > ifUpdatedAt) return true;
+          if (base?.success !== true) return false;
+          // Text that cannot be read cannot be shown to match: refused, never overwritten.
+          const now = await textOf(note);
+          return now === null || (await sha256Hex(now)) !== base.data;
+        };
+        const conflictReply = async (note: typeof existing) => {
+          const now = await textOf(note);
+          // Without the text the Mac tries again later, rather than take an empty note for the real one.
+          if (now === null) return Response.json({ error: 'conflict', id: note.id, updatedAt: note.updatedAt }, { status: 409 });
+          return Response.json({ error: 'conflict', id: note.id, updatedAt: note.updatedAt, text: now, sha256: await sha256Hex(now) }, { status: 409 });
+        };
+        if (await conflict(existing)) return conflictReply(existing);
 
         const chargedAt = Date.now();
         const overQuota = await guardUserQuota(actor.userId, 'capture-sync', chargedAt);
@@ -252,7 +295,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
               r2Key,
               ifR2Key: current.r2Key,
               ifNotUpdatedAfter: ifUpdatedAt,
-              title: headerText(request.headers.get('x-title')),
+              // The Mac sends its own title with every edit, "Note" for a quick note: a title someone chose is kept.
+              title: noteTitleAfterEdit({ current: existing.title, before: existing.transcript, after: text, sent: headerText(request.headers.get('x-title')) }),
             });
             if (updatedAt !== null) {
               const replaced = current.r2Key;
@@ -260,15 +304,15 @@ export const Route = createFileRoute('/api/devices/captures/')({
               await deleteObject(replaced).catch((cause: unknown) => console.error('[device-captures] replaced note object left behind', replaced, cause));
               return Response.json({ id: existing.id, updatedAt });
             }
-            const now = await capturesRepo.getByClientId(db, { userId: actor.userId, clientCaptureId: clientId.data });
+            const now = await lookup();
             if (!now || now.deletedAt !== null || now.kind !== 'note') {
               await discard();
               return Response.json({ error: 'not found' }, { status: 404 });
             }
             // Edited elsewhere since the editor read it: nothing of this edit is kept.
-            if (ifUpdatedAt !== undefined && now.updatedAt > ifUpdatedAt) {
+            if (await conflict(now)) {
               await discard();
-              return Response.json({ error: 'conflict', updatedAt: now.updatedAt }, { status: 409 });
+              return conflictReply(now);
             }
             current = now;
           }

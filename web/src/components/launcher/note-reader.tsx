@@ -40,9 +40,9 @@ export function MiniPlayer({ player }: { player: Playback }) {
   return state ? <aside aria-label="Audio player" className="ev-mini-player"><Transport mini player={player} track={state} /></aside> : null;
 }
 
-export function NoteReader({ rec, heading, track, player, text, changed, query, onBack, onEdit }: {
+export function NoteReader({ rec, heading, track, player, text, changed, query, onBack, onEdit, editLabel = 'Edit transcript' }: {
   rec: Recording; heading: string; track: Track; player: Playback; text: string; changed: boolean;
-  query: string; onBack: () => void; onEdit?: () => void;
+  query: string; onBack: () => void; onEdit?: () => void; editLabel?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -152,7 +152,7 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     <header>
       <IconButton label="Back" icon={ArrowLeft} onClick={onBack} />
       <strong>{heading}</strong>
-      {onEdit && !raw && <IconButton label="Edit transcript" icon={Pencil} onClick={onEdit} />}
+      {onEdit && !raw && <IconButton label={editLabel} icon={Pencil} onClick={onEdit} />}
       <Button variant="primary" size="sm" icon={Copy} disabled={!!loading || !shown} onClick={() => {
         void copyText(shown).then(() => setNotice('Copied'), () => setNotice('Couldn’t copy text.'));
       }}>Copy text</Button>

@@ -71,6 +71,17 @@ export async function updateProject(id: string, fields: ProjectFields): Promise<
   return isRecord(body) ? parseProject(body.project) : null;
 }
 
+/** Files a note, screenshot or screen recording under a project (null: none). */
+export async function setCaptureProject(captureId: string, projectId: string | null): Promise<void> {
+  await json(
+    await fetch(`/api/captures/${encodeURIComponent(captureId)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ folderId: projectId }),
+    }),
+  );
+}
+
 export async function deleteProject(id: string): Promise<void> {
   await json(await fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }));
 }

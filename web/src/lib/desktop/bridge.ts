@@ -1443,9 +1443,14 @@ export async function onDragDrop(cb: (payload: DragDropPayload) => void): Promis
   return webview.getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
 }
 
-/** Saves a typed note from the composer as a Note capture. */
-export async function saveNote(text: string): Promise<void> {
-  await invoke('save_note', { text });
+/** Saves a typed note from the composer as a Note capture, and returns its id. */
+export async function saveNote(text: string): Promise<string> {
+  return invoke<string>('save_note', { text });
+}
+
+/** Opens the panel on one capture, with it selected and open to read. */
+export async function showCapture(id: string): Promise<void> {
+  if (isDesktop()) await invoke('show_capture', { id });
 }
 
 export async function dictionaryRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: Record<string, unknown>): Promise<T> {
@@ -1462,6 +1467,16 @@ export async function snippetsRequest<T>(method: 'GET' | 'PUT' | 'DELETE', body?
   const result = await response.json().catch(() => ({})) as { message?: string };
   if (!response.ok) throw new Error(result.message ?? 'Couldn’t save your snippets. Please try again.');
   return result as T;
+}
+
+/**
+ * Saves new text for a note the user wrote. The same store write that brings in
+ * an edit from another Mac, so it syncs like one; a note is not dictation, so
+ * nothing in it teaches the dictionary.
+ */
+export async function saveNoteEdit(id: string, text: string): Promise<void> {
+  if (!isDesktop()) throw new Error('Notes are edited in the Eavesy app.');
+  await invoke('save_preview_transcript', { sessionId: id, text, learn: false });
 }
 
 export async function correctTranscript(id: string, original: string, corrected: string): Promise<{ learned: number; warning?: string }> {
