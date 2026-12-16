@@ -214,7 +214,9 @@ private struct Screen {
     var progress: ((Int, String) -> Void)?
     var stage = ""
 
+    var agentProposed = false
     func report(_ event: String) {
+        let event = agentProposed ? "agent." + event : event
         FileHandle.standardOutput.write(Data((event + "\n").utf8))
     }
 

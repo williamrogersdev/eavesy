@@ -100,6 +100,7 @@ extension DoWorkflow {
             self?.objectWillChange.send()
             self?.onChange?()
         }
+        runner.agentProposed = proposal != nil
         runner.progress = { [weak self] number, description in
             self?.step = number
             self?.summary = description
