@@ -264,6 +264,22 @@ pub fn origins<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
     load_state(app).map(|state| state.origins).unwrap_or_default()
 }
 
+/// Notes whose latest edit here the server refused for good (deleted elsewhere,
+/// too large, not a note): the text stays on this Mac only, and the library says so.
+pub fn unsent_edits<R: Runtime>(app: &AppHandle<R>) -> BTreeSet<String> {
+    load_state(app).map(|state| state.unsent_edits.into_keys().collect()).unwrap_or_else(|error| {
+        tracing::warn!("capture sync: could not read which note edits were refused: {error}");
+        BTreeSet::new()
+    })
+}
+
+/// Tells the library to list captures again, so a note's sync mark shows at once.
+fn announce<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = app.emit("recordings:updated", ()) {
+        tracing::warn!("capture sync: could not announce a sync mark change: {error}");
+    }
+}
+
 /// Called when a note's text was edited on this Mac: the new text goes to the
 /// user's other Macs on the next pass, which starts now.
 pub fn note_edited<R: Runtime>(app: &AppHandle<R>, id: &str) {
@@ -304,6 +320,7 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<bool, String>
         state.pulled.remove(id);
         state.origins.remove(id);
         state.edited.remove(id);
+        // unsent_edits is kept: undismiss restores the note, and a deleted note is not listed.
         state.dismissed.insert(id.to_string());
     })?;
     Ok(true)
@@ -466,34 +483,42 @@ async fn send_edits<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root
             // this text was read is then sent next pass.
             Ok(PutOutcome::Taken) => {
                 sent += 1;
-                let app = app.clone();
-                crate::sync::blocking(move || {
-                    update_state(&app, |state| {
-                        state.unsent_edits.remove(&id);
+                let handle = app.clone();
+                let was_unsent = crate::sync::blocking(move || {
+                    update_state(&handle, |state| {
+                        let was_unsent = state.unsent_edits.remove(&id).is_some();
                         state.conflict_copies.remove(&id);
                         state.recheck.remove(&id);
-                        state.note_hashes.insert(id, hash)
+                        state.note_hashes.insert(id, hash);
+                        was_unsent
                     })
                 })
                 .await?;
+                // Its "Not synced" mark goes now, not at the next unrelated refresh.
+                if was_unsent {
+                    announce(app);
+                }
             }
             // The server has no such note (deleted elsewhere) or won't take this
             // text: not sent again unless it changes, and never taken as synced,
             // so nothing from elsewhere is written over it.
             Ok(PutOutcome::Refused) => {
                 tracing::warn!(%id, "capture sync: the server refused a note edit; it stays on this Mac");
-                let app = app.clone();
-                crate::sync::blocking(move || {
-                    update_state(&app, |state| {
+                let handle = app.clone();
+                let newly = crate::sync::blocking(move || {
+                    update_state(&handle, |state| {
                         state.recheck.remove(&id);
                         // A mark that says this very text is synced is false: dropped, so no change from elsewhere replaces it.
                         if state.note_hashes.get(&id) == Some(&hash) {
                             state.note_hashes.remove(&id);
                         }
-                        state.unsent_edits.insert(id, hash)
+                        state.unsent_edits.insert(id, hash).is_none()
                     })
                 })
                 .await?;
+                if newly {
+                    announce(app);
+                }
             }
             Ok(PutOutcome::Conflict { text, sha256 }) => {
                 let (app, root) = (app.clone(), root.to_path_buf());
@@ -1613,6 +1638,8 @@ mod tests {
             let state = load_state(handle).unwrap();
             assert_ne!(state.note_hashes.get(server_id.as_str()), Some(&sha("edited here")), "{status}: not synced");
             assert_eq!(state.unsent_edits.get(server_id.as_str()), Some(&sha("edited here")), "{status}");
+            // The library marks it, so it is not taken for synced.
+            assert!(unsent_edits(handle).contains(server_id.as_str()), "{status}: shown as not synced");
             assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "{status}: not sent again unchanged");
 
             // A change from elsewhere does not write over it.
@@ -1627,6 +1654,7 @@ mod tests {
             Mock::given(method("PUT")).and(path("/api/devices/captures")).respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
             assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 1, "{status}");
             assert!(load_state(handle).unwrap().unsent_edits.is_empty(), "{status}");
+            assert!(unsent_edits(handle).is_empty(), "{status}: no longer marked");
         }
     }
 

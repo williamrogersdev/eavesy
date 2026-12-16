@@ -87,6 +87,9 @@ import { Bubble, Button, Chip, IconButton, Kbd, Mascot, Menu } from './ui';
 /** Attach a capture to the next question (or take it off): `load` reads its whole text. */
 export type AskAbout = (id: string, load: () => Promise<AskCapture>) => void;
 const NO_IDS: ReadonlySet<string> = new Set();
+/** Why a note says "Not synced": the server refused its latest edit for good. */
+const UNSYNCED_HINT =
+  'Eavesy did not save this edit: the note may have been deleted elsewhere, or it is too large. The text is kept on this Mac only.';
 
 const ICON: Record<Recording['source'], LucideIcon> = {
   mic: AudioLines,
@@ -696,6 +699,7 @@ const CaptureRow = memo(function CaptureRow({
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
             {timed && <span>· {clock(rec.durationSec)}</span>}
             {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
+            {rec.unsynced && <span className="ev-rh-unsynced" title={UNSYNCED_HINT}>· Not synced<span className="ev-visually-hidden">. {UNSYNCED_HINT}</span></span>}
             <span className="ev-rh-end">
               <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
               {actionControls}
