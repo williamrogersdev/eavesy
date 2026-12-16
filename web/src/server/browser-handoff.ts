@@ -1,7 +1,7 @@
 import type { BrowserWorker } from '@cloudflare/puppeteer';
 import type { D1Database } from '@cloudflare/workers-types';
 import { BrowserJobError, publicPages } from './browser-jobs';
-import { consumeRateLimit } from './rate-limit-store';
+import { consumeRateLimit, refundRateLimit } from './rate-limit-store';
 
 interface Input { id: string; url: string; index: number }
 const invalid = 'Page changed or job no longer paused. Refresh the job list.';
@@ -39,47 +39,60 @@ export async function openLivePage(db: D1Database, owner: string, input: Input, 
   start = launch) {
   const [url] = publicPages([input.url]);
   if (url !== input.url || !await paused(db, owner, input)) throw new BrowserJobError(invalid);
-  const rate = await consumeRateLimit(db, { key: 'live-page:' + owner, limit: 5, windowSec: 86400, failMode: 'closed' });
-  if (!rate.allowed) throw new BrowserJobError('Daily live tab limit reached.');
+  if (!binding) throw new BrowserJobError('Live browser unavailable.');
+  const now = Date.now();
+  const policy = { key: 'live-page:' + owner, limit: 5, windowSec: 86400, failMode: 'closed' as const };
+  // Bound failed launches separately even when the daily slot is refunded.
+  const attempts = await consumeRateLimit(db, { key: 'live-attempts:' + owner, limit: 10, windowSec: 3600, failMode: 'closed' });
+  if (!attempts.allowed) throw new BrowserJobError('Too many live tab attempts. Try later.');
+  if (!(await consumeRateLimit(db, policy, now)).allowed) throw new BrowserJobError('Daily live tab limit reached.');
   const encoder = new TextEncoder();
-  let closed = false;
+  let canceled = false;
+  let interrupt: () => void;
+  const interrupted = new Promise<void>((resolve) => { interrupt = resolve; });
   const stream = new ReadableStream<Uint8Array>({
-    cancel() { closed = true; },
+    cancel() { canceled = true; interrupt(); },
     async start(controller) {
-      const send = (data: object) => {
-        if (!closed) controller.enqueue(encoder.encode(JSON.stringify(data) + '\n'));
-      };
+      let ended = false;
+      let delivered = false;
       let browser: Awaited<ReturnType<typeof launch>> | undefined;
-      const closeStream = () => {
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
+      const send = (data: object) => {
+        if (!ended && !canceled) controller.enqueue(encoder.encode(JSON.stringify(data) + '\n'));
       };
-      const deadline = setTimeout(closeStream, 30000);
-      try {
-        browser = await start(new URL(url).hostname, binding);
-        if (closed || !await paused(db, owner, input)) return;
-        const page = await browser.newPage();
+      let timer = setTimeout(interrupt, 30000);
+      async function review() {
+        const instance = await start(new URL(url).hostname, binding);
+        if (ended || canceled) return instance.close();
+        browser = instance;
+        if (!await paused(db, owner, input) || ended || canceled) return;
+        const page = await instance.newPage();
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
         const cdp = await page.createCDPSession();
         await cdp.send('Cloudflare.handoff', { instructions: 'Review the public page. Return to Eavesy to save your own note.', timeout: 120000 });
         const view = await cdp.send('Cloudflare.getLiveView', { mode: 'tab', expiresInMs: 60000 });
         const link = new URL(view.devtoolsFrontendUrl);
-        if (link.origin !== 'https://live.browser.run' || link.username || link.password || !await paused(db, owner, input)) return;
-        clearTimeout(deadline);
+        if (link.origin !== 'https://live.browser.run' || link.username || link.password ||
+          !await paused(db, owner, input) || ended || canceled) return;
+        clearTimeout(timer);
+        timer = setTimeout(interrupt, 120000);
         send({ link: link.href });
-        const end = Date.now() + 120000;
-        while (!closed && Date.now() < end) {
+        delivered = true;
+        while (!ended && !canceled) {
           await new Promise((resolve) => setTimeout(resolve, 4000));
-          if (closed || !await paused(db, owner, input) || !(await cdp.send('Cloudflare.getHandoffState')).active) break;
+          if (ended || canceled || !await paused(db, owner, input) || !(await cdp.send('Cloudflare.getHandoffState')).active) break;
           send({ active: true });
         }
+      }
+      try {
+        await Promise.race([review(), interrupted]);
       } catch { send({ unavailable: true }); }
       finally {
-        clearTimeout(deadline);
-        closeStream();
-        if (browser) await browser.close().catch(() => {});
+        ended = true;
+        clearTimeout(timer);
+        const cleanup = browser?.close().catch(() => {});
+        if (!delivered) await refundRateLimit(db, policy, now);
+        if (cleanup) await Promise.race([cleanup, new Promise((resolve) => setTimeout(resolve, 2000))]);
+        if (!canceled) controller.close();
       }
     },
   });

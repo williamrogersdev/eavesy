@@ -2113,6 +2113,19 @@ describe('cloud browser jobs', () => {
     await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
   });
 
+  it('refunds live tabs that fail before delivery', async () => {
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    await decideBrowserJob(db, 'user_mcp', id, 'approve', async () => {});
+    await decideBrowserJob(db, 'user_mcp', id, 'pause', async () => {});
+    const used = () => db.prepare("SELECT COALESCE(SUM(count),0) AS uses FROM rate_limits WHERE key LIKE 'live-page:user_mcp:%'").first();
+    const before = await used();
+    const response = await openLivePage(db, 'user_mcp', { id, index: 0, url: pages[0] }, {} as never,
+      async () => { throw new Error('unavailable'); });
+    expect(await response.text()).toContain('unavailable');
+    expect(await used()).toEqual(before);
+  });
+
   it('limits live review to the owner and records only explicit notes once', async () => {
     const { token } = await mint(['write']);
     const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
