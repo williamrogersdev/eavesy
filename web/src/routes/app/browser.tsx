@@ -103,7 +103,7 @@ function BrowserPage() {
           <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.completed}/{job.urls.length}</span>
         </div>
         {job.state !== 'review' && <progress className="w-full accent-current" aria-label="Pages processed" value={job.completed} max={job.urls.length} />}
-        {job.state === 'paused' && <p className="text-sm">Resume retries the first unfinished page. Saved pages stay in place.</p>}
+        {job.state === 'paused' && <p className="text-sm">Resume retries the first unfinished page. This job and its saved pages expire {new Date(job.expiresAt).toLocaleString()}.</p>}
         {job.urls.map((url, i) => {
           const result = detail?.id === job.id ? detail.results[i] : undefined;
           return <div key={url} className="break-all font-mono text-sm">

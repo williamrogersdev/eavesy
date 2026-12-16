@@ -96,14 +96,19 @@ export async function decideBrowserJob(db: D1Database, user: string, id: string,
     .bind(user, id, reviewTime, reviewTime).first<Row>();
   if (action === 'resume') {
     if (job?.state !== 'paused') throw new BrowserJobError('Job expired, changed or disconnected.');
-    const rate = await consumeRateLimit(db, { key: 'browser-resumes:' + user, windowSec: 3600, limit: 12, failMode: 'closed' });
+    const resumePolicy = { key: 'browser-resumes:' + user, windowSec: 3600, limit: 12, failMode: 'closed' as const };
+    const rate = await consumeRateLimit(db, resumePolicy, reviewTime);
     if (!rate.allowed) throw new BrowserJobError('Too many resumes. Try again later.');
     const queued = await db.prepare("UPDATE browser_jobs SET state='queued' WHERE user_id=? AND id=? AND state='paused' AND expires_at>?")
       .bind(user, id, Date.now()).run();
-    if (!queued.meta.changes) throw new BrowserJobError('Job already changed. Refresh the list.');
+    if (!queued.meta.changes) {
+      await refundRateLimit(db, resumePolicy, reviewTime);
+      throw new BrowserJobError('Job already changed. Refresh the list.');
+    }
     try { await enqueue(id); }
     catch {
-      await db.prepare("UPDATE browser_jobs SET state='paused' WHERE id=? AND state='queued'").bind(id).run();
+      const rolledBack = await db.prepare("UPDATE browser_jobs SET state='paused' WHERE id=? AND state='queued'").bind(id).run();
+      if (rolledBack.meta.changes) await refundRateLimit(db, resumePolicy, reviewTime);
       throw new BrowserJobError('Could not resume. Refresh the list and try again.');
     }
     return;

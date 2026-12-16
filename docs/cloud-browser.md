@@ -21,3 +21,16 @@ Pending reviews expire after one hour. Approved jobs expire 24 hours after appro
 ## Developer verification
 
 Run the web and Worker checks in CONTRIBUTING.md. The integration tests use local D1 and simulated Browser Run responses for deterministic cancellation, partial success and ownership tests. For local Chrome rendering use Wrangler 4.175.0 under Node. The repository's older pinned Wrangler can dry-run the processing binding but its local emulator lacks quickAction. The production Worker uses Cloudflare's runtime.
+
+## Connecting a client
+
+The hosted MCP endpoint is https://mcp.eavesy.com. A read-only grant hides all three browser tools. Selecting a smaller tool list in a client limits what that client advertises to the model. The underlying read and write grant also covers other account features. Review the access on the consent screen.
+
+- **Gemini CLI** users can install [the browser extension](../plugins/gemini/eavesy-browser/README.md). This works through an explicit MCP connection. Gemini in Chrome has its own browser controls.
+- **Codex** users can merge [this optional server entry](../plugins/chatgpt/browser-only.toml) into their existing config.toml and run `codex mcp login eavesy-browser --scopes read,write`. Preserve other config entries. Choose one Eavesy connection for the job. See [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+- **Claude Code** users can run `claude --plugin-dir ./plugins/eavesy` from the repository and inspect the Eavesy connection in `/mcp`. See [Claude MCP](https://code.claude.com/docs/en/mcp).
+- **ChatGPT** users need a workspace supporting [custom MCP apps and write actions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). Use the hosted endpoint with OAuth. The [plugin package](../plugins/chatgpt/README.md) is for distribution and review. A local ZIP alone does not enable an app in ChatGPT.
+
+### First run
+
+Check that the client lists all three tools. Try “Use Eavesy to prepare a cloud job for https://www.python.org/ and wait for my review.” Check the displayed site and connection before approving. Decline once and check that the agent reports stopped. With a new job, approve the same page and ask for its title and source. If the tools are missing, check the selected connection and grant before retrying. Built-in computer use remains separate.

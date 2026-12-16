@@ -2145,6 +2145,28 @@ describe('cloud browser jobs', () => {
     expect(await invoke(token, 'cloud_browser_status', { id })).toMatchObject({ state: 'complete', completed: 2 });
   });
 
+  it('counts successful resumes and rejects pauses outside the active window', async () => {
+    await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-resumes:user_mcp:%'").run();
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    const enqueue = vi.fn(async () => {});
+    const decide = (action: 'approve' | 'pause' | 'resume') => decideBrowserJob(db, 'user_mcp', id, action, enqueue);
+    await expect(decide('pause')).rejects.toThrow('already changed');
+    await decide('approve');
+    await decide('pause');
+    for (let i = 0; i < 3; i++) {
+      enqueue.mockRejectedValueOnce(new Error('offline'));
+      await expect(decide('resume')).rejects.toThrow('Could not resume');
+    }
+    for (let i = 0; i < 12; i++) {
+      await decide('resume');
+      await decide('pause');
+    }
+    await expect(decide('resume')).rejects.toThrow('Too many resumes');
+    await db.prepare("UPDATE browser_jobs SET expires_at=0,state='queued' WHERE id=?").bind(id).run();
+    await expect(decide('pause')).rejects.toThrow('already changed');
+  });
+
   it('only the requesting connection can withdraw a pending job', async () => {
     const first = await mint(['write']);
     const second = await mint(['write']);
