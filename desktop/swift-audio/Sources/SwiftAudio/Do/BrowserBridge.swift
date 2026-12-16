@@ -2,11 +2,12 @@ import SwiftUI
 import WebKit
 
 struct BrowserProposal: Identifiable {
-    let id = UUID()
+    let id: UUID
     let steps: String
     let plan: DoWorkflow
 
-    init(_ steps: String) throws {
+    init(_ steps: String, id: UUID = UUID()) throws {
+        self.id = id
         guard steps.utf8.count <= 3000, !steps.unicodeScalars.contains(where: {
             CharacterSet.controlCharacters.contains($0) || $0.properties.isBidiControl
         }) else { throw DoError("Use a single line of plain browser steps.") }
@@ -36,10 +37,19 @@ struct BridgeRequest: Decodable {
     let job: UUID?
 }
 
+struct ClosedJobs {
+    private var entries: [(UUID, String)] = []
+    mutating func record(_ id: UUID, _ state: String) {
+        entries.removeAll { $0.0 == id }
+        entries.append((id, state))
+        if entries.count > 64 { entries.removeFirst() }
+    }
+    subscript(_ id: UUID) -> String? { entries.first { $0.0 == id }?.1 }
+}
+
 extension DoWindow {
     func recordClosed(_ id: UUID, _ state: String) {
-        if closedJobs.count >= 64, let key = closedJobs.keys.first { closedJobs.removeValue(forKey: key) }
-        closedJobs[id] = state
+        closedJobs.record(id, state)
         proposals.removeAll { $0.id == id }
         updateStatus()
     }
@@ -57,7 +67,7 @@ extension DoWindow {
     func handle(_ request: BridgeRequest) throws -> [String: Any] {
         if request.operation == "browser_propose", let steps = request.steps {
             guard proposals.count < 4 else { throw DoError("Review existing requests in Do first.") }
-            let proposal = try BrowserProposal(steps)
+            let proposal = try BrowserProposal(steps, id: request.request)
             proposals.append(proposal)
             updateStatus()
             return ["job": proposal.id.uuidString, "state": "awaiting_user", "next": "Review in the Do menu on this Mac."]

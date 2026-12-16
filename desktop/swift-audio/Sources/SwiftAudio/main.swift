@@ -15,6 +15,13 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--clipboard-te
 setvbuf(stdout, nil, _IONBF, 0)
 StartClock.mark()
 
+if CommandLine.arguments.dropFirst().elementsEqual(["--do-draft"]) {
+    guard let line = readLine(), line.utf8.count <= 80000,
+          let draft = try? JSONDecoder().decode(String.self, from: Data(line.utf8)),
+          draft.utf8.count <= 12000 else { exit(2) }
+    MainActor.assumeIsolated { DoWindow.run(showInitially: true, draft: draft) }
+}
+
 if CommandLine.arguments.count == 2, ["--do", "--do-service"].contains(CommandLine.arguments[1]) {
     MainActor.assumeIsolated { DoWindow.run(showInitially: CommandLine.arguments[1] == "--do") }
 }

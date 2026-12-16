@@ -3,7 +3,8 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -53,7 +54,13 @@ pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value,
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
-    let reply = result.map_err(|_| "Do timed out. Check the Do menu before retrying.")??;
+    let reply = result.map_err(|_| {
+        if name == "browser_propose" {
+            format!("Submission uncertain. Check browser_status for job {id} and the Do menu before retrying.")
+        } else {
+            "Do timed out. Check browser_status before retrying.".to_string()
+        }
+    })??;
     if let Some(error) = reply["error"].as_str() {
         return Err(error.to_owned());
     }
@@ -62,7 +69,11 @@ pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value,
 
 use tauri::AppHandle;
 
-static PANEL: Mutex<Option<ChildStdin>> = Mutex::new(None);
+struct Panel {
+    generation: Uuid,
+    sender: SyncSender<String>,
+}
+static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
 
 pub fn show(app: &AppHandle) {
     if crate::panel::is_visible(app) {
@@ -79,9 +90,13 @@ pub fn show(app: &AppHandle) {
 
 fn open(app: &AppHandle, line: &str) -> Result<(), String> {
     let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pipe) = panel.as_mut() {
-        if pipe.write_all(line.as_bytes()).is_ok() {
-            return Ok(());
+    if let Some(current) = panel.as_ref() {
+        match current.sender.try_send(line.to_owned()) {
+            Ok(()) => return Ok(()),
+            Err(TrySendError::Full(_)) => {
+                return Err("Do is busy. Wait for the current requests.".into())
+            }
+            Err(TrySendError::Disconnected(_)) => {}
         }
     }
     let mut child = Command::new(crate::audio::capture_bin(app)?)
@@ -92,13 +107,31 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         .spawn()
         .map_err(|error| error.to_string())?;
     let mut pipe = child.stdin.take().ok_or("Do input unavailable")?;
-    pipe.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-    *panel = Some(pipe);
+    let (sender, receiver) = sync_channel::<String>(16);
+    sender
+        .try_send(line.to_owned())
+        .map_err(|e| e.to_string())?;
+    let generation = Uuid::new_v4();
+    *panel = Some(Panel { generation, sender });
+    drop(panel);
+    std::thread::spawn(move || {
+        for line in receiver {
+            if pipe.write_all(line.as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
     std::thread::spawn(move || {
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
-                if let Ok(reply) = serde_json::from_str::<Value>(&event) {
+                let actor = if event.starts_with("agent.") {
+                    "Local agent"
+                } else {
+                    "You"
+                };
+                let event = event.strip_prefix("agent.").unwrap_or(&event);
+                if let Ok(reply) = serde_json::from_str::<Value>(event) {
                     if let Some(id) = reply["request"]
                         .as_str()
                         .and_then(|s| Uuid::parse_str(s).ok())
@@ -113,7 +146,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                     }
                 } else if event == "typed" {
                     super::log(
-                        "You",
+                        actor,
                         "desktop.type",
                         "Entered text in Eavesy Do",
                         "accepted",
@@ -121,13 +154,19 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                     );
                 } else if event == "pressed" {
                     super::log(
-                        "You",
+                        actor,
                         "desktop.press",
                         "Pressed a button in Eavesy Do",
                         "accepted",
                         None,
                     );
                 }
+            }
+        }
+        {
+            let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
+            if panel.as_ref().is_some_and(|p| p.generation == generation) {
+                *panel = None;
             }
         }
         let _ = child.wait();

@@ -2,6 +2,21 @@ import XCTest
 @testable import SwiftAudio
 
 final class WorkspaceTests: XCTestCase {
+    func testClosedJobsKeepTheLatest64() {
+        var history = ClosedJobs()
+        let ids = (0..<65).map { _ in UUID() }
+        for id in ids { history.record(id, "dismissed") }
+        XCTAssertNil(history[ids[0]])
+        for id in ids.dropFirst() { XCTAssertEqual(history[id], "dismissed") }
+    }
+
+    func testAgentStepLimitAndCorrelation() throws {
+        let id = UUID()
+        let twelve = Array(repeating: "Visit example.org", count: 12).joined(separator: " then ")
+        XCTAssertEqual(try BrowserProposal(twelve, id: id).id, id)
+        XCTAssertThrowsError(try BrowserProposal(twelve + " then Visit example.org"))
+    }
+
     func testAgentOnlyGetsWebSteps() throws {
         let proposal = try BrowserProposal("Visit www.python.org then type asyncio into Search")
         XCTAssertEqual(proposal.preview, "Visit https://www.python.org\nType asyncio into Search")

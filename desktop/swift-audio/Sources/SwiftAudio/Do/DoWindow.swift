@@ -7,12 +7,14 @@ import SwiftUI
     @Published var listening = false
     @Published var message = ""
     let voice = Voice()
+    let virtualMac = VirtualMac()
+    var isGuest = false
     let browser = DoBrowser()
     @Published var background = true
     @Published var profile = "Private"
     @Published var jobs: [BrowserJob] = []
     @Published var proposals: [BrowserProposal] = []
-    var closedJobs: [UUID: String] = [:]
+    var closedJobs = ClosedJobs()
     private var status: NSStatusItem?
 
     @objc func openJobs() { show() }
@@ -64,10 +66,16 @@ import SwiftUI
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     var controller: Controller?
 
-    static func run(showInitially: Bool) -> Never {
+    static func run(showInitially: Bool, draft: String? = nil) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let owner = DoWindow()
+        if let draft {
+            owner.command = draft
+            owner.isGuest = true
+            owner.background = false
+            owner.message = "Virtual Mac draft. Review the steps before running here."
+        }
         owner.panel.delegate = owner
         owner.panel.title = "Eavesy Do"
         owner.panel.isReleasedWhenClosed = false
@@ -92,9 +100,17 @@ import SwiftUI
                 }
             }
             // Parent exited. Never leave an unattended controller behind.
-            exit(0)
+            DispatchQueue.main.async {
+                owner.virtualMac.stop()
+                exit(0)
+            }
         }
-        if showInitially { DispatchQueue.main.async { owner.show() } }
+        if showInitially {
+            DispatchQueue.main.async {
+                owner.show()
+                if draft != nil { print("draft-ready") }
+            }
+        }
         app.run()
         exit(0)
     }
@@ -110,7 +126,7 @@ import SwiftUI
         listening = false
         planningJob?.cancel()
         planning = false
-        if jobs.isEmpty && proposals.isEmpty { exit(0) }
+        if jobs.isEmpty && proposals.isEmpty && !virtualMac.running { exit(0) }
     }
 
     func speak() {
@@ -221,6 +237,10 @@ private struct DoView: View {
                  ? "Web only. Open Do in the menu bar to watch, approve or stop. Work and Personal keep sign-ins on this Mac."
                  : "Foreground runs use your Mac. Press Esc to stop.")
                 .font(.caption).foregroundStyle(.secondary)
+            if !owner.isGuest {
+                VirtualMacControls(vm: owner.virtualMac, draft: owner.command)
+                    .disabled(owner.planning || owner.listening)
+            }
             if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -242,5 +262,29 @@ private struct DoView: View {
         }.padding(22).frame(width: 610, height: 610)
         .onAppear { focus = true }
         .onExitCommand { owner.panel.close() }
+    }
+}
+
+private struct VirtualMacControls: View {
+    @ObservedObject var vm: VirtualMac
+    let draft: String
+    @State private var confirm = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if vm.running {
+                    Button("Open guest desktop") { vm.watch() }
+                    Button("Stop virtual Mac") { confirm = true }
+                        .confirmationDialog("Stop the virtual Mac? Save any guest work first.", isPresented: $confirm) {
+                            Button("Stop virtual Mac", role: .destructive) { vm.stop() }
+                        }
+                } else {
+                    Button("Send draft to virtual Mac") { vm.start(draft) }
+                        .disabled(draft.isEmpty)
+                    Text("Requires your own Tart guest named eavesy-workspace.").font(.caption)
+                }
+            }
+            if !vm.status.isEmpty { Text(vm.status).font(.caption) }
+        }
     }
 }
