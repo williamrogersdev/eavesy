@@ -1,4 +1,4 @@
-import { eq, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, like, lte } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import {
@@ -85,6 +85,7 @@ export const ACCOUNT_TABLES = [
   'recording_imports',
   'embeddings',
   'note_requests',
+  'webhook_outbox',
   'captures',
   'dictations',
   'drops',
@@ -165,6 +166,70 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
     drops: expiredDrops.length,
     agentMessages: oldMessages.meta.changes ?? 0,
   };
+}
+
+/** Notes changed within this long are checked for objects an edit left behind. */
+export const NOTE_OBJECT_SWEEP_WINDOW_MS = 48 * 60 * 60 * 1_000;
+/**
+ * An object younger than this is never swept. An edit puts its new object
+ * before the row moves onto it, and that gap is seconds, so an hour is
+ * plenty: a fresh object no row names yet may be about to become the note.
+ */
+export const NOTE_OBJECT_GRACE_MS = 60 * 60 * 1_000;
+export const NOTE_OBJECT_SWEEP_LIMIT = 200;
+
+/**
+ * Deletes the Markdown objects an edit left behind. Editing a note writes its
+ * text to a new object, moves the row onto it, then deletes the old one; a
+ * worker that dies between the last two leaves the old object with no row
+ * naming it. Only edited notes changed recently are looked at (the newest
+ * NOTE_OBJECT_SWEEP_LIMIT each hour; only storage is at stake if a busy hour
+ * skips some), and only their own
+ * `.md` objects: `<id>.md` and the `<id>-v_<ulid>.md` versions edits write.
+ * An object is deleted only when it is older than NOTE_OBJECT_GRACE_MS and,
+ * read again just before, no capture row names it.
+ */
+export async function sweepOrphanedNoteObjects(env: ProcessingEnv, now = Date.now()) {
+  const db = drizzle(env.DB, { schema });
+  const notes = await db
+    .select({ id: captures.id, userId: captures.userId, r2Key: captures.r2Key })
+    .from(captures)
+    // Only an edited note (its row on a `-v_` object) can have left one behind; the matcher below decides.
+    .where(and(eq(captures.kind, 'note'), gt(captures.updatedAt, now - NOTE_OBJECT_SWEEP_WINDOW_MS), like(captures.r2Key, '%-v_%')))
+    .orderBy(desc(captures.updatedAt))
+    .limit(NOTE_OBJECT_SWEEP_LIMIT);
+  let deleted = 0;
+  for (const note of notes) {
+    const prefix = `users/${note.userId}/captures/${note.id}`;
+    const candidates: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await env.AUDIO_BUCKET.list({ prefix, cursor, limit: 1000 });
+      for (const object of page.objects) {
+        const rest = object.key.slice(prefix.length);
+        const ours = rest === '.md' || (rest.startsWith('-v_') && rest.endsWith('.md') && !rest.slice(1).includes('/'));
+        if (ours && object.key !== note.r2Key && object.uploaded.getTime() < now - NOTE_OBJECT_GRACE_MS) candidates.push(object.key);
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    if (!candidates.length) continue;
+    // Read again, from every row of the account (no other account's row names an object under it):
+    // the note may have moved since the list above.
+    const live = new Set<string>();
+    for (const keys of chunked(candidates, D1_IN_LIST_SIZE)) {
+      const named = await db
+        .select({ r2Key: captures.r2Key })
+        .from(captures)
+        .where(and(eq(captures.userId, note.userId), inArray(captures.r2Key, keys)));
+      for (const row of named) live.add(row.r2Key);
+    }
+    const orphans = candidates.filter((key) => !live.has(key));
+    if (orphans.length) {
+      await env.AUDIO_BUCKET.delete(orphans);
+      deleted += orphans.length;
+    }
+  }
+  return { notes: notes.length, deleted };
 }
 
 /** R2 deletes up to 1,000 keys per call. */

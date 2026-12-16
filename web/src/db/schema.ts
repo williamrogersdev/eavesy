@@ -462,6 +462,8 @@ export const captures = sqliteTable(
     index('captures_user_kind_updated_idx').on(t.userId, t.kind, t.updatedAt),
     uniqueIndex('captures_user_client_uq').on(t.userId, t.clientCaptureId),
     index('captures_deleted_idx').on(t.deletedAt).where(sql`deleted_at IS NOT NULL`),
+    // The hourly sweep of note objects an edit left behind reads notes by when they changed, across accounts.
+    index('captures_note_updated_idx').on(t.updatedAt).where(sql`kind = 'note'`),
   ],
 );
 
@@ -682,6 +684,26 @@ export const webhookEndpoints = sqliteTable(
     createdByTokenId: text('created_by_token_id'),
   },
   (t) => [index('webhook_endpoints_user_idx').on(t.userId)],
+);
+
+/**
+ * A webhook event written in the same D1 batch as the change it reports, so
+ * it outlives a worker that dies before queueing it. The writer queues it and
+ * deletes the row; whatever is left is queued by the hourly sweep, under the
+ * same event id (`id`), so a receiver can drop a second copy.
+ */
+export const webhookOutbox = sqliteTable(
+  'webhook_outbox',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    dataJson: text('data_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+    /** Sweeps that could not queue it. */
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [index('webhook_outbox_created_idx').on(t.createdAt)],
 );
 
 /** MCP clients registered through OAuth dynamic client registration. All are public (PKCE, no secret). */

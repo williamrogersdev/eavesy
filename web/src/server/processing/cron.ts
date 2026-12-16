@@ -4,7 +4,8 @@ import { reportError } from '@/server/observability';
 import { pruneRateLimits } from '@/server/rate-limit-store';
 import { reconcileRecaps } from '@/server/email/recaps';
 import { requeueStaleCollections, retireRecallBots } from '@/server/meeting-bots/service';
-import { purgeDeleted } from './cleanup';
+import { purgeDeleted, sweepOrphanedNoteObjects } from './cleanup';
+import { sweepWebhookOutbox } from '@/server/webhooks';
 import { chunked, D1_IN_LIST_SIZE, sendAll, sendMessages } from './queue-batch';
 import { recoverStaleSegments, sealLegacyKeys } from './recovery';
 import { freeCancelledImports, pruneAuthRecords, stopStalledImports } from './stale-records';
@@ -44,6 +45,8 @@ export function hourlySweeps(env: ProcessingEnv, now: number): CronStep[] {
     ['retire Recall.ai bots', () => retireRecallBots(env)],
     ['reconcile email recaps', () => reconcileRecaps(drizzle(env.DB, { schema }), env, now)],
     ['purge deleted data', () => purgeDeleted(env, now)],
+    ['queue webhook events left in the outbox', () => sweepWebhookOutbox(env, now)],
+    ['delete note objects an edit left behind', () => sweepOrphanedNoteObjects(env, now)],
     ['prune rate limits', () => pruneRateLimits(env.DB, now)],
     ['stop stalled imports', () => stopStalledImports(env, now)],
     ['free cancelled import audio', () => freeCancelledImports(env, now)],
