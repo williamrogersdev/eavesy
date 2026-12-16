@@ -643,6 +643,15 @@ mod tests {
             .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
             .collect();
         assert!(names.contains(&"search_everything"));
+        for name in ["browser_propose", "browser_status", "browser_stop"] {
+            let tool = defs.as_array().unwrap().iter().find(|item| item["name"] == name);
+            assert_eq!(tool.is_some(), cfg!(target_os = "macos"));
+            if let Some(tool) = tool {
+                assert_eq!(tool["annotations"]["readOnlyHint"], name == "browser_status");
+                let field = if name == "browser_propose" { "steps" } else { "job" };
+                assert_eq!(tool["inputSchema"]["required"], json!([field]));
+            }
+        }
         assert!(names.contains(&"search_apps"));
         assert!(names.contains(&"open_app"));
         assert!(names.contains(&"search_files"));
