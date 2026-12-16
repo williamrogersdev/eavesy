@@ -118,14 +118,15 @@ Permanent tests: `web/test/workers/note-sync-safety.test.ts`, `web/test/workers/
    - upgrade over a build that lost an edit and confirm the edit comes back.
 3. **The conflict copy is a policy choice.** Today it is a sibling note titled "… (this Mac's version)" with no prompt. Alternatives: a visible conflict state, an automatic merge when the server text is the base plus a suffix, or a copy made on the server.
 4. **Whether a real "Reconnect" reuses its OAuth client id is unverified.** The ownership carry-over applies only when it does. A client that registers anew on every reconnect still loses ownership (fail-safe: refused, nothing lost).
-5. **No idempotency key on `save_note` / `update_note`.** A retry after a lost reply appends twice or makes a second note. The CLI warns against resending.
+5. ~~No idempotency key on `save_note` / `update_note`.~~ **Done in #562** (deployed 2026-12-16). An optional `request_id` makes a retried write land once; a retry whose first call never reported gets a 409 saying to check before sending again (migration 0069, `note_requests`). The CLI sends one per write and retries network errors with it. Still best effort: the `capture.created` webhook and the old R2 object's cleanup after a write (a worker dying between the write and them loses them, as before #562).
 6. **The CLI sends the cwd folder name as context by default.** Filing never guesses, but whether the default should be opt-in is open. A project with no match words is matched by its bare name, so "my-web-app" files under "Web".
-7. **Edits the server refuses for good (404/413/415)** stay on that Mac, never overwritten, with only a log line.
+7. ~~Edits the server refuses for good stay on that Mac with only a log line.~~ **Done in #563** (deployed 2026-12-16; reaches users with the next desktop release). The library marks such a note "· Not synced", with the reason in its hint, and the mark clears once an edit is taken.
 
 ## Migrations and rollout
 
 - **0067** (`saved_by_connection_id`) and **0068** (`note_author`) are additive,
-  nullable and need no backfill.
+  nullable and need no backfill. **0069** (`note_requests`) is a new table;
+  rows are pruned after 7 days.
 - `deploy.yml` runs `db:apply:remote` before deploying any Worker, so the
   columns exist before code reads them.
 - Rolling back the code leaves the unused columns in place, which is harmless.
