@@ -187,6 +187,21 @@ describe('REST API', () => {
 
     const note = await apiJson(key, 'POST', '/notes', { text: '# Plan\n\nShip it' });
     expect(note).toEqual({ status: 201, body: expect.objectContaining({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Plan' }) });
+    const noteId = (note.body as { id: string }).id;
+    // Add to it, read it back whole, then rewrite it from what was read.
+    expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'Day two' })).toMatchObject({ status: 200, body: { id: noteId, saved_by_this_connection: true } });
+    const read = (await apiJson(key, 'GET', `/items/${noteId}`)).body as { text: string; updated_at: string; saved_by_this_connection: boolean };
+    expect(read).toMatchObject({ text: '# Plan\n\nShip it\n\nDay two\n', saved_by_this_connection: true });
+    expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'New', mode: 'replace' })).toMatchObject({ status: 400 });
+    expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'New', mode: 'replace', if_updated_at: '2020-01-01T00:00:00.000Z' })).toMatchObject({ status: 409 });
+    expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'New', mode: 'replace', if_updated_at: read.updated_at })).toMatchObject({ status: 200 });
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', noteId)).toEqual({ transcript: 'New' });
+    // Another key of the same account, with the same name, cannot.
+    const otherKey = await mint(['read', 'write']);
+    expect(await apiJson(otherKey, 'PATCH', `/notes/${noteId}`, { text: 'x' })).toMatchObject({ status: 403 });
+    expect(await apiJson(otherKey, 'PATCH', '/notes/cap_missing', { text: 'x' })).toMatchObject({ status: 404 });
+    expect(await apiJson(await mint(), 'PATCH', `/notes/${noteId}`, { text: 'x' })).toMatchObject({ status: 403 });
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', noteId)).toEqual({ transcript: 'New' });
 
     expect(await apiJson(key, 'GET', '/action-items?limit=abc')).toMatchObject({ status: 400 });
     expect(await apiJson(key, 'GET', '/action-items?limit=0')).toMatchObject({ status: 400 });

@@ -199,12 +199,58 @@ export function openApiDocument(origin: string) {
                   title: { type: 'string' },
                   project: { type: ['string', 'null'] },
                   created_at: { type: 'string', format: 'date-time' },
+                  url: { type: 'string' },
+                  saved_by: { type: 'string', description: 'The name of the key that saved it.' },
+                  saved_by_this_connection: { type: 'boolean' },
                 },
                 required: ['id', 'kind', 'title', 'project', 'created_at'],
               },
               'Saved.',
             ),
             ...WRITE_ERRORS,
+          },
+        },
+      },
+      '/notes/{id}': {
+        patch: {
+          tags: ['Library'],
+          operationId: 'updateNote',
+          summary: 'Add to or rewrite a note this key saved',
+          description:
+            'Only for a note saved with this same key (`saved_by_this_connection` is true on it): a note you wrote yourself, or one another ' +
+            'key saved, is refused with 403. `append` adds the text as a new paragraph at the end. `replace` swaps the whole text and needs ' +
+            '`if_updated_at`, the `updated_at` you read from `GET /items/{id}`; if the note changed since, it is refused with 409. ' +
+            'The earlier text is not kept after a replace. Counts against the daily capture limit (300).',
+          parameters: [pathParam('id', 'The note’s id.')],
+          requestBody: body({
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'Markdown to add, or the whole new note.' },
+              mode: { type: 'string', enum: ['append', 'replace'], default: 'append' },
+              if_updated_at: { type: 'string', format: 'date-time', description: 'Needed for `replace`.' },
+            },
+            required: ['text'],
+          }),
+          responses: {
+            '200': json({
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                kind: { const: 'note' },
+                title: { type: 'string' },
+                project: { type: ['string', 'null'] },
+                updated_at: { type: 'string', format: 'date-time' },
+                url: { type: 'string' },
+                saved_by: { type: 'string' },
+                saved_by_this_connection: { type: 'boolean' },
+                chars: { type: 'integer' },
+              },
+              required: ['id', 'kind', 'title', 'project', 'updated_at'],
+            }),
+            '404': error('No item of yours has that id.'),
+            '409': error('The note changed since it was read. Read it again.'),
+            ...WRITE_ERRORS,
+            '403': error('The key is read-only, or the note was not saved with this key.'),
           },
         },
       },
