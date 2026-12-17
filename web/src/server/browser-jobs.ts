@@ -86,7 +86,9 @@ export async function decideBrowserJob(db: D1Database, user: string, id: string,
     return;
   }
   if (action === 'pause') {
-    const paused = await db.prepare("UPDATE browser_jobs SET state='paused',lease=NULL WHERE user_id=? AND id=? AND state IN ('queued','running') AND expires_at>?")
+    // A negative pause ID distinguishes repeated pauses on the same page
+    // from each other and from positive processing leases.
+    const paused = await db.prepare("UPDATE browser_jobs SET state='paused',lease=-(1 + abs(random() % 4503599627370496)) WHERE user_id=? AND id=? AND state IN ('queued','running') AND expires_at>?")
       .bind(user, id, Date.now()).run();
     if (!paused.meta.changes) throw new BrowserJobError('Job already changed. Refresh the list.');
     return;

@@ -6,6 +6,7 @@ import { getDb } from '@/db/client';
 import { purgeExpiredInvites } from '@/db/repo/teams';
 import { BACKGROUND_SYNC_CRON, syncAllDue } from '@/server/calendar-sync';
 
+export { BrowserTab } from '@/server/browser-tab';
 export { DropsHub } from '@/server/drops-hub';
 
 type Env = ObservabilityEnv;

@@ -1,3 +1,4 @@
+import { TabController } from '../../src/server/browser-tab';
 import { openLivePage, saveNote } from '../../src/server/browser-handoff';
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
@@ -2123,6 +2124,81 @@ describe('cloud browser jobs', () => {
     }
     expect(sources).toEqual(urls);
     await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
+  });
+
+  beforeEach(async () => {
+    // Independent examples share the same synthetic account in this suite.
+    await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-%:user_mcp:%' OR key LIKE 'live-%:user_mcp:%'").run();
+  });
+
+  async function reviewTab() {
+    const { token } = await mint(['write']);
+    const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
+    const input = { id, index: 0, url: pages[0] };
+    const owner = 'user_mcp';
+    const decide = (action: 'approve' | 'pause' | 'resume' | 'stop') =>
+      decideBrowserJob(db, owner, id, action, async () => {});
+    await decide('approve');
+    await decide('pause');
+    const close = vi.fn(async () => {});
+    const goto = vi.fn(async () => {});
+    const schedule = vi.fn(async (_time: number) => {});
+    let count = 0;
+    const send = vi.fn(async (method: string) => method === 'Cloudflare.getLiveView'
+      ? { devtoolsFrontendUrl: 'https://live.browser.run/ui/view/' + (++count) } : { active: true });
+    const launch = vi.fn(async () => ({ close, newPage: async () => ({ goto, createCDPSession: async () => ({ send }) }) }));
+    const tabs = new TabController({ DB: db, BROWSER: {} as never }, schedule, launch as never);
+    return { owner, token, input, decide, close, goto, schedule, send, launch, tabs };
+  }
+
+  it('reopens the same tab with a fresh link but no new launch or extended lifetime', async () => {
+    const { tabs, input, owner, token, launch, close, goto, schedule } = await reviewTab();
+    await expect(tabs.request('other', input, 'open')).rejects.toThrow();
+    await expect(tabs.request(owner, { ...input, url: pages[1] }, 'open')).rejects.toThrow();
+    expect(launch).not.toHaveBeenCalled();
+    const opened = await tabs.request(owner, input, 'open');
+    expect(opened).toMatchObject({ link: 'https://live.browser.run/ui/view/1' });
+    await tabs.check();
+    expect(schedule).toHaveBeenCalledTimes(2);
+    await expect(tabs.request('other', input, 'return')).rejects.toThrow();
+    await expect(tabs.request('other', input, 'close')).rejects.toThrow();
+    expect(await tabs.request(owner, input, 'status')).toEqual({ until: opened.until, starting: false });
+    expect(await tabs.request(owner, input, 'return')).toEqual({ until: opened.until, link: 'https://live.browser.run/ui/view/2' });
+    expect(await invoke(token, 'cloud_browser_status', { id: input.id })).toEqual({
+      id: input.id, total: 2, completed: 0, state: 'paused',
+    });
+    await tabs.request(owner, input, 'close');
+    await expect(tabs.request(owner, input, 'return')).rejects.toThrow('ended');
+    expect(launch).toHaveBeenCalledOnce();
+    expect(goto).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('closes an old review even if the job immediately pauses on the same page again', async () => {
+    const { tabs, input, owner, decide, close } = await reviewTab();
+    await tabs.request(owner, input, 'open');
+    await decide('resume');
+    await decide('pause');
+    await tabs.check();
+    expect(close).toHaveBeenCalledOnce();
+    await expect(tabs.request(owner, input, 'return')).rejects.toThrow('ended');
+  });
+
+  it('closes the browser if stopped during navigation and never returns a link', async () => {
+    const { tabs, input, owner, decide, close, goto } = await reviewTab();
+    goto.mockImplementationOnce(async () => { await decide('stop'); });
+    await expect(tabs.request(owner, input, 'open')).rejects.toThrow();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('ends a live tab on Done even if the owner leaves Eavesy', async () => {
+    const { tabs, input, owner, close, send } = await reviewTab();
+    await tabs.request(owner, input, 'open');
+    send.mockResolvedValueOnce({ active: false });
+    await tabs.check();
+    await tabs.check();
+    expect(close).toHaveBeenCalledOnce();
+    expect((await tabs.request(owner, input, 'status')).until).toBe(0);
   });
 
   it('refunds live tabs that fail before delivery', async () => {
