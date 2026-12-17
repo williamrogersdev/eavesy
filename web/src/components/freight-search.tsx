@@ -48,7 +48,7 @@ export function FreightSearch({ prepare }: { prepare?: (rows: string[][]) => voi
     {error && <p role="alert">{error}</p>}
     {report && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong role="status">{report.prospects.length} matches · {report.city}, {report.state}</strong>
+        <strong role="status">{report.prospects.length} {report.prospects.length === 1 ? 'match' : 'matches'} · {report.city}, {report.state}</strong>
         {!!report.prospects.length && <button className={appButton('secondary', 'sm')} onClick={() => download(report)}>Download companies CSV</button>}
       </div>
       {prepare && !!report.prospects.length && <div><button className={appButton('secondary', 'sm')}

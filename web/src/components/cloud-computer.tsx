@@ -17,6 +17,25 @@ async function send(command: Action, id?: string) {
   return response;
 }
 
+function Draft({ job }: { job: ComputerView }) {
+  if (!job.content) return <p>Blank document</p>;
+  if (job.app === 'writer') return <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-ev-line p-3 text-sm">{job.content}</pre>;
+  const [header, ...rows] = job.content.split('\n').map(line => line.split('\t'));
+  const width = Math.max(header.length, ...rows.map(row => row.length));
+  return <div className="max-h-72 overflow-auto rounded-lg border border-ev-line" tabIndex={0} aria-label="Review all cells" role="region">
+    <table className="w-full text-left text-xs" aria-label="Spreadsheet preview">
+      <thead className="sticky top-0 bg-ev-well"><tr>
+        {Array.from({ length: width }, (_, index) => <th className="min-w-24 border-b border-ev-line px-3 py-2" scope="col" key={index}>
+          <bdi>{header[index] || ''}</bdi>
+        </th>)}
+      </tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index} className="border-b border-ev-line last:border-0">
+        {row.map((cell, column) => <td key={column} className="max-w-72 min-w-28 whitespace-pre-wrap break-words px-3 py-2 align-top"><bdi>{cell}</bdi></td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
 function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<void> }) {
   const [frame, setFrame] = useState('');
   const [message, setMessage] = useState('');
@@ -93,7 +112,7 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
   const [draft, setDraft] = useState('');
   const [app, setApp] = useState<OfficeApp>('writer');
   const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<string>();
   const section = useRef<HTMLElement>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
@@ -121,7 +140,7 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
         if (!quiet) {
           setEditing(false);
           setDraft('');
-          setDeleting(false);
+          setDeleting(undefined);
         }
       }
       if (!quiet) setError('');
@@ -179,7 +198,7 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
         {!!job.saved && ' Saved ' + new Date(job.saved).toLocaleTimeString() + '.'}
       </div>
       {job.state === 'review' && <>
-        <pre dir="ltr" className="max-h-64 overflow-auto rounded-lg border border-ev-line p-3 text-xs">{job.content || '(blank)'}</pre>
+        <Draft job={job} />
         <p>Cloudflare runs an offline desktop for up to 20 minutes. Saved files expire 24 hours after approval. Agents only receive status. Four starts per day, including reopens.</p>
       </>}
       {job.state !== 'review' && <p>Expires {new Date(job.expires).toLocaleString()}. Eavesy tries to save the original document every minute. Other windows and unsaved edits are temporary.</p>}
@@ -194,8 +213,8 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
         {(job.state === 'ready' || job.state === 'starting') && <button disabled={busy} className={secondary}
           onClick={() => void run({ op: 'sleep' }, job)}>{job.state === 'ready' ? 'Save and sleep' : 'Stop starting'}</button>}
         {!!job.saved && <button disabled={busy} className={secondary} onClick={() => void run({ op: 'download' }, job)}>Download saved copy</button>}
-        {!deleting ? <button className={secondary} onClick={() => setDeleting(true)}>{job.state === 'review' ? 'Decline' : 'Discard'}</button> :
-          <><button className={secondary} onClick={() => setDeleting(false)}>Keep</button>
+        {deleting !== job.id ? <button className={secondary} onClick={() => setDeleting(job.id)}>{job.state === 'review' ? 'Decline' : 'Discard'}</button> :
+          <><button className={secondary} onClick={() => setDeleting(undefined)}>Keep</button>
             <button disabled={busy} className={secondary} onClick={() => void run({ op: 'discard' }, job)}>Delete desktop and file</button></>}
       </div>
     </>}
