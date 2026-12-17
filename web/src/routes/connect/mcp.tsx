@@ -81,6 +81,7 @@ function ConnectMcpPage() {
   const signOut = useSignOut();
   const [email, setEmail] = useState<string | null>(null);
   const [request, setRequest] = useState<ConsentRequest | null>(null);
+  const [mode, setMode] = useState('recall');
   const [access, setAccess] = useState<'read' | 'write' | 'workspace'>('read');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +128,7 @@ function ConnectMcpPage() {
         const kind = returnsTo.kind === 'local' || returnsTo.kind === 'app' ? returnsTo.kind : 'web';
         const scopes = Array.isArray(value.scopes) ? value.scopes : [];
         if (!scopes.includes('read') && !scopes.includes('workspace')) throw new Error('Unable to verify access.');
+        setMode('recall');
         setAccess(scopes.includes('read') ? 'read' : 'workspace');
         setRequest({
           clientName: optionalString(value.clientName) ?? 'An app',
@@ -152,7 +154,7 @@ function ConnectMcpPage() {
       const response = await fetchWithSessionRefresh('/api/oauth/authorize', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ params, decision, scopes: access === 'write' ? ['read', 'write'] : [access] }),
+        body: JSON.stringify({ params, decision, agentMode: mode, scopes: access === 'write' ? ['read', 'write'] : [access] }),
       });
       if (response.status === 401) {
         redirectToSignIn();
@@ -232,13 +234,23 @@ function ConnectMcpPage() {
                     <label className="mt-6 grid gap-2 text-sm font-medium">
                       Access for {request.clientName}
                       <select className="w-full rounded-lg border border-ev-line bg-ev-raised p-3 text-sm"
-                        value={access} disabled={busy} onChange={event => setAccess(event.target.value as typeof access)}>
+                        value={access} disabled={busy} onChange={event => { setAccess(event.target.value as typeof access); if (mode === 'remember') setMode('recall'); }}>
                         <option value="read">Read library</option>
                         <option value="workspace">Cloud workspace only</option>
                         {request.canWrite && <option value="write">Read and change library plus cloud workspace</option>}
                       </select>
                     </label>
                   ) : <p className="mt-6 text-sm font-medium">{access === 'workspace' ? 'Cloud workspace only' : 'Read library'}</p>}
+                  {access !== 'workspace' && <label className="mt-3 grid gap-1 text-sm font-medium">
+                    When to use Eavesy
+                    <select className="w-full rounded-lg border border-ev-line bg-ev-raised p-3 text-sm"
+                      value={mode} disabled={busy} onChange={event=>setMode(event.target.value)}>
+                      <option value="manual">Only when asked</option>
+                      <option value="recall">Recall relevant context automatically</option>
+                      {access === 'write' && <option value="remember">Recall and remember automatically</option>}
+                    </select>
+                    {mode === 'remember' && <span className="text-xs font-normal">Save confirmed decisions, preferences and handoffs as editable notes. Other agents with library access can read them.</span>}
+                  </label>}
                   <ul className="mt-2 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
                     {access === 'workspace' ? (
                       <Permission title="Your library stays private">

@@ -51,6 +51,8 @@ export interface McpToken {
   expiresAt: number | null;
   canWrite: boolean;
   workspaceOnly?: boolean;
+  mode?: 'manual' | 'recall' | 'remember';
+  activity?: {tool:string; at:number; ok:boolean}[];
   usesLegacyUrl: boolean;
 }
 
@@ -72,6 +74,10 @@ export function parseMcpTokens(value: unknown): McpToken[] {
     return [{
       id: item.id,
       name: item.name,
+      ...(item.mode === 'manual' || item.mode === 'recall' || item.mode === 'remember' ? {mode:item.mode} : {}),
+      ...(Array.isArray(item.activity) ? {activity:item.activity.flatMap((event:unknown) =>
+        isRecord(event) && typeof event.tool === 'string' && typeof event.at === 'number' && typeof event.ok === 'boolean'
+          ? [{tool:event.tool,at:event.at,ok:event.ok}] : [])} : {}),
       createdAt: item.createdAt,
       lastUsedAt: nullableNumber(item.lastUsedAt),
       expiresAt: nullableNumber(item.expiresAt),

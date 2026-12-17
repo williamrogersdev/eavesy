@@ -512,6 +512,13 @@
       "when": 1797455736166,
       "tag": "0072_browser_lease",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1797541974164,
+      "tag": "0073_agent_memory",
+      "breakpoints": true
     }
   ]
 }

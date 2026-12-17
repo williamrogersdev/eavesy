@@ -86,6 +86,27 @@ export class Workspace {
     return send(name, args);
   }
 
+  context(query: string, project?: string) {
+    return this.call(true, "agent_context", {
+      query,
+      ...(project ? { project } : {}),
+    });
+  }
+
+  remember(
+    topic: string,
+    category: "preference" | "decision" | "handoff",
+    text: string,
+    project?: string,
+  ) {
+    return this.call(true, "remember", {
+      topic,
+      category,
+      text,
+      ...(project ? { project } : {}),
+    });
+  }
+
   async create(task: Task): Promise<{ job?: Job; result: Data }> {
     const { name, kind, args } = route(task);
     const result = await this.call(

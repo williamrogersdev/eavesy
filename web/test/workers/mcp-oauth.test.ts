@@ -80,19 +80,19 @@ async function authorizeQuery(client: string, extra: Record<string, string> = {}
   });
 }
 
-async function consent(query: URLSearchParams, decision: 'approve' | 'deny' = 'approve', scopes = ['read']) {
+async function consent(query: URLSearchParams, decision: 'approve' | 'deny' = 'approve', scopes = ['read'], agentMode?: string) {
   return await handler(AuthorizeRoute, 'POST')({
     request: new Request('https://eavesy.com/api/oauth/authorize', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'https://eavesy.com' },
-      body: JSON.stringify({ params: Object.fromEntries(query), decision, scopes }),
+      body: JSON.stringify({ params: Object.fromEntries(query), decision, scopes, agentMode }),
     }),
     params: {},
   });
 }
 
-async function code(client: string, extra: Record<string, string> = {}, scopes = ['read']): Promise<string> {
-  const response = await consent(await authorizeQuery(client, extra), 'approve', scopes);
+async function code(client: string, extra: Record<string, string> = {}, scopes = ['read'], agentMode?: string): Promise<string> {
+  const response = await consent(await authorizeQuery(client, extra), 'approve', scopes, agentMode);
   const { redirectTo } = (await response.json()) as { redirectTo: string };
   const url = new URL(redirectTo);
   expect(url.origin + url.pathname).toBe(REDIRECT);
@@ -404,6 +404,17 @@ describe('MCP OAuth tokens', () => {
     expect(JSON.parse((await call(renewed, 'cloud_browser_stop', { id: job.id })).content[0].text).state).toBe('stopped');
   });
 
+  it('binds automatic memory to the write grant through code exchange', async () => {
+    for (const scopes of [['read'],['read','write']]) {
+      const client = await clientId();
+      const grant = await code(client, {scope:'read write'},scopes,'remember');
+      const response = await token({grant_type:'authorization_code',code:grant,code_verifier:VERIFIER,client_id:client,redirect_uri:REDIRECT});
+      const auth = await response.json<Tokens>();
+      const tools = await (await toolsList(auth.access_token)).json<{result:{tools:{name:string}[]}}>();
+      expect(tools.result.tools.some(t=>t.name==='remember')).toBe(scopes.includes('write'));
+    }
+  });
+
   it('refuses a consent mismatch without issuing a default library grant', async () => {
     const client = await clientId();
     for (const [scope, granted] of [['workspace', 'read'], ['read', 'workspace']]) {
@@ -422,7 +433,7 @@ describe('MCP OAuth tokens', () => {
     expect(issued.refresh_token).toMatch(/^rt_/);
     const response = await toolsList(issued.access_token);
     expect(response.status).toBe(200);
-    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(13);
+    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(14);
 
     const listed = await (await handler(McpTokensRoute, 'GET')({ request: new Request('https://eavesy.com/api/mcp-tokens'), params: {} })).json();
     expect(listed).toEqual([

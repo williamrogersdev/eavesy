@@ -64,3 +64,17 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         client = Workspace(local=local)
         with self.assertRaisesRegex(ValueError, "Invalid workspace status"):
             await client.events({"id": ID, "kind": "browser"}).__anext__()
+
+    async def test_memory(self):
+        tools = []
+
+        async def cloud(name, args):
+            tools.append(name)
+            if name == "remember":
+                raise ValueError("disabled")
+            return args
+        client = Workspace(cloud=cloud)
+        self.assertEqual(await client.context("Launch", "Eavesy"), {"query": "Launch", "project": "Eavesy"})
+        with self.assertRaises(ValueError):
+            await client.remember("Launch", "decision", "Friday")
+        self.assertEqual(tools, ["agent_context", "remember"])

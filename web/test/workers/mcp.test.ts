@@ -226,6 +226,7 @@ describe('MCP scopes', () => {
     const { token } = await mint();
     const tools = (await rpc(token, 'tools/list')).result?.tools ?? [];
     expect(tools.map((tool) => tool.name)).toEqual([
+      'agent_context',
       'search',
       'recent',
       'get',
@@ -269,7 +270,7 @@ describe('MCP scopes', () => {
   it('treat an unreadable scopes value as read-only', async () => {
     const { token } = await mint(['write']);
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = 'oops'`).run();
-    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(13);
+    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(14);
   });
 });
 
@@ -327,7 +328,7 @@ describe('MCP account tools', () => {
     expect((await callJson(first.token, 'sign_out')).status).toBe('signed_out');
     const after = await call('https://mcp.eavesy.com/', { authorization: `Bearer ${first.token}` });
     expect(after.status).toBe(401);
-    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(13);
+    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(14);
   });
 });
 
@@ -838,6 +839,45 @@ describe('MCP write tools', () => {
       testEnv.DB.prepare('DELETE FROM folders'),
       testEnv.DB.prepare('DELETE FROM rate_limits'),
     ]);
+  });
+
+  const mode = (id:string, setting:string) => tokensRoute('PATCH')({
+    request:new Request('https://eavesy.test/api/mcp-tokens',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id,mode:setting})}),params:{},
+  });
+  it('shares editable memories across authorized connections, keeps project boundaries and drops deleted notes',async()=>{
+    const writer=await mint(['write']);
+    const reader=await mint();
+    const isolated=await mint(['workspace']);
+    const memory={topic:'Tulip',category:'decision',text:'Launch on Friday',project:'Eavesy'};
+    expect(await error(writer.token,'remember',memory)).toContain('off');
+    expect((await mode(reader.id,'remember')).status).toBe(403);
+    expect((await mode(isolated.id,'recall')).status).toBe(403);
+    expect(await error(isolated.token,'agent_context',{query:'Tulip'})).toBeTruthy();
+    actor.userId='user_other';
+    expect((await mode(writer.id,'remember')).status).toBe(404);
+    const other=await mint();
+    actor.userId='user_mcp';
+    expect((await mode(writer.id,'remember')).status).toBe(200);
+    expect(await error(writer.token,'remember',{...memory,text:'password: do not save'})).toBeTruthy();
+    const saved=await call(writer.token,'remember',memory);
+    expect(saved.id).toMatch(/^cap_/);
+    expect(await call(writer.token,'remember',memory)).toMatchObject({id:saved.id,already_saved:true});
+    const recall=()=>call(reader.token,'agent_context',{query:'Tulip',project:'Eavesy'});
+    expect((await recall()).memories).toMatchObject([{id:saved.id,category:'decision',text:memory.text,saved_by:'Claude'}]);
+    expect((await call(other.token,'agent_context',{query:'Tulip'})).memories).toEqual([]);
+    expect(await error(reader.token,'update_note',{id:saved.id,text:'overwrite'})).toBeTruthy();
+    expect((await call(reader.token,'agent_context',{query:'Standup'})).actions[0].text).toBe('Ship the cask');
+    await testEnv.DB.prepare('UPDATE captures SET transcript=? WHERE id=?').bind('Launch on Monday',saved.id).run();
+    expect((await recall()).memories[0].text).toBe('Launch on Monday');
+    await testEnv.DB.prepare('UPDATE captures SET deleted_at=? WHERE id=?').bind(Date.now(),saved.id).run();
+    expect((await recall()).memories).toEqual([]);
+    expect(await error(writer.token,'remember',memory)).toContain('changed or removed');
+    expect((await mode(writer.id,'manual')).status).toBe(200);
+    expect(await error(writer.token,'remember',memory)).toContain('off');
+    expect(await error(writer.token,'agent_context',{query:'Tulip'})).toContain('off');
+    const history=String((await row('SELECT agent_activity FROM mcp_tokens WHERE id=?',writer.id))?.agent_activity);
+    expect(history).toContain('remember');
+    expect(history).not.toMatch(/Friday|Tulip|password/);
   });
 
   it('are hidden from and refused to a read-only connection', async () => {

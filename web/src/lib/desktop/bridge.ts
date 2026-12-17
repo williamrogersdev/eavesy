@@ -1648,6 +1648,17 @@ export interface SpotlightSnapshot {
   refreshedAtMs: number;
 }
 
+export interface AgentDefault {
+  id: 'codex' | 'claude' | 'gemini' | 'cursor' | 'openclaw';
+  configured: boolean;
+  ready: boolean;
+  problem: string | null;
+}
+
+export function configureAgents(action: 'status' | 'enable' | 'remove', clients: string[]): Promise<AgentDefault[]> {
+  return invoke('agent_defaults', { action, clients });
+}
+
 export async function setWorkspaceStdio(enabled: boolean): Promise<void> {
   await invoke('set_workspace_stdio', { enabled });
 }

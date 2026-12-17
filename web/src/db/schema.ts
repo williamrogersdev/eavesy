@@ -631,6 +631,12 @@ export const calendarEvents = sqliteTable(
   ],
 );
 
+// Memory is a regular editable, synced note. No copy of its contents survives deletion.
+export const agentMemories = sqliteTable('agent_memories', {
+  captureId: text('capture_id').primaryKey().references(() => captures.id, { onDelete: 'cascade' }),
+  category: text('category').notNull(),
+});
+
 export const mcpTokens = sqliteTable(
   'mcp_tokens',
   {
@@ -638,6 +644,8 @@ export const mcpTokens = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id),
+    agentMode: text('agent_mode').notNull().default('recall'),
+    agentActivity: text('agent_activity').notNull().default('[]'),
     tokenHash: text('token_hash').notNull(),
     name: text('name').notNull(),
     scopesJson: text('scopes_json').notNull().default('["read"]'),
@@ -719,6 +727,7 @@ export const oauthCodes = sqliteTable(
   'oauth_codes',
   {
     codeHash: text('code_hash').primaryKey(),
+    agentMode: text('agent_mode').notNull().default('recall'),
     clientId: text('client_id').notNull(),
     userId: text('user_id')
       .notNull()

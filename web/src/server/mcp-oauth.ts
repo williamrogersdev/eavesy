@@ -375,7 +375,7 @@ export async function validateAuthorization(db: Db, params: AuthorizationParams)
  */
 export async function approveAuthorization(
   db: Db,
-  args: { request: Extract<ValidatedAuthorization, { ok: true }>; userId: string; scopes: McpScope[]; issuer: string },
+  args: { request: Extract<ValidatedAuthorization, { ok: true }>; userId: string; scopes: McpScope[]; issuer: string; agentMode?: string },
   now = Date.now(),
 ): Promise<string> {
   // The owner can restrict a full read/write request to the workspace subset.
@@ -395,6 +395,8 @@ export async function approveAuthorization(
     redirectUri: args.request.redirectUri,
     codeChallenge: args.request.codeChallenge,
     scopesJson: JSON.stringify(granted),
+    agentMode: granted.includes('workspace') || args.agentMode === 'manual' ? 'manual'
+      : args.agentMode === 'remember' && granted.includes('write') ? 'remember' : 'recall',
     createdAt: now,
     expiresAt: now + OAUTH_CODE_TTL_MS,
   });
@@ -483,6 +485,7 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     userId: row.userId,
     tokenHash: await sha256Hex(tokens.accessToken),
     name: client.name,
+    agentMode: row.agentMode,
     scopesJson: JSON.stringify(scopes),
     createdAt: now,
     expiresAt: tokens.expiresAt,
