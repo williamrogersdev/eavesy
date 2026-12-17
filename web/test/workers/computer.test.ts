@@ -105,11 +105,13 @@ describe('Cloud computer', () => {
     const { id } = await (await machine.handle(draft)).json<ComputerView>();
     await machine.handle({ op: 'start', id });
     await machine.alarm();
+    const before = await (await machine.handle({ op: 'download', id })).arrayBuffer();
     fetch.mockRejectedValueOnce(new Error('dialog'));
     expect((await machine.handle({ op: 'sleep', id })).ok).toBe(false);
     expect(host.running).toBe(true);
     host.running = false;
     expect((await (await machine.handle({ op: 'current' })).json<ComputerView>()).state).toBe('sleeping');
-    expect((await machine.handle({ op: 'download', id })).ok).toBe(true);
+    const after = await (await machine.handle({ op: 'download', id })).arrayBuffer();
+    expect(after).toEqual(before);
   });
 });
