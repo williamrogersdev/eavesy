@@ -1,0 +1,136 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { BrowserWorker } from '@cloudflare/puppeteer';
+import type { D1Database } from '@cloudflare/workers-types';
+import { launch, pausedPage, reserveLive, type Input } from './browser-handoff';
+import { publicPages, BrowserJobError } from './browser-jobs';
+
+type Env = { DB: D1Database; BROWSER: BrowserWorker };
+type Action = 'open' | 'return' | 'status' | 'close';
+type Browser = Awaited<ReturnType<typeof launch>>;
+type Page = Awaited<ReturnType<Browser['newPage']>>;
+type Control = Awaited<ReturnType<Page['createCDPSession']>>;
+type Live = { pauseId: number; views: number; owner: string; input: Input; browser?: Browser; control?: Control; until: number };
+const lifetime = 10 * 60_000;
+const missing = 'The tab ended. Start another tab to review this page.';
+
+async function bounded<T>(work: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Timed out')), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// Each object is addressed by the authenticated owner and job. Browser handles
+// stay in memory only. Losing the object ends access rather than opening a
+// different page under an existing review. No viewer link is stored.
+export class TabController {
+  private live?: Live;
+  constructor(private env: Env, private schedule: (time: number) => Promise<void>, private start = launch) {}
+
+  private async close(tab: Live) {
+    if (this.live !== tab) return;
+    this.live = undefined;
+    if (tab.browser) await bounded(tab.browser.close(), 2500).catch(() => {});
+  }
+
+  private async valid(tab: Live) {
+    return this.live === tab && tab.until > Date.now() &&
+      (await pausedPage(this.env.DB, tab.owner, tab.input))?.pauseId === tab.pauseId && this.live === tab && tab.until > Date.now();
+  }
+
+  async check() {
+    const tab = this.live;
+    if (!tab) return;
+    try {
+      if (!await this.valid(tab) || (tab.control &&
+          !(await bounded(tab.control.send('Cloudflare.getHandoffState'), 4000)).active)) {
+        await this.close(tab);
+      } else if (this.live === tab) {
+        await this.schedule(Math.min(tab.until, Date.now() + 8000));
+      }
+    } catch { await this.close(tab); }
+  }
+
+  async request(owner: string, input: Input, action: Action) {
+    const previous = this.live;
+    if (previous && previous.owner !== owner) throw new BrowserJobError('Tab unavailable.');
+    if (action === 'close') {
+      if (previous && previous.input.id === input.id && previous.input.index === input.index &&
+          previous.input.url === input.url) await this.close(previous);
+      return { until: 0 };
+    }
+    const page = await pausedPage(this.env.DB, owner, input);
+    if (!page || publicPages([input.url])[0] !== input.url) throw new BrowserJobError('Refresh the paused job.');
+    // Another request may have opened or replaced the tab during the read.
+    if (this.live !== previous) throw new BrowserJobError('The tab changed. Refresh the job.');
+    let tab = this.live;
+    if (tab && (tab.pauseId !== page.pauseId || tab.input.index !== input.index || tab.input.url !== input.url || tab.input.id !== input.id ||
+        Date.now() >= tab.until)) {
+      await this.close(tab);
+      tab = this.live;
+      if (tab) throw new BrowserJobError('The tab changed. Refresh the job.');
+    }
+    if (action === 'status') return { until: tab?.until ?? 0, starting: !!tab && !tab.control };
+    if (tab) {
+      if (!tab.control) throw new BrowserJobError('The tab is starting. Check again shortly.');
+      return this.view(tab, tab.control);
+    }
+    if (action === 'return') throw new BrowserJobError(missing);
+    // Claim synchronously before any rate-limit or browser I/O.
+    const created: Live = { owner, input, pauseId: page.pauseId, views: 0, until: Date.now() + lifetime };
+    this.live = created;
+    let refund: Awaited<ReturnType<typeof reserveLive>> | undefined;
+    try {
+      refund = await reserveLive(this.env.DB, owner);
+      await this.schedule(Date.now() + 8000);
+      return await bounded(this.prepare(created), 30000);
+    } catch (error) {
+      await this.close(created);
+      await refund?.();
+      throw error;
+    }
+  }
+
+  private async prepare(tab: Live) {
+    if (!await this.valid(tab)) throw new BrowserJobError(missing);
+    const browser = await this.start(new URL(tab.input.url).hostname, this.env.BROWSER);
+    if (this.live !== tab) { await browser.close(); throw new BrowserJobError(missing); }
+    tab.browser = browser;
+    const page = await browser.newPage();
+    if (!await this.valid(tab)) throw new BrowserJobError(missing);
+    await page.goto(tab.input.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    const control = await page.createCDPSession();
+    await control.send('Cloudflare.handoff', { instructions: 'Review this public page. Choose Done to close the tab.', timeout: lifetime });
+    const view = await this.view(tab, control);
+    tab.control = control;
+    return view;
+  }
+
+  private async view(tab: Live, control: Control) {
+    if (++tab.views > 30) throw new BrowserJobError('Viewer limit reached. End this tab to start over.');
+    if (!(await bounded(control.send('Cloudflare.getHandoffState'), 4000)).active) {
+      await this.close(tab);
+      throw new BrowserJobError(missing);
+    }
+    const view = await bounded(control.send('Cloudflare.getLiveView', { mode: 'tab', expiresInMs: 60000 }), 5000);
+    const link = new URL(view.devtoolsFrontendUrl);
+    if (link.origin !== 'https://live.browser.run' || link.username || link.password ||
+        !await this.valid(tab)) throw new BrowserJobError(missing);
+    return { until: tab.until, link: link.href };
+  }
+}
+
+export class BrowserTab extends DurableObject<Env> {
+  private tabs = new TabController(this.env, (time) => this.ctx.storage.setAlarm(time));
+
+  async manage(owner: string, input: Input, action: Action) {
+    try { return await this.tabs.request(owner, input, action); }
+    catch (error) {
+      return { error: error instanceof BrowserJobError ? error.message : 'Cloud tab unavailable. Check the job before trying again.' };
+    }
+  }
+
+  async alarm() { await this.tabs.check(); }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { appButton, appInput } from '@/components/ui/app-page';
 import type { BrowserJob } from '@/server/browser-jobs';
 
@@ -9,60 +9,76 @@ export function BrowserHandoff({ job, refresh }: { job: BrowserJob; refresh: () 
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
   const [message, setMessage] = useState('');
-  const page = { id: job.id, url: job.urls[job.completed], index: job.completed };
-  useEffect(() => () => { request.current?.abort(); }, []);
+  const [until, setUntil] = useState(0);
+  const [ready, setReady] = useState(false);
+  const url = job.urls[job.completed];
+  const page = useMemo(() => ({ id: job.id, url, index: job.completed }), [job.id, url, job.completed]);
 
-  async function open() {
-    if (request.current) return;
+  const manage = useCallback(async (operation: 'status' | 'open' | 'return' | 'close') => {
+    if (request.current && operation === 'status') return;
+    request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setOpening(true);
-    setMessage('Starting a private cloud tab…');
-    let opened = false;
-    let timedOut = false;
-    const timeout = window.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 35000);
+    const silent = operation === 'status';
+    if (!silent) {
+      setOpening(true);
+      setLink('');
+      setMessage(operation === 'close' ? 'Closing…' : 'Connecting to the cloud tab…');
+    }
+    const timeout = window.setTimeout(() => controller.abort(), 40000);
     try {
       const response = await fetch('/api/browser-jobs', {
         method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal,
-        body: JSON.stringify({ action: 'live', ...page }),
+        body: JSON.stringify({ action: 'tab', operation, ...page }),
       });
-      if (!response.ok || !response.body) {
-        const failure = await response.json().catch(() => null) as { error?: string } | null;
-        setMessage(failure?.error || 'Could not open a tab. Refresh the job list.');
+      const result = await response.json<{ error?: string; until?: number; link?: string; starting?: boolean }>();
+      if (request.current !== controller) return;
+      if (!response.ok || typeof result.until !== 'number') {
+        setMessage(result.error || 'Check the job before trying again.');
+        setLink('');
         return;
       }
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = '';
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        buffer += part.value;
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) {
-          const event = JSON.parse(line) as { link?: unknown };
-          if (typeof event.link === 'string' && new URL(event.link).origin === 'https://live.browser.run') {
-            window.clearTimeout(timeout);
-            opened = true;
-            setLink(event.link);
-            setMessage('Open within one minute. The tab closes after two minutes. Keep this page open.');
-          }
-        }
-      }
-      setMessage(opened ? 'Live tab ended. Save a note or resume to retry this page.' : 'Live view unavailable. The job is still paused.');
+      setUntil(result.until);
+      if (!result.until) {
+        setLink('');
+        setMessage(operation === 'close' ? 'Tab closed. This job is still paused.' : '');
+      } else if (result.link && new URL(result.link).origin === 'https://live.browser.run') {
+        setLink(result.link);
+        setMessage('Open the viewer within one minute. Close the viewer to leave the tab running.');
+      } else if (result.starting) setMessage('Starting your tab…');
     } catch {
-      setMessage(timedOut ? 'Tab startup timed out. Resume the job or save a note.' : controller.signal.aborted ? 'Disconnected from live view.' : 'Live view interrupted. Refresh to check this job.');
+      if (request.current === controller) setMessage('Connection interrupted. Check the tab before trying again.');
     } finally {
       window.clearTimeout(timeout);
-      controller.abort();
-      request.current = null;
-      setLink('');
-      setOpening(false);
+      if (request.current === controller) {
+        request.current = null;
+        setReady(true);
+        setOpening(false);
+      }
     }
-  }
+  }, [page]);
+
+  useEffect(() => {
+    void manage('status');
+    const check = () => { if (!document.hidden) void manage('status'); };
+    const interval = until ? window.setInterval(check, 12000) : undefined;
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(interval);
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [manage, until]);
+
+  useEffect(() => {
+    if (!link) return;
+    const timer = window.setTimeout(() => {
+      setLink('');
+      setMessage('Get a new viewer link to return to the same tab.');
+    }, 55000);
+    return () => window.clearTimeout(timer);
+  }, [link]);
 
   async function save() {
     setSaving(true);
@@ -80,17 +96,23 @@ export function BrowserHandoff({ job, refresh }: { job: BrowserJob; refresh: () 
 
   return <div className="grid gap-2 rounded-xl border border-ev-line p-4 text-sm">
     <strong className="break-all">Review page {page.index + 1} · {page.url}</strong>
-    <p>Open a fresh interactive tab on this host with scripts enabled. Use only public information. Avoid sign-ins, purchases and private details. Five starts per day.</p>
+    <p>Review public information on this site with scripts enabled. Avoid sign-ins, purchases and private details. Up to five new tabs per day.</p>
+    {until > 0 && <p className="font-semibold">Tab open until {new Date(until).toLocaleTimeString()}. You can leave and come back. Done ends the tab.</p>}
     <div className="flex flex-wrap gap-2">
-      {!opening && <button className={appButton('secondary', 'sm')} disabled={saving} onClick={() => void open()}>Start live tab</button>}
-      {link && <button className={appButton('primary', 'sm')} onClick={() => window.open(link, '_blank', 'noopener,noreferrer')}>Take over in Cloudflare</button>}
-      {opening && <button className={appButton('secondary', 'sm')} onClick={() => request.current?.abort()}>Disconnect</button>}
+      {!link && <button className={appButton('secondary', 'sm')} disabled={!ready || opening || saving}
+        onClick={() => void manage(until ? 'return' : 'open')}>{until ? 'Return to live tab' : 'Start 10-minute tab'}</button>}
+      {link && <button className={appButton('primary', 'sm')} onClick={() => {
+        window.open(link, '_blank', 'noopener,noreferrer');
+        setLink('');
+        setMessage('Return here to reopen the viewer or end the tab.');
+      }}>Take over in Cloudflare</button>}
+      {until > 0 && <button className={appButton('secondary', 'sm')} disabled={opening || saving} onClick={() => void manage('close')}>End tab</button>}
     </div>
     <p role="status">{message}</p>
     <label>Replace this page’s automatic excerpt with your note
       <textarea className={appInput} rows={3} maxLength={4000} value={note} disabled={saving} onChange={(e) => setNote(e.target.value)} />
     </label>
     <p>{job.connection ? <>The requesting agent <bdi>{job.connection}</bdi> can read this note when the job ends, including after Stop.</> : 'Your note goes into the results and CSV.'} Saving skips this page. {page.index + 1 === job.urls.length ? 'This finishes the job.' : 'Choose Resume to continue.'}</p>
-    <div><button className={appButton('secondary', 'sm')} disabled={!note.trim() || saving} onClick={() => void save()}>{job.connection ? 'Save and share note' : 'Save note'}</button></div>
+    <div><button className={appButton('secondary', 'sm')} disabled={!note.trim() || saving || opening} onClick={() => void save()}>{job.connection ? 'Save and share note' : 'Save note'}</button></div>
   </div>;
 }

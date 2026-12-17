@@ -40,10 +40,12 @@
   "services": [{ "binding": "MEETING_BOTS", "service": "eavesy-meeting-bot", "entrypoint": "BotControl" }],
 
   "durable_objects": {
-    "bindings": [{ "name": "DROPS_HUB", "class_name": "DropsHub" }]
+    "bindings": [{ "name": "DROPS_HUB", "class_name": "DropsHub" },
+      { "name": "BROWSER_TABS", "class_name": "BrowserTab" }]
   },
 
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DropsHub"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DropsHub"] },
+    { "tag": "v2", "new_sqlite_classes": ["BrowserTab"] }],
 
   "vectorize": [{ "binding": "VECTORIZE", "index_name": "eavesy-embeddings" }],
 
