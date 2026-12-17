@@ -78,7 +78,9 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool) ->
     let reply = result.map_err(|_| {
         let status = if name.starts_with("virtual_mac_") { "virtual_mac_status" } else { "browser_status" };
         if name.ends_with("_propose") {
-            format!("Submission uncertain. Check {status} for job {id} and the Do menu before retrying.")
+            format!("Submission uncertain. Do not resubmit. Check {status} for job {id} and inspect Do.")
+        } else if !name.ends_with("_status") && name != "browser_wait" {
+            format!("Action uncertain. Do not repeat it. Check {status} for the original job and inspect Do.")
         } else {
             format!("Do timed out. Check {status} before retrying.")
         }

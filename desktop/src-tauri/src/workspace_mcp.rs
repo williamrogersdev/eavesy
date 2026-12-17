@@ -52,11 +52,20 @@ fn authorized(line: &str, enabled: bool) -> Result<Call, &'static str> {
 // Recheck the preference and tool name on every call, including status.
 pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, line: &str) {
     let reply: Reply = match authorized(line, settings::load(app).workspace_stdio) {
-        Ok(call) => desktop_control::browser(app, &call.name, &call.arguments).await,
+        Ok(call) => {
+            let result = desktop_control::browser(app, &call.name, &call.arguments).await;
+            // Withhold page data after revocation, including replies from a
+            // sleeping waiter. A dispatched input may already have landed.
+            if settings::load(app).workspace_stdio {
+                result
+            } else if call.name.ends_with("_status") || call.name == "browser_wait" {
+                Err(UNAVAILABLE.into())
+            } else {
+                Err("Workspace access turned off during the request. Outcome uncertain. Do not repeat it. Inspect Do.".into())
+            }
+        }
         Err(error) => Err(error.to_owned()),
     };
-    // A waiter may still be asleep when the user disables access.
-    let reply = if settings::load(app).workspace_stdio { reply } else { Err(UNAVAILABLE.into()) };
     if let Ok(mut bytes) = serde_json::to_vec(&reply) {
         bytes.push(b'\n');
         let _ = tokio::time::timeout(Duration::from_secs(2), stream.write_all(&bytes)).await;
@@ -64,7 +73,7 @@ pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, 
 }
 
 fn forward(call: &Call) -> Reply {
-    let uncertain = if call.name.ends_with("_status") {
+    let uncertain = if call.name.ends_with("_status") || call.name == "browser_wait" {
         "Status unavailable. Check again in five seconds."
     } else if call.name.ends_with("_stop") {
         "Cancellation unconfirmed. Check status and inspect Do."
