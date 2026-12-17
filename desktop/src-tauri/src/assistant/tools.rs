@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+mod workspace;
+
 use serde::Deserialize;
 use tauri::AppHandle;
 
@@ -518,6 +521,8 @@ fn is_web_link(url: &str) -> bool {
 /// rule, the same less any turn you marked "Don't remember this" (thread.rs builds it
 /// with `asked_for_notes`, which its tests cover).
 pub struct Words<'a> {
+    #[cfg(target_os = "macos")]
+    pub messages: &'a [super::thread::Message],
     pub request: &'a str,
     pub asked: &'a str,
 }
@@ -525,7 +530,15 @@ pub struct Words<'a> {
 /// Runs one tool call for the conversation: builds it, checks tier 2 and 3 actions
 /// against your words (C7), and submits it. Blocking.
 pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &Requester, said_by_you: &[String], words: Words) -> ToolResult {
-    let action = match build(app, name, input, said_by_you) {
+    let ordinary = || build(app, name, input, said_by_you);
+    #[cfg(target_os = "macos")]
+    let built = match workspace::NAMES.into_iter().find(|candidate| *candidate == name) {
+        Some(tool) => workspace::build(app, tool, input, requester, words.messages),
+        None => ordinary(),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let built = ordinary();
+    let action = match built {
         Ok(action) => action,
         Err(reason) => {
             super::log(&requester.label(), name, "not built", "refused", Some(reason.clone()));
@@ -868,6 +881,14 @@ impl Action for MyCapabilities {
                 "take_action_capture", "open_link", "run_mac_command", "clean_machine", "remember", "suggest_rule"
             ],
         });
+        #[cfg(target_os = "macos")]
+        let detail = {
+            let mut detail = detail;
+            if let Some(tools) = detail["tools"].as_array_mut() {
+                tools.extend(workspace::NAMES.map(serde_json::Value::from));
+            }
+            detail
+        };
         Ran { summary: format!("Mode: {:?}, {} waiting cards", state.effective, state.cards.len()), detail }
     }
 }

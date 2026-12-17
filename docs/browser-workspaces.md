@@ -6,6 +6,12 @@ Open Eavesy Do, leave **Background browser** on, and try “Visit www.python.org
 
 Up to four workspaces can stay open. A separate inbox holds up to four pending proposals. A proposal uses no WebKit workspace until you start it. Dismiss a finished task to free a slot. Private windows each use a temporary store. Work and Personal on macOS 14 and later keep separate WebKit data on the Mac, one open job per saved profile. Sign in yourself inside a finished browser before dismissing it. Cross-site redirects, embedded third-party login pages and pop-ups may be unavailable. No Chrome or Safari profile is imported. Foreground tasks still need an explicit switch to operate Mac apps.
 
+## Ask Eavesy by voice or chat
+
+On a Mac build with assistant workspaces, say or type “In a background browser, visit www.python.org then type asyncio into Search.” Open Do and check the steps labeled **Eavesy assistant**. Choose **Start in private browser** or decline. For a prepared virtual Mac, try “In the virtual Mac, calculate 24 times 7 then write the result into TextEdit.” Choose Send, then review and run inside the guest.
+
+Ask “How far did it get?” or “Stop that task” in the same conversation. The assistant receives progress only. If the conversation was cleared, the original proposal has fallen out of context, or submission was uncertain, check Do directly before trying again. The Workspace access switch below controls external clients.
+
 ## For local MCP clients
 
 On macOS, open **Settings → AI and agents → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex or Gemini CLI and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.

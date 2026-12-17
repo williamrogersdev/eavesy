@@ -171,7 +171,7 @@ struct JobRow: View {
                     Button("Stop", role: .destructive) { job.stop() }
                 }
             }
-            if job.proposal != nil && job.gate.completed && job.succeeded {
+            if job.proposal?.assistant == false && job.gate.completed && job.succeeded {
                 ShareRow(job: job)
             }
             switch job.gate.phase {

@@ -5,9 +5,11 @@ struct BrowserProposal: Identifiable {
     let id: UUID
     let steps: String
     let plan: DoWorkflow
+    let assistant: Bool
 
-    init(_ steps: String, id: UUID = UUID()) throws {
+    init(_ steps: String, id: UUID = UUID(), assistant: Bool = false) throws {
         self.id = id
+        self.assistant = assistant
         guard steps.utf8.count <= 3000, !steps.unicodeScalars.contains(where: {
             CharacterSet.controlCharacters.contains($0) || $0.properties.isBidiControl
         }) else { throw DoError("Use a single line of plain browser steps.") }
@@ -35,6 +37,7 @@ struct BridgeRequest: Decodable {
     let operation: String
     let steps: String?
     let job: UUID?
+    let assistant: Bool?
 }
 
 struct ClosedJobs {
@@ -71,7 +74,7 @@ extension DoWindow {
             guard !proposals.contains(where: { $0.id == request.request }),
                   !jobs.contains(where: { $0.id == request.request }),
                   closedJobs[request.request] == nil else { throw DoError("Duplicate proposal. Check browser_status.") }
-            let proposal = try BrowserProposal(steps, id: request.request)
+            let proposal = try BrowserProposal(steps, id: request.request, assistant: request.assistant == true)
             proposals.append(proposal)
             updateStatus()
             return ["job": proposal.id.uuidString, "state": "awaiting_user", "next": "Review in the Do menu on this Mac."]
@@ -96,7 +99,7 @@ extension DoWindow {
         case .paused, .pausing, .manual: result["state"] = "paused"
         case .finished:
             result["state"] = job.succeeded ? "finished" : "failed"
-            if let shared = job.shared { result["untrustedUserSharedText"] = shared }
+            if job.proposal?.assistant == false, let shared = job.shared { result["untrustedUserSharedText"] = shared }
         }
         if job.runner.cancelled { result["state"] = "stopped" }
         return result
@@ -108,9 +111,9 @@ struct ProposalRow: View {
     let proposal: BrowserProposal
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Local agent · " + String(proposal.id.uuidString.prefix(8)) + " · Private browser").bold()
+            Text((proposal.assistant ? "Eavesy assistant · " : "Local agent · ") + String(proposal.id.uuidString.prefix(8)) + " · Private browser").bold()
             Text(verbatim: proposal.preview).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            Text("No page contents are returned unless you share them.").font(.caption)
+            Text(proposal.assistant ? "Only progress is sent back to this conversation." : "No page contents are returned unless you share them.").font(.caption)
             HStack {
                 Button("Decline") { owner.recordClosed(proposal.id, "declined") }
                 Button("Start in private browser") {

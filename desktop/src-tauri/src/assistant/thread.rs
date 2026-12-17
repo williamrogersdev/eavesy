@@ -315,7 +315,7 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
 }
 
 /// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, and library lookup.
-const FEATURES: &[&str] = &["security", "awareness", "computer", "library"];
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -443,7 +443,7 @@ fn converse(app: &AppHandle, text: String, spoken: bool) {
             let result = if step + 1 == MAX_STEPS {
                 super::tools::ToolResult { content: "Stopped: that took too many steps.".into(), is_error: true }
             } else {
-                super::tools::call(app, &name, &input, &requester, &said_by_you, super::tools::Words { request: &request, asked: &asked })
+                super::tools::call(app, &name, &input, &requester, &said_by_you, super::tools::Words { request: &request, asked: &asked, #[cfg(target_os = "macos")] messages: &messages })
             };
             results.push(Block::ToolResult { tool_use_id: id, content: result.content, is_error: result.is_error });
         }
@@ -1231,7 +1231,8 @@ mod tests {
             messages: &[],
         };
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["features"], serde_json::json!(["security", "awareness", "computer", "library"]));
+        assert_eq!(json["features"], serde_json::json!(FEATURES));
+        assert_eq!(FEATURES.contains(&"workspaces"), cfg!(target_os = "macos"));
         assert_eq!(json["clock"], serde_json::json!({ "nowMs": 1_796_404_244_000i64, "tzOffsetMin": -420 }));
     }
 }

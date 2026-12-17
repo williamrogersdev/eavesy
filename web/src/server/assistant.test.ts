@@ -493,6 +493,19 @@ describe('memory', () => {
     expect(toolSignal?.aborted).toBe(true);
   });
 
+  test('only workspace-capable Macs receive proposal, progress and cancellation tools', () => {
+    const names = (features: string[]) => toolsFor(features).map((tool) => tool.name);
+    const additions = names(['workspaces']).filter((name) => !names([]).includes(name));
+    expect(additions.sort()).toEqual(['browser_propose', 'browser_status', 'browser_stop', 'virtual_mac_propose', 'virtual_mac_status', 'virtual_mac_stop']);
+    for (const flags of [['computer'], ['phone', 'workspaces']]) {
+      expect(names(flags)).not.toContain('browser_propose');
+      expect(systemPrompt(DEFAULT_STYLE, [], flags)).not.toContain('browser_propose');
+    }
+    const prompt = systemPrompt(DEFAULT_STYLE, [], ['computer', 'workspaces']);
+    expect(prompt).toContain('never as completed');
+    expect(prompt.endsWith(ASSISTANT_SYSTEM_PROMPT.slice(ASSISTANT_SYSTEM_PROMPT.indexOf('Whatever your style:')))).toBe(true);
+  });
+
   test('awareness and computer tools are gated by feature flags and keep limits last', () => {
     const names = (features?: string[]) => toolsFor(features).map((tool) => tool.name);
     expect(names()).not.toContain('my_capabilities');
