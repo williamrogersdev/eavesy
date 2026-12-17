@@ -63,3 +63,8 @@ crons = ["0 * * * *", "20 7 * * *"]
 
 [browser]
 binding = "BROWSER"
+
+[[durable_objects.bindings]]
+name = "COMPUTERS"
+class_name = "Computer"
+script_name = "eavesy-computer"

@@ -40,7 +40,8 @@
   "services": [{ "binding": "MEETING_BOTS", "service": "eavesy-meeting-bot", "entrypoint": "BotControl" }],
 
   "durable_objects": {
-    "bindings": [{ "name": "DROPS_HUB", "class_name": "DropsHub" },
+    "bindings": [{ "name": "COMPUTERS", "class_name": "Computer", "script_name": "eavesy-computer" },
+      { "name": "DROPS_HUB", "class_name": "DropsHub" },
       { "name": "BROWSER_TABS", "class_name": "BrowserTab" }]
   },
 

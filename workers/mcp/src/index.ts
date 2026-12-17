@@ -1,3 +1,5 @@
+import { computer, type ComputerEnv } from '../../../web/src/server/cloud-computer';
+import { validDraft } from '../../../web/src/lib/cloud-computer';
 import { findFreight, FreightError } from '../../../web/src/server/freight';
 import { BrowserJobError, listBrowserJobs, proposeBrowserJob } from '../../../web/src/server/browser-jobs';
 import { aiRunner } from '../../../web/src/lib/ai/workers-ai';
@@ -69,7 +71,7 @@ import { openApiDocument } from './openapi';
 import type { QueueMessage } from '../../../web/src/server/queue';
 import { flushOutboxEvent, outboxEvent, webhookItem } from '../../../web/src/server/webhooks';
 
-interface Env {
+interface Env extends ComputerEnv {
   DB: D1Database;
   AI: Ai;
   VECTORIZE: VectorizeIndex;
@@ -89,7 +91,7 @@ interface Env {
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 /** What `initialize` and the GET listing report. Bump it when the tool list changes. */
-const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.3.0', websiteUrl: 'https://eavesy.com' };
+const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.4.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
 /** The longest context save_note reads to choose a project. */
 const CONTEXT_MAX_CHARS = 300;
@@ -1003,6 +1005,33 @@ const TOOL_DEFS: ToolDef[] = [
     scope: 'read',
   },
   {
+    name: 'cloud_computer_propose',
+    title: 'Prepare a cloud desktop document',
+    description: 'Only when requested, propose plain text for LibreOffice Writer or tab-separated rows for Calc. Use public or approved content only. Send the review URL and ID to the user. Only the user can launch, control, download or delete the desktop. Never send secrets.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['app', 'content'], properties: {
+      app: { type: 'string', enum: ['writer', 'calc'] },
+      content: { type: 'string', maxLength: 60000, description: 'Up to 60000 UTF-8 bytes. Calc takes up to 200 rows by 24 columns with a header. Use tabs and newlines. Values are literal text.' },
+    } },
+    annotations: { ...MESSAGES_HUMAN, openWorldHint: false },
+    scope: 'write',
+  },
+  {
+    name: 'cloud_computer_status',
+    title: 'Check cloud desktop progress',
+    description: 'Read status only for a document proposed by this connection. Wait during review. Check at most every ten seconds while starting. Saved means a checkpoint exists.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+    annotations: { ...READ_ONLY },
+    scope: 'write',
+  },
+  {
+    name: 'cloud_computer_withdraw',
+    title: 'Withdraw a pending desktop request',
+    description: 'Withdraw your own unapproved proposal. Owner-approved documents are left intact.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+    annotations: { ...UPDATES, destructiveHint: true },
+    scope: 'write',
+  },
+  {
     name: 'cloud_browser_propose',
     title: 'Propose public pages for cloud research',
     description: 'Prepare 1–50 public HTTPS pages for the account owner to review. Only use when asked. No queries, private links, credentials or sign-ins. Return the review URL and short ID to the user. Do not approve for them. Once approved, the pages load in the cloud without JavaScript, even with the Mac closed.',
@@ -1465,6 +1494,30 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         if (error instanceof FreightError) throw new UserFacingError(error.message);
         throw error;
       }
+    }
+    case 'cloud_computer_propose':
+    case 'cloud_computer_status':
+    case 'cloud_computer_withdraw': {
+      if (!env.COMPUTERS) throw new UserFacingError('Cloud computer unavailable.');
+      const connection = token.id;
+      if (name === 'cloud_computer_propose') {
+        const { app, content } = args;
+        if ((app !== 'calc' && app !== 'writer') || typeof content !== 'string' || !validDraft(app, content)) {
+          throw new UserFacingError('Check the desktop document size and format.');
+        }
+        const rate = await consumeRateLimit(env.DB, { key: 'computer-propose:' + userId, limit: 12, windowSec: 3600, failMode: 'closed' });
+        if (!rate.allowed) throw new UserFacingError('Too many desktop requests. Try later.');
+        const response = await computer(env, userId, { op: 'propose', connection, app, content });
+        if (!response.ok) throw new UserFacingError('Ask the owner to review their existing cloud computer first.');
+        const { id, state } = await response.json<{ id: string; state: string }>();
+        return { id, state, review: new URL('/app/browser#computer-' + id, env.APP_URL || 'https://eavesy.com').href };
+      }
+      const id = args.id;
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new UserFacingError('Supply the returned document ID.');
+      const response = await computer(env, userId, { op: name === 'cloud_computer_status' ? 'status' : 'withdraw', id, connection });
+      if (!response.ok) throw new UserFacingError('Unknown or expired cloud document.');
+      const { state, saved } = await response.json<{ state: string; saved?: boolean }>();
+      return { id, state, saved };
     }
     case 'cloud_browser_propose': {
       try {

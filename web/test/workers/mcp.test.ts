@@ -1,3 +1,4 @@
+import { Route as ComputerRoute } from '../../src/routes/api/computer';
 import { TabController } from '../../src/server/browser-tab';
 import { openLivePage, pausedPage, saveNote } from '../../src/server/browser-handoff';
 import { env } from 'cloudflare:workers';
@@ -245,6 +246,9 @@ describe('MCP scopes', () => {
     const { token } = await mint();
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = '["write"]'`).run();
     expect((await rpc(token, 'tools/list')).result?.tools?.map((tool) => tool.name)).toEqual([
+      'cloud_computer_propose',
+      'cloud_computer_status',
+      'cloud_computer_withdraw',
       'cloud_browser_propose',
       'cloud_browser_stop',
       'cloud_browser_status',
@@ -1519,7 +1523,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.3.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.4.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 
@@ -2049,6 +2053,52 @@ describe('MCP action items and projects', () => {
     expect(await api('/projects')).toEqual({ projects: [expect.objectContaining({ name: 'Eavesy' })] });
     const body = await api('/action-items?owner=ada');
     expect(body).toEqual({ action_items: [expect.objectContaining({ text: 'Email Ada', meeting_id: 'm_new' })], truncated: false });
+  });
+});
+
+describe('desktop delegation', () => {
+  it('exposes only proposal, status and withdrawal for a write connection', async () => {
+    const { token, id } = await mint(['write']);
+    const reader = await mint();
+    const env = mcpEnv();
+    const job = crypto.randomUUID();
+    const requests: unknown[] = [];
+    const idFromName = vi.fn((user: string) => user);
+    env.COMPUTERS = { idFromName, get: () => ({ fetch: async (_url: string, init: {body: string}) => {
+      requests.push(JSON.parse(init.body));
+      return Response.json({ id: job, state: 'review', saved: false, content: 'private owner text' });
+    } }) } as unknown as typeof env.COMPUTERS;
+    const invoke = async (bearer: string, name: string, args: object) => {
+      const response = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + bearer },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } }),
+      }), env);
+      return (await response.json<{ result: {isError?: boolean; content: {text: string}[]} }>()).result;
+    };
+    const draft = { app: 'writer', content: 'Hello' };
+    expect((await invoke(reader.token, 'cloud_computer_propose', draft)).isError).toBe(true);
+    expect(requests).toHaveLength(0);
+    const proposal = await invoke(token, 'cloud_computer_propose', draft);
+    expect(JSON.parse(proposal.content[0].text)).toEqual({ id: job, state: 'review', review: 'https://eavesy.com/app/browser#computer-' + job });
+    expect(idFromName).toHaveBeenCalledWith('user_mcp');
+    for (const op of ['status', 'withdraw']) {
+      const response = await invoke(token, 'cloud_computer_' + op, { id: job });
+      expect(JSON.parse(response.content[0].text)).toEqual({ id: job, state: 'review', saved: false });
+    }
+    expect(requests).toEqual([{ op: 'propose', connection: id, ...draft },
+      { op: 'status', id: job, connection: id }, { op: 'withdraw', id: job, connection: id }]);
+  });
+
+  it('rejects cross-origin desktop actions, agent operations and arbitrary keys on the owner route', async () => {
+    const post = (ComputerRoute.options as unknown as { server: { handlers: Record<string, RouteHandler> } }).server.handlers.POST;
+    const request = (origin: string, action: object) => post({ request: new Request('https://eavesy.test/api/computer', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), ...action }),
+    }), params: {} });
+    expect((await request('https://elsewhere.test', { op: 'start' })).status).toBe(403);
+    expect((await request('https://eavesy.test', { op: 'purge' })).status).toBe(400);
+    expect((await request('https://eavesy.test', { op: 'key', key: 'arbitrary' })).status).toBe(400);
+    actor.userId = null;
+    expect((await request('https://eavesy.test', { op: 'current' })).status).toBe(401);
   });
 });
 
