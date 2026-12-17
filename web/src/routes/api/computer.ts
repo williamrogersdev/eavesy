@@ -15,7 +15,7 @@ const requestSchema = z.union([
     z.object({ city: z.string().max(60), state: z.string().length(2), category: z.enum(['food', 'materials', 'agriculture', 'pallet']) }).strict(),
   ]) }),
   z.object({ op: z.literal('propose'), app: z.enum(['calc', 'writer']), content: z.string().max(60000) }),
-  z.object({ id, op: z.enum(['research', 'pause', 'resume', 'start', 'sleep', 'save', 'frame', 'discard', 'download']) }),
+  z.object({ id, op: z.enum(['recover', 'research', 'pause', 'resume', 'start', 'sleep', 'save', 'frame', 'discard', 'download']) }),
   z.object({ id, op: z.literal('click'), x: z.number().int().min(0).max(1279), y: z.number().int().min(0).max(799) }),
   z.object({ id, op: z.literal('key'), key: z.enum(officeKeys) }),
   z.object({ id, op: z.literal('type'), text: z.string().min(1).max(500).refine(text => !/[\p{Cc}\p{Bidi_Control}]/u.test(text)) }),

@@ -18,6 +18,8 @@ Choose **Watch and control**. Click a position in the image, type a line in the 
 
 Eavesy saves the original file when it opens and tries to save every minute. Check the saved time and choose **Save now** before you leave. **Save and sleep** saves the original and shuts down the machine. Download the saved ODT or ODS file even while asleep. **Reopen saved document** starts another machine from that copy. Other files, windows and unfinished edits disappear at shutdown. Dismiss open dialogs before saving. **Discard** followed by **Delete desktop and file** removes the document and stops the machine.
 
+If the running desktop loses the document or the machine stops early, choose **Recover saved desktop**. This restores the last checkpoint once per session without using another start. Recovery is available while more than 90 seconds remain. The original deadline stays in effect. Check the document for missing changes. Eavesy never repeats the last input automatically.
+
 Keep a local copy. Each account has one document slot, four start attempts per UTC day including reopens, and up to twenty minutes per start. Drafts expire in one hour. Approved documents expire 24 hours after the first approval. Input is limited to 60,000 UTF-8 bytes, 200 rows and 24 columns for Calc. The first row is styled as a header. The save limit is 1 MiB. Review the saved time after app errors. A network interruption or provider restart can lose changes since that time.
 
 ## Delegate from an agent

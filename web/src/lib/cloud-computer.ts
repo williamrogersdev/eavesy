@@ -19,11 +19,12 @@ export type ComputerView = {
   until: number;
   expires: number;
   saved: number;
+  recoverUntil?: number;
   research?: ResearchProgress;
 };
 export type Control = { op: 'frame' | 'save' } | { op: 'click'; x: number; y: number } |
   { op: 'type'; text: string } | { op: 'key'; key: string };
-export type OwnerCommand = Control | { op: 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
+export type OwnerCommand = Control | { op: 'recover' | 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
 export type ComputerRequest =
   | { op: 'plan'; source: ResearchSource; connection: string | null }
   | { op: 'propose'; app: OfficeApp; content: string; connection: string | null }

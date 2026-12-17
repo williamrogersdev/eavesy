@@ -102,6 +102,42 @@ describe('Cloud computer', () => {
     expect(host.destroy).toHaveBeenCalledOnce();
   });
 
+  it('recovers a replaced container once without extending time or replaying an input', async () => {
+    const { machine, fetch, host, make } = setup();
+    const { id } = await (await machine.handle(draft)).json<ComputerView>();
+    const { until } = await (await machine.handle({ op: 'start', id })).json<ComputerView>();
+    await machine.alarm();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    expect((await machine.handle({ op: 'type', text: 'one', id })).status).toBe(409);
+    const next = make();
+    expect(await (await next.handle({ op: 'current' })).json()).toMatchObject({ state: 'sleeping', recoverUntil: until });
+    expect(host.start).toHaveBeenCalledOnce();
+    expect((await next.handle({ op: 'recover', id: 'wrong' })).status).toBe(409);
+    expect(await (await next.handle({ op: 'recover', id })).json()).toMatchObject({ state: 'starting', until });
+    await next.alarm();
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).op)).toEqual(['prepare', 'type', 'prepare']);
+    expect(JSON.parse(fetch.mock.calls[2][1].body).restore).toBeTruthy();
+    host.running = false;
+    expect((await next.handle({ op: 'recover', id })).status).toBe(409);
+    expect(host.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits recovery to unexpected loss with time to restore', async () => {
+    const { machine, fetch, data } = setup();
+    const { id } = await (await machine.handle(draft)).json<ComputerView>();
+    await machine.handle({ op: 'start', id });
+    await machine.alarm();
+    await machine.handle({ op: 'sleep', id });
+    expect((await machine.handle({ op: 'recover', id })).status).toBe(409);
+    await machine.handle({ op: 'start', id });
+    await machine.alarm();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await machine.alarm();
+    expect((data.get('job') as ComputerView).recoverUntil).toBeTruthy();
+    (data.get('job') as ComputerView).recoverUntil = Date.now() + 1000;
+    expect((await machine.handle({ op: 'recover', id })).status).toBe(409);
+  });
+
   it('ends failed launches and does not revive a cancelled or expired computer', async () => {
     const { machine, host, fetch, data } = setup();
     const { id } = await (await machine.handle(draft)).json<ComputerView>();

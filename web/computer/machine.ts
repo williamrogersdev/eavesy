@@ -2,7 +2,7 @@ import type { BrowserRun } from '@cloudflare/workers-types';
 import { beginResearch, researchHeader, researchRows, researchSource, unreadable } from '../src/server/research-sheet';
 import { validDraft, type ComputerRequest, type ComputerView, type Control } from '../src/lib/cloud-computer';
 
-type Job = ComputerView & { connection: string | null; parts: number; startBy: number; reading?: boolean };
+type Job = ComputerView & { connection: string | null; parts: number; startBy: number; reading?: boolean; recovered?: boolean };
 const minute = 60_000;
 const day = 1440 * minute;
 const unavailable = () => Response.json({ error: 'Refresh the cloud computer and try again.' }, { status: 409 });
@@ -13,7 +13,7 @@ const snapshotLimit = 1024 * 1024;
 function view(job?: Job) {
   if (!job) return Response.json(null);
   const { id, app, content, agent, state, until, expires, saved } = job;
-  return Response.json({ id, app, content, agent, state, until, expires, saved, research: job.research });
+  return Response.json({ id, app, content, agent, state, until, expires, saved, recoverUntil: job.recoverUntil, research: job.research });
 }
 
 export class ComputerController {
@@ -65,12 +65,20 @@ export class ComputerController {
     const response = await this.host.getTcpPort(8080).fetch('http://desktop/', {
       method: 'POST', body: JSON.stringify({ ...input, id: job.id }), signal: AbortSignal.timeout(15000),
     });
+    if (response.status === 409 && job.state === 'ready') {
+      await this.suspend(job, true);
+      throw new Error('The desktop lost its document.');
+    }
     if (!response.ok) throw new Error('Desktop unavailable');
     return response.arrayBuffer();
   }
 
-  private async suspend(job: Job) {
+  private async suspend(job: Job, lost = false) {
     if (this.host.running) await this.host.destroy();
+    // Permit a single owner-initiated checkpoint restore within the original
+    // time window. Never replay an input or restart from a status request.
+    job.recoverUntil = lost && !job.recovered && job.saved && job.until > Date.now() + 90000
+      ? job.until : undefined;
     job.state = job.saved ? 'sleeping' : 'failed';
     job.until = 0;
     await this.commit(job);
@@ -81,14 +89,17 @@ export class ComputerController {
     if (!job) return;
     if (job.expires <= Date.now()) { await this.clear(); return; }
     if ((job.state === 'ready' && !this.host.running) || (job.until && job.until <= Date.now())) {
-      await this.suspend(job);
+      await this.suspend(job, job.state === 'ready');
     }
+    if (job.recoverUntil && job.recoverUntil <= Date.now() + 90000) job.recoverUntil = undefined;
     return job;
   }
 
   private launch(job: Job) {
     const now = Date.now();
     job.state = 'starting';
+    job.recovered = false;
+    job.recoverUntil = undefined;
     job.startBy = now + 90_000;
     job.until = Math.min(job.expires, now + 20 * minute);
   }
@@ -205,6 +216,18 @@ export class ComputerController {
       await this.commit(job);
       return view(job);
     }
+    if (input.op === 'recover') {
+      const now = Date.now();
+      if (job.state !== 'sleeping' || !job.saved || job.recovered || !job.recoverUntil ||
+          job.recoverUntil <= now + 90000) return unavailable();
+      job.until = job.recoverUntil;
+      job.recoverUntil = undefined;
+      job.recovered = true;
+      job.state = 'starting';
+      job.startBy = now + 90000;
+      await this.commit(job);
+      return view(job);
+    }
     if (input.op === 'start' && ['review', 'sleeping', 'failed'].includes(job.state)) {
       if (this.host.running) await this.host.destroy();
       const now = Date.now();
@@ -222,14 +245,21 @@ export class ComputerController {
     if (input.op === 'save' || input.op === 'sleep') {
       let file: ArrayBuffer;
       try { file = await this.remote(job, { op: 'save' }); }
-      catch { return error('Unable to save. The desktop stays open until the displayed deadline. Finish any cell edit or dialog and try again.'); }
+      catch {
+        if (job.recoverUntil || !this.host.running) return unavailable();
+        return error('Unable to save. The desktop stays open until the displayed deadline. Finish any cell edit or dialog and try again.');
+      }
       await this.commit(job, file);
       if (input.op === 'sleep') await this.suspend(job);
       return view(job);
     }
     if (input.op === 'frame' || input.op === 'key' || input.op === 'type' || input.op === 'click') {
-      const frame = await this.remote(job, input);
-      return new Response(frame, { headers: { 'content-type': 'image/jpeg' } });
+      try {
+        const frame = await this.remote(job, input);
+        return new Response(frame, { headers: { 'content-type': 'image/jpeg' } });
+      } catch {
+        return unavailable();
+      }
     }
     return unavailable();
   }
