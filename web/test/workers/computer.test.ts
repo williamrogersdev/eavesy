@@ -19,6 +19,7 @@ function setup() {
   const fetch = vi.fn(async (_url: string, _options: { body: string }) => new Response(file));
   const host = {
     running: false,
+    setInactivityTimeout: vi.fn(async (_timeout: number) => {}),
     start: vi.fn((_options: unknown) => { host.running = true; }),
     destroy: vi.fn(async () => { host.running = false; }),
     getTcpPort: () => ({ fetch }),
@@ -78,6 +79,27 @@ describe('Cloud computer', () => {
     await reopen.handle({ op: 'purge' });
     expect(host.running).toBe(false);
     expect(data.size).toBe(0);
+  });
+
+  it('keeps an offline desktop alive across checkpoints and reattachment without extending its deadline', async () => {
+    const { machine, host, store, make, data } = setup();
+    const { id } = await (await machine.handle(draft)).json<ComputerView>();
+    const { until } = await (await machine.handle({ op: 'start', id })).json<ComputerView>();
+    expect(host.setInactivityTimeout).not.toHaveBeenCalled();
+    await machine.alarm();
+    expect(host.setInactivityTimeout).toHaveBeenCalledWith(180000);
+    expect(store.setAlarm.mock.calls.at(-1)![0]).toBeLessThanOrEqual(Date.now() + 60000);
+    const afterRestart = make();
+    await afterRestart.keepUntilCheckpoint();
+    await afterRestart.alarm();
+    expect(host.setInactivityTimeout).toHaveBeenCalledTimes(2);
+    expect(host.start).toHaveBeenCalledOnce();
+    expect((data.get('job') as ComputerView).until).toBe(until);
+    (data.get('job') as ComputerView).until = Date.now() - 1;
+    await afterRestart.alarm();
+    expect(host.running).toBe(false);
+    expect((data.get('job') as ComputerView).state).toBe('sleeping');
+    expect(host.destroy).toHaveBeenCalledOnce();
   });
 
   it('ends failed launches and does not revive a cancelled or expired computer', async () => {

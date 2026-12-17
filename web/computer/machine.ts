@@ -17,6 +17,13 @@ function view(job?: Job) {
 export class ComputerController {
   constructor(private store: DurableObjectStorage, private host: Container) {}
 
+  // Cloudflare can stop a container between alarms when the owner leaves.
+  // Allow two missed minute ticks. The original job deadline and the process
+  // watchdog still apply, regardless of how often the desktop is viewed.
+  async keepUntilCheckpoint() {
+    if (this.host.running) await this.host.setInactivityTimeout(3 * minute);
+  }
+
   private async clear() {
     if (this.host.running) await this.host.destroy();
     await this.store.deleteAll();
@@ -87,6 +94,7 @@ export class ComputerController {
       let file: ArrayBuffer;
       try {
         if (!this.host.running) this.host.start({ enableInternet: false });
+        await this.keepUntilCheckpoint();
         let restore: string | undefined;
         if (job.saved) {
           const bytes = new Uint8Array(await this.read(job));
