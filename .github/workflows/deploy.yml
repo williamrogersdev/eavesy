@@ -149,6 +149,9 @@ jobs:
           curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             https://api.cloudflare.com/client/v4/user/tokens/verify | jq -c '{success, errors, status: .result.status}' || true
 
+      - name: Deploy cloud computer before binding its desktop objects
+        working-directory: web/computer
+        run: ../../scripts/cf ../node_modules/.bin/wrangler deploy --config ./wrangler.jsonc
       - name: Deploy processing Worker
         run: bun run deploy:processing
       - name: Deploy MCP Worker

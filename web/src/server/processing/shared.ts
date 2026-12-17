@@ -10,7 +10,8 @@ import type { WorkersAiEnv } from '@/lib/ai/workers-ai';
 import type { CanaryEnv, MeetingBotsEnv } from '@/server/meeting-bots/control';
 import type { EmailEnv } from '@/server/email/resend';
 
-export interface ProcessingEnv extends WorkersAiEnv, MeetingBotsEnv, CanaryEnv, EmailEnv {
+import type { ComputerEnv } from '../cloud-computer';
+export interface ProcessingEnv extends ComputerEnv, WorkersAiEnv, MeetingBotsEnv, CanaryEnv, EmailEnv {
   DB: D1Database;
   BROWSER?: import('@cloudflare/workers-types').BrowserRun;
   AUDIO_BUCKET: R2Bucket;

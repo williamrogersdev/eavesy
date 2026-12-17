@@ -81,6 +81,10 @@ jobs:
           (cd workers/mcp && bun install --frozen-lockfile)
           (cd workers/meeting-bot && bun install --frozen-lockfile)
           (cd cli && bun install --frozen-lockfile)
+      - name: Verify offline cloud computer and cold restore
+        run: |
+          bash web/computer/test.sh
+          (cd web/computer && ../node_modules/.bin/wrangler deploy --config ./wrangler.jsonc --dry-run)
       - name: Check migration numbering
         run: scripts/check-migrations.sh
       - name: Write placeholder env for the build

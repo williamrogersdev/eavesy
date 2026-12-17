@@ -36,3 +36,8 @@ script_name = "eavesy"
 [[queues.producers]]
 queue = "eavesy-processing"
 binding = "PROCESSING_QUEUE"
+
+[[durable_objects.bindings]]
+name = "COMPUTERS"
+class_name = "Computer"
+script_name = "eavesy-computer"

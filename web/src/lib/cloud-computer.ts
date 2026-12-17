@@ -1,0 +1,31 @@
+export type OfficeApp = 'writer' | 'calc';
+export type ComputerState = 'review' | 'starting' | 'ready' | 'sleeping' | 'failed';
+export type ComputerView = {
+  id: string;
+  app: OfficeApp;
+  content: string;
+  agent: boolean;
+  state: ComputerState;
+  until: number;
+  expires: number;
+  saved: number;
+};
+export type Control = { op: 'frame' | 'save' } | { op: 'click'; x: number; y: number } |
+  { op: 'type'; text: string } | { op: 'key'; key: string };
+export type OwnerCommand = Control | { op: 'start' | 'sleep' | 'discard' | 'download' };
+export type ComputerRequest =
+  | { op: 'propose'; app: OfficeApp; content: string; connection: string | null }
+  | { op: 'current' | 'purge' }
+  | { op: 'status' | 'withdraw'; id: string; connection: string }
+  | ({ id: string } & OwnerCommand);
+
+export function validDraft(app: unknown, content: unknown) {
+  if ((app !== 'calc' && app !== 'writer') || typeof content !== 'string' ||
+      content.length > 60000 || new TextEncoder().encode(content).length > 60000 ||
+      /[^\t\n\P{Cc}]/u.test(content) || /[\u202a-\u202e\u2066-\u2069]/u.test(content)) return false;
+  if (app === 'writer') return true;
+  const lines = content.split('\n');
+  return lines.length <= 200 && lines.every(line => line.split('\t').length <= 24);
+}
+export const officeKeys = ['Return', 'Escape', 'Tab', 'BackSpace', 'Delete', 'Left', 'Right',
+  'Up', 'Down', 'ctrl+z', 'ctrl+y', 'ctrl+b', 'ctrl+a'] as const;

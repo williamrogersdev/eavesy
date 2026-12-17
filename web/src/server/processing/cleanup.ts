@@ -1,3 +1,4 @@
+import { computer } from '../cloud-computer';
 import { and, desc, eq, gt, inArray, like, lte } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
@@ -50,6 +51,7 @@ export async function handleCleanup(meetingId: string, db: Db, env: ProcessingEn
 export async function handlePurgeAccount(userId: string, db: Db, env: ProcessingEnv) {
   // First, so no bot joins another call for an account that is going away.
   await purgeAccountBots(db, env, userId);
+  if (env.COMPUTERS && !(await computer(env, userId, { op: 'purge' })).ok) throw new Error('Cloud computer purge failed');
   const owned = await db.select({ id: meetings.id }).from(meetings).where(eq(meetings.userId, userId));
   for (const meeting of owned) await handleCleanup(meeting.id, db, env);
 

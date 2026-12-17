@@ -333,6 +333,9 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: { call: { path: `/api/export/${MEETING}/zip`, params: { id: MEETING } }, status: 404 },
     },
   },
+  '/api/computer': {
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'The authenticated owner selects the desktop. Same-origin review and agent limits are covered in mcp.test.ts.' },
+  },
   '/api/browser-jobs': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
