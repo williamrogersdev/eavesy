@@ -22,6 +22,12 @@ def call(op, **args):
 
 for _ in range(60):
     try:
+        try:
+            call("frame")
+        except urllib.error.HTTPError as error:
+            assert error.code == 409
+        else:
+            raise AssertionError("A fresh desktop must report a missing document")
         result = call("prepare", app=app, content=source,
                       restore=base64.b64encode(saved.read_bytes()).decode() if reopening else None)
         break

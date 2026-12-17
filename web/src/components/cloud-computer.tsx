@@ -61,6 +61,7 @@ function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<vo
       if (action.op === 'type') setText('');
     } catch (e) {
       if (number !== sequence.current) return;
+      setFrame('');
       setMessage(e instanceof Error ? e.message : 'Check the screen before repeating an input.');
       await refresh();
     } finally {
@@ -95,11 +96,11 @@ function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<vo
         void update({ op: 'click', x, y });
       }}><img className="block w-full" src={frame} alt="Remote LibreOffice desktop" /></button> : <p>Connecting to desktop…</p>}
     <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (text) void update({ op: 'type', text }); }}>
-      <input disabled={busy} className={appInput} value={text} maxLength={500} placeholder="Type at the remote cursor" aria-label="Remote text"
+      <input disabled={busy || !frame} className={appInput} value={text} maxLength={500} placeholder="Type at the remote cursor" aria-label="Remote text"
         onChange={e => setText(e.currentTarget.value)} />
-      <button className={secondary} disabled={busy || !text}>Type</button>
+      <button className={secondary} disabled={busy || !frame || !text}>Type</button>
     </form>
-    <div className="flex flex-wrap gap-1">{officeKeys.map(key => <button key={key} className={secondary} disabled={busy}
+    <div className="flex flex-wrap gap-1">{officeKeys.map(key => <button key={key} className={secondary} disabled={busy || !frame}
       onClick={() => void update({ op: 'key', key })}>{key}</button>)}</div>
     {message && <p role="alert">{message}</p>}
   </div>;
@@ -189,10 +190,14 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
   const refresh = useCallback(() => run({ op: 'current' }), [run]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    if (job?.recoverUntil) {
+      const timer = setTimeout(() => void refresh(), Math.max(1000, job.recoverUntil - 90000 - Date.now() + 1000));
+      return () => clearTimeout(timer);
+    }
     if (job?.state !== 'starting' && job?.state !== 'ready' && job?.state !== 'researching') return;
     const timer = setInterval(() => { if (!document.hidden) void refresh(); }, job.state === 'ready' ? 15000 : 3000);
     return () => clearInterval(timer);
-  }, [job?.state, refresh]);
+  }, [job?.state, job?.recoverUntil, refresh]);
   useEffect(() => {
     if (job?.id && window.location.hash === '#computer-' + job.id) section.current?.scrollIntoView();
   }, [job?.id]);
@@ -235,6 +240,8 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
         {job.state === 'failed' && 'Desktop stopped before the document was saved. Your draft is still available.'}
         {!!job.saved && ' Saved ' + new Date(job.saved).toLocaleTimeString() + '.'}
       </div>
+      {job.recoverUntil && <p>The desktop disconnected. Recover the last saved copy once without using another start.
+        The session still ends at {new Date(job.recoverUntil).toLocaleTimeString()}. Check for missing edits before continuing.</p>}
       {job.research && <Research job={job} />}
       {job.state === 'review' && <>
         {!job.research && <>
@@ -251,7 +258,9 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
           onClick={() => void run({ op: 'pause' }, job)}>Pause research</button>}
         {job.state === 'paused' && <button disabled={busy} className={primary}
           onClick={() => void run({ op: 'resume' }, job)}>Resume research</button>}
-        {((job.state === 'review' && !job.research) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}
+        {job.recoverUntil && <button className={primary} disabled={busy}
+          onClick={() => void run({ op: 'recover' }, job)}>Recover saved desktop</button>}
+        {!job.recoverUntil && ((job.state === 'review' && !job.research) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}
           onClick={() => void run({ op: 'start' }, job)}>{job.saved ? 'Reopen saved document' : 'Start cloud computer'}</button>}
         {job.state === 'ready' && <>
           <button className={primary} onClick={() => setWatch(!watch)}>{watch ? 'Hide desktop' : 'Watch and control'}</button>

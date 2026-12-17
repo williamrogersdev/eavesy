@@ -125,7 +125,13 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers["Content-Length"])
             if not 0 < size <= 1600000 or self.path != "/":
                 raise ValueError()
-            data = perform(json.loads(self.rfile.read(size)))
+            payload = json.loads(self.rfile.read(size))
+            # A replacement container can be alive without the old process.
+            # Distinguish a lost document from a transient save or input error.
+            if payload["op"] != "prepare" and (not job or payload["id"] != job):
+                self.send_error(409)
+                return
+            data = perform(payload)
         except Exception as exc:
             print(type(exc).__name__, flush=True)
             self.send_error(400)
