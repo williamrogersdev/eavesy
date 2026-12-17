@@ -568,7 +568,10 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
         return ToolResult { content: reason, is_error: true };
     }
     match super::submit(app, action, requester, &check) {
-        Submitted::Ran { ran } => ToolResult { content: clip(&ran.detail_for_model()), is_error: false },
+        Submitted::Ran { ran } => ToolResult {
+            content: clip(&ran.detail_for_model()),
+            is_error: name.starts_with("cloud_") && ran.detail.get("error").is_some(),
+        },
         Submitted::Card { card } => ToolResult {
             // The first line is what the thread shows; the second is for the model.
             content: format!("Waiting for your click\nA card titled \"{}\" is in front of the user, who decides there; don't call this again.", card.title),

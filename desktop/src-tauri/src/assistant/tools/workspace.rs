@@ -5,7 +5,13 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 use uuid::Uuid;
 
-pub(super) const NAMES: [&str; 6] = [
+mod cloud;
+
+pub(super) const NAMES: [&str; 10] = [
+    "cloud_computer_propose",
+    "cloud_research_propose",
+    "cloud_computer_status",
+    "cloud_computer_withdraw",
     "browser_propose",
     "browser_status",
     "browser_stop",
@@ -20,6 +26,8 @@ pub(super) const NAMES: [&str; 6] = [
 pub(in crate::assistant) struct Jobs {
     browser: Vec<Option<Uuid>>,
     guest: Vec<Option<Uuid>>,
+    cloud: Vec<Option<Uuid>>,
+    withdrawn: Option<Uuid>,
 }
 
 fn detail(result: &super::ToolResult) -> Option<Value> {
@@ -30,15 +38,32 @@ fn detail(result: &super::ToolResult) -> Option<Value> {
     serde_json::from_str(raw).ok()
 }
 
+pub(in crate::assistant) fn awaiting_review(result: &super::ToolResult) -> bool {
+    detail(result).is_some_and(|value| value["state"] == "review")
+}
+
 impl Jobs {
     pub(in crate::assistant) fn record(&mut self, name: &str, result: &super::ToolResult) {
+        if name == "cloud_computer_withdraw" {
+            if let Some(reply) = detail(result).filter(|v| v["state"] == "withdrawn") {
+                self.withdrawn = reply["job"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+            }
+            return;
+        }
         let jobs = match name {
+            "cloud_research_propose" | "cloud_computer_propose" => &mut self.cloud,
             "browser_propose" => &mut self.browser,
             "virtual_mac_propose" => &mut self.guest,
             _ => return,
         };
         let id = detail(result).and_then(|reply| {
-            if reply["state"] != "awaiting_user" {
+            if reply["state"]
+                != (if name.starts_with("cloud_") {
+                    "review"
+                } else {
+                    "awaiting_user"
+                })
+            {
                 return None;
             }
             Uuid::parse_str(reply["job"].as_str()?).ok()
@@ -52,10 +77,11 @@ impl Jobs {
     }
 
     fn list(&self, name: &str) -> &[Option<Uuid>] {
-        if name.starts_with("browser_") {
-            &self.browser
-        } else {
-            &self.guest
+        match name {
+            "browser_status" | "browser_stop" => &self.browser,
+            "virtual_mac_status" | "virtual_mac_stop" => &self.guest,
+            "cloud_computer_status" | "cloud_computer_withdraw" => &self.cloud,
+            _ => &[],
         }
     }
 }
@@ -65,12 +91,95 @@ pub(in crate::assistant) enum Direct {
     Explain(&'static str),
 }
 
+// Full names come before suffixes such as Virginia. An explicit comma
+// disambiguates a city that ends in "West" or "North".
+fn freight(text: &str, spoken: bool) -> Option<Direct> {
+    const STATES: &[(&str, &str)] = &[
+        ("district of columbia", "DC"),
+        ("north carolina", "NC"),
+        ("south carolina", "SC"),
+        ("massachusetts", "MA"),
+        ("new hampshire", "NH"),
+        ("west virginia", "WV"),
+        ("north dakota", "ND"),
+        ("pennsylvania", "PA"),
+        ("rhode island", "RI"),
+        ("south dakota", "SD"),
+        ("connecticut", "CT"),
+        ("mississippi", "MS"),
+        ("california", "CA"),
+        ("new jersey", "NJ"),
+        ("new mexico", "NM"),
+        ("washington", "WA"),
+        ("louisiana", "LA"),
+        ("minnesota", "MN"),
+        ("tennessee", "TN"),
+        ("wisconsin", "WI"),
+        ("arkansas", "AR"),
+        ("colorado", "CO"),
+        ("delaware", "DE"),
+        ("illinois", "IL"),
+        ("kentucky", "KY"),
+        ("maryland", "MD"),
+        ("michigan", "MI"),
+        ("missouri", "MO"),
+        ("nebraska", "NE"),
+        ("new york", "NY"),
+        ("oklahoma", "OK"),
+        ("virginia", "VA"),
+        ("alabama", "AL"),
+        ("arizona", "AZ"),
+        ("florida", "FL"),
+        ("georgia", "GA"),
+        ("indiana", "IN"),
+        ("montana", "MT"),
+        ("vermont", "VT"),
+        ("wyoming", "WY"),
+        ("alaska", "AK"),
+        ("hawaii", "HI"),
+        ("kansas", "KS"),
+        ("nevada", "NV"),
+        ("oregon", "OR"),
+        ("idaho", "ID"),
+        ("maine", "ME"),
+        ("texas", "TX"),
+        ("iowa", "IA"),
+        ("ohio", "OH"),
+        ("utah", "UT"),
+    ];
+    static FREIGHT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^find (?:up to )?50 (?:potential )?(pallet|palette|food|materials|agriculture) buyers in ([a-z][a-z ,.'-]{1,82}?)(?:,? research their companies)? and put them (?:in|into) a (?:cloud )?spreadsheet[.!]?$").unwrap()
+    });
+    let parts = FREIGHT.captures(text)?;
+    let category = match &parts[1] {
+        "palette" if spoken => "pallet",
+        "palette" => return None,
+        other => other,
+    };
+    let location = &parts[2];
+    let (city, state) = STATES.iter().find_map(|(full, abbr)| {
+        let prefix = location
+            .strip_suffix(full)
+            .or_else(|| location.strip_suffix(&abbr.to_ascii_lowercase()))?;
+        let city = prefix.strip_suffix(' ')?.trim_end_matches(',').trim();
+        (!city.is_empty() && !city.contains(',') && city.len() <= 60).then_some((city, *abbr))
+    })?;
+    Some(Direct::Call(
+        "cloud_research_propose",
+        json!({
+            "city":city.to_ascii_uppercase(), "state":state, "category":category
+        }),
+    ))
+}
+
 // Match only explicit user commands at the start of a spoken or typed turn.
 // The native parser resolves each step for review. Never retry via the model.
-pub(in crate::assistant) fn direct(text: &str, jobs: &Jobs) -> Option<Direct> {
+pub(in crate::assistant) fn direct(text: &str, jobs: &Jobs, spoken: bool) -> Option<Direct> {
     let text = text.trim();
     let lower = text.to_ascii_lowercase();
     let control = match lower.trim_end_matches(['.', '!']) {
+        "check my last cloud task" => Some("cloud_computer_status"),
+        "withdraw my last cloud request" => Some("cloud_computer_withdraw"),
         "check my last background browser task" => Some("browser_status"),
         "stop my last background browser task" => Some("browser_stop"),
         "check my last virtual mac task" => Some("virtual_mac_status"),
@@ -79,11 +188,20 @@ pub(in crate::assistant) fn direct(text: &str, jobs: &Jobs) -> Option<Direct> {
     };
     if let Some(name) = control {
         return Some(match jobs.list(name).last().copied().flatten() {
+            Some(id) if name.starts_with("cloud_") && jobs.withdrawn == Some(id) => {
+                Direct::Explain("The last cloud request was withdrawn.")
+            }
             Some(id) => Direct::Call(name, json!({"job": id})),
+            None if name.starts_with("cloud_") => {
+                Direct::Explain("Check Cloud computer on the Eavesy website for earlier requests.")
+            }
             None => {
                 Direct::Explain("I can't identify the last task here. Check Do in the menu bar.")
             }
         });
+    }
+    if let Some(proposal) = freight(&lower, spoken) {
+        return Some(proposal);
     }
     for (prefix, name) in [
         ("in a background browser", "browser_propose"),
@@ -120,6 +238,17 @@ pub(in crate::assistant) fn direct(text: &str, jobs: &Jobs) -> Option<Direct> {
 
 pub(in crate::assistant) fn response(name: &str, result: &super::ToolResult) -> String {
     let reply = detail(result).unwrap_or_default();
+    if name.starts_with("cloud_") {
+        if result.is_error {
+            return result
+                .content
+                .lines()
+                .next()
+                .unwrap_or("Check the cloud computer.")
+                .to_string();
+        }
+        return cloud::describe(name, &reply);
+    }
     let state = reply["state"].as_str().unwrap_or_default();
     let answer = match (name, state) {
         ("browser_propose", "awaiting_user") => {
@@ -150,6 +279,13 @@ pub(in crate::assistant) fn response(name: &str, result: &super::ToolResult) -> 
     answer.into()
 }
 fn validate(name: &str, input: &Value, jobs: &Jobs) -> Result<(), String> {
+    if matches!(name, "cloud_research_propose" | "cloud_computer_propose") {
+        // The paired endpoint validates the complete schema before queuing.
+        if !input.is_object() || input.to_string().len() > 125 * 1024 {
+            return Err("Check the cloud proposal size and format.".into());
+        }
+        return Ok(());
+    }
     if input.as_object().map(|obj| obj.len()) != Some(1) {
         return Err("Expected exactly one workspace argument.".into());
     }
@@ -164,6 +300,11 @@ fn validate(name: &str, input: &Value, jobs: &Jobs) -> Result<(), String> {
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or("Invalid job ID.")?;
         if !jobs.list(name).contains(&Some(job)) {
+            if name.starts_with("cloud_") {
+                return Err(
+                    "Manage older requests in Cloud computer on the Eavesy website.".into(),
+                );
+            }
             return Err(
                 "I can't verify that task in this conversation. Manage older tasks in Do.".into(),
             );
@@ -242,6 +383,12 @@ impl Action for Workspace {
                 detail: Value::Null,
             };
         }
+        if self.name.starts_with("cloud_") {
+            return cloud::report(
+                self.name,
+                tauri::async_runtime::block_on(cloud::request(&self.app, self.name, &self.input)),
+            );
+        }
         match tauri::async_runtime::block_on(crate::assistant::desktop_control::conversation(
             &self.app,
             self.name,
@@ -260,11 +407,85 @@ impl Action for Workspace {
 mod tests {
     use super::*;
 
+    fn direct(text: &str, jobs: &Jobs) -> Option<Direct> {
+        super::direct(text, jobs, false)
+    }
+
     fn result(reply: Value) -> super::super::ToolResult {
         super::super::ToolResult {
             content: report(reply).detail_for_model(),
             is_error: false,
         }
+    }
+
+    #[test]
+    fn spoken_locations_and_cargo() {
+        let words = "Find 50 potential palette buyers in Dallas, Texas, research their companies and put them into a spreadsheet.";
+        let Some(Direct::Call(_, input)) = super::direct(words, &Jobs::default(), true) else {
+            panic!()
+        };
+        assert_eq!(
+            input,
+            json!({"category":"pallet","city":"DALLAS","state":"TX"})
+        );
+        assert!(direct(words, &Jobs::default()).is_none());
+        let Some(Direct::Call(_, input)) = direct(
+            "Find 50 food buyers in Charleston West Virginia and put them into a spreadsheet.",
+            &Jobs::default(),
+        ) else {
+            panic!()
+        };
+        assert_eq!(
+            input,
+            json!({"category":"food","city":"CHARLESTON","state":"WV"})
+        );
+    }
+
+    #[test]
+    fn freight_to_review_and_scoped_followups() {
+        let mut jobs = Jobs::default();
+        let Some(Direct::Call(name,args)) = direct("Find 50 potential pallet buyers in Dallas, TX, research their companies and put them into a spreadsheet.",&jobs) else { panic!() };
+        assert_eq!(name, "cloud_research_propose");
+        assert_eq!(
+            args,
+            json!({"city":"DALLAS","state":"TX","category":"pallet"})
+        );
+        let job = Uuid::new_v4();
+        jobs.record(name, &result(json!({"state":"review","job":job})));
+        for text in [
+            "Check my last cloud task.",
+            "Withdraw my last cloud request.",
+        ] {
+            let Some(Direct::Call(tool, params)) = direct(text, &jobs) else {
+                panic!()
+            };
+            assert_eq!(params["job"], json!(job));
+            assert!(validate(tool, &params, &jobs).is_ok());
+            assert!(validate("browser_stop", &params, &jobs).is_err());
+        }
+        assert!(direct(
+            "Find 50 pallet buyers in Springfield and put them in a spreadsheet",
+            &jobs
+        )
+        .is_none());
+        assert!(direct(
+            "Do not find 50 pallet buyers in Dallas, TX and put them in a spreadsheet",
+            &jobs
+        )
+        .is_none());
+        jobs.record(
+            "cloud_computer_withdraw",
+            &result(json!({"state":"withdrawn","job":job})),
+        );
+        assert!(matches!(
+            direct("Check my last cloud task.", &jobs),
+            Some(Direct::Explain("The last cloud request was withdrawn."))
+        ));
+        jobs.record(name, &result(json!({"error":"uncertain"})));
+        assert!(matches!(
+            direct("Withdraw my last cloud request.", &jobs),
+            Some(Direct::Explain(_))
+        ));
     }
 
     #[test]

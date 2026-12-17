@@ -1,5 +1,15 @@
 # Cloud computer
 
+## Ask from a paired Mac
+
+Use Talk to Eavesy or chat on a build with cloud computer support. Try “Find 50 potential pallet buyers in Dallas, Texas, research their companies and put them into a spreadsheet.” This prepares a public freight registry search for up to 50 prospects. The filings describe cargo and fleets. They do not establish who buys pallets. The direct command accepts a city and US state, including a two-letter state code. Check the location and cargo group before starting.
+
+Click **Open cloud computer** in the conversation to review the draft, or open [Cloud browser](https://eavesy.com/app/browser) on a device signed in to the same account. You can also ask for a spreadsheet of up to 50 public HTTPS pages, a Writer document, a Calc sheet or an Impress deck. Only send material you want stored in your account. The assistant can prepare a draft, read progress and withdraw an unapproved request. It cannot approve the draft, see the desktop or download files.
+
+Say “Check my last cloud task” or “Withdraw my last cloud request” in the same conversation. Withdrawal only applies while waiting for review. Once approved, manage the task on the website. Cloud work continues if the app closes. After clearing the conversation, restarting or pairing again, use the website to find earlier work. The Mac can make six proposals per hour within the shared limit of twelve agent proposals per account.
+
+## Work on the website
+
 Open [Cloud browser](https://eavesy.com/app/browser) and find **Cloud computer**. Choose **New document**, select LibreOffice Writer, Calc or Impress and paste plain text, tab-separated cells or an opening slide. Review the contents and select **Start cloud computer**. Writer and Calc can start blank. Impress needs an opening title. You can close the laptop once Eavesy shows **Starting LibreOffice**.
 
 To research prospective buyers, use **Find freight companies** and choose **Prepare in cloud Calc**. The sheet includes the registry sources and qualifications. A cargo category cannot confirm purchasing. On a completed browser job choose **View results** and **Prepare in cloud Calc** for the URLs and the first 240 characters of each excerpt. Download the CSV for the longer excerpts.

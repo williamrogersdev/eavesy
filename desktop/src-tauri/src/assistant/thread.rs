@@ -131,6 +131,8 @@ pub struct TurnView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Step {
     pub tool: String,
+    #[serde(rename = "cloudJob", skip_serializing_if = "Option::is_none")]
+    pub cloud_job: Option<String>,
     /// The result's first line, or None while it's running.
     pub line: Option<String>,
     pub ok: bool,
@@ -195,6 +197,17 @@ fn results(turns: &[Turn]) -> std::collections::HashMap<&str, (String, bool)> {
 fn view(thread: &Thread) -> View {
     let mut turns: Vec<TurnView> = Vec::new();
     let results = results(&thread.turns);
+    let cloud_jobs: std::collections::HashMap<_, _> = thread.turns.iter()
+        .flat_map(|turn| &turn.message.content)
+        .filter_map(|block| {
+            let Block::ToolResult { tool_use_id, content, is_error: false } = block else { return None };
+            let (_, raw) = content.split_once('\n')?;
+            if !raw.contains("\"job\"") { return None; }
+            let detail = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+            if detail["state"] == "withdrawn" { return None; }
+            let id = uuid::Uuid::parse_str(detail["job"].as_str()?).ok()?;
+            Some((tool_use_id, id.to_string()))
+        }).collect();
     // In an exchange you marked "Don't remember this", its notes are already gone.
     let mut forgotten = false;
     for turn in &thread.turns {
@@ -216,7 +229,8 @@ fn view(thread: &Thread) -> View {
                             // The note as kept (a duplicate keeps its first spelling), so Undo finds it.
                             let kept = (name == "remember" && ok && !forgotten).then(|| line.as_deref().and_then(remembered_on)).flatten();
                             let (remembered, book) = kept.map_or((None, None), |(note, book)| (Some(note), Some(book)));
-                            Some(Step { tool: name.clone(), line, ok, remembered, book })
+                            let cloud_job = if name.starts_with("cloud_") { cloud_jobs.get(id).cloned() } else { None };
+                            Some(Step { tool: name.clone(), line, ok, remembered, book, cloud_job })
                         }
                         _ => None,
                     })
@@ -319,7 +333,7 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
 }
 
 /// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, and library lookup.
-const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces"];
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -416,7 +430,7 @@ fn call_tool(app: &AppHandle, name: &str, input: &serde_json::Value, requester: 
 
 #[cfg(target_os = "macos")]
 fn direct_workspace(app: &AppHandle, text: &str, requester: &Requester) -> bool {
-    let command = workspace::direct(text, &app.state::<Mutex<Thread>>().lock().unwrap().jobs);
+    let command = workspace::direct(text, &app.state::<Mutex<Thread>>().lock().unwrap().jobs, matches!(requester, Requester::You { spoken: true }));
     let answer = match command {
         None => return false,
         Some(Direct::Explain(message)) => message.to_string(),
@@ -426,7 +440,10 @@ fn direct_workspace(app: &AppHandle, text: &str, requester: &Requester) -> bool 
                 id: id.clone(), name: name.into(), input: input.clone(),
             }] }, false);
             let result = call_tool(app, name, &input, requester, &[], text, "");
-            let answer = workspace::response(name, &result);
+            let answer = if name == "cloud_research_propose" && workspace::awaiting_review(&result) {
+                format!("I prepared a search for potential {} buyers in {}, {} using freight filings. Review it in Cloud computer before it runs.",
+                    input["category"].as_str().unwrap_or_default(), input["city"].as_str().unwrap_or_default(), input["state"].as_str().unwrap_or_default())
+            } else { workspace::response(name, &result) };
             push(app, Message { role: Role::User, content: vec![Block::ToolResult {
                 tool_use_id: id, content: result.content, is_error: result.is_error,
             }] }, false);
@@ -1052,7 +1069,23 @@ mod tests {
         assert!(view.busy);
         assert_eq!(view.turns.len(), 2);
         assert_eq!(view.turns[0].who, "you");
-        assert_eq!(view.turns[1].steps, vec![Step { tool: "agent_sessions".into(), line: Some("3 sessions".into()), ok: true, remembered: None, book: None }]);
+        assert_eq!(view.turns[1].steps, vec![Step { cloud_job: None, tool: "agent_sessions".into(), line: Some("3 sessions".into()), ok: true, remembered: None, book: None }]);
+    }
+
+    #[test]
+    fn cloud_review_link_uses_only_a_returned_uuid() {
+        let job = uuid::Uuid::new_v4();
+        for (id, expected) in [(job.to_string(),Some(job.to_string())), ("https://example.org".into(),None)] {
+            let proposal = Message { role: Role::Assistant, content: vec![Block::ToolUse {
+                id: "draft".into(), name: "cloud_research_propose".into(), input: serde_json::json!({}),
+            }] };
+            let reply = Message { role: Role::User, content: vec![Block::ToolResult {
+                tool_use_id: "draft".into(), content: format!("Review\n{}",serde_json::json!({"job":id,"state":"review"})), is_error:false,
+            }] };
+            let turns = vec![turn(0,said("Research")), turn(1,proposal), turn(2,reply)];
+            let ui = view(&Thread { turns, ..Default::default() });
+            assert_eq!(ui.turns[1].steps[0].cloud_job, expected);
+        }
     }
 
     #[test]
@@ -1275,6 +1308,7 @@ mod tests {
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["features"], serde_json::json!(FEATURES));
         assert_eq!(FEATURES.contains(&"workspaces"), cfg!(target_os = "macos"));
+        assert_eq!(FEATURES.contains(&"cloud_computer"), cfg!(target_os = "macos"));
         assert_eq!(json["clock"], serde_json::json!({ "nowMs": 1_796_404_244_000i64, "tzOffsetMin": -420 }));
     }
 }
