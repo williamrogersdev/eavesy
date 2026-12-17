@@ -1,3 +1,4 @@
+import { BrowserAgentSetup } from '@/components/browser-agent-setup';
 import type { ResearchSource } from '@/lib/cloud-computer';
 import { CloudComputer } from '@/components/cloud-computer';
 import { FreightSearch } from '@/components/freight-search';
@@ -47,9 +48,22 @@ function BrowserPage() {
       if (generation.current === request) setRefreshFailed(true);
     }
   }, []);
+  const linked = useRef('');
   useEffect(() => {
-    void refresh();
+    const follow = () => {
+      linked.current = window.location.hash.slice(1);
+      void refresh();
+    };
+    follow();
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
   }, [refresh]);
+  useEffect(() => {
+    if (linked.current && jobs?.[0]?.id === linked.current) {
+      document.getElementById(linked.current)?.scrollIntoView({ block: 'start' });
+      linked.current = '';
+    }
+  }, [jobs]);
   const running = jobs?.some((job) => ['queued', 'running'].includes(job.state));
   useEffect(() => {
     if (!running) return;
@@ -92,6 +106,7 @@ function BrowserPage() {
 
   return <AppPage width="reading">
     <AppPageHeader title="Cloud browser" description="Read public pages while your Mac is closed. Review every address before starting." />
+    <BrowserAgentSetup />
     <section className="grid gap-3 rounded-2xl border border-ev-line p-5">
       <label className="text-sm font-semibold" htmlFor="pages">Public HTTPS addresses · one per line, up to 50</label>
       <textarea id="pages" rows={3} className={appInput} value={pages} disabled={busy}

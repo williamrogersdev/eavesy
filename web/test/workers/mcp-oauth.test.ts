@@ -386,7 +386,11 @@ describe('MCP OAuth tokens', () => {
     const call = (auth: Tokens, name: string, args = {}) => rpc(auth, 'tools/call', { name, arguments: args });
     expect(await rpc(grant, 'initialize')).toMatchObject({ instructions: expect.stringContaining('cloud_research_propose') });
     expect(await rpc(grant, 'prompts/list')).toEqual({ prompts: [] });
-    for (const name of ['recent', 'save_note', 'send_to_human']) expect((await call(grant, name)).isError).toBe(true);
+    for (const name of ['recent', 'save_note', 'send_to_human']) {
+      const denied = await call(grant, name);
+      expect(denied.isError).toBe(true);
+      expect(denied.content[0].text).toContain('cloud workspaces only');
+    }
     expect((await mcp('/v1/items', { headers: { authorization: 'Bearer ' + grant.access_token } })).status).toBe(403);
     const job = JSON.parse((await call(grant, 'cloud_browser_propose', { urls: ['https://www.python.org/'] })).content[0].text);
     expect(job.review).toContain('/app/browser#' + job.id);
