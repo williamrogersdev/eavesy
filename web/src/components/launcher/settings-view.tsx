@@ -1128,6 +1128,8 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
 
 
 const workspaceDestinations = {
+  cursor: 'Merge this entry into ~/.cursor/mcp.json.',
+  openclaw: 'Merge this server under mcp.servers in your OpenClaw config.',
   claude: 'Merge the server into Claude Code’s .mcp.json or Claude Desktop’s config.',
   gemini: 'Merge the server into ~/.gemini/settings.json.',
   codex: 'Add the server entry to ~/.codex/config.toml.',
@@ -1175,12 +1177,12 @@ function WorkspaceAccess({ command, enabled, onChange }: {
   return (
     <Section title="Agent workspaces">
       <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
-        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, check progress and request a stop. You review tasks in Do and choose what to share." />
+        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, check progress and request a stop. In Do, choose what to share and whether agents can request follow-up actions." />
       {enabled && (
         <Row label="Connect an agent" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
           <div className="flex items-center gap-2">
             <Select label="Agent" value={client} onChange={setClient}
-              options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }]} />
+              options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }, { value: 'cursor', label: 'Cursor' }, { value: 'openclaw', label: 'OpenClaw' }]} />
             <Button variant="outline" size="sm" onClick={() => void copy()}>{copied === client ? 'Copied' : 'Copy setup'}</Button>
           </div>
         </Row>

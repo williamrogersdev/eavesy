@@ -17,12 +17,14 @@ import SwiftUI
     @Published var profile = "Private"
     @Published var jobs: [BrowserJob] = []
     @Published var proposals: [BrowserProposal] = []
+    var waiters: [UUID: BridgeRequest] = [:]
     var closedJobs = ClosedJobs()
     private var status: NSStatusItem?
 
     @objc func openJobs() { show() }
 
     func updateStatus() {
+        flushChanges()
         if jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil
@@ -35,19 +37,19 @@ import SwiftUI
         }
         let active = jobs.filter { !$0.gate.completed }
         let count = active.count + (guests.active == nil ? 0 : 1)
-        let review = !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
+        let review = jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
         status?.button?.title = review ? "Do • Review" : count == 0 ? "Do ✓" : "Do · " + String(count)
         status?.button?.toolTip = (jobs.map { $0.profile + " · " + $0.summary } + (guests.active == nil ? [] : [virtualMac.status])).joined(separator: "\n")
     }
 
-    func start(_ plan: DoWorkflow, proposal: BrowserProposal? = nil) throws {
+    func start(_ plan: DoWorkflow, proposal: BrowserProposal? = nil, agentProfile: String = "Private", shareHost: String? = nil) throws {
         guard controller == nil, !planning, !listening else { throw DoError("Finish the current request first.") }
-        let profile = proposal == nil ? self.profile : "Private"
+        let profile = proposal == nil ? self.profile : agentProfile
         guard jobs.count < 4 else { throw DoError("Dismiss a finished task to make room. Up to four workspaces can stay open.") }
         guard profile == "Private" || !jobs.contains(where: { $0.profile == profile }) else {
             throw DoError("That profile is already open. Dismiss its previous task or choose a different profile.")
         }
-        let job = try BrowserJob(plan, profile: profile, proposal: proposal)
+        let job = try BrowserJob(plan, profile: profile, proposal: proposal, shareHost: shareHost)
         job.onChange = { [weak self] in self?.updateStatus() }
         if let proposal { proposals.removeAll { $0.id == proposal.id } }
         jobs.insert(job, at: 0)

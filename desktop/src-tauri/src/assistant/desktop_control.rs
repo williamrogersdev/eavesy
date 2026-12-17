@@ -23,12 +23,24 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
             message["steps"] = json!(steps);
             if assistant { message["assistant"] = json!(true); }
         }
-        "browser_status" | "browser_stop" | "virtual_mac_status" | "virtual_mac_stop" => {
+        "browser_status" | "browser_stop" | "browser_wait" | "browser_act" | "browser_pause" | "browser_resume" | "browser_request_human" | "virtual_mac_status" | "virtual_mac_stop" => {
             let job = args["job"]
                 .as_str()
                 .and_then(|s| Uuid::parse_str(s).ok())
                 .ok_or("Invalid job ID.")?;
             message["job"] = json!(job);
+            if name == "browser_act" {
+                let revision = args["revision"].as_str().and_then(|s| Uuid::parse_str(s).ok()).ok_or("Missing page revision.")?;
+                let index = args["index"].as_u64().filter(|n| *n < 40).ok_or("Invalid control index.")?;
+                message["revision"] = json!(revision);
+                message["index"] = json!(index);
+            }
+            if name == "browser_request_human" || (name == "browser_act" && args.get("value").is_some()) {
+                message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.len() <= 500).ok_or("Invalid text.")?);
+            }
+            if name == "browser_wait" {
+                message["after"] = json!(args["after"].as_str().filter(|s| s.len() <= 128).ok_or("Invalid cursor.")?);
+            }
         }
         _ => return Err("Unknown workspace operation.".into()),
     }
@@ -66,7 +78,9 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool) ->
     let reply = result.map_err(|_| {
         let status = if name.starts_with("virtual_mac_") { "virtual_mac_status" } else { "browser_status" };
         if name.ends_with("_propose") {
-            format!("Submission uncertain. Check {status} for job {id} and the Do menu before retrying.")
+            format!("Submission uncertain. Do not resubmit. Check {status} for job {id} and inspect Do.")
+        } else if !name.ends_with("_status") && name != "browser_wait" {
+            format!("Action uncertain. Do not repeat it. Check {status} for the original job and inspect Do.")
         } else {
             format!("Do timed out. Check {status} before retrying.")
         }
@@ -202,7 +216,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_propose_status_and_stop_cross_the_pipe() {
+    fn scoped_page_requests_cannot_forward_raw_commands() {
+        let id = Uuid::new_v4();
+        let args = json!({"job":id,"revision":id,"index":1,"value":"search","script":"ignored"});
+        let line = request("browser_act",&args,id,false).unwrap();
+        assert!(!line.contains("ignored"));
+        for args in [json!({"job":id,"index":0}),json!({"job":id,"revision":id,"index":40})] {
+            assert!(request("browser_act",&args,id,false).is_err());
+        }
+        assert!(request("browser_wait",&json!({"job":id}),id,false).is_err());
+        assert!(request("browser_wait",&json!({"job":id,"after":"finished"}),id,false).is_ok());
+    }
+
+    #[test]
+    fn known_operations_cross_the_pipe() {
         let id = Uuid::new_v4();
         let args = json!({"steps": "visit example.org\nshow", "approve":true,"profile":"Work"});
         let internal = request("browser_propose", &args, id, true).unwrap();
