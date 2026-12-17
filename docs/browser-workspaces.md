@@ -10,7 +10,16 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 On a Mac build with assistant workspaces, say or type “In a background browser, visit www.python.org then type asyncio into Search.” Open Do and check the steps labeled **Eavesy assistant**. Choose **Start in private browser** or decline. For a prepared virtual Mac, try “In the virtual Mac, calculate 24 times 7 then write the result into TextEdit.” Choose Send, then review and run inside the guest.
 
-Ask “How far did it get?” or “Stop that task” in the same conversation. The assistant receives progress only. If the conversation was cleared, the original proposal has fallen out of context, or submission was uncertain, check Do directly before trying again. The Workspace access switch below controls external clients.
+For a direct voice or text command, start with “In a background browser” or “In the virtual Mac” followed by a step such as visit, search or calculate. Try “In a background browser, search Wikipedia for solar energy.” Eavesy sends these steps straight to Do for review. It never retries a rejected direct command through the model. Normal transcription, conversation history and brief settings still apply.
+
+| What you want | Say or type |
+| --- | --- |
+| Browser progress | Check my last background browser task. |
+| Cancel the last browser request | Stop my last background browser task. |
+| Virtual Mac progress | Check my last virtual Mac task. |
+| Cancel the last virtual Mac request | Stop my last virtual Mac task. |
+
+“Last” means the latest proposal of that kind in this conversation, even if it finished. A failed submission never selects the previous task. These references stay on the Mac for up to 64 proposals of each kind until you clear the conversation or quit. Use Do to pick among simultaneous tasks or check an uncertain submission. The assistant receives progress only. The Workspace access switch below controls external clients.
 
 ## For local MCP clients
 

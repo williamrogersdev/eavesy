@@ -137,6 +137,7 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
         notice: None,
     };
     hud::advance_from(app, session_id, &[Phase::Recording, Phase::Transcribing], thinking);
+    let existing_cards = super::conversation_cards(app);
     if let Err(error) = super::thread::send(app, text.to_string(), true) {
         // Not an answer: your words weren't sent, and the pill says so in its own voice.
         fail(app, session_id, format!("{error} What you said wasn't sent."));
@@ -164,7 +165,7 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
     report("answered");
     // A card waiting for your click is in the panel; open it there (voice can open a
     // card, never press it).
-    if super::waiting_cards(app) > 0 {
+    if super::conversation_cards(app).iter().any(|id| !existing_cards.contains(id)) {
         crate::hotkeys::show_launcher_and_emit(app, Some(super::EVENT_SHOW));
     }
     let said = say(app, Some(turn), &reply).is_ok();

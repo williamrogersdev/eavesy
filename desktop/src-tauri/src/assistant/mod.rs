@@ -128,9 +128,11 @@ fn log(requester: &str, tool: &str, summary: &str, decision: &str, outcome: Opti
 /// Opens the panel on the Eavesy tab.
 pub const EVENT_SHOW: &str = "assistant:show";
 
-/// How many cards are waiting for a click.
-pub fn waiting_cards(app: &AppHandle) -> usize {
-    live_cards(&app.state::<Core>()).len()
+/// Only new cards from this conversation should raise the launcher after speech.
+fn conversation_cards(app: &AppHandle) -> Vec<String> {
+    let who = Requester::You { spoken: true }.label();
+    live_cards(&app.state::<Core>()).into_iter()
+        .filter(|card| card.requester == who).map(|card| card.id).collect()
 }
 
 fn emit_cards(app: &AppHandle, core: &Core) {
