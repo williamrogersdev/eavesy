@@ -4,7 +4,7 @@
  * the MCP Worker uses this module directly.
  */
 
-export const MCP_SCOPES = ['read', 'write'] as const;
+export const MCP_SCOPES = ['read', 'write', 'workspace'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 function isScope(value: unknown): value is McpScope {
@@ -23,15 +23,28 @@ export function parseMcpScopes(json: string | null | undefined): McpScope[] {
     return ['read'];
   }
   if (!Array.isArray(value)) return ['read'];
+  if (value.includes('workspace')) return ['workspace'];
   const scopes = MCP_SCOPES.filter((scope) => value.some((entry: unknown) => isScope(entry) && entry === scope));
   return scopes.length ? scopes : ['read'];
 }
 
-/** Scopes a user asked for when creating a connection. Read is always included. */
+/** Scopes a user asked for when creating a connection. Library grants include read. Workspace grants are exclusive. */
 export function normalizeMcpScopes(requested: readonly unknown[] | undefined): McpScope[] {
+  if (requested?.includes('workspace')) return ['workspace'];
   return MCP_SCOPES.filter((scope) => scope === 'read' || (requested ?? []).includes(scope));
 }
 
-export function toolsForScopes<T extends { scope: McpScope }>(tools: readonly T[], scopes: readonly McpScope[]): T[] {
-  return tools.filter((tool) => scopes.includes(tool.scope));
+const workspaceTools = new Set([
+  'find_freight_companies', 'cloud_browser_propose', 'cloud_browser_status', 'cloud_browser_stop',
+  'cloud_research_propose', 'cloud_computer_propose', 'cloud_computer_status', 'cloud_computer_withdraw',
+]);
+
+type ScopedTool = { name: string; scope: McpScope };
+
+export function canUseTool(tool: ScopedTool, scopes: readonly McpScope[]) {
+  return scopes.includes('workspace') ? workspaceTools.has(tool.name) : scopes.includes(tool.scope);
+}
+
+export function toolsForScopes<T extends ScopedTool>(tools: readonly T[], scopes: readonly McpScope[]): T[] {
+  return tools.filter((tool) => canUseTool(tool, scopes));
 }

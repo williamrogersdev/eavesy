@@ -171,7 +171,7 @@ describe('MCP OAuth discovery', () => {
       registration_endpoint: `${MCP}/register`,
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['read', 'write'],
+      scopes_supported: ['read', 'write', 'workspace'],
     });
     expect((await mcp('/token', { method: 'OPTIONS' })).status).toBe(204);
   });
@@ -367,6 +367,49 @@ describe('MCP OAuth client metadata documents', () => {
 });
 
 describe('MCP OAuth tokens', () => {
+  it('delegates browser work through workspace OAuth and retains job ownership after renewal', async () => {
+    const client = await clientId();
+    const grant = await tokens(client, ['workspace'], { scope: 'workspace' });
+    expect(grant.scope).toBe('workspace');
+    const list = await (await toolsList(grant.access_token)).json<{ result: { tools: { name: string }[] } }>();
+    expect(list.result.tools.map(t => t.name).sort()).toEqual([
+      'cloud_browser_propose', 'cloud_browser_status', 'cloud_browser_stop', 'cloud_computer_propose',
+      'cloud_computer_status', 'cloud_computer_withdraw', 'cloud_research_propose', 'find_freight_companies',
+    ]);
+    const rpc = async (auth: Tokens, method: string, params = {}) => {
+      const response = await mcp('/', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + auth.access_token },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method, params }),
+      });
+      return (await response.json<{ result: { content: { text: string }[]; isError?: boolean } }>()).result;
+    };
+    const call = (auth: Tokens, name: string, args = {}) => rpc(auth, 'tools/call', { name, arguments: args });
+    expect(await rpc(grant, 'initialize')).toMatchObject({ instructions: expect.stringContaining('cloud_research_propose') });
+    expect(await rpc(grant, 'prompts/list')).toEqual({ prompts: [] });
+    for (const name of ['recent', 'save_note', 'send_to_human']) expect((await call(grant, name)).isError).toBe(true);
+    expect((await mcp('/v1/items', { headers: { authorization: 'Bearer ' + grant.access_token } })).status).toBe(403);
+    const job = JSON.parse((await call(grant, 'cloud_browser_propose', { urls: ['https://www.python.org/'] })).content[0].text);
+    expect(job.review).toContain('/app/browser#' + job.id);
+    const other = await tokens(await clientId(), ['workspace'], { scope: 'read write' });
+    expect(other.scope).toBe('workspace');
+    expect((await call(other, 'cloud_browser_status', { id: job.id })).isError).toBe(true);
+    const renewed = await (await token({ grant_type: 'refresh_token', refresh_token: grant.refresh_token,
+      client_id: client, scope: 'workspace' })).json<Tokens>();
+    expect(renewed.scope).toBe('workspace');
+    expect(JSON.parse((await call(renewed, 'cloud_browser_status', { id: job.id })).content[0].text).state).toBe('review');
+    expect(JSON.parse((await call(renewed, 'cloud_browser_stop', { id: job.id })).content[0].text).state).toBe('stopped');
+  });
+
+  it('refuses a consent mismatch without issuing a default library grant', async () => {
+    const client = await clientId();
+    for (const [scope, granted] of [['workspace', 'read'], ['read', 'workspace']]) {
+      const response = await consent(await authorizeQuery(client, { scope }), 'approve', [granted]);
+      const target = new URL((await response.json<{ redirectTo: string }>()).redirectTo);
+      expect(target.searchParams.get('error')).toBe('access_denied');
+      expect(target.searchParams.has('code')).toBe(false);
+    }
+  });
+
   it('exchange a code for a working, read-only access token', async () => {
     const client = await clientId();
     const issued = await tokens(client);

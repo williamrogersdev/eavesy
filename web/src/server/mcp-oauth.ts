@@ -96,6 +96,7 @@ export function parseScopeParam(scope: string | null | undefined): McpScope[] | 
   const requested = (scope ?? '').split(/\s+/).filter(Boolean);
   if (!requested.length) return ['read'];
   if (requested.some((entry) => !(MCP_SCOPES as readonly string[]).includes(entry))) return null;
+  if (requested.every(entry => entry === 'workspace')) return ['workspace'];
   return MCP_SCOPES.filter((entry) => entry === 'read' || requested.includes(entry));
 }
 
@@ -377,7 +378,15 @@ export async function approveAuthorization(
   args: { request: Extract<ValidatedAuthorization, { ok: true }>; userId: string; scopes: McpScope[]; issuer: string },
   now = Date.now(),
 ): Promise<string> {
-  const granted = MCP_SCOPES.filter((scope) => args.request.scopes.includes(scope) && args.scopes.includes(scope));
+  // The owner can restrict a full read/write request to the workspace subset.
+  // Never substitute library access for a missing or mismatched workspace grant.
+  const requested = args.request.scopes;
+  const granted = args.scopes.includes('workspace')
+    ? (requested.includes('workspace') || requested.includes('write') ? ['workspace'] : [])
+    : requested.filter(scope => args.scopes.includes(scope));
+  if (!granted.length || (!granted.includes('workspace') && !granted.includes('read'))) {
+    return denyAuthorization(args.request, args.issuer);
+  }
   const code = `oc_${randomHex(32)}`;
   await db.insert(schema.oauthCodes).values({
     codeHash: await sha256Hex(code),
@@ -385,7 +394,7 @@ export async function approveAuthorization(
     userId: args.userId,
     redirectUri: args.request.redirectUri,
     codeChallenge: args.request.codeChallenge,
-    scopesJson: JSON.stringify(granted.length ? granted : ['read']),
+    scopesJson: JSON.stringify(granted),
     createdAt: now,
     expiresAt: now + OAUTH_CODE_TTL_MS,
   });

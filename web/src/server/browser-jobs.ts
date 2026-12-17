@@ -52,7 +52,7 @@ const selectJob = (details: boolean) =>
   `SELECT j.id,j.state,j.urls,j.connection_id,j.expires_at,t.name AS connection,
   json_array_length(j.results) AS completed,${details ? 'j.results' : "'[]' AS results"}
   FROM browser_jobs j LEFT JOIN mcp_tokens t ON j.connection_id=t.id`;
-const active = "j.expires_at > ? AND (j.connection_id IS NULL OR (t.user_id=j.user_id AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at,t.expires_at,t.created_at+7776000000)>? AND EXISTS(SELECT 1 FROM json_each(t.scopes_json) WHERE value='write')))";
+const active = "j.expires_at > ? AND (j.connection_id IS NULL OR (t.user_id=j.user_id AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at,t.expires_at,t.created_at+7776000000)>? AND EXISTS(SELECT 1 FROM json_each(t.scopes_json) WHERE value IN ('write','workspace'))))";
 
 export async function proposeBrowserJob(db: D1Database, user: string, connection: string | null, raw: unknown) {
   const urls = publicPages(raw);

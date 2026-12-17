@@ -70,14 +70,19 @@ OAuth can use a [pasted token](#paste-a-token-instead).
 ## What you approve
 
 The approval page shows which app is asking and where you'll be sent back.
-A connection is **read-only** by default: it can search and read your
-recordings, dictations and action items.
+For browser or document tasks, choose **Cloud workspace only**. The OAuth scope is `workspace`.
+Eavesy limits this connection to eight tools. It can search public freight records,
+propose cloud jobs, check progress, read its approved browser results and review notes,
+and stop its own browser jobs or withdraw a pending document. Only you can approve work,
+control the desktop and download documents. It cannot access your library, saved prompts or devices.
 
-If the app asks for write access, the page also shows **Also let it write**,
-unchecked. Tick it only if you want the agent to make changes. Today the only
-write tool is `send_to_my_devices`, which puts text in your **Drop** inbox. A
-read-only connection never sees write tools in its tool list, and calling one
-is refused.
+A client can request `workspace` directly. If it requests read and write access,
+select **Cloud workspace only** on the consent page. If the only choice is **Read library**,
+cancel and configure the client to request `workspace`. Sign in again to replace an existing grant.
+
+**Read library** lets an app search and read your recordings, dictations, notes and tasks.
+Select **Read and change library plus cloud workspace** only for apps you trust to make
+changes to your library and send text to your devices.
 
 Every approved app is listed in **Settings → AI apps and API keys** on the web
 and in **Settings → Connections** in the Mac app, where you can revoke it. Revoking cuts it off at once. An app you haven't used for
@@ -88,7 +93,7 @@ and in **Settings → Connections** in the Mac app, where you can revoke it. Rev
 For clients that can't sign in with OAuth, create a token by hand:
 
 1. Sign in to the web app and open **Settings → AI apps and API keys**.
-2. Tick **Allow writes** only if this connection should be able to write.
+2. Select **Cloud workspace only (MCP)** for a dedicated browser and document connection. For library access, select **Read library** or **Read and write**.
 3. Select **New key**. Eavesy shows a ready-made client configuration
    once. Paste it into your agent's MCP settings.
 
@@ -204,8 +209,8 @@ It takes the `text` and an optional `title`, which becomes the first line. The
 drop is labelled with the connection's name and kept for 7 days. It only
 reaches your own inbox, and counts against your daily drop limit.
 
-It needs a connection with write access: tick **Also let it write** when you
-approve the app, or **Allow writes** when you make a token. Then try *"Write a
+It needs a connection with write access: choose **Read and change library plus cloud workspace** when you
+approve the app, or **Read and write** when you make a token. Then try *"Write a
 handoff doc for this session and send it to my devices."* and open **Drop** on
 your other computer.
 
@@ -300,7 +305,7 @@ For a local walkthrough, use the [separate local connection](/guides/local-recor
 
 ## Read public pages in the background
 
-With a write-enabled connection, ask your agent to prepare a cloud browser job for up to 50 public HTTPS pages.
+With a workspace or read and write connection, ask your agent to prepare a cloud browser job for up to 50 public HTTPS pages.
 For example, “Use Eavesy to read https://www.python.org/ while my Mac is closed.”
 Review the exact addresses in [Cloud browser](/app/browser) before selecting **Run in cloud**.
 The requesting connection can read the saved excerpts after the job ends.
@@ -314,7 +319,7 @@ when `browser_propose` appears in its tools. Review those requests in the Mac’
 
 ## Prepare a cloud document
 
-Ask a write-enabled agent to prepare a Writer document or Calc spreadsheet with `cloud_computer_propose`.
+Ask an agent with workspace or read and write access to prepare a Writer document or Calc spreadsheet with `cloud_computer_propose`.
 Review the draft in [Cloud computer](/app/browser#computer-new) and choose **Start cloud computer**.
 LibreOffice opens on an offline Linux desktop and saves the original file even if your Mac disconnects.
 Choose **Watch and control** to edit, **Save and sleep** to shut down, or **Download saved copy** for ODT or ODS.
@@ -327,7 +332,7 @@ Reopening restores the saved document. Other windows and unsaved changes are tem
 ## Turn research into a spreadsheet
 
 Ask “Use Eavesy to find up to 50 potential pallet buyers in Dallas, Texas and make a spreadsheet.”
-A write-enabled connection can call `cloud_research_propose` with the location and cargo group, or a list of up to 50 public HTTPS pages.
+A workspace or read and write connection can call `cloud_research_propose` with the location and cargo group, or a list of up to 50 public HTTPS pages.
 Open the review link, check the sources and choose **Run research and build spreadsheet**.
 The agent and your Mac can disconnect after approval. Eavesy starts Calc when research finishes.
 The agent can check counts and save status. You control and download the sheet.

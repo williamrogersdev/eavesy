@@ -50,6 +50,7 @@ export interface McpToken {
   lastUsedAt?: number | null;
   expiresAt: number | null;
   canWrite: boolean;
+  workspaceOnly?: boolean;
   usesLegacyUrl: boolean;
 }
 
@@ -74,6 +75,7 @@ export function parseMcpTokens(value: unknown): McpToken[] {
       createdAt: item.createdAt,
       lastUsedAt: nullableNumber(item.lastUsedAt),
       expiresAt: nullableNumber(item.expiresAt),
+      ...(Array.isArray(item.scopes) && item.scopes.includes('workspace') ? { workspaceOnly: true } : {}),
       canWrite: Array.isArray(item.scopes) && item.scopes.includes('write'),
       usesLegacyUrl: item.usesLegacyUrl === true,
     }];

@@ -25,7 +25,7 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
   const [shownId, setShownId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [allowWrite, setAllowWrite] = useState(false);
+  const [access, setAccess] = useState('read');
 
   useEffect(() => {
     void fetch('/api/mcp-tokens')
@@ -44,7 +44,7 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
       const response = await fetch('/api/mcp-tokens', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'AI assistant', scopes: allowWrite ? ['read', 'write'] : ['read'] }),
+        body: JSON.stringify({ name: 'AI assistant', scopes: access === 'write' ? ['read', 'write'] : [access] }),
       });
       if (!response.ok) throw new Error('Could not create the key');
       const created: unknown = await response.json();
@@ -105,8 +105,12 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
       action={
         <>
           <label className="flex items-center gap-1.5 text-xs text-ev-ink-2">
-            <input type="checkbox" checked={allowWrite} onChange={(event) => setAllowWrite(event.target.checked)} />
-            Allow writes
+            <select aria-label="New key access" className="rounded-lg border border-ev-line bg-ev-raised p-2"
+              value={access} onChange={event => setAccess(event.target.value)}>
+              <option value="read">Read library</option>
+              <option value="workspace">Cloud workspace only (MCP)</option>
+              <option value="write">Read and write</option>
+            </select>
           </label>
           <button type="button" onClick={() => void create()} disabled={busy} className={appButton('secondary', 'sm')}>
             {busy ? 'Creating…' : 'New key'}
@@ -147,7 +151,7 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
                 <span className="block truncate">
                   {token.name}
                   <span className="ml-2 text-xs text-ev-ink-2">
-                    {token.canWrite ? 'read & write · ' : 'read-only · '}
+                    {token.workspaceOnly ? 'cloud workspace only · ' : token.canWrite ? 'read & write · ' : 'read-only · '}
                     {token.lastUsedAt ? `used ${new Date(token.lastUsedAt).toLocaleDateString()}` : 'not used yet'}
                     {token.expiresAt
                       ? token.expiresAt <= Date.now()

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { normalizeMcpScopes, parseMcpScopes, toolsForScopes } from './mcp-scopes';
 
 describe('parseMcpScopes', () => {
+  it('keeps workspace access separate from library permissions', () => {
+    expect(normalizeMcpScopes(['workspace'])).toEqual(['workspace']);
+    expect(parseMcpScopes('["workspace","read","write"]')).toEqual(['workspace']);
+    expect(normalizeMcpScopes(['read', 'workspace'])).toEqual(['workspace']);
+  });
+
   it('reads stored scopes', () => {
     expect(parseMcpScopes('["read"]')).toEqual(['read']);
     expect(parseMcpScopes('["write","read"]')).toEqual(['read', 'write']);

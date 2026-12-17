@@ -36,6 +36,8 @@ interface ConsentRequest {
   clientHost?: string;
   returnsTo: { kind: 'web' | 'local' | 'app'; label: string };
   canWrite: boolean;
+  canRead: boolean;
+  canWorkspace: boolean;
 }
 
 function returnsToText(returnsTo: ConsentRequest['returnsTo']): string {
@@ -79,7 +81,7 @@ function ConnectMcpPage() {
   const signOut = useSignOut();
   const [email, setEmail] = useState<string | null>(null);
   const [request, setRequest] = useState<ConsentRequest | null>(null);
-  const [allowWrite, setAllowWrite] = useState(false);
+  const [access, setAccess] = useState<'read' | 'write' | 'workspace'>('read');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams(params).toString();
@@ -123,11 +125,16 @@ function ConnectMcpPage() {
         if (!ok) throw new Error('Its request wasn’t one Eavesy can accept, so nothing was shared with it.');
         const returnsTo = isRecord(value.returnsTo) ? value.returnsTo : {};
         const kind = returnsTo.kind === 'local' || returnsTo.kind === 'app' ? returnsTo.kind : 'web';
+        const scopes = Array.isArray(value.scopes) ? value.scopes : [];
+        if (!scopes.includes('read') && !scopes.includes('workspace')) throw new Error('Unable to verify access.');
+        setAccess(scopes.includes('read') ? 'read' : 'workspace');
         setRequest({
           clientName: optionalString(value.clientName) ?? 'An app',
           clientHost: optionalString(value.clientHost),
           returnsTo: { kind, label: optionalString(returnsTo.label) ?? '' },
-          canWrite: Array.isArray(value.scopes) && value.scopes.includes('write'),
+          canWrite: scopes.includes('write'),
+          canRead: scopes.includes('read'),
+          canWorkspace: scopes.includes('workspace') || scopes.includes('write'),
         });
       })
       .catch((cause: unknown) => {
@@ -145,7 +152,7 @@ function ConnectMcpPage() {
       const response = await fetchWithSessionRefresh('/api/oauth/authorize', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ params, decision, scopes: allowWrite ? ['read', 'write'] : ['read'] }),
+        body: JSON.stringify({ params, decision, scopes: access === 'write' ? ['read', 'write'] : [access] }),
       });
       if (response.status === 401) {
         redirectToSignIn();
@@ -221,41 +228,42 @@ function ConnectMcpPage() {
 
               {request ? (
                 <>
-                  <p className="mt-7 text-[13px] font-medium text-ev-ink-2">This will allow {request.clientName} to:</p>
+                  {request.canWorkspace && request.canRead ? (
+                    <label className="mt-6 grid gap-2 text-sm font-medium">
+                      Access for {request.clientName}
+                      <select className="w-full rounded-lg border border-ev-line bg-ev-raised p-3 text-sm"
+                        value={access} disabled={busy} onChange={event => setAccess(event.target.value as typeof access)}>
+                        <option value="read">Read library</option>
+                        <option value="workspace">Cloud workspace only</option>
+                        {request.canWrite && <option value="write">Read and change library plus cloud workspace</option>}
+                      </select>
+                    </label>
+                  ) : <p className="mt-6 text-sm font-medium">{access === 'workspace' ? 'Cloud workspace only' : 'Read library'}</p>}
                   <ul className="mt-2 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
-                    <Permission title="Search and read your library">
-                      Meetings, dictations, notes and captures, with their transcripts and summaries.
-                    </Permission>
-                    <Permission title="Read your action items and projects">
-                      What was agreed in your meetings, and how your recordings are filed.
-                    </Permission>
-                    <Permission title="Message you on your Mac">
-                      Only if you have turned on agent messages in the Eavesy app.
+                    {access === 'workspace' ? (
+                      <Permission title="Your library stays private">
+                        No access to recordings, notes, saved prompts or device messages.
+                      </Permission>
+                    ) : <>
+                      <Permission title="Read your library and message you">
+                        Search recordings, dictations, notes, captures, prompts, projects and tasks. Messages require permission on your Mac.
+                      </Permission>
+                      {access === 'write' && <Permission title="Make changes">
+                        Save notes, update tasks, rename and file recordings, and send text to your devices.
+                      </Permission>}
+                    </>}
+                    {access !== 'read' && <>
+                      <Permission title="Propose browser jobs and documents">
+                        You review each job before it runs. Only you can control the desktop or download documents.
+                      </Permission>
+                      <Permission title="Follow its own jobs">
+                        Read approved browser results and your review notes, stop browser jobs and check document progress.
+                      </Permission>
+                    </>}
+                    <Permission title="Search public freight records">
+                      Send a US city, state and cargo filter to the federal registry.
                     </Permission>
                   </ul>
-
-                  {request.canWrite ? (
-                    <div className="mt-3 flex items-start justify-between gap-4 rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised px-4 py-3">
-                      <span id="allow-write-label">
-                        <span className="block text-sm font-medium text-ev-ink">Allow it to make changes</span>
-                        <span className="mt-0.5 block text-[13px] leading-snug text-ev-ink-2">
-                          Save notes, tick off action items, rename and file recordings, and send text to your devices.
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={allowWrite}
-                        aria-labelledby="allow-write-label"
-                        onClick={() => setAllowWrite((value) => !value)}
-                        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors ${allowWrite ? 'bg-ev-leaf' : 'bg-ev-line-strong'}`}
-                      >
-                        <span
-                          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${allowWrite ? 'translate-x-5' : ''}`}
-                        />
-                      </button>
-                    </div>
-                  ) : null}
                 </>
               ) : !error ? (
                 <p className="mt-4 flex items-center justify-center gap-2 text-sm text-ev-ink-2">
