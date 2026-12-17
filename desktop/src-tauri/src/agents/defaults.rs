@@ -13,6 +13,8 @@ const RULES: &str = include_str!("defaults.md");
 const URL: &str = "https://mcp.eavesy.com";
 const LOCAL: &str = "eavesy-background";
 const CLOUD: &str = "eavesy-library";
+const OVERRIDE: &str =
+    "AGENTS.override.md now takes priority. Remove and re-enable Eavesy to switch instructions.";
 const CONFLICT: &str =
     "Configuration changed. Review your existing Eavesy entries before continuing.";
 const UNSUPPORTED: &str = "Unsupported settings format. Use Copy setup instead.";
@@ -106,6 +108,7 @@ fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
         .create_new(true)
         .open(&tmp)
         .map_err(|_| error)?;
+    let initial = fs::symlink_metadata(path).ok();
     let result = (|| {
         file.write_all(after.as_bytes())
             .and_then(|_| file.sync_all())
@@ -113,7 +116,36 @@ fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
         if read(path)? != before {
             return Err(CONFLICT);
         }
-        fs::rename(&tmp, path).map_err(|_| error)
+        // Clients need not honor our lock. Reject replacements and changes
+        // even when the contents match. An open writer can still race rename.
+        if let Some(original) = initial {
+            let current = fs::symlink_metadata(path).map_err(|_| CONFLICT)?;
+            if !current.is_file()
+                || current.len() != original.len()
+                || current.modified().ok() != original.modified().ok()
+            {
+                return Err(CONFLICT);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if current.ino() != original.ino() {
+                    return Err(CONFLICT);
+                }
+            }
+            if after.is_empty() && path.file_name().is_some_and(|n| n == "SKILL.md") {
+                fs::remove_file(path).map_err(|_| error)?;
+                let _ = fs::remove_file(&tmp);
+                let _ = fs::remove_dir(parent);
+                return Ok(());
+            }
+            fs::rename(&tmp, path).map_err(|_| error)
+        } else {
+            // Never overwrite a file created while staging.
+            fs::hard_link(&tmp, path).map_err(|_| CONFLICT)?;
+            let _ = fs::remove_file(&tmp);
+            Ok(())
+        }
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
@@ -211,7 +243,36 @@ fn edit(
         };
         if let Some(current) = servers.get(key) {
             if current != value {
-                return Err(CONFLICT);
+                // A move can change only the command in our own local entry.
+                let old_exe = current
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .ok_or(CONFLICT)?;
+                if i != 0
+                    || !owned[i]
+                    || !Path::new(old_exe).is_absolute()
+                    || Path::new(old_exe).file_name() != Path::new(exe).file_name()
+                    || current != &entries(client, old_exe)[0]
+                {
+                    return Err(CONFLICT);
+                }
+                if toml {
+                    let previous = format!(
+                        "\n[mcp_servers.{key}]\n{}",
+                        toml::to_string(current).map_err(|_| UNSUPPORTED)?
+                    );
+                    if !rendered.contains(&previous) {
+                        return Err(CONFLICT);
+                    }
+                    rendered = rendered.replacen(&previous, if enable { &section } else { "" }, 1);
+                }
+                if enable {
+                    servers.insert(key.to_owned(), value.clone());
+                } else {
+                    servers.remove(key);
+                }
+                changed = true;
+                continue;
             }
             if !enable && owned[i] {
                 if toml {
@@ -273,8 +334,14 @@ fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool
     if client.id == "codex" {
         let priority = path(home, ".codex/AGENTS.override.md")?;
         let override_rules = read(&priority)?;
-        if !override_rules.trim().is_empty() && !read(&guide)?.contains("<!-- Eavesy defaults") {
-            guide = priority
+        if !override_rules.trim().is_empty() {
+            if read(&guide)?.contains("<!-- Eavesy defaults") {
+                if action != "remove" {
+                    return Err(OVERRIDE);
+                }
+            } else {
+                guide = priority
+            }
         }
     }
     let old = read(&config)?;
@@ -285,7 +352,9 @@ fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool
     }
     replace(&config, &old, &next)?;
     if let Err(e) = replace(&guide, &rules, &text) {
-        replace(&config, &next, &old)?;
+        if replace(&config, &next, &old).is_err() {
+            return Err("Instructions failed and server settings could not be restored. Check the client settings, then refresh and repair.");
+        }
         return Err(e);
     }
     Ok((action == "enable", action == "enable"))
@@ -320,7 +389,7 @@ pub fn agent_defaults(
             command,
             if selected { &action } else { "status" },
         );
-        let (configured, ready) = result.unwrap_or_default();
+        let (configured, ready) = result.unwrap_or((result == Err(OVERRIDE), false));
         states.push(State {
             id: client.id,
             configured,
@@ -333,6 +402,30 @@ pub fn agent_defaults(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn moved_app_can_be_repaired_or_removed() {
+        for c in &CLIENTS {
+            let (config, rules, _) = edit(c, "/A/eavesy", "", "", true).unwrap();
+            let (updated, _, _) = edit(c, "/B/eavesy", &config, &rules, true).unwrap();
+            assert!(updated.contains("/B/eavesy"));
+            let (removed, _, _) = edit(c, "/B/eavesy", &config, &rules, false).unwrap();
+            assert!(!removed.contains(LOCAL));
+        }
+    }
+
+    #[test]
+    fn removes_dedicated_skill() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let c = &CLIENTS[3];
+        update(&root, c, "/A/eavesy", "enable").unwrap();
+        let guide = root.join(c.guide);
+        assert!(guide.is_file());
+        update(&root, c, "/A/eavesy", "remove").unwrap();
+        assert!(!guide.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[cfg(unix)]
     #[test]

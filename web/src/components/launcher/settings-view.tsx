@@ -1153,12 +1153,22 @@ function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:bool
       const warning=result.some(item=>item.problem);
       if(warning)setExpanded(true);
       if(action==='enable' && !enabled && result.some(item=>clients.includes(item.id) && item.ready)){
-        await setWorkspaceStdio(true);
-        onChange(true);
+        try {
+          await setWorkspaceStdio(true);
+          onChange(true);
+        } catch {
+          setMessage('Agent files installed. Check Workspace access below and turn it on for local tasks.');
+          return;
+        }
       }
       setMessage(warning?'Check the agent settings below.':action==='enable'?'Restart your agent and sign in to the library when prompted.':action==='remove'?'Settings removed. Restart that agent. Revoke its library access separately.':'');
     } catch {setMessage('Could not finish setup. Refresh and check Workspace access.');}
-    finally {setBusy(false);}
+    finally {
+      if(action!=='status') {
+        await configureAgents('status',[]).then(setDetected).catch(()=>{});
+      }
+      setBusy(false);
+    }
   },[enabled,onChange]);
   useEffect(()=>{
     let active=true;

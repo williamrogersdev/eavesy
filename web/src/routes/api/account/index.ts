@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { clerkClient } from '@clerk/tanstack-react-start/server';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import * as teamsRepo from '@/db/repo/teams';
@@ -46,7 +46,7 @@ export const Route = createFileRoute('/api/account/')({
             .where(and(eq(deviceTokens.userId, actor.userId), isNull(deviceTokens.revokedAt))),
           db
             .update(mcpTokens)
-            .set({ revokedAt: now, agentActivity: '[]', agentMode: 'manual' })
+            .set({ revokedAt: sql`coalesce(${mcpTokens.revokedAt}, ${now})`, agentActivity: '[]', agentMode: 'manual' })
             .where(eq(mcpTokens.userId, actor.userId)),
           db
             .update(meetings)
