@@ -1,3 +1,4 @@
+import * as desktopService from '../../src/server/cloud-computer';
 import { Route as ComputerRoute } from '../../src/routes/api/computer';
 import { TabController } from '../../src/server/browser-tab';
 import { openLivePage, pausedPage, saveNote } from '../../src/server/browser-handoff';
@@ -2087,6 +2088,28 @@ describe('desktop delegation', () => {
     }
     expect(requests).toEqual([{ op: 'propose', connection: id, ...draft },
       { op: 'status', id: job, connection: id }, { op: 'withdraw', id: job, connection: id }]);
+    for (let i = 1; i < 6; i++) expect((await invoke(token, 'cloud_computer_propose', draft)).isError).not.toBe(true);
+    expect((await invoke(token, 'cloud_computer_propose', draft)).isError).toBe(true);
+    const other = await mint(['write']);
+    expect((await invoke(other.token, 'cloud_computer_propose', draft)).isError).not.toBe(true);
+    expect(await testEnv.DB.prepare("SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'computer-propose:%'").first('n')).toBe(0);
+  });
+
+  it('refunds stale starts, but keeps charges for accepted launches and ambiguous failures', async () => {
+    const post = (ComputerRoute.options as unknown as { server: { handlers: Record<string, RouteHandler> } }).server.handlers.POST;
+    const start = () => post({ request: new Request('https://eavesy.test/api/computer', {
+      method: 'POST', headers: { origin: 'https://eavesy.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: crypto.randomUUID(), op: 'start' }),
+    }), params: {} });
+    const reply = (code: number) => Response.json({}, { status: code }) as unknown as Awaited<ReturnType<typeof desktopService.computer>>;
+    const send = vi.spyOn(desktopService, 'computer').mockResolvedValueOnce(reply(409))
+      .mockResolvedValueOnce(reply(400)).mockRejectedValueOnce(new Error('lost')).mockImplementation(async () => reply(200));
+    expect((await start()).status).toBe(409);
+    expect((await start()).status).toBe(400);
+    expect((await start()).status).toBe(503);
+    for (let i = 0; i < 3; i++) expect((await start()).status).toBe(200);
+    expect((await start()).status).toBe(429);
+    expect(send).toHaveBeenCalledTimes(6);
   });
 
   it('rejects cross-origin desktop actions, agent operations and arbitrary keys on the owner route', async () => {
@@ -2097,6 +2120,7 @@ describe('desktop delegation', () => {
     expect((await request('https://elsewhere.test', { op: 'start' })).status).toBe(403);
     expect((await request('https://eavesy.test', { op: 'purge' })).status).toBe(400);
     expect((await request('https://eavesy.test', { op: 'key', key: 'arbitrary' })).status).toBe(400);
+    expect((await request('https://eavesy.test', { op: 'type', text: 'Hi\u202E' })).status).toBe(400);
     actor.userId = null;
     expect((await request('https://eavesy.test', { op: 'current' })).status).toBe(401);
   });

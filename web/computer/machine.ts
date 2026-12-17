@@ -153,7 +153,7 @@ export class ComputerController {
     if (input.op === 'save' || input.op === 'sleep') {
       let file: ArrayBuffer;
       try { file = await this.remote(job, { op: 'save' }); }
-      catch { return error('Unable to save. Finish any cell edit or dialog in LibreOffice and try again.'); }
+      catch { return error('Unable to save. The desktop stays open until the displayed deadline. Finish any cell edit or dialog and try again.'); }
       await this.commit(job, file);
       if (input.op === 'sleep') await this.suspend(job);
       return view(job);

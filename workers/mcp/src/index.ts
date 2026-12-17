@@ -1505,8 +1505,16 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         if ((app !== 'calc' && app !== 'writer') || typeof content !== 'string' || !validDraft(app, content)) {
           throw new UserFacingError('Check the desktop document size and format.');
         }
-        const rate = await consumeRateLimit(env.DB, { key: 'computer-propose:' + userId, limit: 12, windowSec: 3600, failMode: 'closed' });
-        if (!rate.allowed) throw new UserFacingError('Too many desktop requests. Try later.');
+        // Bound repeated proposals even for an occupied desktop. Neither counter
+        // can use the owner's allowance for preparing a document directly.
+        const perConnection = await consumeRateLimit(env.DB, {
+          key: 'computer-agent-propose:' + userId + ':' + connection, limit: 6, windowSec: 3600, failMode: 'closed',
+        });
+        if (!perConnection.allowed) throw new UserFacingError('This connection reached its hourly desktop request limit.');
+        const shared = await consumeRateLimit(env.DB, {
+          key: 'computer-agents:' + userId, limit: 12, windowSec: 3600, failMode: 'closed',
+        });
+        if (!shared.allowed) throw new UserFacingError('Too many agent desktop requests. Try later.');
         const response = await computer(env, userId, { op: 'propose', connection, app, content });
         if (!response.ok) throw new UserFacingError('Ask the owner to review their existing cloud computer first.');
         const { id, state } = await response.json<{ id: string; state: string }>();
