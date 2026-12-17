@@ -366,7 +366,11 @@ jobs:
     name: Publish to R2 and updater
     needs: [prepare, build, github-release]
     if: ${{ !cancelled() && needs.github-release.result == 'success' }}
-    runs-on: macos-26
+    # macos-15, not the build's macos-26: this job only validates and uploads
+    # the notarized DMG, and the macos-26 arm64 pool was too short of runners
+    # to pick it up three times running for 0.25.0. Keep it on arm64:
+    # release-macos.sh names the DMG after the machine's architecture.
+    runs-on: macos-15
     timeout-minutes: 45
     # Protected environment: required reviewers approve before this job runs.
     environment:
