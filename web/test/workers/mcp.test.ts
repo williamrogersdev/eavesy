@@ -1,5 +1,5 @@
 import { TabController } from '../../src/server/browser-tab';
-import { openLivePage, saveNote } from '../../src/server/browser-handoff';
+import { openLivePage, pausedPage, saveNote } from '../../src/server/browser-handoff';
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
 import type { BrowserRun, D1Database, R2Bucket } from '@cloudflare/workers-types';
@@ -2228,6 +2228,29 @@ describe('cloud browser jobs', () => {
     expect(record?.views).toBe(30);
     await recovered.request(owner, input, 'close');
     expect(record).toBeUndefined();
+    expect(browser.close).toHaveBeenCalledOnce();
+  });
+
+  it('retries a transient handoff lookup on the same browser without changing the deadline', async () => {
+    const { owner, input, schedule, launch } = await reviewTab();
+    const page = await pausedPage(db, owner, input);
+    const send = vi.fn(async () => ({ active: true, handoffId: 'review' }))
+      .mockRejectedValueOnce(new Error('temporary failure'));
+    const detach = vi.fn(async () => {});
+    const browser = { close: vi.fn(), sessionId: () => 'original',
+      pages: async () => [{ createCDPSession: async () => ({ send, detach }) }] };
+    const connect = vi.fn(async () => browser);
+    const clear = vi.fn(async () => {});
+    const tabs = new TabController({ DB: db, BROWSER: {} as never }, schedule, launch as never, clear, connect as never);
+    const until = Date.now() + 60000;
+    await tabs.restore({ owner, input, pauseId: page!.pauseId, until, views: 2, browserId: 'original', handoffId: 'review' });
+    expect(await tabs.request(owner, input, 'status')).toEqual({ until, starting: false });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(detach).toHaveBeenCalledOnce();
+    expect(connect).toHaveBeenCalledOnce();
+    expect(launch).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+    await tabs.request(owner, input, 'close');
     expect(browser.close).toHaveBeenCalledOnce();
   });
 
