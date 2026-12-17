@@ -45,8 +45,19 @@ assert b"Example" in xml
 if app == "calc":
     assert b"=1+2" in xml and b"table:formula" not in xml
 if reopening:
-    assert b"Eavesy" in xml
+    assert b"Eavesy" in xml and b"After review" in xml
+    if app == "impress":
+        assert xml.count(b"<draw:page ") == 2
 else:
+    addition = "After review\t=1+2" if app == "calc" else "After review\nEavesy"
+    checkpoint = call("append", text=addition, row=2)
+    updated = zipfile.ZipFile(io.BytesIO(checkpoint)).read("content.xml")
+    assert b"After review" in updated and b"table:formula" not in updated
+    if app == "impress":
+        assert updated.count(b"<draw:page ") == 2
+        saved.write_bytes(checkpoint)
+        print(app, "saved")
+        sys.exit(0)
     if app == "calc":
         call("key", key="Down")
         call("key", key="Down")

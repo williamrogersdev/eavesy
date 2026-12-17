@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import uno
+from com.sun.star.awt import Point, Size
 
 # Hard ceiling independent of the worker, including during outages.
 signal.alarm(23 * 60)
@@ -23,6 +24,7 @@ profile.mkdir(parents=True, exist_ok=True)
 (profile / "registrymodifications.xcu").write_text("""<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry">
 <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item>
+<item oor:path="/org.openoffice.Office.Impress/Misc/NewDoc"><prop oor:name="AutoPilot" oor:op="fuse"><value>false</value></prop></item>
 </oor:items>""")
 subprocess.Popen(["soffice", "--norestore", "--nolockcheck", "--nofirststartwizard",
                   "--nodefault", "--nologo", "--accept=" + pipe])
@@ -47,6 +49,80 @@ def prop(name, value):
     return item
 
 
+def slide(content, first=False):
+    pages = document.getDrawPages()
+    index = 0 if first else pages.getCount()
+    page = pages.getByIndex(0) if first else pages.insertNewByIndex(index)
+    page.Width, page.Height = 28000, 15750
+    while page.getCount():
+        page.remove(page.getByIndex(0))
+
+    def block(x, y, w, h, color, text=None, size=14, bold=False):
+        shape = document.createInstance("com.sun.star.drawing.RectangleShape")
+        page.add(shape)
+        shape.setPosition(Point(x, y))
+        shape.setSize(Size(w, h))
+        shape.LineStyle = uno.Enum("com.sun.star.drawing.LineStyle", "NONE")
+        if text is None:
+            shape.FillColor = color
+            return
+        shape.FillStyle = uno.Enum("com.sun.star.drawing.FillStyle", "NONE")
+        shape.TextLeftDistance = 0
+        shape.TextRightDistance = 0
+        shape.TextVerticalAdjust = uno.Enum("com.sun.star.drawing.TextVerticalAdjust", "CENTER")
+        shape.String = text
+        cursor = shape.createTextCursor()
+        cursor.gotoEnd(True)
+        cursor.CharFontName = "Liberation Sans"
+        cursor.CharHeight = float(size)
+        cursor.CharColor = color
+        cursor.CharWeight = 150.0 if bold else 100.0
+        cursor.ParaAdjust = uno.Enum("com.sun.star.style.ParagraphAdjust", "LEFT")
+
+    title, *lines = content.split("\n")
+    ink, gold, cream = 0x103D3B, 0xFFB832, 0xF9F7F1
+    paper, foreground = (ink, cream) if first else (cream, ink)
+    block(0, 0, 28000, 15750, paper)
+    block(1700, 1450, 2500, 190, gold)
+    block(24800, 900, 1800, 1200, foreground, f"{index + 1:02}", 15, True)
+    block(1700, 2450, 24600, 3450, foreground, title, 34 if len(title) < 30 else 26, True)
+    for i, line in enumerate(lines):
+        y = 6050 + i * 2050
+        block(1750, y + 770, 300, 300, gold)
+        block(2650, y, 23600, 1860, foreground, line, 21 if len(line) < 48 else 17)
+    document.CurrentController.setCurrentPage(page)
+
+
+def append_step(text, row):
+    if path.suffix == ".odp":
+        slide(text)
+    elif path.suffix == ".ods":
+        sheet = document.Sheets.getByIndex(0)
+        values = text.split("\t")
+        cells = sheet.getCellRangeByPosition(0, row, len(values) - 1, row)
+        cells.setDataArray((tuple(values),))
+        document.CurrentController.select(cells)
+        for i, value in enumerate(values):
+            col = sheet.Columns.getByIndex(i)
+            col.Width = max(col.Width, min(9000, 270 * len(value)))
+    else:
+        heading, _, body = text.partition("\n")
+        cursor = document.Text.createTextCursor()
+        cursor.gotoEnd(False)
+        if document.Text.String:
+            cursor.String = "\r"
+            cursor.gotoEnd(False)
+        cursor.ParaStyleName = "Heading 1"
+        document.Text.insertString(cursor, heading, False)
+        if body:
+            cursor.gotoEnd(False)
+            document.Text.insertString(cursor, "\r", False)
+            cursor.gotoEnd(False)
+            cursor.ParaStyleName = "Text body"
+            document.Text.insertString(cursor, body.replace("\n", "\r"), False)
+        document.CurrentController.ViewCursor.gotoEnd(False)
+
+
 def prepare(body):
     global document, job, path
     if job:
@@ -54,15 +130,19 @@ def prepare(body):
             raise ValueError()
         return
     sheet = body["app"] == "calc"
-    path = Path.home() / ("Workspace.ods" if sheet else "Workspace.odt")
+    factory, extension = {"writer": ("swriter", "odt"), "calc": ("scalc", "ods"),
+                          "impress": ("simpress", "odp")}[body["app"]]
+    path = Path.home() / ("Workspace." + extension)
     if body.get("restore"):
         path.write_bytes(base64.b64decode(body["restore"], validate=True))
         # Never update linked data or run embedded macros on reopen.
         document = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, (
             prop("MacroExecutionMode", uno.Any("short", 0)), prop("UpdateDocMode", uno.Any("short", 0))))
     else:
-        document = desktop.loadComponentFromURL("private:factory/" + ("scalc" if sheet else "swriter"), "_blank", 0, ())
-        if sheet:
+        document = desktop.loadComponentFromURL("private:factory/" + factory, "_blank", 0, (prop("AsTemplate", False),))
+        if body["app"] == "impress":
+            slide(body["content"], True)
+        elif sheet:
             table = document.Sheets.getByIndex(0)
             rows = [row.split("\t") for row in body["content"].split("\n")]
             width = max(map(len, rows))
@@ -96,7 +176,9 @@ def perform(body):
     if not job or body["id"] != job:
         raise ValueError()
     op = body["op"]
-    if op in ("save", "prepare"):
+    if op == "append":
+        append_step(body["text"], body["row"])
+    if op in ("save", "prepare", "append"):
         document.store()
         if path.stat().st_size > 1024 * 1024:
             raise ValueError()
@@ -133,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = perform(payload)
         except Exception as exc:
-            print(type(exc).__name__, flush=True)
+            print(type(exc).__name__, getattr(exc.__traceback__.tb_next, "tb_lineno", None), flush=True)
             self.send_error(400)
             return
         self.send_response(200)

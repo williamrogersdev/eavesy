@@ -270,3 +270,83 @@ describe('Approved cloud research', () => {
     } finally { registry.mockRestore(); }
   });
 });
+
+describe('Reviewed cloud edits', () => {
+  const deck = { ...draft, app: 'impress', content: 'Weekly update\nResearch', steps: ['Sources\nTwo sites', 'Next steps\nReview'] } as const;
+  const propose = () => ({ ...deck, steps: [...deck.steps] });
+
+  it('requires explicit review, checkpoints each edit and limits agent status to progress', async () => {
+    const { machine, fetch, make, data } = setup();
+    const { id } = await (await machine.handle(propose())).json<ComputerView>();
+    expect((await machine.handle({ op: 'start', id })).status).toBe(409);
+    await machine.alarm();
+    expect(fetch).not.toHaveBeenCalled();
+    await machine.handle({ op: 'run', id });
+    await machine.alarm();
+    expect((await machine.handle({ op: 'run', id })).status).toBe(409);
+    expect((await machine.handle({ op: 'type', text: 'test', id })).status).toBe(409);
+    await machine.alarm();
+    const status = async () => (await machine.handle({ op: 'status', connection: 'agent', id })).json();
+    expect(await status()).toEqual({ id, state: 'ready', saved: true, phase: 'running', completed: 1, total: 2 });
+    await machine.handle({ op: 'pause', id });
+    const restarted = make();
+    await restarted.alarm();
+    expect(await status()).toMatchObject({ phase: 'paused', completed: 1 });
+    expect((await restarted.handle({ op: 'key', key: 'Return', id })).status).toBe(409);
+    await restarted.handle({ op: 'resume', id });
+    await restarted.alarm();
+    expect(await status()).toMatchObject({ phase: 'complete', completed: 2 });
+    expect(fetch.mock.calls.map(call => JSON.parse(call[1].body).op)).toEqual(['prepare', 'append', 'save', 'append']);
+    const download = await restarted.handle({ op: 'download', id });
+    expect(download.headers.get('content-type')).toContain('opendocument.presentation');
+    expect(download.headers.get('content-disposition')).toContain('.odp');
+    expect((data.get('job') as ComputerView).saved).toBeTruthy();
+    expect((await restarted.handle({ op: 'type', text: 'manual', id })).status).toBe(200);
+  });
+
+  it('stops permanently on takeover and does not rerun after reopening', async () => {
+    const { machine, fetch } = setup();
+    const { id } = await (await machine.handle({ ...draft, steps: ['Example\tTwo'] })).json<ComputerView>();
+    await machine.handle({ op: 'run', id });
+    await machine.alarm();
+    await machine.handle({ op: 'takeover', id });
+    expect((await machine.handle({ op: 'resume', id })).status).toBe(409);
+    await machine.handle({ op: 'sleep', id });
+    await machine.handle({ op: 'start', id });
+    await machine.alarm();
+    await machine.alarm();
+    expect(fetch.mock.calls.some(call => JSON.parse(call[1].body).op === 'append')).toBe(false);
+  });
+
+  it('keeps the prior file when the result of an edit is uncertain', async () => {
+    const { machine, fetch, make } = setup();
+    const { id } = await (await machine.handle(propose())).json<ComputerView>();
+    await machine.handle({ op: 'run', id });
+    await machine.alarm();
+    const before = await (await machine.handle({ op: 'download', id })).arrayBuffer();
+    fetch.mockRejectedValueOnce(new Error('lost reply'));
+    await machine.alarm();
+    const next = make();
+    await next.alarm();
+    expect(await (await next.handle({ op: 'current' })).json()).toMatchObject({
+      state: 'sleeping', workflow: { phase: 'interrupted', completed: 0 },
+    });
+    expect(await (await next.handle({ op: 'download', id })).arrayBuffer()).toEqual(before);
+    await next.handle({ op: 'recover', id });
+    await next.alarm();
+    await next.alarm();
+    expect(fetch.mock.calls.filter(call => JSON.parse(call[1].body).op === 'append')).toHaveLength(1);
+  });
+
+  it('rejects malformed or oversized edits and never silently turns them into plain drafts', async () => {
+    const { machine } = setup();
+    for (const steps of [[], [''], Array(25).fill('test'), ['A'.repeat(45)], ['1\n2\n3\n4\n5\n6']]) {
+      expect((await machine.handle({ ...propose(), steps })).status).toBe(400);
+    }
+    for (const steps of [['a\nb'], ['é'.repeat(30000)], [Array(25).fill('A').join('\t')]]) {
+      expect((await machine.handle({ ...draft, steps })).status).toBe(400);
+    }
+    expect(validDraft('impress', 'Title\nOne\nTwo')).toBe(true);
+    expect(validDraft('impress', 'Title\n\t')).toBe(false);
+  });
+});

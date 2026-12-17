@@ -2081,7 +2081,8 @@ describe('desktop delegation', () => {
       }), env);
       return (await response.json<{ result: {isError?: boolean; content: {text: string}[]} }>()).result;
     };
-    const draft = { app: 'writer', content: 'Hello' };
+    const draft = { app: 'impress', content: 'Kickoff', steps: ['Agenda\nMeet the team', 'Next steps'] };
+    expect((await invoke(token, 'cloud_computer_propose', { ...draft, steps: ['a'.repeat(45)] })).isError).toBe(true);
     expect((await invoke(reader.token, 'cloud_computer_propose', draft)).isError).toBe(true);
     expect(requests).toHaveLength(0);
     const proposal = await invoke(token, 'cloud_computer_propose', draft);
@@ -2159,6 +2160,24 @@ describe('desktop delegation', () => {
     expect(await count('computer-start')).toBe(1);
     expect((await approve()).status).toBe(429);
     expect(await count('computer-start')).toBe(1);
+  });
+
+  it('accepts a reviewed slide deck and charges one start for the stored edits', async () => {
+    const post = (ComputerRoute.options as unknown as { server: { handlers: Record<string, RouteHandler> } }).server.handlers.POST;
+    const request = (body: object) => post({ request: new Request('https://eavesy.test/api/computer', {
+      method: 'POST', headers: { origin: 'https://eavesy.test', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }), params: {} });
+    const send = vi.spyOn(desktopService, 'computer').mockImplementation(async () =>
+      Response.json({}) as unknown as Awaited<ReturnType<typeof desktopService.computer>>);
+    const deck = { op: 'propose', app: 'impress', content: 'Kickoff', steps: ['Overview', 'Goals'] };
+    expect((await request(deck)).status).toBe(200);
+    expect(send.mock.calls[0][2]).toEqual({ ...deck, connection: null });
+    const id = crypto.randomUUID();
+    expect((await request({ op: 'run', id, steps: ['Changed'] })).status).toBe(200);
+    expect(send.mock.calls[1][2]).toEqual({ op: 'run', id });
+    for (let i = 0; i < 3; i++) expect((await request({ op: 'start', id })).status).toBe(200);
+    expect((await request({ op: 'run', id })).status).toBe(429);
   });
 
   it('refunds stale starts, but keeps charges for accepted launches and ambiguous failures', async () => {

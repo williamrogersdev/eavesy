@@ -1,8 +1,8 @@
 import type { BrowserRun } from '@cloudflare/workers-types';
 import { beginResearch, researchHeader, researchRows, researchSource, unreadable } from '../src/server/research-sheet';
-import { validDraft, type ComputerRequest, type ComputerView, type Control } from '../src/lib/cloud-computer';
+import { officeFiles, validSteps, validDraft, type ComputerRequest, type ComputerView, type Control } from '../src/lib/cloud-computer';
 
-type Job = ComputerView & { connection: string | null; parts: number; startBy: number; reading?: boolean; recovered?: boolean };
+type Job = ComputerView & { applying?: boolean; connection: string | null; parts: number; startBy: number; reading?: boolean; recovered?: boolean };
 const minute = 60_000;
 const day = 1440 * minute;
 const unavailable = () => Response.json({ error: 'Refresh the cloud computer and try again.' }, { status: 409 });
@@ -13,7 +13,7 @@ const snapshotLimit = 1024 * 1024;
 function view(job?: Job) {
   if (!job) return Response.json(null);
   const { id, app, content, agent, state, until, expires, saved } = job;
-  return Response.json({ id, app, content, agent, state, until, expires, saved, recoverUntil: job.recoverUntil, research: job.research });
+  return Response.json({ id, app, content, agent, state, until, expires, saved, recoverUntil: job.recoverUntil, research: job.research, workflow: job.workflow });
 }
 
 export class ComputerController {
@@ -46,7 +46,8 @@ export class ComputerController {
     changes.job = job;
     const next = job.state === 'researching' ? Date.now() + (job.reading ? 45000 : 1000) :
       job.state === 'starting' ? Date.now() + 1000 :
-      job.state === 'ready' ? Math.min(job.until, Date.now() + minute) : job.expires;
+      job.state === 'ready' ? Math.min(job.until, Date.now() +
+        (job.workflow?.phase === 'running' ? (job.applying ? 25000 : 2000) : minute)) : job.expires;
     await this.store.setAlarm(Math.min(next, job.expires));
     await this.store.put(changes);
     for (let i = job.parts; i < oldParts; i++) await this.store.delete(part(i));
@@ -60,7 +61,7 @@ export class ComputerController {
     return new Blob(parts as ArrayBuffer[]).arrayBuffer();
   }
 
-  private async remote(job: Job, input: Control | { op: 'prepare'; app: string; content: string; restore?: string }) {
+  private async remote(job: Job, input: Control | { op: 'append'; text: string; row: number } | { op: 'prepare'; app: string; content: string; restore?: string }) {
     if (!this.host.running || Date.now() >= job.until) throw new Error('Desktop not running');
     const response = await this.host.getTcpPort(8080).fetch('http://desktop/', {
       method: 'POST', body: JSON.stringify({ ...input, id: job.id }), signal: AbortSignal.timeout(15000),
@@ -79,6 +80,10 @@ export class ComputerController {
     // time window. Never replay an input or restart from a status request.
     job.recoverUntil = lost && !job.recovered && job.saved && job.until > Date.now() + 90000
       ? job.until : undefined;
+    if (job.workflow?.phase === 'running') {
+      job.workflow.phase = job.applying ? 'interrupted' : 'paused';
+    }
+    job.applying = false;
     job.state = job.saved ? 'sleeping' : 'failed';
     job.until = 0;
     await this.commit(job);
@@ -133,6 +138,29 @@ export class ComputerController {
     await this.commit(job);
   }
 
+  // Persist the claim before editing. A lost reply leaves the last good
+  // checkpoint intact. Never guess whether a native edit was committed.
+  private async append(job: Job) {
+    const plan = job.workflow!;
+    if (job.applying) return this.suspend(job, true);
+    job.applying = true;
+    await this.commit(job);
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await this.remote(job, {
+        op: 'append', text: plan.steps[plan.completed], row: job.content.split('\n').length + plan.completed,
+      });
+      if (bytes.byteLength > snapshotLimit || bytes.byteLength < 4) throw new Error('Invalid checkpoint');
+    } catch {
+      if (job.applying) await this.suspend(job, true);
+      return;
+    }
+    job.applying = false;
+    plan.completed++;
+    if (plan.completed === plan.steps.length) plan.phase = 'complete';
+    await this.commit(job, bytes);
+  }
+
   async alarm() {
     const job = await this.current();
     if (!job) return;
@@ -156,8 +184,10 @@ export class ComputerController {
         file = await this.remote(job, { op: 'prepare', app: job.app, content: job.content, restore });
       } catch { return; }
       job.state = 'ready';
+      if (job.workflow?.phase === 'pending') job.workflow.phase = 'running';
       await this.commit(job, file);
     } else if (job.state === 'ready') {
+      if (job.workflow?.phase === 'running') return this.append(job);
       await this.store.setAlarm(Math.min(job.until, Date.now() + minute));
       try { await this.commit(job, await this.remote(job, { op: 'save' })); }
       catch { /* Keep the previous checkpoint and retry at the next alarm. */ }
@@ -178,7 +208,10 @@ export class ComputerController {
       const app = input.op === 'plan' ? 'calc' : input.app;
       const content = input.op === 'plan' ? researchHeader(input.source) : input.content;
       if (!validDraft(app, content)) return error('Check the document size and format.');
-      const draft: Job = { id: crypto.randomUUID(), content, app, research, agent: !!input.connection,
+      const steps = input.op === 'propose' ? input.steps : undefined;
+      if (steps !== undefined && !validSteps(app, content, steps)) return error('Check the proposed edits.');
+      const draft: Job = { id: crypto.randomUUID(), content, app, research,
+        workflow: steps && { steps, completed: 0, phase: 'pending' }, agent: !!input.connection,
         connection: input.connection, state: 'review', expires: Date.now() + 60 * minute, saved: 0, until: 0, parts: 0, startBy: 0 };
       await this.commit(draft);
       return input.connection ? Response.json({ id: draft.id, state: draft.state }) : view(draft);
@@ -191,16 +224,18 @@ export class ComputerController {
         return Response.json({ id: job.id, state: 'withdrawn' });
       }
       const progress = job.research;
-      return Response.json({ id: job.id, state: job.state, saved: !!job.saved, ...(progress && {
+      return Response.json({ id: job.id, state: job.state, saved: !!job.saved, ...(job.workflow && {
+        phase: job.workflow.phase, completed: job.workflow.completed, total: job.workflow.steps.length,
+      }), ...(progress && {
         completed: progress.completed, total: progress.total, failed: progress.failed, rows: progress.rows,
       }) });
     }
     if (input.op === 'discard') { await this.clear(); return view(); }
     if (input.op === 'download' && job.saved) {
-      const calc = job.app === 'calc';
+      const file = officeFiles[job.app];
       return new Response(await this.read(job), { headers: {
-        'content-type': 'application/vnd.oasis.opendocument.' + (calc ? 'spreadsheet' : 'text'),
-        'content-disposition': 'attachment; filename="Eavesy.' + (calc ? 'ods' : 'odt') + '"',
+        'content-type': 'application/vnd.oasis.opendocument.' + file.mime,
+        'content-disposition': 'attachment; filename="Eavesy.' + file.extension + '"',
       } });
     }
     if (job.research && job.state === 'review') {
@@ -228,7 +263,9 @@ export class ComputerController {
       await this.commit(job);
       return view(job);
     }
-    if (input.op === 'start' && ['review', 'sleeping', 'failed'].includes(job.state)) {
+    const reviewed = job.state === 'review' && !!job.workflow;
+    if ((input.op === 'run') !== reviewed && (input.op === 'start' || input.op === 'run')) return unavailable();
+    if ((input.op === 'start' || input.op === 'run') && ['review', 'sleeping', 'failed'].includes(job.state)) {
       if (this.host.running) await this.host.destroy();
       const now = Date.now();
       if (job.state === 'review') job.expires = now + day;
@@ -242,6 +279,18 @@ export class ComputerController {
       return view(job);
     }
     if (job.state !== 'ready') return unavailable();
+    const plan = job.workflow;
+    if (plan && (plan.phase === 'running' || plan.phase === 'paused')) {
+      if (job.applying) return unavailable();
+      if (input.op === 'pause' && plan.phase === 'running') plan.phase = 'paused';
+      else if (input.op === 'resume' && plan.phase === 'paused') plan.phase = 'running';
+      else if (input.op === 'takeover') plan.phase = 'stopped';
+      else if (input.op !== 'frame') return unavailable();
+      if (input.op !== 'frame') {
+        await this.commit(job);
+        return view(job);
+      }
+    }
     if (input.op === 'save' || input.op === 'sleep') {
       let file: ArrayBuffer;
       try { file = await this.remote(job, { op: 'save' }); }
