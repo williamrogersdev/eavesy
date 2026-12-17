@@ -2063,8 +2063,8 @@ describe('desktop delegation', () => {
     await testEnv.DB.prepare("DELETE FROM rate_limits WHERE key GLOB 'computer-*:user_mcp:*' OR key GLOB 'browser-runs:user_mcp:*'").run();
   });
 
-  it('exposes only proposal, status and withdrawal for a write connection', async () => {
-    const { token, id } = await mint(['write']);
+  it.each(['workspace', 'write'])('exposes only proposal, status and withdrawal for %s', async scope => {
+    const { token, id } = await mint([scope]);
     const reader = await mint();
     const env = mcpEnv();
     const job = crypto.randomUUID();
@@ -2100,8 +2100,8 @@ describe('desktop delegation', () => {
     expect(await testEnv.DB.prepare("SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'computer-propose:%'").first('n')).toBe(0);
   });
 
-  it('normalizes an MCP research plan, rejects mixed sources and returns counts without cell contents', async () => {
-    const agent = await mint(['write']);
+  it.each(['workspace', 'write'])('normalizes %s research, rejects mixed sources and returns counts without cells', async scope => {
+    const agent = await mint([scope]);
     const reader = await mint();
     const env = mcpEnv();
     const job = crypto.randomUUID();

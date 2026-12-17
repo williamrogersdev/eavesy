@@ -52,7 +52,9 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
       const token = isRecord(created) ? optionalString(created.token) : undefined;
       if (!serverUrl || !token) throw new Error('Server returned an invalid key');
       setConfig(mcpClientConfig(serverUrl, token));
-      setKey(token);
+      // Only library keys can use the REST API. Keep the issued permission
+      // independent of the dropdown selection for the next key.
+      setKey(access === 'workspace' ? null : token);
       setShownId(isRecord(created) ? optionalString(created.id) ?? null : null);
       setCopied(false);
       // The key exists by now: a failed refresh only leaves the list out of date.
@@ -139,7 +141,7 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
               For the API, send <code className="font-mono">Authorization: Bearer {key}</code>.{' '}
               <a href={`${MCP_URL}/v1/openapi.json`} className="underline">OpenAPI spec</a>
             </p>
-          ) : null}
+          ) : <p className="mt-2 text-xs">This key connects cloud workspace tools over MCP. Your library stays private.</p>}
           <p aria-live="polite" className="sr-only">{copied ? 'Copied to clipboard.' : ''}</p>
         </AppAlert>
       ) : null}
