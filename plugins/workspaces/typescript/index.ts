@@ -62,6 +62,19 @@ function valid(job: Job) {
   return job.kind.startsWith("cloud_");
 }
 
+function backoff(signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 10000);
+    signal?.addEventListener("abort", done, { once: true });
+    if (signal?.aborted) done();
+  });
+}
+
 export class Workspace {
   constructor(private calls: { local?: Call; cloud?: Call }) {}
   private call(remote: boolean, name: string, args: Data) {
@@ -194,19 +207,26 @@ export class Workspace {
         if (last && job.kind === "browser" && typeof last.cursor === "string")
           state = await this.browser(job, "wait", { after: last.cursor });
         else {
-          if (last) await new Promise((resolve) => setTimeout(resolve, 10000));
+          if (last) await backoff(signal);
           if (signal?.aborted) return;
           state = await this.observe(job);
         }
         failures = 0;
       } catch (e) {
-        if (!(e instanceof TypeError) || ++failures > 2) throw e;
-        await new Promise((resolve) => setTimeout(resolve, 10000));
+        const transient =
+          e instanceof Error &&
+          (e.name === "TimeoutError" ||
+            (e instanceof TypeError &&
+              /fetch failed|network error|failed to fetch/i.test(e.message)));
+        if (!transient || ++failures > 2) throw e;
+        await backoff(signal);
         continue;
       }
       if (signal?.aborted) return;
       if (state.unchanged || JSON.stringify(last) === JSON.stringify(state))
         continue;
+      if (typeof state.state !== "string")
+        throw Error("Invalid workspace status");
       last = state;
       yield state;
       if (

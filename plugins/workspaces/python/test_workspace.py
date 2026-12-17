@@ -57,3 +57,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         client = Workspace(local=local)
         change = await client.changes({"kind": "browser", "id": ID}, {"untrustedPage": old})
         self.assertEqual(change["untrustedPatch"], {"base": "a", "revision": "b", "length": 0, "controls": []})
+
+    async def test_invalid_status(self):
+        async def local(name, args):
+            return {"job": ID}
+        client = Workspace(local=local)
+        with self.assertRaisesRegex(ValueError, "Invalid workspace status"):
+            await client.events({"id": ID, "kind": "browser"}).__anext__()

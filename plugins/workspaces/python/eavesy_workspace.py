@@ -145,6 +145,8 @@ class Workspace:
                 continue
             if state.get("unchanged") or state == last:
                 continue
+            if not isinstance(state.get("state"), str):
+                raise ValueError("Invalid workspace status")
             last = state
             yield state
             if state["state"] in ("disconnected", "dismissed", "declined", "withdrawn", "stopped", "failed",

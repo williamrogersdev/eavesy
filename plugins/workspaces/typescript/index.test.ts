@@ -86,3 +86,20 @@ test("patches omit repeated text and describe removed controls", async () => {
     untrustedPatch: { base: "a", revision: "b", length: 1, controls: [] },
   });
 });
+
+test("aborting during a cloud delay stops the next read", async () => {
+  const signal = new AbortController();
+  let calls = 0;
+  const api = new Workspace({
+    cloud: async () => {
+      calls++;
+      return { state: "running" };
+    },
+  });
+  const stream = api.events({ kind: "cloud_browser", id }, signal.signal);
+  await stream.next();
+  const next = stream.next();
+  signal.abort();
+  expect((await next).done).toBe(true);
+  expect(calls).toBe(1);
+});
