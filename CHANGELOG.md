@@ -6,6 +6,23 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-17 - desktop
+
+### Added
+
+- Mac app: monitor and control approved cloud work from the Mac menu bar ([#596](https://github.com/williamrogersdev/eavesy/pull/596))
+- Mac app: prepare cloud research and documents from a paired Mac ([#595](https://github.com/williamrogersdev/eavesy/pull/595))
+- Mac app: route explicit voice and text workspace commands directly to Do ([#594](https://github.com/williamrogersdev/eavesy/pull/594))
+- Mac app: queue isolated workspace tasks from voice and chat ([#593](https://github.com/williamrogersdev/eavesy/pull/593))
+- Mac app: offer an opt-in workspace-only connection for local agents ([#578](https://github.com/williamrogersdev/eavesy/pull/578))
+- Mac app: delegate reviewed agent tasks to a dedicated virtual Mac ([#577](https://github.com/williamrogersdev/eavesy/pull/577))
+- Mac app: send Do drafts to a dedicated virtual Mac ([#569](https://github.com/williamrogersdev/eavesy/pull/569))
+- Mac app: run reviewed browser workspaces in the background and accept local MCP proposals ([#568](https://github.com/williamrogersdev/eavesy/pull/568))
+
+### Fixed
+
+- Mac app: drain guest output asynchronously and bound shutdown ([#571](https://github.com/williamrogersdev/eavesy/pull/571))
+
 ## [0.25.1] - 2026-12-17 - desktop
 
 The same app as 0.25.0, which was built but never reached Mac users: its
