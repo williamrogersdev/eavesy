@@ -26,7 +26,7 @@ Enter a draft and up to 24 edits, separated by blank lines. A connected agent ca
 
 Check the entire sequence and select **Run approved edits**. You can disconnect. Each step updates the saved file. Use **Watch edits** to follow along. **Pause edits** waits for the current edit to finish. Resume continues at the next edit. **Stop edits and take over** ends the sequence and unlocks manual input. Stop does not undo completed edits.
 
-Status includes `phase`, `completed` and `total`. Only `complete` confirms every edit was saved. If the desktop disconnects between edits, reopen and resume the paused sequence. If the outcome of a step is uncertain the phase becomes `interrupted`. Check the last saved file and continue manually. The service never replays uncertain steps.
+Status includes `phase`, `completed` and `total`. Only `complete` confirms every edit was saved. If the desktop disconnects between edits, reopen and resume the paused sequence. If the outcome of a step is uncertain the phase becomes `interrupted`. Recover or reopen the saved document. Choose **Watch edits** and check the restored file. **Continue from edit** retries the first unsaved edit and finishes the sequence. You can also stop and take over. Older interrupted jobs may require manual completion. An uncertain edit never runs again without your decision.
 
 ## Work on the desktop
 

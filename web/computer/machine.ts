@@ -83,6 +83,11 @@ export class ComputerController {
     if (job.workflow?.phase === 'running') {
       job.workflow.phase = job.applying ? 'interrupted' : 'paused';
     }
+    // Only a discarded process with an intact pre-edit file may offer a
+    // retry. Older interrupted jobs may already have manual changes.
+    if (job.workflow?.phase === 'interrupted' && job.saved && (job.applying || job.workflow.recoveryId)) {
+      job.workflow.recoveryId = crypto.randomUUID();
+    }
     job.applying = false;
     job.state = job.saved ? 'sleeping' : 'failed';
     job.until = 0;
@@ -280,12 +285,18 @@ export class ComputerController {
     }
     if (job.state !== 'ready') return unavailable();
     const plan = job.workflow;
-    if (plan && (plan.phase === 'running' || plan.phase === 'paused')) {
+    if (plan && (plan.phase === 'running' || plan.phase === 'paused' || plan.recoveryId)) {
       if (job.applying) return unavailable();
       if (input.op === 'pause' && plan.phase === 'running') plan.phase = 'paused';
       else if (input.op === 'resume' && plan.phase === 'paused') plan.phase = 'running';
-      else if (input.op === 'takeover') plan.phase = 'stopped';
-      else if (input.op !== 'frame') return unavailable();
+      else if (input.op === 'continue' && plan.phase === 'interrupted' &&
+          plan.recoveryId && input.recoveryId === plan.recoveryId) {
+        plan.phase = 'running';
+        delete plan.recoveryId;
+      } else if (input.op === 'takeover') {
+        plan.phase = 'stopped';
+        delete plan.recoveryId;
+      } else if (input.op !== 'frame') return unavailable();
       if (input.op !== 'frame') {
         await this.commit(job);
         return view(job);

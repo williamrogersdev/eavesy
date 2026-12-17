@@ -16,6 +16,7 @@ export const officeFiles = {
   impress: { label: 'Impress', extension: 'odp', mime: 'presentation', unit: 'Slide' },
 } as const;
 export type OfficeWorkflow = {
+  recoveryId?: string;
   steps: string[];
   completed: number;
   phase: 'pending' | 'running' | 'paused' | 'stopped' | 'complete' | 'interrupted';
@@ -36,7 +37,7 @@ export type ComputerView = {
 };
 export type Control = { op: 'frame' | 'save' } | { op: 'click'; x: number; y: number } |
   { op: 'type'; text: string } | { op: 'key'; key: string };
-export type OwnerCommand = Control | { op: 'run' | 'takeover' | 'recover' | 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
+export type OwnerCommand = Control | { op: 'continue'; recoveryId: string } | { op: 'run' | 'takeover' | 'recover' | 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
 export type ComputerRequest =
   | { op: 'plan'; source: ResearchSource; connection: string | null }
   | { op: 'propose'; app: OfficeApp; content: string; steps?: string[]; connection: string | null }

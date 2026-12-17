@@ -38,7 +38,7 @@ function Draft({ job }: { job: ComputerView }) {
 }
 
 function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<void> }) {
-  const locked = job.workflow?.phase === 'running' || job.workflow?.phase === 'paused';
+  const locked = !!job.workflow?.recoveryId || job.workflow?.phase === 'running' || job.workflow?.phase === 'paused';
   const [frame, setFrame] = useState('');
   const [message, setMessage] = useState('');
   const [text, setText] = useState('');
@@ -158,7 +158,8 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
   const steps = extra.trim() ? extra.trim().split(/\n[ \t]*\n+/) : undefined;
   const valid = validDraft(app, draft) && (!steps || validSteps(app, draft, steps));
   const phase = job?.workflow?.phase;
-  const automated = phase === 'running' || phase === 'paused';
+  const recoveryId = job?.workflow?.recoveryId;
+  const automated = !!recoveryId || phase === 'running' || phase === 'paused';
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState<string>();
   const section = useRef<HTMLElement>(null);
@@ -268,12 +269,16 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
       {job.workflow && <div className="grid min-w-0 gap-2">
         <strong role="status">{phase === 'pending' ? `Review all ${job.workflow.steps.length} edits before starting` :
           `${job.workflow.completed} of ${job.workflow.steps.length} edits saved · ${phase}`}</strong>
-        {phase === 'interrupted' && <p role="alert">An edit was interrupted. The last saved copy is available. Check it before continuing manually.</p>}
+        {phase === 'interrupted' && <p role="alert">Edit {job.workflow.completed + 1} was interrupted. {recoveryId
+          ? job.state === 'ready'
+            ? 'Check the restored file in Watch edits. Continue to retry this edit and finish the sequence, or take over to work manually.'
+            : 'Open the last saved copy to review it. Edits stay stopped until you choose to continue.'
+          : 'Check the saved copy before continuing manually.'}</p>}
         {automated && <progress aria-label="Saved edits" className="w-full" value={job.workflow.completed} max={job.workflow.steps.length} />}
         <ol aria-label="Planned edits" className="max-h-72 overflow-auto rounded-lg border border-ev-line">
           {job.workflow.steps.map((step, i) => <li key={i} className="border-b border-ev-line p-3 last:border-0">
             <strong>{officeFiles[job.app].unit} {i + 1 + (job.app === 'impress' ? 1 : job.app === 'calc' ? job.content.split('\n').length : 0)}
-              {i < (job.workflow?.completed ?? 0) ? ' · Saved' : phase === 'running' && i === job.workflow?.completed ? ' · Next' : ''}</strong>
+              {i < (job.workflow?.completed ?? 0) ? ' · Saved' : (phase === 'running' || recoveryId) && i === job.workflow?.completed ? ' · Next' : ''}</strong>
             <pre className="whitespace-pre-wrap break-words text-xs">{step}</pre>
           </li>)}
         </ol>
@@ -293,8 +298,10 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
         {job.state === 'review' && job.workflow && <button disabled={busy} className={primary}
           onClick={() => void run({ op: 'run' }, job)}>Run approved edits</button>}
         {job.state === 'ready' && automated && <>
-          <button className={secondary} disabled={busy} onClick={() => void run({ op: phase === 'running' ? 'pause' : 'resume' }, job)}>
-            {phase === 'running' ? 'Pause edits' : 'Resume edits'}</button>
+          {recoveryId ? <button className={primary} disabled={busy} onClick={() => void run({ op: 'continue', recoveryId }, job)}>
+            Continue from edit {(job.workflow?.completed ?? 0) + 1}</button>
+            : <button className={secondary} disabled={busy} onClick={() => void run({ op: phase === 'running' ? 'pause' : 'resume' }, job)}>
+              {phase === 'running' ? 'Pause edits' : 'Resume edits'}</button>}
           <button className={secondary} disabled={busy} onClick={() => void run({ op: 'takeover' }, job)}>Stop edits and take over</button>
         </>}
         {!job.recoverUntil && ((job.state === 'review' && !job.research && !job.workflow) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}

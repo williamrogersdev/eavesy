@@ -17,6 +17,7 @@ const requestSchema = z.union([
   z.object({ op: z.literal('propose'), app: z.enum(officeApps), content: z.string().max(60000),
     steps: z.array(z.string().max(60000)).min(1).max(24).optional() }),
   z.object({ id, op: z.enum(['run', 'takeover', 'recover', 'research', 'pause', 'resume', 'start', 'sleep', 'save', 'frame', 'discard', 'download']) }),
+  z.object({ id, op: z.literal('continue'), recoveryId: id }),
   z.object({ id, op: z.literal('click'), x: z.number().int().min(0).max(1279), y: z.number().int().min(0).max(799) }),
   z.object({ id, op: z.literal('key'), key: z.enum(officeKeys) }),
   z.object({ id, op: z.literal('type'), text: z.string().min(1).max(500).refine(text => !/[\p{Cc}\p{Bidi_Control}]/u.test(text)) }),
