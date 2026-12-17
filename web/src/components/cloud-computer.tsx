@@ -140,6 +140,8 @@ function Research({ job }: { job: ComputerView }) {
         <p className="break-all">{job.state === 'paused' ? 'Paused' : 'Checking'} · {pages ? source.urls[completed] : categories[source.category]}</p>
         <p>{total > 1 && 'Pause takes effect between sources. '}Discard stops future work and removes the results.</p>
       </>}
+      {completed < total && job.state !== 'paused' && job.state !== 'researching' &&
+        <p role="status">Partial spreadsheet. Research stopped before checking every source.</p>}
       {!!failed && <p role="alert">Some sources were unavailable. Failed checks are labeled in the sheet.</p>}
       {completed === total && !failed && !rows && <p>No matching registrations. The spreadsheet contains the column headers only.</p>}
       {!!completed && <details><summary className="cursor-pointer">Preview collected rows</summary><Draft job={job} /></details>}

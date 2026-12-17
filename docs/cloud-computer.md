@@ -6,7 +6,15 @@ Use Talk to Eavesy or chat on a build with cloud computer support. Try “Find 5
 
 Click **Open cloud computer** in the conversation to review the draft, or open [Cloud browser](https://eavesy.com/app/browser) on a device signed in to the same account. You can also ask for a spreadsheet of up to 50 public HTTPS pages, a Writer document, a Calc sheet or an Impress deck. Only send material you want stored in your account. The assistant can prepare a draft, read progress and withdraw an unapproved request. It cannot approve the draft, see the desktop or download files.
 
-Say “Check my last cloud task” or “Withdraw my last cloud request” in the same conversation. Withdrawal only applies while waiting for review. Once approved, manage the task on the website. Cloud work continues if the app closes. After clearing the conversation, restarting or pairing again, use the website to find earlier work. The Mac can make six proposals per hour within the shared limit of twelve agent proposals per account.
+Say “Check my last cloud task” or “Withdraw my last cloud request” in the same conversation. Withdrawal only applies while waiting for review. Once approved, manage the task on the website or from the Mac menu bar. Cloud work continues if the app closes. After clearing the conversation, restarting or pairing again, use the website to find earlier work. The Mac can make six proposals per hour within the shared limit of twelve agent proposals per account.
+
+## Follow progress from your Mac
+
+Right-click the Eavesy icon in the menu bar. For a request made through this Mac’s current pairing, the menu shows the activity and counts without the document text or URLs. Choose **Review cloud request** to approve it on the website. Choose **Watch and control** to open a running desktop. Requests made on the website or by another agent stay on the website.
+
+- Pause or resume a list of pages between sources. **Finish with collected rows** skips the remaining pages and starts the approved spreadsheet. The original page count stays visible.
+- Pause or resume approved edits between steps. **Stop remaining edits** keeps saved changes and ends the sequence.
+- Progress normally updates every six seconds during work. Check the resulting status before assuming a change took effect. **Hide cloud progress** leaves the job running and stops updates until you open **Cloud computer**, ask for status or relaunch Eavesy.
 
 ## Work on the website
 

@@ -406,3 +406,51 @@ describe('Reviewed cloud edits', () => {
     expect(validDraft('impress', 'Title\n\t')).toBe(false);
   });
 });
+
+describe('Native cloud menu controls', () => {
+  const connection = 'assistant-fixture';
+  const tray = { op: 'tray', connection } as const;
+  it('pauses and resumes approved edits, stops at a checkpoint and never grants owner controls', async () => {
+    const { machine, host, data } = setup();
+    const { id } = await (await machine.handle({ ...draft, connection, steps:['two','three'] })).json<ComputerView>();
+    const action = (name: import('../../src/lib/cloud-computer').TrayControl) =>
+      machine.handle({ ...tray, control: { id, action:name } });
+    expect((await action('resumeEdits')).status).toBe(409);
+    expect((await machine.handle({ ...tray, connection:'assistant-another' })).status).toBe(204);
+    expect(host.start).not.toHaveBeenCalled();
+    await machine.handle({ op:'run', id });
+    await machine.alarm();
+    await machine.alarm();
+    expect((await machine.handle({ ...tray, control:{ id:crypto.randomUUID(), action:'stopEdits' } })).status).toBe(409);
+    expect(await (await action('pauseEdits')).json()).toEqual({ id, kind:'calc', saved:true, state:'ready', phase:'paused', completed:1, total:2 });
+    await machine.alarm();
+    expect((await action('resumeEdits')).ok).toBe(true);
+    expect((await action('resumeEdits')).status).toBe(409);
+    expect((await action('stopEdits')).ok).toBe(true);
+    await machine.alarm();
+    expect((data.get('job') as ComputerView).workflow).toMatchObject({ phase:'stopped', completed:1 });
+    expect((await action('resumeEdits')).status).toBe(409);
+  });
+
+  it('can finish approved research early while preserving source counts and the collected rows', async () => {
+    const quickAction = vi.fn(async () => Response.json({ success:true, result:'Reviewed source' }));
+    const { machine, make, fetch } = setup({ quickAction } as never);
+    const source = { urls:['https://example.org/one','https://example.org/two'] };
+    const { id } = await (await machine.handle({ op:'plan', source, connection })).json<ComputerView>();
+    const action = (name: import('../../src/lib/cloud-computer').TrayControl) =>
+      machine.handle({ ...tray, control: { id, action:name } });
+    expect((await action('finishResearch')).status).toBe(409);
+    await machine.handle({ op:'research', id });
+    expect((await action('finishResearch')).status).toBe(409);
+    await machine.alarm();
+    expect((await action('pauseResearch')).ok).toBe(true);
+    await make().alarm();
+    expect((await action('resumeResearch')).ok).toBe(true);
+    expect((await action('finishResearch')).ok).toBe(true);
+    await make().alarm();
+    expect(quickAction).toHaveBeenCalledOnce();
+    expect(await (await machine.handle(tray)).json()).toEqual({ id, kind:'pages', state:'ready', saved:true, completed:1, total:2, failed:0, rows:1 });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).content).toContain('Reviewed source');
+    expect((await action('finishResearch')).status).toBe(409);
+  });
+});

@@ -13,7 +13,11 @@ pub(super) async fn request(
     args: &Value,
 ) -> Result<Value, &'static str> {
     let credential = crate::settings::device_credential(app).ok_or(SIGN_IN)?;
-    send(&credential, name, args).await
+    let reply = send(&credential, name, args).await;
+    if name != "cloud_computer_status" || reply.is_ok() {
+        crate::tray::cloud::refresh();
+    }
+    reply
 }
 
 async fn send(

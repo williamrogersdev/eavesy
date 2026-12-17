@@ -16,6 +16,16 @@ function view(job?: Job) {
   return Response.json({ id, app, content, agent, state, until, expires, saved, recoverUntil: job.recoverUntil, research: job.research, workflow: job.workflow });
 }
 
+function progressView(job: Job, tray = false) {
+  const progress = job.research;
+  return Response.json({
+    id: job.id, state: job.state, saved: !!job.saved,
+    ...(tray && { kind: progress ? ('urls' in progress.source ? 'pages' : progress.source.category) : job.app }),
+    ...(job.workflow && { phase: job.workflow.phase, completed: job.workflow.completed, total: job.workflow.steps.length }),
+    ...(progress && { completed: progress.completed, total: progress.total, failed: progress.failed, rows: progress.rows }),
+  });
+}
+
 export class ComputerController {
   constructor(private store: DurableObjectStorage, private host: Container, private browser?: BrowserRun) {}
 
@@ -203,6 +213,34 @@ export class ComputerController {
     if (input.op === 'purge') { await this.clear(); return Response.json(null); }
     const job = await this.current();
     if (input.op === 'current') return view(job);
+    if (input.op === 'tray') {
+      // Only the Mac pairing that queued this job may see or steer it.
+      // Never return sources, content or the owner's full view to the tray.
+      if (!job || !job.connection || job.connection !== input.connection || !input.connection.startsWith('assistant-')) {
+        return input.control ? unavailable() : new Response(null, { status: 204 });
+      }
+      if (!input.control) return progressView(job, true);
+      const { id, action } = input.control;
+      if (id !== job.id) return unavailable();
+      const plan = job.workflow;
+      if (job.research && !job.reading) {
+        if (action === 'pauseResearch' && job.state === 'researching') job.state = 'paused';
+        else if (action === 'resumeResearch' && job.state === 'paused') job.state = 'researching';
+        else if (action === 'finishResearch' && (job.state === 'paused' || job.state === 'researching') &&
+                 job.research.completed > 0 && job.research.completed < job.research.total && validDraft('calc', job.content)) {
+          // Already approved for Calc. Keep the original counts so a partial
+          // sheet can never appear to cover all of the requested pages.
+          this.launch(job);
+        } else return unavailable();
+      } else if (job.state === 'ready' && plan && !job.applying) {
+        if (action === 'pauseEdits' && plan.phase === 'running') plan.phase = 'paused';
+        else if (action === 'resumeEdits' && plan.phase === 'paused') plan.phase = 'running';
+        else if (action === 'stopEdits' && (plan.phase === 'running' || plan.phase === 'paused')) plan.phase = 'stopped';
+        else return unavailable();
+      } else return unavailable();
+      await this.commit(job);
+      return progressView(job, true);
+    }
     if (input.op === 'propose' || input.op === 'plan') {
       if (job) return error('Finish or discard the existing cloud document first.');
       let research;
@@ -228,12 +266,7 @@ export class ComputerController {
         await this.clear();
         return Response.json({ id: job.id, state: 'withdrawn' });
       }
-      const progress = job.research;
-      return Response.json({ id: job.id, state: job.state, saved: !!job.saved, ...(job.workflow && {
-        phase: job.workflow.phase, completed: job.workflow.completed, total: job.workflow.steps.length,
-      }), ...(progress && {
-        completed: progress.completed, total: progress.total, failed: progress.failed, rows: progress.rows,
-      }) });
+      return progressView(job);
     }
     if (input.op === 'discard') { await this.clear(); return view(); }
     if (input.op === 'download' && job.saved) {
