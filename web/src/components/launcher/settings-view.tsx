@@ -1178,7 +1178,7 @@ function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:bool
   const pending=detected.filter(item=>!item.ready&&!item.problem);
   const names=detected.map(item=>agentNames[item.id]).join(', ');
   return <>
-    <Row label="Use Eavesy automatically" hint={names ? names+'. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
+    <Row label="Use Eavesy automatically" hint={names ? names+'. Close these clients before setup to avoid concurrent edits. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
       <div className="flex flex-wrap items-center justify-end gap-1">
         {pending.length>0 && <Button variant="primary" size="sm" disabled={busy} onClick={()=>void run('enable', pending.map(item=>item.id))}>
           {pending.length>1?'Enable all':'Enable '+agentNames[pending[0].id]}

@@ -89,6 +89,21 @@ fn path(home: &Path, rel: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
+// Exchange existing files atomically. The displaced file remains available
+// until we verify what was actually replaced, even if another app renamed it.
+#[cfg(target_os = "macos")]
+fn exchange(a: &Path, b: &Path) -> Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let a = CString::new(a.as_os_str().as_bytes()).map_err(|_| UNSUPPORTED)?;
+    let b = CString::new(b.as_os_str().as_bytes()).map_err(|_| UNSUPPORTED)?;
+    // SAFETY: Both NUL-terminated paths live through this synchronous call.
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 {
+        Ok(())
+    } else {
+        Err("Could not exchange settings. Close the client and check file access.")
+    }
+}
+
 fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
     use std::io::Write;
     #[cfg(unix)]
@@ -109,6 +124,7 @@ fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
         .open(&tmp)
         .map_err(|_| error)?;
     let initial = fs::symlink_metadata(path).ok();
+    let mut cleanup = true;
     let result = (|| {
         file.write_all(after.as_bytes())
             .and_then(|_| file.sync_all())
@@ -133,22 +149,52 @@ fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
                     return Err(CONFLICT);
                 }
             }
-            if after.is_empty() && path.file_name().is_some_and(|n| n == "SKILL.md") {
-                fs::remove_file(path).map_err(|_| error)?;
-                let _ = fs::remove_file(&tmp);
-                let _ = fs::remove_dir(parent);
-                return Ok(());
+            let skill = after.is_empty() && path.file_name().is_some_and(|n| n == "SKILL.md");
+            #[cfg(target_os = "macos")]
+            {
+                exchange(&tmp, path)?;
+                if read(&tmp).as_deref() != Ok(before) {
+                    // Never discard a competing writer's version.
+                    if read(path).as_deref() != Ok(after)
+                        || exchange(&tmp, path).is_err()
+                        || read(&tmp).as_deref() != Ok(after)
+                    {
+                        cleanup = false;
+                        return Err("Concurrent changes. Close the client and review the .eavesy- recovery file beside the settings.");
+                    }
+                    return Err(CONFLICT);
+                }
+                if skill {
+                    if read(path)?.is_empty() {
+                        fs::remove_file(path).map_err(|_| error)?;
+                    } else {
+                        return Err(CONFLICT);
+                    }
+                }
+                Ok(())
             }
-            fs::rename(&tmp, path).map_err(|_| error)
+            #[cfg(not(target_os = "macos"))]
+            {
+                // File fixtures only. The installer is disabled on other systems.
+                if skill {
+                    fs::remove_file(path).map_err(|_| error)
+                } else {
+                    fs::rename(&tmp, path).map_err(|_| error)?;
+                    cleanup = false;
+                    Ok(())
+                }
+            }
         } else {
             // Never overwrite a file created while staging.
             fs::hard_link(&tmp, path).map_err(|_| CONFLICT)?;
-            let _ = fs::remove_file(&tmp);
             Ok(())
         }
     })();
-    if result.is_err() {
+    if cleanup {
         let _ = fs::remove_file(tmp);
+    }
+    if result.is_ok() && after.is_empty() && path.file_name().is_some_and(|n| n == "SKILL.md") {
+        let _ = fs::remove_dir(parent);
     }
     result
 }
@@ -328,6 +374,15 @@ fn edit(
     Ok((rendered, updated, configured))
 }
 
+fn has_marker(home: &Path, client: &Client) -> bool {
+    let marked = |relative| {
+        path(home, relative)
+            .and_then(|p| read(&p))
+            .is_ok_and(|s| s.contains("<!-- Eavesy defaults"))
+    };
+    marked(client.guide) || (client.id == "codex" && marked(".codex/AGENTS.override.md"))
+}
+
 fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool, bool)> {
     let config = path(home, client.config)?;
     let mut guide = path(home, client.guide)?;
@@ -352,7 +407,10 @@ fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool
     }
     replace(&config, &old, &next)?;
     if let Err(e) = replace(&guide, &rules, &text) {
-        if replace(&config, &next, &old).is_err() {
+        if let Err(rollback) = replace(&config, &next, &old) {
+            tracing::warn!(
+                "Agent setup instructions failed ({e}); settings rollback failed ({rollback})"
+            );
             return Err("Instructions failed and server settings could not be restored. Check the client settings, then refresh and repair.");
         }
         return Err(e);
@@ -389,7 +447,7 @@ pub fn agent_defaults(
             command,
             if selected { &action } else { "status" },
         );
-        let (configured, ready) = result.unwrap_or((result == Err(OVERRIDE), false));
+        let (configured, ready) = result.unwrap_or_else(|_| (has_marker(&home, client), false));
         states.push(State {
             id: client.id,
             configured,
@@ -422,6 +480,14 @@ mod tests {
         update(&root, c, "/A/eavesy", "enable").unwrap();
         let guide = root.join(c.guide);
         assert!(guide.is_file());
+        let config = root.join(c.config);
+        let valid = read(&config).unwrap();
+        fs::write(&config, "{broken").unwrap();
+        assert!(update(&root, c, "/A/eavesy", "status").is_err());
+        assert!(has_marker(&root, c));
+        assert!(update(&root, c, "/A/eavesy", "remove").is_err());
+        assert_eq!(read(&config).unwrap(), "{broken");
+        fs::write(&config, valid).unwrap();
         update(&root, c, "/A/eavesy", "remove").unwrap();
         assert!(!guide.exists());
         fs::remove_dir_all(root).unwrap();
