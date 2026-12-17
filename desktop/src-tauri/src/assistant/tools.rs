@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
-mod workspace;
+pub(super) mod workspace;
 
 use serde::Deserialize;
 use tauri::AppHandle;
@@ -522,7 +522,7 @@ fn is_web_link(url: &str) -> bool {
 /// with `asked_for_notes`, which its tests cover).
 pub struct Words<'a> {
     #[cfg(target_os = "macos")]
-    pub messages: &'a [super::thread::Message],
+    pub jobs: &'a workspace::Jobs,
     pub request: &'a str,
     pub asked: &'a str,
 }
@@ -533,7 +533,7 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     let ordinary = || build(app, name, input, said_by_you);
     #[cfg(target_os = "macos")]
     let built = match workspace::NAMES.into_iter().find(|candidate| *candidate == name) {
-        Some(tool) => workspace::build(app, tool, input, requester, words.messages),
+        Some(tool) => workspace::build(app, tool, input, requester, words.jobs),
         None => ordinary(),
     };
     #[cfg(not(target_os = "macos"))]

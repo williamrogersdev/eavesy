@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::policy::Requester;
+#[cfg(target_os = "macos")]
+use super::tools::workspace::{self, Direct, Jobs};
 
 /// Model steps per message before Eavesy stops and says so.
 const MAX_STEPS: usize = 8;
@@ -86,6 +88,8 @@ impl Turn {
 #[derive(Default)]
 pub struct Thread {
     turns: Vec<Turn>,
+    #[cfg(target_os = "macos")]
+    jobs: Jobs,
     next_id: u64,
     busy: bool,
     /// Notes waiting for your next turn.
@@ -399,10 +403,46 @@ async fn ask(app: &AppHandle, style: super::style::Style, instructions: &[String
     Ok(body.content.into_iter().filter(|block| matches!(block, Block::Text { .. } | Block::ToolUse { .. })).collect())
 }
 
+fn call_tool(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &Requester, yours: &[String], request: &str, asked: &str) -> super::tools::ToolResult {
+    #[cfg(target_os = "macos")]
+    let jobs = app.state::<Mutex<Thread>>().lock().unwrap().jobs.clone();
+    let result = super::tools::call(app, name, input, requester, yours, super::tools::Words {
+        request, asked, #[cfg(target_os = "macos")] jobs: &jobs,
+    });
+    #[cfg(target_os = "macos")]
+    app.state::<Mutex<Thread>>().lock().unwrap().jobs.record(name, &result);
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn direct_workspace(app: &AppHandle, text: &str, requester: &Requester) -> bool {
+    let command = workspace::direct(text, &app.state::<Mutex<Thread>>().lock().unwrap().jobs);
+    let answer = match command {
+        None => return false,
+        Some(Direct::Explain(message)) => message.to_string(),
+        Some(Direct::Call(name, input)) => {
+            let id = format!("local_{}", uuid::Uuid::new_v4().simple());
+            push(app, Message { role: Role::Assistant, content: vec![Block::ToolUse {
+                id: id.clone(), name: name.into(), input: input.clone(),
+            }] }, false);
+            let result = call_tool(app, name, &input, requester, &[], text, "");
+            let answer = workspace::response(name, &result);
+            push(app, Message { role: Role::User, content: vec![Block::ToolResult {
+                tool_use_id: id, content: result.content, is_error: result.is_error,
+            }] }, false);
+            answer
+        }
+    };
+    push(app, Message { role: Role::Assistant, content: vec![Block::Text { text: answer }] }, false);
+    true
+}
+
 /// One message from you, then model steps and tool calls until it answers. Blocking.
 fn converse(app: &AppHandle, text: String, spoken: bool) {
     push(app, Message { role: Role::User, content: vec![Block::Text { text: text.clone() }] }, spoken);
     let requester = Requester::You { spoken };
+    #[cfg(target_os = "macos")]
+    if direct_workspace(app, &text, &requester) { return; }
     // Read once: every step of one answer talks the same way.
     let style = crate::settings::load(app).assistant_style.unwrap_or_default();
     let instructions = super::rules::instructions(app);
@@ -443,7 +483,7 @@ fn converse(app: &AppHandle, text: String, spoken: bool) {
             let result = if step + 1 == MAX_STEPS {
                 super::tools::ToolResult { content: "Stopped: that took too many steps.".into(), is_error: true }
             } else {
-                super::tools::call(app, &name, &input, &requester, &said_by_you, super::tools::Words { request: &request, asked: &asked, #[cfg(target_os = "macos")] messages: &messages })
+                call_tool(app, &name, &input, &requester, &said_by_you, &request, &asked)
             };
             results.push(Block::ToolResult { tool_use_id: id, content: result.content, is_error: result.is_error });
         }
@@ -957,6 +997,8 @@ pub fn assistant_clear(app: AppHandle, window: WebviewWindow, forget: Option<boo
         }
         let conversation = std::mem::take(&mut thread.conversation);
         thread.turns.clear();
+        #[cfg(target_os = "macos")]
+        { thread.jobs = Jobs::default(); }
         thread.notes.clear();
         // A new conversation is on the record again.
         thread.off_record = false;
