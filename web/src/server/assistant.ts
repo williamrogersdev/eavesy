@@ -408,6 +408,30 @@ function workspaceTool(name: string, description: string, field: 'steps' | 'job'
   };
 }
 
+const CLOUD_COMPUTER_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'cloud_research_propose',
+    description: 'Prepare a reviewed cloud spreadsheet of up to 50 potential US buyers using public freight filings, or excerpts from up to 50 public HTTPS pages. Supply city, two-letter state and cargo group OR urls without queries. Filings suggest prospects only.',
+    input_schema: { type: 'object', additionalProperties: false, properties: {
+      city: { type: 'string', maxLength: 60 }, state: { type: 'string', maxLength: 2 },
+      category: { type: 'string', enum: ['pallet', 'food', 'materials', 'agriculture'] },
+      urls: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', maxLength: 300 } },
+    } },
+  },
+  {
+    name: 'cloud_computer_propose',
+    description: 'Prepare a cloud document for review. Only use user-approved content. No commands, credentials or private material. The owner must approve before it runs.',
+    input_schema: { type: 'object', additionalProperties: false, required: ['app', 'content'], properties: {
+      app: { type: 'string', enum: ['writer', 'calc', 'impress'] },
+      content: { type: 'string', description: 'Writer text, tab-separated Calc rows or an Impress title with up to four short lines.' },
+      steps: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string' },
+        description: 'Optional additions, one section, row or slide per item. 60000 UTF-8 bytes total including content.' },
+    } },
+  },
+  workspaceTool('cloud_computer_status', 'Check progress on a cloud proposal once. Only complete confirms all edits. Report failures and unsaved work.', 'job'),
+  workspaceTool('cloud_computer_withdraw', 'Only on explicit request. Withdraw a cloud draft still awaiting review. Does not stop an approved job.', 'job'),
+];
+
 const WORKSPACE_TOOLS = [
   workspaceTool('browser_propose', 'Queue a private background browser for review in Do. Use public HTTPS sites. Example: Visit www.python.org then type asyncio into Search', 'steps'),
   workspaceTool('virtual_mac_propose', 'Queue native app steps for review on a provisioned virtual Mac. Example: Calculate 24 times 7 then write the result into TextEdit', 'steps'),
@@ -433,6 +457,7 @@ export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   if (hasAwareness) tools.push(...AWARENESS_TOOLS);
   if (hasComputer) tools.push(...COMPUTER_TOOLS);
   if (hasWorkspaces) tools.push(...WORKSPACE_TOOLS);
+  if (hasWorkspaces && features.includes('cloud_computer')) tools.push(...CLOUD_COMPUTER_TOOLS);
   if (hasLibrary) tools.push(...LIBRARY_TOOLS, ...BRIEF_TOOLS);
   else if (hasCloudLibrary) tools.push(...LIBRARY_TOOLS);
   return tools;
@@ -552,6 +577,8 @@ function clockSection(clock?: AssistantClock, device = 'Mac'): string {
 
 const AWARENESS = `\n\nAwareness: You know what you can do, what tools ran, and what is active on this Mac. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked about tool actions you took on this Mac or confirmation cards; search_captures and read_capture for local-only screenshots/videos when needed; and workspace_context to inspect the frontmost window, open apps, active agent sessions, dev ports, and clipboard. For any question about past conversations or meetings, use list_recordings, search_recordings, and get_recording first.`;
 
+const CLOUD_COMPUTER = `\n\nFor a request to research public sources in a spreadsheet or find potential freight or pallet buyers, prefer cloud_research_propose. For example, 50 potential pallet buyers in Dallas means city Dallas, state TX, category pallet. These are candidates from freight filings. Never claim a purchase is verified. For requested cloud documents use cloud_computer_propose. These jobs can continue after the Mac closes once approved. Explain that the user must click Open cloud computer to review the draft. Never approve, launch, or resubmit it yourself. For status report saved state and any failed sources. Withdrawal works only before approval. If the job already started, direct the user to the cloud computer. Keep IDs internal.`;
+
 const WORKSPACES = `\n\nWhen asked to work on a website, prefer browser_propose. For isolated Mac apps use virtual_mac_propose. Keep background requests off the user's desktop, even on failure. Never fall back to foreground controls without an explicit request. These proposals need the user's review in Do. For a browser they choose Start. For a virtual Mac they choose Send, then Run inside the guest. You cannot approve. Report queued tasks as waiting for review, never as completed. Keep job IDs internal. Check status on request without polling in a loop. Never automatically retry an uncertain submission. Ask the user to check Do. Stop only on explicit request.`;
 
 const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: search across installed apps, local files, and Eavesy captures/uploads in one step (spotlight_search), open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
@@ -577,7 +604,7 @@ ${LIMITS}`;
   const nowLine = clockSection(clock);
   return `You are Eavesy, a voice and text assistant that lives on the user's Mac. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
-${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${features.includes('workspaces') ? WORKSPACES : ''}${library}${nowLine}${instructionsSection(instructions)}
+${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${features.includes('workspaces') ? WORKSPACES : ''}${features.includes('workspaces') && features.includes('cloud_computer') ? CLOUD_COMPUTER : ''}${library}${nowLine}${instructionsSection(instructions)}
 
 ${LIMITS}`;
 }

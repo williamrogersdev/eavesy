@@ -5,6 +5,7 @@ import {
   dontRememberTurn,
   forgetAssistantNote,
   openSettingsWindow,
+  openWebApp,
   repeatAssistantReply,
   setAssistantOffRecord,
   type AssistantBook,
@@ -148,6 +149,9 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
                     {step.remembered && undone.has(step.remembered)
                       ? `Forgot: ${step.remembered}`
                       : <>{toolLabel(step.tool)}{step.line ? ` · ${step.line}` : '…'}</>}
+                    {step.cloudJob && (
+                      <> · <button type="button" className="ev-link" onClick={() => void openWebApp(`/browser#computer-${step.cloudJob}`).catch((error: unknown) => flash(errMsg(error, 'Couldn’t open the cloud computer'), 4000, 'warn'))}>Open cloud computer</button></>
+                    )}
                     {step.remembered && !undone.has(step.remembered) && (
                       <> · <button type="button" className="ev-link" onClick={() => undo(step.remembered ?? '', step.book)}>Undo</button></>
                     )}

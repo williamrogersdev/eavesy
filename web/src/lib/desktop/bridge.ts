@@ -745,7 +745,7 @@ export interface AssistantThread {
     text: string;
     /** Tools Eavesy used for this turn: `line` is the first line of the result, null while running. */
     /** `remembered`: the note a `remember` step kept, for Undo, and `book` the file it went to. */
-    steps: { tool: string; line: string | null; ok: boolean; remembered?: string; book?: AssistantBook }[];
+    steps: { tool: string; line: string | null; ok: boolean; cloudJob?: string; remembered?: string; book?: AssistantBook }[];
   }[];
 }
 

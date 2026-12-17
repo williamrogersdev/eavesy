@@ -108,6 +108,7 @@ const meetingCall = (suffix = '', body?: unknown): Call => ({
 const SIGNED_IN = { status: 401 };
 
 const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
+  '/api/assistant/computer': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Only paired devices can propose cloud work for their own account. Progress and withdrawal require the same pairing. Only the signed-in owner can start the work.' } },
   '/api/assistant/consolidate': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Merges only the caller-submitted notes for the authenticated paired-device quota; reads and stores no user data' } },
   '/api/assistant/brief': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Summarizes only the caller-submitted conversation for the authenticated paired-device quota; reads and stores no user data' } },
   '/api/assistant/check': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Compares only the caller-submitted request and action for the authenticated paired-device quota; reads and stores no user data' } },
