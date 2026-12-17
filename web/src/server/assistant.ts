@@ -394,20 +394,45 @@ export const COMPUTER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+function workspaceTool(name: string, description: string, field: 'steps' | 'job'): Anthropic.Tool {
+  return {
+    name, description,
+    input_schema: {
+      type: 'object',
+      properties: { [field]: { type: 'string', description: field === 'steps'
+        ? 'One line, 1–12 steps joined with " then ", at most 3000 UTF-8 bytes. No secrets.'
+        : 'Job UUID returned by the matching proposal in this conversation.' } },
+      required: [field],
+      additionalProperties: false,
+    },
+  };
+}
+
+const WORKSPACE_TOOLS = [
+  workspaceTool('browser_propose', 'Queue a private background browser for review in Do. Use public HTTPS sites. Example: Visit www.python.org then type asyncio into Search', 'steps'),
+  workspaceTool('virtual_mac_propose', 'Queue native app steps for review on a provisioned virtual Mac. Example: Calculate 24 times 7 then write the result into TextEdit', 'steps'),
+  ...['browser', 'virtual_mac'].flatMap((kind) => [
+    workspaceTool(kind + '_status', 'Check progress once. No page or document contents.', 'job'),
+    workspaceTool(kind + '_stop', 'Only on explicit request, withdraw or stop this task. Completed actions remain in effect.', 'job'),
+  ]),
+];
+
 /** The tools for a turn: security, awareness, computer, and library tools only when enabled. `phone` (the iPhone app) gets the library tools and nothing else. */
 export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   const hasSecurity = features.includes('security');
   const hasAwareness = features.includes('awareness');
+  const hasWorkspaces = features.includes('workspaces');
   const hasComputer = features.includes('computer');
   const hasLibrary = features.includes('library');
   const hasCloudLibrary = features.includes('cloud_library');
   // The iPhone app: nothing of the Mac's to see or change, only the account's library.
   if (features.includes('phone')) return [...LIBRARY_TOOLS];
-  if (!hasSecurity && !hasAwareness && !hasComputer && !hasLibrary && !hasCloudLibrary) return ASSISTANT_TOOLS;
+  if (!hasWorkspaces && !hasSecurity && !hasAwareness && !hasComputer && !hasLibrary && !hasCloudLibrary) return ASSISTANT_TOOLS;
   const tools = [...ASSISTANT_TOOLS];
   if (hasSecurity) tools.push(...SECURITY_TOOLS);
   if (hasAwareness) tools.push(...AWARENESS_TOOLS);
   if (hasComputer) tools.push(...COMPUTER_TOOLS);
+  if (hasWorkspaces) tools.push(...WORKSPACE_TOOLS);
   if (hasLibrary) tools.push(...LIBRARY_TOOLS, ...BRIEF_TOOLS);
   else if (hasCloudLibrary) tools.push(...LIBRARY_TOOLS);
   return tools;
@@ -527,6 +552,8 @@ function clockSection(clock?: AssistantClock, device = 'Mac'): string {
 
 const AWARENESS = `\n\nAwareness: You know what you can do, what tools ran, and what is active on this Mac. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked about tool actions you took on this Mac or confirmation cards; search_captures and read_capture for local-only screenshots/videos when needed; and workspace_context to inspect the frontmost window, open apps, active agent sessions, dev ports, and clipboard. For any question about past conversations or meetings, use list_recordings, search_recordings, and get_recording first.`;
 
+const WORKSPACES = `\n\nWhen asked to work on a website, prefer browser_propose. For isolated Mac apps use virtual_mac_propose. Keep background requests off the user's desktop, even on failure. Never fall back to foreground controls without an explicit request. These proposals need the user's review in Do. For a browser they choose Start. For a virtual Mac they choose Send, then Run inside the guest. You cannot approve. Report queued tasks as waiting for review, never as completed. Keep job IDs internal. Check status on request without polling in a loop. Never automatically retry an uncertain submission. Ask the user to check Do. Stop only on explicit request.`;
+
 const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: search across installed apps, local files, and Eavesy captures/uploads in one step (spotlight_search), open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), open https links (open_link — links the user didn't type directly will show a confirmation card), and run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first). Never try to read secrets or bypass a refused command.`;
 
 export function systemPrompt(
@@ -550,7 +577,7 @@ ${LIMITS}`;
   const nowLine = clockSection(clock);
   return `You are Eavesy, a voice and text assistant that lives on the user's Mac. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
-${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${library}${nowLine}${instructionsSection(instructions)}
+${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${features.includes('workspaces') ? WORKSPACES : ''}${library}${nowLine}${instructionsSection(instructions)}
 
 ${LIMITS}`;
 }

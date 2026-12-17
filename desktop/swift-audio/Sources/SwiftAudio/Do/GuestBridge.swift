@@ -5,14 +5,16 @@ import SwiftUI
 struct GuestProposal: Codable, Identifiable {
     let id: UUID
     let steps: String
+    let assistant: Bool?
 
-    init(id: UUID, steps: String, inGuest: Bool = false) throws {
+    init(id: UUID, steps: String, inGuest: Bool = false, assistant: Bool? = nil) throws {
         guard !steps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               steps.utf8.count <= 3000, !steps.unicodeScalars.contains(where: {
                   CharacterSet.controlCharacters.union(.newlines).contains($0) || $0.properties.isBidiControl
               }) else { throw DoError("Use a single line of plain steps.") }
         _ = try DoWorkflow.parse(steps, checkInstalledApps: inGuest)
         self.id = id
+        self.assistant = assistant
         self.steps = steps
     }
 }
@@ -95,7 +97,7 @@ extension DoWindow {
         guard !isGuest else { throw DoError("Nested virtual Macs are unavailable.") }
         if request.operation == "virtual_mac_propose", let steps = request.steps {
             guard proposals.count + guests.pending.count < 4 else { throw DoError("Review existing requests in Do first.") }
-            let draft = try GuestProposal(id: request.request, steps: steps)
+            let draft = try GuestProposal(id: request.request, steps: steps, assistant: request.assistant)
             try guests.queue(draft)
             updateStatus()
             return ["job": draft.id.uuidString, "state": "awaiting_user", "next": "Review in Do, then press Run inside the virtual Mac."]
@@ -129,7 +131,7 @@ struct GuestProposalRow: View {
     let draft: GuestProposal
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Local agent · " + String(draft.id.uuidString.prefix(8)) + " · Virtual Mac").bold()
+            Text((draft.assistant == true ? "Eavesy assistant · " : "Local agent · ") + String(draft.id.uuidString.prefix(8)) + " · Virtual Mac").bold()
             Text(verbatim: draft.steps).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Text("Sends a draft to your dedicated guest. Review it there before Run. The agent can see status and request cancellation.").font(.caption)
             HStack {

@@ -12,7 +12,7 @@ use uuid::Uuid;
 type Replies = HashMap<Uuid, oneshot::Sender<Value>>;
 static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 
-fn request(name: &str, args: &Value, request_id: Uuid) -> Result<String, String> {
+fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Result<String, String> {
     let mut message = json!({"request":request_id,"operation":name});
     match name {
         "browser_propose" | "virtual_mac_propose" => {
@@ -21,6 +21,7 @@ fn request(name: &str, args: &Value, request_id: Uuid) -> Result<String, String>
                 .filter(|s| !s.trim().is_empty() && s.len() <= 3000)
                 .ok_or("Provide 1–3000 bytes of workflow steps.")?;
             message["steps"] = json!(steps);
+            if assistant { message["assistant"] = json!(true); }
         }
         "browser_status" | "browser_stop" | "virtual_mac_status" | "virtual_mac_stop" => {
             let job = args["job"]
@@ -35,8 +36,16 @@ fn request(name: &str, args: &Value, request_id: Uuid) -> Result<String, String>
 }
 
 pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
+    dispatch(app, name, args, false).await
+}
+
+pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
+    dispatch(app, name, args, true).await
+}
+
+async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool) -> Result<Value, String> {
     let id = Uuid::new_v4();
-    let line = request(name, args, id)?;
+    let line = request(name, args, id, assistant)?;
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -196,20 +205,22 @@ mod tests {
     fn only_propose_status_and_stop_cross_the_pipe() {
         let id = Uuid::new_v4();
         let args = json!({"steps": "visit example.org\nshow", "approve":true,"profile":"Work"});
-        let line = request("browser_propose", &args, id).unwrap();
+        let internal = request("browser_propose", &args, id, true).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&internal).unwrap()["assistant"], true);
+        let line = request("browser_propose", &args, id, false).unwrap();
         assert_eq!(line.lines().count(), 1);
         let message: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             message,
             json!({"request":id,"steps":args["steps"],"operation":"browser_propose"})
         );
-        assert!(request("virtual_mac_propose", &args, id).is_ok());
-        assert!(request("virtual_mac_status", &json!({"job":id}), id).is_ok());
-        assert!(request("virtual_mac_stop", &json!({"job":id}), id).is_ok());
-        assert!(request("virtual_mac_run", &args, id).is_err());
-        assert!(request("virtual_mac_shutdown", &args, id).is_err());
-        assert!(request("browser_approve", &args, id).is_err());
-        assert!(request("browser_stop", &args, id).is_err());
-        assert!(request("browser_status", &json!({"job":id}), id).is_ok());
+        assert!(request("virtual_mac_propose", &args, id, false).is_ok());
+        assert!(request("virtual_mac_status", &json!({"job":id}), id, false).is_ok());
+        assert!(request("virtual_mac_stop", &json!({"job":id}), id, false).is_ok());
+        assert!(request("virtual_mac_run", &args, id, false).is_err());
+        assert!(request("virtual_mac_shutdown", &args, id, false).is_err());
+        assert!(request("browser_approve", &args, id, false).is_err());
+        assert!(request("browser_stop", &args, id, false).is_err());
+        assert!(request("browser_status", &json!({"job":id}), id, false).is_ok());
     }
 }
