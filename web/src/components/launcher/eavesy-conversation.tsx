@@ -141,14 +141,17 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
         <ol className="ev-turns" aria-live="polite">
           {thread.turns.map((turn) => {
             const { question, about } = turn.who === 'you' ? splitAsk(turn.text) : { question: turn.text, about: [] };
+            const cloudStepOnly = !question && turn.steps.length > 0 && turn.steps.every(step => step.cloudJob);
             return (
               <li key={turn.id} className="ev-turn" data-who={turn.who}>
-                {turn.who === 'eavesy' && <span className="ev-turn-name">Eavesy</span>}
+                {turn.who === 'eavesy' && !cloudStepOnly && <span className="ev-turn-name">Eavesy</span>}
                 {turn.steps.map((step, i) => (
                   <span key={`${step.tool}-${i}`} className="ev-turn-step" data-ok={step.ok}>
                     {step.remembered && undone.has(step.remembered)
                       ? `Forgot: ${step.remembered}`
-                      : <>{toolLabel(step.tool)}{step.line ? ` · ${step.line}` : '…'}</>}
+                      : step.cloudJob && step.tool.endsWith('_propose')
+                        ? toolLabel(step.tool)
+                        : <>{toolLabel(step.tool)}{step.line ? ` · ${step.line}` : '…'}</>}
                     {step.cloudJob && (
                       <> · <button type="button" className="ev-link" onClick={() => void openWebApp(`/browser#computer-${step.cloudJob}`).catch((error: unknown) => flash(errMsg(error, 'Couldn’t open the cloud computer'), 4000, 'warn'))}>Open cloud computer</button></>
                     )}
