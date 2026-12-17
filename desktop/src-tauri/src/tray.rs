@@ -7,6 +7,8 @@ use tauri::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hotkeys;
+#[cfg(target_os = "macos")]
+pub(crate) mod cloud;
 
 const TRAY_ID: &str = "eavesy-tray";
 
@@ -92,7 +94,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let diagnostics_item = MenuItem::with_id(app, "copy_diagnostics", "Copy Diagnostics", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Eavesy", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
-    Menu::with_items(
+    let menu = Menu::with_items(
         app,
         &[
             &spotlight_item,
@@ -118,7 +120,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &diagnostics_item,
             &quit_item,
         ],
-    )
+    )?;
+    #[cfg(target_os = "macos")]
+    cloud::insert(app, &menu)?;
+    Ok(menu)
 }
 
 pub fn refresh(app: &AppHandle) {
@@ -186,6 +191,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "open" => hotkeys::show_launcher(app),
             #[cfg(target_os = "macos")]
             "eavesy_do" => crate::assistant::desktop_control::show(app),
+            #[cfg(target_os = "macos")]
+            id if id == "cloud-open" || id.starts_with("cloud-job:") => cloud::clicked(app, id),
             "show_control" => crate::hud::set_hidden_on_main(app, false),
             "clipboard" => crate::clipboard::open(app, crate::clipboard::View::Clipboard),
             "screenshots" => crate::clipboard::open(app, crate::clipboard::View::Screenshots),
@@ -214,6 +221,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     builder = builder.icon_templated(tauri::include_image!("icons/tray.png"));
 
     builder.build(app)?;
+    #[cfg(target_os = "macos")]
+    cloud::install(app);
     // A capture may have started before the tray existed.
     SHOWING_RECORDING.store(false, Ordering::SeqCst);
     apply_recording_glyph(app);

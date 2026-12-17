@@ -630,6 +630,8 @@ pub async fn disconnect_account(app: AppHandle) -> Result<(), String> {
     }
     // The server has let this Mac go: forget its meetings even if the local delete fails.
     let deleted = settings::delete_device_token(&app);
+    #[cfg(target_os = "macos")]
+    crate::tray::cloud::reset(&app);
     crate::meeting_watch::signed_out();
     crate::meeting_bar::refresh(&app);
     deleted.map_err(|error| format!("eavesy.com has let this Mac go, but its sign-in couldn't be removed from the keychain ({error}). Try Disconnect again."))
@@ -1038,6 +1040,11 @@ async fn pair_device_inner(app: &AppHandle, generation: u64) -> Result<(), Strin
         if status.status == "paired" {
             let token = status.token.ok_or("pairing completed without a credential")?;
             settings::save_device_token(app, &base, &token)?;
+            #[cfg(target_os = "macos")]
+            {
+                crate::tray::cloud::reset(app);
+                crate::tray::cloud::refresh();
+            }
             crate::sync::wake();
             return Ok(());
         }

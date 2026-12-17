@@ -70,3 +70,23 @@ test('no approval controls, credential substitution, mixed input, over-budget re
   expect(status.content).toBeUndefined();
   expect(store.get('job').content).toBe('Example');
 });
+
+test('native menu isolates pairings and never offers model tools for owner actions', async () => {
+  const { call, store } = setup();
+  expect(toolsFor(flags).map(t => t.name)).not.toContain('desktop_tray');
+  expect((await call('desktop_tray', {})).status).toBe(204);
+  const { job } = await (await call('cloud_computer_propose', { app:'writer', content:'private', steps:['one','two'] })).json();
+  expect(await (await call('desktop_tray', {})).json()).toEqual({
+    job, kind:'writer', state:'review', phase:'pending', saved:false, completed:0, total:2,
+  });
+  expect((await call('desktop_tray', {}, 'Bearer fixtureB')).status).toBe(204);
+  const control = (action: string, id = job, auth = 'Bearer fixtureA') => call('desktop_tray', { id, action }, auth);
+  for (const action of ['start','discard','run','research','type','download','save']) {
+    expect((await control(action)).status).toBe(400);
+  }
+  expect((await control('resumeEdits')).status).toBe(409);
+  expect(store.get('job').state).toBe('review');
+  expect((await control('stopEdits', job, 'Bearer fixtureB')).status).toBe(409);
+  expect((await control('pauseEdits', crypto.randomUUID())).status).toBe(409);
+  expect((await call('desktop_tray', { id:job, action:'resumeEdits', connection:'other' })).status).toBe(400);
+});

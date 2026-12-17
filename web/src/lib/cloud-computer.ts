@@ -38,7 +38,10 @@ export type ComputerView = {
 export type Control = { op: 'frame' | 'save' } | { op: 'click'; x: number; y: number } |
   { op: 'type'; text: string } | { op: 'key'; key: string };
 export type OwnerCommand = Control | { op: 'continue'; recoveryId: string } | { op: 'run' | 'takeover' | 'recover' | 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
+export const trayControls = ['pauseResearch', 'resumeResearch', 'finishResearch', 'pauseEdits', 'resumeEdits', 'stopEdits'] as const;
+export type TrayControl = typeof trayControls[number];
 export type ComputerRequest =
+  | { op: 'tray'; connection: string; control?: { id: string; action: TrayControl } }
   | { op: 'plan'; source: ResearchSource; connection: string | null }
   | { op: 'propose'; app: OfficeApp; content: string; steps?: string[]; connection: string | null }
   | { op: 'current' | 'purge' }
