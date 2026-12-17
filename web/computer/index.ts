@@ -7,6 +7,15 @@ export class Computer extends DurableObject {
   private machine = new ComputerController(this.ctx.storage, this.ctx.container!);
   private tail = Promise.resolve();
 
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    // The timeout belongs to this Durable Object instance. Reapply it
+    // after eviction or a Worker rollout if the same desktop is still up.
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() => this.machine.keepUntilCheckpoint());
+    }
+  }
+
   // Serialize alarm snapshots, inputs, close and account removal, including
   // across provider I/O. Never replay an input on a connection failure.
   private enqueue<T>(fn: () => Promise<T>) {
