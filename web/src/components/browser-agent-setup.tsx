@@ -25,6 +25,7 @@ const clients = {
 const examples = {
   'Read a public page': 'Use Eavesy cloud_browser_propose to prepare a job for https://www.python.org/. Give me the review link and wait for approval. Then use cloud_browser_status and summarize the page with its source.',
   'Build a spreadsheet': 'Use Eavesy cloud_research_propose for Dallas, TX, category pallet. Give me the review link and wait for approval. Check cloud_computer_status and tell me how many prospects were saved. Do not assume they buy pallets.',
+  'Create a presentation': 'Use Eavesy cloud_computer_propose with app impress for a project kickoff deck. Put the opening slide in content and three more slides in steps. Use a title and up to four short lines per slide. Show me the review link, then report phase and saved edits after approval.',
   'Draft a document': 'Use Eavesy cloud_computer_propose to prepare a Writer document with a short project kickoff agenda. Give me the review link. I will approve and edit it in Eavesy.',
 };
 

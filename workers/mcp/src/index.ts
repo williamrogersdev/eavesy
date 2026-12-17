@@ -1,6 +1,6 @@
 import { researchSource } from '../../../web/src/server/research-sheet';
 import { computer, type ComputerEnv } from '../../../web/src/server/cloud-computer';
-import { validDraft, type ComputerRequest } from '../../../web/src/lib/cloud-computer';
+import { validDraft, validSteps, type ComputerRequest } from '../../../web/src/lib/cloud-computer';
 import { findFreight, FreightError } from '../../../web/src/server/freight';
 import { BrowserJobError, listBrowserJobs, proposeBrowserJob } from '../../../web/src/server/browser-jobs';
 import { aiRunner } from '../../../web/src/lib/ai/workers-ai';
@@ -1021,10 +1021,12 @@ const TOOL_DEFS: ToolDef[] = [
   {
     name: 'cloud_computer_propose',
     title: 'Prepare a cloud desktop document',
-    description: 'Only when requested, propose plain text for LibreOffice Writer or tab-separated rows for Calc. Use public or approved content only. Send the review URL and ID to the user. Only the user can launch, control, download or delete the desktop. Never send secrets.',
+    description: 'Only when requested, propose a Writer document, Calc spreadsheet or Impress presentation. Approved steps run and save in order while disconnected. Use public or approved content only. Send the review URL and ID to the user. Only the user can launch, control, download or delete the desktop. Never send secrets.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['app', 'content'], properties: {
-      app: { type: 'string', enum: ['writer', 'calc'] },
+      app: { type: 'string', enum: ['writer', 'calc', 'impress'] },
       content: { type: 'string', maxLength: 60000, description: 'Up to 60000 UTF-8 bytes. Calc takes up to 200 rows by 24 columns with a header. Use tabs and newlines. Values are literal text.' },
+      steps: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', maxLength: 60000 },
+        description: 'Optional reviewed edits. Each string appends one Writer section (heading then body lines), one tab-separated Calc row, or one Impress slide (same limits as opening slide). Up to 60000 UTF-8 bytes total. Calc max 200 rows and 24 columns. No commands or formulas.' },
     } },
     annotations: { ...MESSAGES_HUMAN, openWorldHint: false },
     scope: 'write',
@@ -1032,7 +1034,7 @@ const TOOL_DEFS: ToolDef[] = [
   {
     name: 'cloud_computer_status',
     title: 'Check cloud desktop progress',
-    description: 'Read status only for a document proposed by this connection. Wait during review. Check at most every ten seconds while starting. Saved means a checkpoint exists.',
+    description: 'Read status only for a document proposed by this connection. Wait during review. Check at most every ten seconds while starting. Saved means a checkpoint exists. For edits report phase, completed and total. Only complete means every step was saved. Wait when paused. Never retry interrupted edits automatically.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
     annotations: { ...READ_ONLY },
     scope: 'write',
@@ -1528,11 +1530,12 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           try { command = { op: 'plan', connection, source: researchSource(args) }; }
           catch { throw new UserFacingError('Choose public HTTPS pages or a US city, state and cargo group.'); }
         } else {
-          const { app, content } = args;
-          if ((app !== 'calc' && app !== 'writer') || typeof content !== 'string' || !validDraft(app, content)) {
+          const { app, content, steps } = args;
+          if ((app !== 'calc' && app !== 'writer' && app !== 'impress') || typeof content !== 'string' || !validDraft(app, content)) {
             throw new UserFacingError('Check the desktop document size and format.');
           }
-          command = { op: 'propose', connection, app, content };
+          if (steps !== undefined && !validSteps(app, content, steps)) throw new UserFacingError('Check the number, format and total size of edits.');
+          command = { op: 'propose', app, content, connection, steps };
         }
         // Bound repeated proposals even for an occupied desktop. Neither counter
         // can use the owner's allowance for preparing a document directly.
@@ -1553,10 +1556,10 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new UserFacingError('Supply the returned document ID.');
       const response = await computer(env, userId, { op: name === 'cloud_computer_status' ? 'status' : 'withdraw', id, connection });
       if (!response.ok) throw new UserFacingError('Unknown or expired cloud document.');
-      const { state, saved, completed, total, rows, failed } = await response.json<{
-        state: string; saved?: boolean; completed?: number; total?: number; rows?: number; failed?: number;
+      const { state, saved, phase, completed, total, rows, failed } = await response.json<{
+        state: string; saved?: boolean; phase?: string; completed?: number; total?: number; rows?: number; failed?: number;
       }>();
-      return { id, state, saved, completed, total, rows, failed };
+      return { id, state, saved, phase, completed, total, rows, failed };
     }
     case 'cloud_browser_propose': {
       try {

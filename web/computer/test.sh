@@ -11,7 +11,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-for app in writer calc; do
+for app in writer calc impress; do
   cid=$(docker run --network none --detach eavesy-computer:ci)
   docker exec "$cid" python3 /opt/smoke.py "$app"
   docker cp "$cid:/tmp/checkpoint" "$RUNNER_TEMP/checkpoint"

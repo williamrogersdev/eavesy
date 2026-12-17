@@ -1,6 +1,6 @@
 {
   "name": "eavesy-browser",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Prepare public web research for human review and follow Eavesy cloud jobs.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {

@@ -319,7 +319,7 @@ when `browser_propose` appears in its tools. Review those requests in the Mac’
 
 ## Prepare a cloud document
 
-Ask an agent with workspace or read and write access to prepare a Writer document or Calc spreadsheet with `cloud_computer_propose`.
+Ask an agent with workspace or read and write access to prepare a Writer document, Calc spreadsheet or Impress presentation with `cloud_computer_propose`.
 Review the draft in [Cloud computer](/app/browser#computer-new) and choose **Start cloud computer**.
 LibreOffice opens on an offline Linux desktop and saves the original file even if your Mac disconnects.
 Choose **Watch and control** to edit, **Save and sleep** to shut down, or **Download saved copy** for ODT or ODS.
@@ -341,3 +341,8 @@ To start directly, enter the location or page addresses in [Cloud browser](/app/
 Freight results come from public FMCSA filings and do not establish buying intent.
 For page lists, Eavesy records a short excerpt, address, retrieval time and outcome for each page.
 Failed sources are labeled in the sheet.
+
+
+## Run a sequence of edits
+
+Ask your agent to propose an Impress deck using `cloud_computer_propose`. Put the first slide in `content` and one slide per string in `steps`. Use a title up to 44 characters and up to four lines of 72 characters each. Writer steps add sections and Calc steps add tab-separated rows. Review the entire proposal and select **Run approved edits**. Work continues in the cloud. Choose **Watch edits**, pause and resume between steps, or **Stop edits and take over** to finish manually. Each saved step updates the download. A stopped or interrupted sequence never restarts automatically.

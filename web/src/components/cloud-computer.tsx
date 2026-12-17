@@ -1,11 +1,11 @@
 import { categories } from '@/lib/freight';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { appButton, appInput } from '@/components/ui/app-page';
-import { officeKeys, validDraft, type ComputerView, type OfficeApp, type OwnerCommand, type ResearchSource } from '@/lib/cloud-computer';
+import { officeKeys, officeFiles, validSteps, validDraft, type ComputerView, type OfficeApp, type OwnerCommand, type ResearchSource } from '@/lib/cloud-computer';
 
 const secondary = appButton('secondary', 'sm');
 const primary = appButton('primary', 'sm');
-type Action = OwnerCommand | { op: 'plan'; source: ResearchSource } | { op: 'propose'; content: string; app: OfficeApp } | { op: 'current' };
+type Action = OwnerCommand | { op: 'plan'; source: ResearchSource } | { op: 'propose'; content: string; app: OfficeApp; steps?: string[] } | { op: 'current' };
 
 async function send(command: Action, id?: string) {
   const response = await fetch('/api/computer', {
@@ -20,7 +20,7 @@ async function send(command: Action, id?: string) {
 
 function Draft({ job }: { job: ComputerView }) {
   if (!job.content) return <p>Blank document</p>;
-  if (job.app === 'writer') return <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-ev-line p-3 text-sm">{job.content}</pre>;
+  if (job.app !== 'calc') return <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-ev-line p-3 text-sm">{job.content}</pre>;
   const [header, ...rows] = job.content.split('\n').map(line => line.split('\t'));
   const width = Math.max(header.length, ...rows.map(row => row.length));
   return <div className="max-h-72 overflow-auto rounded-lg border border-ev-line" tabIndex={0} aria-label="Review all cells" role="region">
@@ -38,6 +38,7 @@ function Draft({ job }: { job: ComputerView }) {
 }
 
 function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<void> }) {
+  const locked = job.workflow?.phase === 'running' || job.workflow?.phase === 'paused';
   const [frame, setFrame] = useState('');
   const [message, setMessage] = useState('');
   const [text, setText] = useState('');
@@ -84,6 +85,11 @@ function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<vo
     const invalidate = () => { sequence.current++; };
     return () => { stopped = true; invalidate(); clearTimeout(timer); };
   }, [update]);
+
+  if (locked) return <div className="grid gap-2">
+    {frame && <img className="w-full rounded-lg" src={frame} alt="Remote LibreOffice desktop" />}
+    <p>{message || 'Watching approved edits. Take over to stop remaining edits and use the desktop yourself.'}</p>
+  </div>;
 
   return <div className="grid min-w-0 gap-3">
     <p className="text-sm">Click inside the desktop to focus an item. Send a line of text or use the keys below. Press Return to finish a cell before saving.</p>
@@ -148,6 +154,11 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
   const [watch, setWatch] = useState(false);
   const [draft, setDraft] = useState('');
   const [app, setApp] = useState<OfficeApp>('writer');
+  const [extra, setExtra] = useState('');
+  const steps = extra.trim() ? extra.trim().split(/\n[ \t]*\n+/) : undefined;
+  const valid = validDraft(app, draft) && (!steps || validSteps(app, draft, steps));
+  const phase = job?.workflow?.phase;
+  const automated = phase === 'running' || phase === 'paused';
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState<string>();
   const section = useRef<HTMLElement>(null);
@@ -165,7 +176,7 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
       const response = await send(action, current?.id);
       if (action.op === 'download') {
         const link = document.createElement('a');
-        link.download = current?.app === 'calc' ? 'Eavesy.ods' : 'Eavesy.odt';
+        link.download = 'Eavesy.' + officeFiles[current?.app ?? 'writer'].extension;
         link.href = URL.createObjectURL(await response.blob());
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 30000);
@@ -177,6 +188,7 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
         if (!quiet) {
           setEditing(false);
           setDraft('');
+          setExtra('');
           setDeleting(undefined);
         }
       }
@@ -195,16 +207,16 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
       return () => clearTimeout(timer);
     }
     if (job?.state !== 'starting' && job?.state !== 'ready' && job?.state !== 'researching') return;
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, job.state === 'ready' ? 15000 : 3000);
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, job.state === 'ready' && !automated ? 15000 : 2500);
     return () => clearInterval(timer);
-  }, [job?.state, job?.recoverUntil, refresh]);
+  }, [job?.state, job?.recoverUntil, automated, refresh]);
   useEffect(() => {
     if (job?.id && window.location.hash === '#computer-' + job.id) section.current?.scrollIntoView();
   }, [job?.id]);
   const importSheet = useEffectEvent((input: { content: string } | ResearchSource) => {
     section.current?.scrollIntoView();
     if (job) { setError('Download and discard the current document before preparing another.'); return; }
-    if (editing && draft) { setError('Finish your current draft before preparing another.'); return; }
+    if (editing && (draft || extra)) { setError('Finish your current draft before preparing another.'); return; }
     if (!('content' in input)) { void run({ op: 'plan', source: input }); return; }
     setApp('calc');
     setDraft(input.content);
@@ -218,22 +230,26 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
       <button className={secondary} disabled={busy} onClick={() => { setError(''); void refresh(); }}>Refresh desktop</button>
     </div>
     {job === null && <>
-      <p>Prepare a spreadsheet or document on a separate Linux desktop. You can close your Mac while LibreOffice works.</p>
+      <p>Prepare a presentation, spreadsheet or document on a separate Linux desktop. You can close your Mac while LibreOffice works.</p>
       {!editing ? <div><button className={secondary} onClick={() => setEditing(true)}>New document</button></div> : <>
         <label>Application<select value={app} onChange={e => setApp(e.target.value as OfficeApp)} className={appInput}>
-          <option value="writer">Writer · document</option><option value="calc">Calc · spreadsheet</option>
+          <option value="writer">Writer · document</option><option value="calc">Calc · spreadsheet</option><option value="impress">Impress · presentation</option>
         </select></label>
-        <label>{app === 'calc' ? 'Paste cells with a header row and tabs between columns' : 'Document text'}
+        <label>{app === 'calc' ? 'Paste cells with a header row and tabs between columns' : app === 'impress' ? 'Opening slide · title and up to four lines' : 'Document text'}
           <textarea className={appInput} rows={6} value={draft} onChange={e => setDraft(e.target.value)} /></label>
-        <p>Use approved content only. Drafts are stored for up to one hour.</p>
-        {!validDraft(app, draft) && <p role="alert">Use plain text up to 60 KB. Calc supports 200 rows and 24 columns.</p>}
-        <div><button className={primary} disabled={busy || !validDraft(app, draft)} onClick={() => void run({ op: 'propose', app, content: draft })}>Review document</button></div>
+        <label>Optional edits · one {officeFiles[app].unit.toLowerCase()} per block, separated by a blank line
+          <textarea className={appInput} rows={4} value={extra} onChange={e => setExtra(e.target.value)}
+            placeholder={app === 'calc' ? 'One row per block, with tabs between columns' : 'Title on the first line, then body text'} />
+        </label>
+        <p>Up to 24 edits. {app === 'impress' && 'Each slide takes a title of up to 44 characters and up to four lines of 72 characters each. '}Use approved content only. Drafts are stored for up to one hour.</p>
+        {!valid && <p role="alert">Check the format and size. Use up to 60 KB total. Calc supports 200 rows and 24 columns.</p>}
+        <div><button className={primary} disabled={busy || !valid} onClick={() => void run({ op: 'propose', app, content: draft, steps })}>Review document</button></div>
       </>}
     </>}
     {job && <>
-      <strong>{job.agent ? 'Agent request' : 'Your document'} · {job.app === 'calc' ? 'Calc' : 'Writer'} · {job.id.slice(0, 8)}</strong>
+      <strong>{job.agent ? 'Agent request' : 'Your document'} · {officeFiles[job.app].label} · {job.id.slice(0, 8)}</strong>
       <div role="status">
-        {!job.research && job.state === 'review' && 'Review the entire draft before starting.'}
+        {!job.research && !job.workflow && job.state === 'review' && 'Review the entire draft before starting.'}
         {job.state === 'starting' && 'Starting LibreOffice. You can leave this page.'}
         {job.state === 'ready' && 'Desktop live until ' + new Date(job.until).toLocaleTimeString() + '. Save before leaving.'}
         {job.state === 'sleeping' && 'Desktop asleep. Reopen from the last saved copy.'}
@@ -249,6 +265,20 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
           <p>Cloudflare runs an offline desktop for up to 20 minutes. Saved files expire 24 hours after approval. Agents only receive status. Four starts per day, including reopens.</p>
         </>}
       </>}
+      {job.workflow && <div className="grid min-w-0 gap-2">
+        <strong role="status">{phase === 'pending' ? `Review all ${job.workflow.steps.length} edits before starting` :
+          `${job.workflow.completed} of ${job.workflow.steps.length} edits saved · ${phase}`}</strong>
+        {phase === 'interrupted' && <p role="alert">An edit was interrupted. The last saved copy is available. Check it before continuing manually.</p>}
+        {automated && <progress aria-label="Saved edits" className="w-full" value={job.workflow.completed} max={job.workflow.steps.length} />}
+        <ol aria-label="Planned edits" className="max-h-72 overflow-auto rounded-lg border border-ev-line">
+          {job.workflow.steps.map((step, i) => <li key={i} className="border-b border-ev-line p-3 last:border-0">
+            <strong>{officeFiles[job.app].unit} {i + 1 + (job.app === 'impress' ? 1 : job.app === 'calc' ? job.content.split('\n').length : 0)}
+              {i < (job.workflow?.completed ?? 0) ? ' · Saved' : phase === 'running' && i === job.workflow?.completed ? ' · Next' : ''}</strong>
+            <pre className="whitespace-pre-wrap break-words text-xs">{step}</pre>
+          </li>)}
+        </ol>
+        {job.state === 'review' && <p>Approval runs these edits in order, even if you close your Mac. Pause between edits or take over to stop the sequence.</p>}
+      </div>}
       {job.state !== 'review' && job.state !== 'researching' && job.state !== 'paused' && <p>Expires {new Date(job.expires).toLocaleString()}. Eavesy tries to save the original document every minute. Other windows and unsaved edits are temporary.</p>}
       {job.state === 'ready' && watch && <Viewer job={job} refresh={refresh} />}
       <div className="flex flex-wrap gap-2">
@@ -260,13 +290,20 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } | Researc
           onClick={() => void run({ op: 'resume' }, job)}>Resume research</button>}
         {job.recoverUntil && <button className={primary} disabled={busy}
           onClick={() => void run({ op: 'recover' }, job)}>Recover saved desktop</button>}
-        {!job.recoverUntil && ((job.state === 'review' && !job.research) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}
+        {job.state === 'review' && job.workflow && <button disabled={busy} className={primary}
+          onClick={() => void run({ op: 'run' }, job)}>Run approved edits</button>}
+        {job.state === 'ready' && automated && <>
+          <button className={secondary} disabled={busy} onClick={() => void run({ op: phase === 'running' ? 'pause' : 'resume' }, job)}>
+            {phase === 'running' ? 'Pause edits' : 'Resume edits'}</button>
+          <button className={secondary} disabled={busy} onClick={() => void run({ op: 'takeover' }, job)}>Stop edits and take over</button>
+        </>}
+        {!job.recoverUntil && ((job.state === 'review' && !job.research && !job.workflow) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}
           onClick={() => void run({ op: 'start' }, job)}>{job.saved ? 'Reopen saved document' : 'Start cloud computer'}</button>}
         {job.state === 'ready' && <>
-          <button className={primary} onClick={() => setWatch(!watch)}>{watch ? 'Hide desktop' : 'Watch and control'}</button>
-          <button disabled={busy} className={secondary} onClick={() => void run({ op: 'save' }, job)}>Save now</button>
+          <button className={primary} onClick={() => setWatch(!watch)}>{watch ? 'Hide desktop' : automated ? 'Watch edits' : 'Watch and control'}</button>
+          {!automated && <button disabled={busy} className={secondary} onClick={() => void run({ op: 'save' }, job)}>Save now</button>}
         </>}
-        {(job.state === 'ready' || job.state === 'starting') && <button disabled={busy} className={secondary}
+        {((job.state === 'ready' && !automated) || job.state === 'starting') && <button disabled={busy} className={secondary}
           onClick={() => void run({ op: 'sleep' }, job)}>{job.state === 'ready' ? 'Save and sleep' : 'Stop starting'}</button>}
         {!!job.saved && <button disabled={busy} className={secondary} onClick={() => void run({ op: 'download' }, job)}>Download saved copy</button>}
         {deleting !== job.id ? <button className={secondary} onClick={() => setDeleting(job.id)}>{job.state === 'review' ? 'Decline' : 'Discard'}</button> :

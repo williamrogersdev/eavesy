@@ -5,7 +5,7 @@ import { resolveActor } from '@/server/auth';
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import { computer, type ComputerEnv } from '@/server/cloud-computer';
 import { consumeRateLimit, refundRateLimit, type RateLimitPolicy } from '@/server/rate-limit-store';
-import { officeKeys, type ComputerView } from '@/lib/cloud-computer';
+import { officeApps, officeKeys, type ComputerView } from '@/lib/cloud-computer';
 
 const id = z.string().uuid();
 const requestSchema = z.union([
@@ -14,8 +14,9 @@ const requestSchema = z.union([
     z.object({ urls: z.array(z.string().max(300)).min(1).max(50) }).strict(),
     z.object({ city: z.string().max(60), state: z.string().length(2), category: z.enum(['food', 'materials', 'agriculture', 'pallet']) }).strict(),
   ]) }),
-  z.object({ op: z.literal('propose'), app: z.enum(['calc', 'writer']), content: z.string().max(60000) }),
-  z.object({ id, op: z.enum(['recover', 'research', 'pause', 'resume', 'start', 'sleep', 'save', 'frame', 'discard', 'download']) }),
+  z.object({ op: z.literal('propose'), app: z.enum(officeApps), content: z.string().max(60000),
+    steps: z.array(z.string().max(60000)).min(1).max(24).optional() }),
+  z.object({ id, op: z.enum(['run', 'takeover', 'recover', 'research', 'pause', 'resume', 'start', 'sleep', 'save', 'frame', 'discard', 'download']) }),
   z.object({ id, op: z.literal('click'), x: z.number().int().min(0).max(1279), y: z.number().int().min(0).max(799) }),
   z.object({ id, op: z.literal('key'), key: z.enum(officeKeys) }),
   z.object({ id, op: z.literal('type'), text: z.string().min(1).max(500).refine(text => !/[\p{Cc}\p{Bidi_Control}]/u.test(text)) }),
@@ -52,7 +53,7 @@ export const Route = createFileRoute('/api/computer')({
           : { key: 'freight:' + owner, limit: 20, windowSec: 3600, failMode: 'closed' });
       }
       const proposal = input.op === 'propose' || input.op === 'plan';
-      if (proposal || input.op === 'start' || input.op === 'research') {
+      if (proposal || input.op === 'run' || input.op === 'start' || input.op === 'research') {
         policies.push(proposal
           ? { key: 'computer-propose:' + owner, windowSec: 3600, limit: 12, failMode: 'closed' }
           : { key: 'computer-start:' + owner, windowSec: 86400, limit: 4, failMode: 'closed' });
