@@ -41,29 +41,57 @@ export class TabController {
     if (this.live) return;
     const tab: Live = { ...saved };
     this.live = tab;
-    try {
-      // Reattach solely to the handoff created for this exact pause. Do not
-      // navigate or start another browser if it expired while we were away.
-      const connect = this.connect(this.env.BROWSER, saved.browserId);
-      void connect.then(async browser => {
-        if (this.live !== tab) await browser.close();
-      }).catch(() => {});
-      const browser = await bounded(connect, 6000);
-      tab.browser = browser;
-      if (!await this.valid(tab)) { await this.close(tab); return; }
-      const find = async () => {
-        for (const page of await browser.pages()) {
-          const control = await page.createCDPSession();
-          const state = await control.send('Cloudflare.getHandoffState');
-          if (state.active && state.handoffId === saved.handoffId) return control;
-          await control.detach();
-        }
-      };
-      const control = await bounded(find(), 6000);
-      if (!control || !await this.valid(tab)) { await this.close(tab); return; }
-      tab.control = control;
-      await this.schedule(Math.min(tab.until, Date.now() + 8000));
-    } catch { await this.close(tab); }
+    // Stay within the constructor's startup window. Retry only a transient
+    // failure, never a missing handoff or a changed job.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let pending: Promise<Control | undefined> | undefined;
+      let claimed = false;
+      try {
+        if (!await this.valid(tab)) break;
+        tab.browser ??= await this.attach(tab, saved.browserId);
+        if (!await this.valid(tab)) break;
+        pending = this.findControl(tab.browser, saved.handoffId);
+        const control = await bounded(pending, Math.min(4000, Math.max(0, tab.until - Date.now())));
+        if (!control || !await this.valid(tab)) break;
+        await this.schedule(Math.min(tab.until, Date.now() + 8000));
+        if (this.live !== tab || Date.now() >= tab.until) break;
+        tab.control = control;
+        claimed = true;
+        return;
+      } catch {
+        if (attempt || tab.until <= Date.now() + 1000 || this.live !== tab) break;
+      } finally {
+        // The lookup can finish after its caller timed out. Release even
+        // late responses without disturbing a subsequent successful lookup.
+        if (!claimed && pending) void pending.then(control => control?.detach()).catch(() => {});
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    await this.close(tab);
+  }
+
+  private async attach(tab: Live, id: string) {
+    const pending = this.connect(this.env.BROWSER, id);
+    try { return await bounded(pending, Math.min(4000, Math.max(0, tab.until - Date.now()))); }
+    catch (error) {
+      // A late connection must not shut down a browser claimed by a retry.
+      void pending.then(browser => this.live === tab ? browser.disconnect() : browser.close()).catch(() => {});
+      throw error;
+    }
+  }
+
+  private async findControl(browser: Browser, id: string) {
+    for (const page of await browser.pages()) {
+      const control = await page.createCDPSession();
+      try {
+        const state = await control.send('Cloudflare.getHandoffState');
+        if (state.active && state.handoffId === id) return control;
+      } catch (error) {
+        await control.detach().catch(() => {});
+        throw error;
+      }
+      await control.detach();
+    }
   }
 
   private async persist(tab: Live) {
@@ -77,9 +105,10 @@ export class TabController {
   private async close(tab: Live) {
     if (this.live !== tab) return;
     this.live = undefined;
-    const clear = this.save?.();
-    if (tab.browser) await bounded(tab.browser.close(), 2500).catch(() => {});
-    await clear;
+    await Promise.all([
+      this.save?.(),
+      tab.browser && bounded(tab.browser.close(), 2500).catch(() => {}),
+    ]);
   }
 
   private async valid(tab: Live) {
@@ -146,8 +175,7 @@ export class TabController {
       await this.schedule(Date.now() + 8000);
       return await bounded(this.prepare(created), 30000);
     } catch (error) {
-      await this.close(created);
-      await refund?.();
+      await Promise.allSettled([this.close(created), refund?.()]);
       throw error;
     }
   }
@@ -180,6 +208,7 @@ export class TabController {
     const link = new URL(view.devtoolsFrontendUrl);
     if (link.origin !== 'https://live.browser.run' || link.username || link.password ||
         !await this.valid(tab)) throw new BrowserJobError(missing);
+    tab.failures = 0;
     return { until: tab.until, link: link.href };
   }
 }
