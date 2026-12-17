@@ -14,6 +14,7 @@
 
 pub mod card;
 pub mod connect;
+pub mod defaults;
 pub mod hook;
 pub mod host;
 pub mod install;

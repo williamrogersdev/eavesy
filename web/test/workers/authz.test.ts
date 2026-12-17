@@ -342,6 +342,13 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
   },
   '/api/mcp-tokens': {
+    PATCH: {
+      unauthenticated: SIGNED_IN,
+      crossUser: {
+        call: { path: '/api/mcp-tokens', body: json({ id: MCP_TOKEN, mode: 'manual' }) },
+        unchanged: () => row('SELECT agent_mode FROM mcp_tokens WHERE id = ?', MCP_TOKEN),
+      },
+    },
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/mcp-tokens' }, excludes: [MCP_TOKEN] } },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'mints a token for the caller' },
     DELETE: {

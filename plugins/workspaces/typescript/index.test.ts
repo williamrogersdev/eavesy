@@ -103,3 +103,22 @@ test("aborting during a cloud delay stops the next read", async () => {
   expect((await next).done).toBe(true);
   expect(calls).toBe(1);
 });
+
+test("memory uses the library connection and never falls back to note writes", async () => {
+  const tools: string[] = [];
+  const ws = new Workspace({
+    cloud: async (name, args) => {
+      tools.push(name);
+      if (name === "remember") throw Error("disabled");
+      return args;
+    },
+  });
+  expect(await ws.context("Launch", "Eavesy")).toEqual({
+    query: "Launch",
+    project: "Eavesy",
+  });
+  await expect(ws.remember("Launch", "decision", "Friday")).rejects.toThrow(
+    "disabled",
+  );
+  expect(tools).toEqual(["agent_context", "remember"]);
+});

@@ -148,6 +148,7 @@ pub fn run() {
             performance::note_offsets,
             commands::set_type_as_you_talk,
             agents::agents_state,
+            agents::defaults::agent_defaults,
             agents::connect::claude_code_status,
             agents::connect::connect_claude_code,
             agents::connect::sign_in_claude_code,

@@ -60,6 +60,15 @@ class Workspace:
             raise ValueError("Connect the requested workspace first")
         return await send(name, args)
 
+    async def context(self, query, project=None):
+        return await self._call(True, "agent_context", dict(query=query, **({"project": project} if project else {})))
+
+    async def remember(self, topic, category, text, project=None):
+        args = dict(topic=topic, category=category, text=text)
+        if project:
+            args["project"] = project
+        return await self._call(True, "remember", args)
+
     async def create(self, **task):
         kind, name, args = route(task)
         result = await self._call(kind == "api" or kind.startswith("cloud_"), name, args)

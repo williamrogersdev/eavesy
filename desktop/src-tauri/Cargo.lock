@@ -1105,6 +1105,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tokio-tungstenite",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

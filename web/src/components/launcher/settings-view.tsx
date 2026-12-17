@@ -33,6 +33,7 @@ import {
   getAppInfo,
   getLocalMcpInfo,
   setWorkspaceStdio,
+  configureAgents, type AgentDefault, openWebApp,
   getScreenshotFolder,
   installUpdate,
   setAutoImportScreenshots,
@@ -1135,6 +1136,70 @@ const workspaceDestinations = {
   codex: 'Add the server entry to ~/.codex/config.toml.',
 };
 
+const agentNames: Record<WorkspaceClient,string> = {
+  codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', cursor: 'Cursor', openclaw: 'OpenClaw',
+};
+
+function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:boolean)=>void}) {
+  const [detected,setDetected] = useState<AgentDefault[]>([]);
+  const [busy,setBusy] = useState(false);
+  const [message,setMessage] = useState('');
+  const [expanded,setExpanded] = useState(false);
+  const run = useCallback(async (action:'status'|'enable'|'remove', clients:string[] = [])=>{
+    setBusy(true);
+    try {
+      const result=await configureAgents(action,clients);
+      setDetected(result);
+      const warning=result.some(item=>item.problem);
+      if(warning)setExpanded(true);
+      if(action==='enable' && !enabled && result.some(item=>clients.includes(item.id) && item.ready)){
+        try {
+          await setWorkspaceStdio(true);
+          onChange(true);
+        } catch {
+          setMessage('Agent files installed. Check Workspace access below and turn it on for local tasks.');
+          return;
+        }
+      }
+      setMessage(warning?'Check the agent settings below.':action==='enable'?'Restart your agent and sign in to the library when prompted.':action==='remove'?'Settings removed. Restart that agent. Revoke its library access separately.':'');
+    } catch {setMessage('Could not finish setup. Refresh and check Workspace access.');}
+    finally {
+      if(action!=='status') {
+        await configureAgents('status',[]).then(setDetected).catch(()=>{});
+      }
+      setBusy(false);
+    }
+  },[enabled,onChange]);
+  useEffect(()=>{
+    let active=true;
+    void configureAgents('status',[]).then(items=>{if(active)setDetected(items);}).catch(()=>{if(active)setMessage('Automatic setup is unavailable in this build.');});
+    return ()=>{active=false;};
+  },[]);
+  const pending=detected.filter(item=>!item.ready&&!item.problem);
+  const names=detected.map(item=>agentNames[item.id]).join(', ');
+  return <>
+    <Row label="Use Eavesy automatically" hint={names ? names+'. Close these clients before setup to avoid concurrent edits. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {pending.length>0 && <Button variant="primary" size="sm" disabled={busy} onClick={()=>void run('enable', pending.map(item=>item.id))}>
+          {pending.length>1?'Enable all':'Enable '+agentNames[pending[0].id]}
+        </Button>}
+        {!!detected.length && <Button size="sm" disabled={busy} onClick={()=>setExpanded(!expanded)}>{expanded?'Hide':'Manage'}</Button>}
+        <Button size="sm" disabled={busy} onClick={()=>void run('status')}>Refresh</Button>
+      </div>
+    </Row>
+    {expanded && detected.map(item=><Row key={item.id} label={agentNames[item.id]} hint={item.problem ?? (item.ready?'Setup installed. Sign in from the agent for notes and memory.':item.configured?'Setup incomplete':'Available on this Mac')}>
+      <div className="flex items-center gap-1">
+        {!item.ready&&!item.problem&&<Button size="sm" disabled={busy} onClick={()=>void run('enable',[item.id])}>{item.configured?'Repair':'Enable'}</Button>}
+        {item.configured&&<Button size="sm" disabled={busy} onClick={()=>void run('remove',[item.id])}>Remove</Button>}
+      </div>
+    </Row>)}
+    {message&&<p role="status" className="ev-set-hint">{message}</p>}
+    <Row label="Notes and shared memory" hint="Choose when each connected agent recalls context or saves decisions. Review recent tool calls and connect ChatGPT.">
+      <Button variant="outline" size="sm" onClick={()=>void openWebApp('/integrations')}>Manage memory</Button>
+    </Row>
+  </>;
+}
+
 function WorkspaceAccess({ command, enabled, onChange }: {
   command: string;
   enabled: boolean;
@@ -1176,10 +1241,11 @@ function WorkspaceAccess({ command, enabled, onChange }: {
   };
   return (
     <Section title="Agent workspaces">
+      <AgentDefaults enabled={enabled} onChange={onChange} />
       <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
         hint="Local apps under your Mac account can propose browser and virtual Mac tasks, check progress and request a stop. In Do, choose what to share and whether agents can request follow-up actions." />
       {enabled && (
-        <Row label="Connect an agent" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
+        <Row label="Manual setup" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
           <div className="flex items-center gap-2">
             <Select label="Agent" value={client} onChange={setClient}
               options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }, { value: 'cursor', label: 'Cursor' }, { value: 'openclaw', label: 'OpenClaw' }]} />

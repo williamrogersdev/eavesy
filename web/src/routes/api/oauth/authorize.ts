@@ -23,6 +23,7 @@ const decisionSchema = z.object({
     scope: param,
     state: param,
   }),
+  agentMode: z.enum(['manual','recall','remember']).optional(),
   decision: z.enum(['approve', 'deny']),
   scopes: z.array(z.enum(MCP_SCOPES)).max(MCP_SCOPES.length).default(['read']),
 });
@@ -75,7 +76,7 @@ export const Route = createFileRoute('/api/oauth/authorize')({
         }
         const redirectTo =
           parsed.data.decision === 'approve'
-            ? await approveAuthorization(db, { request: validated, userId, scopes: parsed.data.scopes, issuer: MCP_SERVER_URL })
+            ? await approveAuthorization(db, { request: validated, userId, scopes: parsed.data.scopes, agentMode: parsed.data.agentMode, issuer: MCP_SERVER_URL })
             : denyAuthorization(validated, MCP_SERVER_URL);
         return Response.json({ redirectTo });
       },
