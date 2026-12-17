@@ -9,7 +9,15 @@ type Action = 'open' | 'return' | 'status' | 'close';
 type Browser = Awaited<ReturnType<typeof launch>>;
 type Page = Awaited<ReturnType<Browser['newPage']>>;
 type Control = Awaited<ReturnType<Page['createCDPSession']>>;
-type Live = { pauseId: number; views: number; owner: string; input: Input; browser?: Browser; control?: Control; until: number };
+type Review = { pauseId: number; views: number; owner: string; input: Input; until: number };
+type Saved = Review & { browserId: string; handoffId: string };
+type Live = Review & { browser?: Browser; control?: Control; handoffId?: string; failures?: number };
+type Save = (state?: Saved) => Promise<void>;
+
+async function reconnect(binding: BrowserWorker, id: string) {
+  const puppeteer = await import('@cloudflare/puppeteer');
+  return puppeteer.connect(binding, id);
+}
 const lifetime = 10 * 60_000;
 const missing = 'The tab ended. Start another tab to review this page.';
 
@@ -22,17 +30,56 @@ async function bounded<T>(work: Promise<T>, ms: number) {
   } finally { clearTimeout(timer); }
 }
 
-// Each object is addressed by the authenticated owner and job. Browser handles
-// stay in memory only. Losing the object ends access rather than opening a
-// different page under an existing review. No viewer link is stored.
+// Each object is addressed by owner and job. Only this object's storage
+// supplies the provider IDs. Viewer links and page contents are never saved.
 export class TabController {
   private live?: Live;
-  constructor(private env: Env, private schedule: (time: number) => Promise<void>, private start = launch) {}
+  constructor(private env: Env, private schedule: (time: number) => Promise<void>, private start = launch,
+    private save?: Save, private connect = reconnect) {}
+
+  async restore(saved: Saved) {
+    if (this.live) return;
+    const tab: Live = { ...saved };
+    this.live = tab;
+    try {
+      // Reattach solely to the handoff created for this exact pause. Do not
+      // navigate or start another browser if it expired while we were away.
+      const connect = this.connect(this.env.BROWSER, saved.browserId);
+      void connect.then(async browser => {
+        if (this.live !== tab) await browser.close();
+      }).catch(() => {});
+      const browser = await bounded(connect, 6000);
+      tab.browser = browser;
+      if (!await this.valid(tab)) { await this.close(tab); return; }
+      const find = async () => {
+        for (const page of await browser.pages()) {
+          const control = await page.createCDPSession();
+          const state = await control.send('Cloudflare.getHandoffState');
+          if (state.active && state.handoffId === saved.handoffId) return control;
+          await control.detach();
+        }
+      };
+      const control = await bounded(find(), 6000);
+      if (!control || !await this.valid(tab)) { await this.close(tab); return; }
+      tab.control = control;
+      await this.schedule(Math.min(tab.until, Date.now() + 8000));
+    } catch { await this.close(tab); }
+  }
+
+  private async persist(tab: Live) {
+    if (!this.save || this.live !== tab) return;
+    const { owner, input, until, pauseId, views, handoffId } = tab;
+    const browserId = tab.browser?.sessionId();
+    if (!browserId || !handoffId) throw new BrowserJobError('Unable to retain this live tab.');
+    await this.save({ owner, input, until, pauseId, views, handoffId, browserId });
+  }
 
   private async close(tab: Live) {
     if (this.live !== tab) return;
     this.live = undefined;
+    const clear = this.save?.();
     if (tab.browser) await bounded(tab.browser.close(), 2500).catch(() => {});
+    await clear;
   }
 
   private async valid(tab: Live) {
@@ -48,9 +95,17 @@ export class TabController {
           !(await bounded(tab.control.send('Cloudflare.getHandoffState'), 4000)).active)) {
         await this.close(tab);
       } else if (this.live === tab) {
+        tab.failures = 0;
         await this.schedule(Math.min(tab.until, Date.now() + 8000));
       }
-    } catch { await this.close(tab); }
+    } catch {
+      if (this.live !== tab) return;
+      if (tab.until <= Date.now() || tab.failures) await this.close(tab);
+      else {
+        tab.failures = 1;
+        await this.schedule(Math.min(tab.until, Date.now() + 2000));
+      }
+    }
   }
 
   async request(owner: string, input: Input, action: Action) {
@@ -75,7 +130,11 @@ export class TabController {
     if (action === 'status') return { until: tab?.until ?? 0, starting: !!tab && !tab.control };
     if (tab) {
       if (!tab.control) throw new BrowserJobError('The tab is starting. Check again shortly.');
-      return this.view(tab, tab.control);
+      try { return await this.view(tab, tab.control); }
+      catch (error) {
+        if (error instanceof BrowserJobError) throw error;
+        throw new BrowserJobError('Could not reconnect. Try Return to live tab again, or choose End tab.');
+      }
     }
     if (action === 'return') throw new BrowserJobError(missing);
     // Claim synchronously before any rate-limit or browser I/O.
@@ -102,7 +161,8 @@ export class TabController {
     if (!await this.valid(tab)) throw new BrowserJobError(missing);
     await page.goto(tab.input.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
     const control = await page.createCDPSession();
-    await control.send('Cloudflare.handoff', { instructions: 'Review this public page. Choose Done to close the tab.', timeout: lifetime });
+    const handoff = await control.send('Cloudflare.handoff', { instructions: 'Review this public page. Choose Done to close the tab.', timeout: lifetime });
+    tab.handoffId = handoff.handoffId;
     const view = await this.view(tab, control);
     tab.control = control;
     return view;
@@ -110,7 +170,9 @@ export class TabController {
 
   private async view(tab: Live, control: Control) {
     if (++tab.views > 30) throw new BrowserJobError('Viewer limit reached. End this tab to start over.');
-    if (!(await bounded(control.send('Cloudflare.getHandoffState'), 4000)).active) {
+    await this.persist(tab);
+    const state = await bounded(control.send('Cloudflare.getHandoffState'), 4000);
+    if (!state.active || (tab.handoffId && state.handoffId !== tab.handoffId)) {
       await this.close(tab);
       throw new BrowserJobError(missing);
     }
@@ -123,7 +185,19 @@ export class TabController {
 }
 
 export class BrowserTab extends DurableObject<Env> {
-  private tabs = new TabController(this.env, (time) => this.ctx.storage.setAlarm(time));
+  private tabs: TabController;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.tabs = new TabController(env, (time) => ctx.storage.setAlarm(time), launch, async saved => {
+      if (saved) await ctx.storage.put('review', saved);
+      else await ctx.storage.delete('review');
+    });
+    void ctx.blockConcurrencyWhile(async () => {
+      const saved = await ctx.storage.get<Saved>('review');
+      if (saved) await this.tabs.restore(saved);
+    });
+  }
 
   async manage(owner: string, input: Input, action: Action) {
     try { return await this.tabs.request(owner, input, action); }

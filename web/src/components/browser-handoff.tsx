@@ -34,6 +34,7 @@ export function BrowserHandoff({ job, refresh }: { job: BrowserJob; refresh: () 
       const result = await response.json<{ error?: string; until?: number; link?: string; starting?: boolean }>();
       if (request.current !== controller) return;
       if (!response.ok || typeof result.until !== 'number') {
+        if (silent) return;
         setMessage(result.error || 'Check the job before trying again.');
         setLink('');
         return;
@@ -47,7 +48,7 @@ export function BrowserHandoff({ job, refresh }: { job: BrowserJob; refresh: () 
         setMessage('Open the viewer within one minute. Close the viewer to leave the tab running.');
       } else if (result.starting) setMessage('Starting your tab…');
     } catch {
-      if (request.current === controller) setMessage('Connection interrupted. Check the tab before trying again.');
+      if (!silent && request.current === controller) setMessage('Connection interrupted. Check the tab before trying again.');
     } finally {
       window.clearTimeout(timeout);
       if (request.current === controller) {
@@ -60,14 +61,19 @@ export function BrowserHandoff({ job, refresh }: { job: BrowserJob; refresh: () 
 
   useEffect(() => {
     void manage('status');
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [manage]);
+
+  useEffect(() => {
     const check = () => { if (!document.hidden) void manage('status'); };
     const interval = until ? window.setInterval(check, 12000) : undefined;
     document.addEventListener('visibilitychange', check);
     return () => {
       document.removeEventListener('visibilitychange', check);
       window.clearInterval(interval);
-      request.current?.abort();
-      request.current = null;
     };
   }, [manage, until]);
 
