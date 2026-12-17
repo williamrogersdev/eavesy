@@ -2126,12 +2126,11 @@ describe('cloud browser jobs', () => {
     await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-runs:user_mcp:%'").run();
   });
 
-  beforeEach(async () => {
-    // Independent examples share the same synthetic account in this suite.
-    await db.prepare("DELETE FROM rate_limits WHERE key LIKE 'browser-%:user_mcp:%' OR key LIKE 'live-%:user_mcp:%'").run();
-  });
-
   async function reviewTab() {
+    // Isolate the new tab fixtures without changing unrelated limits.
+    for (const name of ['browser-proposals', 'browser-runs', 'browser-resumes', 'live-attempts', 'live-page']) {
+      await db.prepare('DELETE FROM rate_limits WHERE key GLOB ?').bind(name + ':user_mcp:*').run();
+    }
     const { token } = await mint(['write']);
     const { id } = await invoke(token, 'cloud_browser_propose', { urls: pages });
     const input = { id, index: 0, url: pages[0] };
@@ -2199,6 +2198,66 @@ describe('cloud browser jobs', () => {
     await tabs.check();
     expect(close).toHaveBeenCalledOnce();
     expect((await tabs.request(owner, input, 'status')).until).toBe(0);
+  });
+
+  it('recovers the original handoff without storing viewer links, extending time or resetting views', async () => {
+    const { owner, input, schedule } = await reviewTab();
+    const environment = { DB: db, BROWSER: {} as never };
+    const send = vi.fn(async (method: string) => method === 'Cloudflare.getLiveView'
+      ? { devtoolsFrontendUrl: 'https://live.browser.run/ui/view' }
+      : { active: true, handoffId: 'original' });
+    const page = { goto: async () => {}, createCDPSession: async () => ({ send }) };
+    const browser = { sessionId: () => 'synthetic-browser', close: vi.fn(async () => {}),
+      pages: async () => [page], newPage: async () => page };
+    const launch = vi.fn(async () => browser);
+    const connect = vi.fn(async () => browser);
+    type Saved = Parameters<TabController['restore']>[0];
+    let record: Saved | undefined;
+    const make = () => new TabController(environment, schedule, launch as never, async state => {
+      record = state;
+    }, connect as never);
+    const opened = await make().request(owner, input, 'open');
+    expect(record).toMatchObject({ views: 1, until: opened.until, handoffId: 'original' });
+    expect(JSON.stringify(record)).not.toContain('live.browser.run');
+    const recovered = make();
+    await recovered.restore({ ...record!, views: 29 });
+    expect(await recovered.request(owner, input, 'return')).toEqual(opened);
+    await expect(recovered.request(owner, input, 'return')).rejects.toThrow('limit');
+    expect(connect).toHaveBeenCalledOnce();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(record?.views).toBe(30);
+    await recovered.request(owner, input, 'close');
+    expect(record).toBeUndefined();
+    expect(browser.close).toHaveBeenCalledOnce();
+  });
+
+  it('does not replace a missing browser with a new start during recovery', async () => {
+    const { owner, input, schedule, launch } = await reviewTab();
+    const clear = vi.fn(async () => {});
+    const tabs = new TabController({ DB: db, BROWSER: {} as never }, schedule, launch as never, clear,
+      async () => { throw new Error('gone'); });
+    await tabs.restore({ owner, input, pauseId: 0, until: Date.now() + 10000, views: 1, browserId: 'gone', handoffId: 'gone' });
+    expect(clear).toHaveBeenCalledWith();
+    expect(launch).not.toHaveBeenCalled();
+    expect((await tabs.request(owner, input, 'status')).until).toBe(0);
+  });
+
+  it('allows only one launch, retries a transient check and closes at the original deadline', async () => {
+    const { tabs, owner, input, schedule, launch, close, send } = await reviewTab();
+    const before = Date.now();
+    const calls = await Promise.allSettled([tabs.request(owner, input, 'open'), tabs.request(owner, input, 'open')]);
+    expect(calls.some(call => call.status === 'fulfilled')).toBe(true);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(schedule.mock.calls[0][0]).toBeGreaterThanOrEqual(before + 8000);
+    expect(schedule.mock.calls[0][0]).toBeLessThanOrEqual(Date.now() + 8000);
+    send.mockRejectedValueOnce(new Error('temporary'));
+    await tabs.check();
+    expect(close).not.toHaveBeenCalled();
+    await tabs.check();
+    expect(close).not.toHaveBeenCalled();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(before + 700000);
+    try { await tabs.check(); } finally { clock.mockRestore(); }
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('refunds live tabs that fail before delivery', async () => {
