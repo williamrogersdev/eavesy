@@ -44,25 +44,35 @@ export class TabController {
     // Stay within the constructor's startup window. Retry only a transient
     // failure, never a missing handoff or a changed job.
     for (let attempt = 0; attempt < 2; attempt++) {
+      let pending: Promise<Control | undefined> | undefined;
+      let claimed = false;
       try {
         if (!await this.valid(tab)) break;
         tab.browser ??= await this.attach(tab, saved.browserId);
-        const control = await bounded(this.findControl(tab.browser, saved.handoffId), 4000);
+        if (!await this.valid(tab)) break;
+        pending = this.findControl(tab.browser, saved.handoffId);
+        const control = await bounded(pending, Math.min(4000, Math.max(0, tab.until - Date.now())));
         if (!control || !await this.valid(tab)) break;
         await this.schedule(Math.min(tab.until, Date.now() + 8000));
+        if (this.live !== tab || Date.now() >= tab.until) break;
         tab.control = control;
+        claimed = true;
         return;
       } catch {
         if (attempt || tab.until <= Date.now() + 1000 || this.live !== tab) break;
-        await new Promise(resolve => setTimeout(resolve, 1000));
+      } finally {
+        // The lookup can finish after its caller timed out. Release even
+        // late responses without disturbing a subsequent successful lookup.
+        if (!claimed && pending) void pending.then(control => control?.detach()).catch(() => {});
       }
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
     await this.close(tab);
   }
 
   private async attach(tab: Live, id: string) {
     const pending = this.connect(this.env.BROWSER, id);
-    try { return await bounded(pending, 4000); }
+    try { return await bounded(pending, Math.min(4000, Math.max(0, tab.until - Date.now()))); }
     catch (error) {
       // A late connection must not shut down a browser claimed by a retry.
       void pending.then(browser => this.live === tab ? browser.disconnect() : browser.close()).catch(() => {});
@@ -165,8 +175,7 @@ export class TabController {
       await this.schedule(Date.now() + 8000);
       return await bounded(this.prepare(created), 30000);
     } catch (error) {
-      await this.close(created);
-      await refund?.();
+      await Promise.allSettled([this.close(created), refund?.()]);
       throw error;
     }
   }

@@ -2254,6 +2254,25 @@ describe('cloud browser jobs', () => {
     expect(browser.close).toHaveBeenCalledOnce();
   });
 
+  it('discards a control if the review ends during lookup and never retries a closed job', async () => {
+    const { owner, input, schedule, launch, decide } = await reviewTab();
+    const page = await pausedPage(db, owner, input);
+    const detach = vi.fn(async () => {});
+    const send = async () => {
+      await decide('stop');
+      return { active: true, handoffId: 'review' };
+    };
+    const browser = { close: vi.fn(async () => {}),
+      pages: vi.fn(async () => [{ createCDPSession: async () => ({ send, detach }) }]) };
+    const connect = vi.fn(async () => browser);
+    const tabs = new TabController({ DB: db, BROWSER: {} as never }, schedule, launch as never, undefined, connect as never);
+    await tabs.restore({ owner, input, pauseId: page!.pauseId, until: Date.now() + 60000, views: 2, browserId: 'original', handoffId: 'review' });
+    expect(detach).toHaveBeenCalledOnce();
+    expect(browser.pages).toHaveBeenCalledOnce();
+    expect(browser.close).toHaveBeenCalledOnce();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
   it('does not replace a missing browser with a new start during recovery', async () => {
     const { owner, input, schedule, launch } = await reviewTab();
     const clear = vi.fn(async () => {});
