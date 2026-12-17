@@ -6,7 +6,31 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
-## [0.25.0] - 2026-12-16 - desktop
+## [0.25.1] - 2026-12-17 - desktop
+
+The same app as 0.25.0, which was built but never reached Mac users: its
+publish step could not get a macOS runner. Linux users already have 0.25.0.
+Mac users moving up from 0.24.1 get all of this:
+
+### Added
+
+- Mac app: mark a note whose edit the server refused as "Not synced" ([#563](https://github.com/williamrogersdev/eavesy/pull/563))
+- Mac app: design and agent rework, with note sync safety fixes: edits to notes saved by agents now reach the server, and an older Mac edit no longer erases an agent's later append ([#555](https://github.com/williamrogersdev/eavesy/pull/555))
+- Mac app: restore approved code spellings in Developer dictation ([#550](https://github.com/williamrogersdev/eavesy/pull/550))
+
+### Changed
+
+- Mac app: wake dictation on final captions and skip idle focus waits ([#549](https://github.com/williamrogersdev/eavesy/pull/549))
+
+### Fixed
+
+- Release: publish the macOS release on macos-15 runners ([#582](https://github.com/williamrogersdev/eavesy/pull/582))
+- Mac app: preserve leading identifier case during local dictation cleanup ([#553](https://github.com/williamrogersdev/eavesy/pull/553))
+- Mac app: reuse Developer spellings when preserving live field edits ([#551](https://github.com/williamrogersdev/eavesy/pull/551))
+- Mac app: preserve intent across spoken object and quantity corrections ([#548](https://github.com/williamrogersdev/eavesy/pull/548))
+- Mac app: measure short Clean holds through field observation ([#547](https://github.com/williamrogersdev/eavesy/pull/547))
+
+## [0.25.0] - 2026-12-16 - desktop (Linux only; Mac in 0.25.1)
 
 0.24.2 was tagged but never published, so its changes ship here too.
 
