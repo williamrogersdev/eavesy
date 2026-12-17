@@ -78,6 +78,10 @@ export async function findFreight(db: D1Database, owner: string, input: Record<s
   const query = freightQuery(input);
   const rate = await consumeRateLimit(db, { key: 'freight:' + owner, limit: 20, windowSec: 3600, failMode: 'closed' });
   if (!rate.allowed) throw new FreightError('Search limit reached. Try again later.');
+  return readFreight(query);
+}
+
+export async function readFreight(query: ReturnType<typeof freightQuery>) {
   try {
     // Only the public registry response is cacheable. The authenticated
     // endpoint and its account-specific limits still run for each request.

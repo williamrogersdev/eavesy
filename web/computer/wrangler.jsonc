@@ -5,6 +5,7 @@
   "compatibility_date": "2026-07-16",
   "workers_dev": false,
   "preview_urls": false,
+  "browser": { "binding": "BROWSER" },
   "containers": [{
     "class_name": "Computer",
     "image": "./Dockerfile",

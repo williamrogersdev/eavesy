@@ -1,5 +1,15 @@
+import type { Category } from './freight';
+
+export type ResearchSource = { urls: string[] } | { city: string; state: string; category: Category };
+export type ResearchProgress = {
+  source: ResearchSource;
+  completed: number;
+  total: number;
+  failed: number;
+  rows: number;
+};
 export type OfficeApp = 'writer' | 'calc';
-export type ComputerState = 'review' | 'starting' | 'ready' | 'sleeping' | 'failed';
+export type ComputerState = 'review' | 'researching' | 'paused' | 'starting' | 'ready' | 'sleeping' | 'failed';
 export type ComputerView = {
   id: string;
   app: OfficeApp;
@@ -9,11 +19,13 @@ export type ComputerView = {
   until: number;
   expires: number;
   saved: number;
+  research?: ResearchProgress;
 };
 export type Control = { op: 'frame' | 'save' } | { op: 'click'; x: number; y: number } |
   { op: 'type'; text: string } | { op: 'key'; key: string };
-export type OwnerCommand = Control | { op: 'start' | 'sleep' | 'discard' | 'download' };
+export type OwnerCommand = Control | { op: 'research' | 'pause' | 'resume' | 'start' | 'sleep' | 'discard' | 'download' };
 export type ComputerRequest =
+  | { op: 'plan'; source: ResearchSource; connection: string | null }
   | { op: 'propose'; app: OfficeApp; content: string; connection: string | null }
   | { op: 'current' | 'purge' }
   | { op: 'status' | 'withdraw'; id: string; connection: string }

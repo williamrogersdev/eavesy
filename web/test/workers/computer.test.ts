@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ComputerController } from '../../computer/machine';
 import { validDraft, type ComputerView } from '../../src/lib/cloud-computer';
 
-function setup() {
+function setup(browser?: import('@cloudflare/workers-types').BrowserRun) {
   const data = new Map<string, unknown>();
   const store = {
     get: async (k: string | string[]) => Array.isArray(k)
@@ -24,7 +24,7 @@ function setup() {
     destroy: vi.fn(async () => { host.running = false; }),
     getTcpPort: () => ({ fetch }),
   };
-  const make = () => new ComputerController(store as unknown as DurableObjectStorage, host as unknown as Container);
+  const make = () => new ComputerController(store as unknown as DurableObjectStorage, host as unknown as Container, browser);
   return { data, store, host, file, fetch, make, machine: make() };
 }
 
@@ -135,5 +135,102 @@ describe('Cloud computer', () => {
     expect((await (await machine.handle({ op: 'current' })).json<ComputerView>()).state).toBe('sleeping');
     const after = await (await machine.handle({ op: 'download', id })).arrayBuffer();
     expect(after).toEqual(before);
+  });
+});
+
+describe('Approved cloud research', () => {
+  const source = { urls: ['https://example.org/one', 'https://example.org/two'] };
+  const plan = { op: 'plan', source, connection: 'agent' } as const;
+  const success = () => Response.json({ success: true, result: 'One\nrow\tonly' });
+
+  it('reads only reviewed pages, pauses between sources and builds the sheet without a client', async () => {
+    const quickAction = vi.fn().mockResolvedValueOnce(success()).mockRejectedValueOnce(new Error('unavailable'));
+    const { machine, host, make, fetch } = setup({ quickAction } as never);
+    expect((await machine.handle({ ...plan, source: { urls: ['http://example.org/'] } })).ok).toBe(false);
+    const { id } = await (await machine.handle(plan)).json<ComputerView>();
+    await machine.alarm();
+    expect((await machine.handle({ op: 'start', id })).status).toBe(409);
+    expect(quickAction).not.toHaveBeenCalled();
+    await machine.handle({ op: 'research', id });
+    await machine.alarm();
+    await machine.handle({ op: 'pause', id });
+    const paused = make();
+    await paused.alarm();
+    expect(quickAction).toHaveBeenCalledOnce();
+    expect(quickAction).toHaveBeenCalledWith('markdown', expect.objectContaining({ url: source.urls[0], setJavaScriptEnabled: false }));
+    expect(host.running).toBe(false);
+    const status = { op: 'status', id, connection: 'agent' } as const;
+    expect(await (await paused.handle(status)).json()).toEqual({
+      id, state: 'paused', completed: 1, total: 2, failed: 0, rows: 1, saved: false,
+    });
+    expect((await paused.handle({ ...status, connection: 'other' })).status).toBe(409);
+    await paused.handle({ op: 'resume', id });
+    await paused.alarm();
+    await make().alarm();
+    expect(quickAction).toHaveBeenCalledTimes(2);
+    expect(host.start).toHaveBeenCalledWith({ enableInternet: false });
+    const sheet = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(sheet.app).toBe('calc');
+    expect(sheet.content.split('\n')).toHaveLength(3);
+    expect(sheet.content).toContain('One row only');
+    expect(sheet.content).toContain(source.urls[1] + '\tFailed');
+    expect(await (await paused.handle(status)).json()).toEqual({
+      id, state: 'ready', completed: 2, total: 2, failed: 1, rows: 1, saved: true,
+    });
+    await paused.handle({ op: 'sleep', id });
+    await paused.handle({ op: 'start', id });
+    await paused.alarm();
+    expect(quickAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks interrupted reads once and never continues after discard', async () => {
+    const quickAction = vi.fn();
+    const { machine, make, data, host } = setup({ quickAction } as never);
+    const { id } = await (await machine.handle(plan)).json<ComputerView>();
+    await machine.handle({ op: 'research', id });
+    (data.get('job') as { reading: boolean }).reading = true;
+    await make().alarm();
+    const view = await (await machine.handle({ op: 'current' })).json<ComputerView>();
+    expect(view.research).toMatchObject({ completed: 1, failed: 1 });
+    await machine.handle({ op: 'discard', id });
+    await make().alarm();
+    expect(quickAction).not.toHaveBeenCalled();
+    expect(host.start).not.toHaveBeenCalled();
+  });
+
+  it('fits fifty long public links and multibyte excerpts in one valid desktop draft', async () => {
+    const urls = Array.from({ length: 50 }, (_, i) => 'https://example.org/' + 'a'.repeat(275) + i);
+    const quickAction = vi.fn(async () => Response.json({ success: true, result: '🥭'.repeat(1024) }));
+    const { machine } = setup({ quickAction } as never);
+    const { id } = await (await machine.handle({ ...plan, source: { urls } })).json<ComputerView>();
+    await machine.handle({ op: 'research', id });
+    for (const _url of urls) await machine.alarm();
+    const view = await (await machine.handle({ op: 'current' })).json<ComputerView>();
+    expect(view.state).toBe('starting');
+    expect(view.research?.rows).toBe(50);
+    expect(validDraft('calc', view.content)).toBe(true);
+    expect(view.content).not.toContain('\uFFFD');
+  });
+
+  it('looks up freight only after approval, retaining the filing and purchasing caveat', async () => {
+    const registry = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json([{
+      legal_name: 'ACME\tProduce', power_units: 3, classdef: 'PRIVATE PROPERTY',
+      dot_number: '123', crgo_produce: 'X', mcs150_date: '20251231',
+    }]));
+    try {
+      const { machine, host } = setup();
+      const { id } = await (await machine.handle({ ...plan, source: { city: 'Dallas', state: 'tx', category: 'pallet' } })).json<ComputerView>();
+      expect(registry).not.toHaveBeenCalled();
+      await machine.handle({ op: 'research', id });
+      await machine.alarm();
+      expect(host.running).toBe(false);
+      const job = await (await machine.handle({ op: 'current' })).json<ComputerView>();
+      expect(job.research).toMatchObject({ completed: 1, failed: 0, rows: 1 });
+      expect(job.content).toContain('ACME Produce\tDALLAS\tTX');
+      expect(job.content).toContain('dot_number=123');
+      expect(job.content).toContain('Purchasing activity unverified.');
+      await machine.alarm();
+      expect(host.running).toBe(true);
+    } finally { registry.mockRestore(); }
   });
 });

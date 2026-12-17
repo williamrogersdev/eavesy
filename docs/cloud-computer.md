@@ -4,6 +4,14 @@ Open [Cloud browser](https://eavesy.com/app/browser) and find **Cloud computer**
 
 To research prospective buyers, use **Find freight companies** and choose **Prepare in cloud Calc**. The sheet includes the registry sources and qualifications. A cargo category cannot confirm purchasing. On a completed browser job choose **View results** and **Prepare in cloud Calc** for the URLs and the first 240 characters of each excerpt. Download the CSV for the longer excerpts.
 
+## Research while disconnected
+
+To run a complete job, enter a US city, state and cargo group under **Find freight companies**, or paste 1–50 public HTTPS addresses. Choose **Review for cloud spreadsheet** and check the request. **Run research and build spreadsheet** authorizes the source checks and one desktop start. You can close both the Mac and your agent. Eavesy collects public information outside the offline desktop and creates the sheet when the research ends. The twenty-minute desktop timer begins at launch. Download the saved copy within 24 hours of approval.
+
+Use `cloud_research_propose` with `{"city":"Dallas","state":"TX","category":"pallet"}` or `{"urls":["https://www.python.org/"]}` on a write-enabled connection. This uses the normal registry search or browser batch allowance. A proposal must contain only one of these sources. The agent can check counts and save status with `cloud_computer_status`. It can withdraw a pending proposal. Only the owner controls approved work.
+
+For page lists, each approved address loads with scripts disabled. Each row includes the source, time, result and up to 680 UTF-8 bytes of text. Use the standalone cloud browser for longer excerpts. Pause takes effect between sources. Resume continues at the next unprocessed source. Interrupted or failed reads stay labeled in the sheet. Discard cancels future work and deletes collected rows. Review failures before relying on results.
+
 ## Work on the desktop
 
 Choose **Watch and control**. Click a position in the image, type a line in the field underneath and choose **Type**. Use the key buttons for Return, Tab, Undo and navigation. Click **Return** to commit a cell before saving. Screen updates arrive about every two seconds. If a response is lost, check the screen before sending an input again. The remote cursor stays inside the Linux desktop. **Hide desktop** stops the viewer. It leaves the computer running.

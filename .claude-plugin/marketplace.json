@@ -12,7 +12,7 @@
       "name": "eavesy",
       "source": "./plugins/eavesy",
       "description": "Give Claude your Eavesy meetings, dictations, notes and action items: search what was said, recap a call, work through action items, save a handoff, or propose public pages for review.",
-      "version": "0.6.0"
+      "version": "0.7.0"
     }
   ]
 }

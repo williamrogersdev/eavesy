@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { appButton, appInput } from '@/components/ui/app-page';
-import { categories, freightCsv, type FreightReport } from '@/lib/freight';
+import { categories, freightCsv, type Category, type FreightReport } from '@/lib/freight';
 
 function download(report: FreightReport) {
   const link = document.createElement('a');
@@ -10,7 +10,10 @@ function download(report: FreightReport) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
 
-export function FreightSearch({ prepare }: { prepare?: (rows: string[][]) => void }) {
+export function FreightSearch({ prepare, plan }: {
+  prepare?: (rows: string[][]) => void;
+  plan?: (source: { city: string; state: string; category: Category }) => void;
+}) {
   const [report, setReport] = useState<FreightReport | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -35,7 +38,20 @@ export function FreightSearch({ prepare }: { prepare?: (rows: string[][]) => voi
   return <section className="grid gap-3 rounded-2xl border border-ev-line p-5">
     <h2 className="font-semibold">Find freight companies</h2>
     <p className="text-sm text-ev-ink-2">Find up to 50 active US carriers that report transporting their own goods. Eavesy sends the location and cargo filter to the federal FMCSA registry. Purchasing activity is unverified.</p>
-    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void search(new FormData(e.currentTarget)); }}>
+    <form className="grid gap-3" onSubmit={(e) => {
+      e.preventDefault();
+      const data = new FormData(e.currentTarget);
+      if (plan && e.nativeEvent.submitter?.getAttribute('value') === 'plan') {
+        const city = data.get('city');
+        const state = data.get('state');
+        const category = data.get('category');
+        if (typeof city === 'string' && typeof state === 'string' && typeof category === 'string' && Object.hasOwn(categories, category)) {
+          plan({ city, state, category: category as Category });
+        }
+        return;
+      }
+      void search(data);
+    }}>
       <div className="grid grid-cols-[1fr_6rem] gap-3 text-sm">
         <label>City<input name="city" className={appInput} placeholder="Dallas" required maxLength={60} disabled={busy} /></label>
         <label>State<input name="state" className={appInput} placeholder="TX" required pattern="[a-zA-Z]{2}" maxLength={2} disabled={busy} /></label>
@@ -43,7 +59,10 @@ export function FreightSearch({ prepare }: { prepare?: (rows: string[][]) => voi
       <label className="text-sm">Cargo<select name="category" className={appInput} disabled={busy}>
         {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
-      <div><button className={appButton('primary')} disabled={busy}>{busy ? 'Searching…' : 'Find companies'}</button></div>
+      <div className="flex flex-wrap gap-2">
+        <button className={appButton('primary')} disabled={busy}>{busy ? 'Searching…' : 'Find companies'}</button>
+        {plan && <button value="plan" className={appButton('secondary')} disabled={busy}>Review for cloud spreadsheet</button>}
+      </div>
     </form>
     {error && <p role="alert">{error}</p>}
     {report && <>

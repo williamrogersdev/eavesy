@@ -1,10 +1,11 @@
+import { categories } from '@/lib/freight';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { appButton, appInput } from '@/components/ui/app-page';
-import { officeKeys, validDraft, type ComputerView, type OfficeApp, type OwnerCommand } from '@/lib/cloud-computer';
+import { officeKeys, validDraft, type ComputerView, type OfficeApp, type OwnerCommand, type ResearchSource } from '@/lib/cloud-computer';
 
 const secondary = appButton('secondary', 'sm');
 const primary = appButton('primary', 'sm');
-type Action = OwnerCommand | { op: 'propose'; content: string; app: OfficeApp } | { op: 'current' };
+type Action = OwnerCommand | { op: 'plan'; source: ResearchSource } | { op: 'propose'; content: string; app: OfficeApp } | { op: 'current' };
 
 async function send(command: Action, id?: string) {
   const response = await fetch('/api/computer', {
@@ -104,7 +105,42 @@ function Viewer({ job, refresh }: { job: ComputerView; refresh: () => Promise<vo
   </div>;
 }
 
-export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
+function Research({ job }: { job: ComputerView }) {
+  const progress = job.research;
+  if (!progress) return null;
+  const { source, completed, total, failed, rows } = progress;
+  const pages = 'urls' in source;
+  return <div className="grid min-w-0 gap-2">
+    {job.state === 'review' ? <>
+      <strong>Review sources before starting</strong>
+      {pages ? <>
+        <ol className="max-h-60 list-decimal overflow-auto rounded-lg border border-ev-line py-2 pl-9 pr-3">
+          {source.urls.map(url => <li key={url} className="break-all py-1 font-mono text-xs">{url}</li>)}
+        </ol>
+        <p>Cloudflare will read these public pages without scripts or sign-ins. Calc will include the source, time and a short excerpt or failure for each page. This uses {Math.ceil(total / 8)} of 10 daily browser batches.</p>
+      </> : <>
+        <strong>{source.city}, {source.state} · {categories[source.category]}</strong>
+        <p>Send this search to the US FMCSA registry and save up to 50 private carriers with source links. Cargo filings do not confirm purchasing.</p>
+      </>}
+      <p>Approval uses one of four daily desktop starts. You can close your Mac. Download the sheet within 24 hours.{job.agent && ' The agent receives progress counts only.'}</p>
+    </> : <>
+      <div role="status" className="flex flex-wrap justify-between gap-2">
+        <strong>{pages ? completed + ' of ' + total + ' pages checked' : source.city + ', ' + source.state + ' · FMCSA'}</strong>
+        <span>{rows} {pages ? 'excerpts' : 'companies'}{failed ? ' · ' + failed + ' failed' : ''}</span>
+      </div>
+      {(job.state === 'researching' || job.state === 'paused') && <>
+        <progress className="w-full accent-current" aria-label="Research progress" value={completed} max={total} />
+        <p className="break-all">{job.state === 'paused' ? 'Paused' : 'Checking'} · {pages ? source.urls[completed] : categories[source.category]}</p>
+        <p>{total > 1 && 'Pause takes effect between sources. '}Discard stops future work and removes the results.</p>
+      </>}
+      {!!failed && <p role="alert">Some sources were unavailable. Failed checks are labeled in the sheet.</p>}
+      {completed === total && !failed && !rows && <p>No matching registrations. The spreadsheet contains the column headers only.</p>}
+      {!!completed && <details><summary className="cursor-pointer">Preview collected rows</summary><Draft job={job} /></details>}
+    </>}
+  </div>;
+}
+
+export function CloudComputer({ sheet }: { sheet?: { content: string } | ResearchSource }) {
   const [job, setJob] = useState<ComputerView | null>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -153,21 +189,23 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
   const refresh = useCallback(() => run({ op: 'current' }), [run]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (job?.state !== 'starting' && job?.state !== 'ready') return;
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, job.state === 'starting' ? 3000 : 15000);
+    if (job?.state !== 'starting' && job?.state !== 'ready' && job?.state !== 'researching') return;
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, job.state === 'ready' ? 15000 : 3000);
     return () => clearInterval(timer);
   }, [job?.state, refresh]);
   useEffect(() => {
     if (job?.id && window.location.hash === '#computer-' + job.id) section.current?.scrollIntoView();
   }, [job?.id]);
-  const importSheet = useEffectEvent((content: string) => {
+  const importSheet = useEffectEvent((input: { content: string } | ResearchSource) => {
     section.current?.scrollIntoView();
     if (job) { setError('Download and discard the current document before preparing another.'); return; }
+    if (editing && draft) { setError('Finish your current draft before preparing another.'); return; }
+    if (!('content' in input)) { void run({ op: 'plan', source: input }); return; }
     setApp('calc');
-    setDraft(content);
+    setDraft(input.content);
     setEditing(true);
   });
-  useEffect(() => { if (sheet) importSheet(sheet.content); }, [sheet]);
+  useEffect(() => { if (sheet) importSheet(sheet); }, [sheet]);
 
   return <section ref={section} id={'computer-' + (job?.id || 'new')} className="grid min-w-0 gap-3 rounded-2xl border border-ev-line p-5 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -190,21 +228,30 @@ export function CloudComputer({ sheet }: { sheet?: { content: string } }) {
     {job && <>
       <strong>{job.agent ? 'Agent request' : 'Your document'} · {job.app === 'calc' ? 'Calc' : 'Writer'} · {job.id.slice(0, 8)}</strong>
       <div role="status">
-        {job.state === 'review' && 'Review the entire draft before starting.'}
+        {!job.research && job.state === 'review' && 'Review the entire draft before starting.'}
         {job.state === 'starting' && 'Starting LibreOffice. You can leave this page.'}
         {job.state === 'ready' && 'Desktop live until ' + new Date(job.until).toLocaleTimeString() + '. Save before leaving.'}
         {job.state === 'sleeping' && 'Desktop asleep. Reopen from the last saved copy.'}
         {job.state === 'failed' && 'Desktop stopped before the document was saved. Your draft is still available.'}
         {!!job.saved && ' Saved ' + new Date(job.saved).toLocaleTimeString() + '.'}
       </div>
+      {job.research && <Research job={job} />}
       {job.state === 'review' && <>
-        <Draft job={job} />
-        <p>Cloudflare runs an offline desktop for up to 20 minutes. Saved files expire 24 hours after approval. Agents only receive status. Four starts per day, including reopens.</p>
+        {!job.research && <>
+          <Draft job={job} />
+          <p>Cloudflare runs an offline desktop for up to 20 minutes. Saved files expire 24 hours after approval. Agents only receive status. Four starts per day, including reopens.</p>
+        </>}
       </>}
-      {job.state !== 'review' && <p>Expires {new Date(job.expires).toLocaleString()}. Eavesy tries to save the original document every minute. Other windows and unsaved edits are temporary.</p>}
+      {job.state !== 'review' && job.state !== 'researching' && job.state !== 'paused' && <p>Expires {new Date(job.expires).toLocaleString()}. Eavesy tries to save the original document every minute. Other windows and unsaved edits are temporary.</p>}
       {job.state === 'ready' && watch && <Viewer job={job} refresh={refresh} />}
       <div className="flex flex-wrap gap-2">
-        {['review','sleeping','failed'].includes(job.state) && <button disabled={busy} className={primary}
+        {job.state === 'review' && job.research && <button disabled={busy} className={primary}
+          onClick={() => void run({ op: 'research' }, job)}>Run research and build spreadsheet</button>}
+        {job.state === 'researching' && (job.research?.total ?? 0) > 1 && <button disabled={busy} className={secondary}
+          onClick={() => void run({ op: 'pause' }, job)}>Pause research</button>}
+        {job.state === 'paused' && <button disabled={busy} className={primary}
+          onClick={() => void run({ op: 'resume' }, job)}>Resume research</button>}
+        {((job.state === 'review' && !job.research) || job.state === 'sleeping' || job.state === 'failed') && <button disabled={busy} className={primary}
           onClick={() => void run({ op: 'start' }, job)}>{job.saved ? 'Reopen saved document' : 'Start cloud computer'}</button>}
         {job.state === 'ready' && <>
           <button className={primary} onClick={() => setWatch(!watch)}>{watch ? 'Hide desktop' : 'Watch and control'}</button>

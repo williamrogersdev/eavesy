@@ -247,6 +247,7 @@ describe('MCP scopes', () => {
     const { token } = await mint();
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = '["write"]'`).run();
     expect((await rpc(token, 'tools/list')).result?.tools?.map((tool) => tool.name)).toEqual([
+      'cloud_research_propose',
       'cloud_computer_propose',
       'cloud_computer_status',
       'cloud_computer_withdraw',
@@ -1524,7 +1525,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.4.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.5.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 
@@ -2058,6 +2059,10 @@ describe('MCP action items and projects', () => {
 });
 
 describe('desktop delegation', () => {
+  beforeEach(async () => {
+    await testEnv.DB.prepare("DELETE FROM rate_limits WHERE key GLOB 'computer-*:user_mcp:*' OR key GLOB 'browser-runs:user_mcp:*'").run();
+  });
+
   it('exposes only proposal, status and withdrawal for a write connection', async () => {
     const { token, id } = await mint(['write']);
     const reader = await mint();
@@ -2093,6 +2098,67 @@ describe('desktop delegation', () => {
     const other = await mint(['write']);
     expect((await invoke(other.token, 'cloud_computer_propose', draft)).isError).not.toBe(true);
     expect(await testEnv.DB.prepare("SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'computer-propose:%'").first('n')).toBe(0);
+  });
+
+  it('normalizes an MCP research plan, rejects mixed sources and returns counts without cell contents', async () => {
+    const agent = await mint(['write']);
+    const reader = await mint();
+    const env = mcpEnv();
+    const job = crypto.randomUUID();
+    const calls: unknown[] = [];
+    env.COMPUTERS = { idFromName: (owner: string) => owner, get: () => ({ fetch: async (_url: string, init: { body: string }) => {
+      calls.push(JSON.parse(init.body));
+      return Response.json({ id: job, state: 'researching', completed: 2, total: 4, rows: 2, failed: 0, saved: false, content: 'private' });
+    } }) } as unknown as typeof env.COMPUTERS;
+    const call = async (token: string, args: object, name = 'cloud_research_propose') => {
+      const response = await mcpWorker.fetch(new Request('https://mcp.eavesy.com/', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } }),
+      }), env);
+      return (await response.json<{ result: {isError?: boolean; content: {text: string}[]} }>()).result;
+    };
+    const freight = { city: 'Dallas', state: 'tx' };
+    expect((await call(reader.token, freight)).isError).toBe(true);
+    expect((await call(agent.token, { ...freight, urls: ['https://example.org'] })).isError).toBe(true);
+    expect((await call(agent.token, { urls: ['https://example.org/?private'] })).isError).toBe(true);
+    expect(calls).toHaveLength(0);
+    expect(JSON.parse((await call(agent.token, freight)).content[0].text).review).toBe('https://eavesy.com/app/browser#computer-' + job);
+    await call(agent.token, { urls: ['https://example.org', 'https://example.org/'] });
+    expect(calls).toEqual([
+      { op: 'plan', connection: agent.id, source: { city: 'DALLAS', state: 'TX', category: 'pallet' } },
+      { op: 'plan', connection: agent.id, source: { urls: ['https://example.org/'] } },
+    ]);
+    const result = await call(agent.token, { id: job }, 'cloud_computer_status');
+    expect(JSON.parse(result.content[0].text)).toEqual({ id: job, state: 'researching', completed: 2, total: 4, rows: 2, failed: 0, saved: false });
+  });
+
+  it('charges the stored research plan only and refunds both reservations for a stale approval', async () => {
+    const post = (ComputerRoute.options as unknown as { server: { handlers: Record<string, RouteHandler> } }).server.handlers.POST;
+    const id = crypto.randomUUID();
+    const approve = () => post({ request: new Request('https://eavesy.test/api/computer', {
+      method: 'POST', headers: { origin: 'https://eavesy.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ id, op: 'research', source: { urls: ['https://example.com/'] } }),
+    }), params: {} });
+    let status = 409;
+    const urls = Array.from({ length: 50 }, (_, i) => 'https://example.org/' + i);
+    vi.spyOn(desktopService, 'computer').mockImplementation(async (_env, _owner, command) => {
+      if (command.op !== 'current') expect(command).toEqual({ op: 'research', id });
+      const response = command.op === 'current'
+        ? Response.json({ id, state: 'review', research: { source: { urls } } })
+        : Response.json({}, { status });
+      return response as unknown as Awaited<ReturnType<typeof desktopService.computer>>;
+    });
+    const count = (name: string) => testEnv.DB.prepare('SELECT SUM(count) AS used FROM rate_limits WHERE key GLOB ?')
+      .bind(name + ':user_mcp:*').first('used');
+    expect((await approve()).status).toBe(409);
+    expect(await count('browser-runs')).toBe(0);
+    expect(await count('computer-start')).toBe(0);
+    status = 200;
+    expect((await approve()).status).toBe(200);
+    expect(await count('browser-runs')).toBe(7);
+    expect(await count('computer-start')).toBe(1);
+    expect((await approve()).status).toBe(429);
+    expect(await count('computer-start')).toBe(1);
   });
 
   it('refunds stale starts, but keeps charges for accepted launches and ambiguous failures', async () => {

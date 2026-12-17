@@ -1,3 +1,4 @@
+import type { ResearchSource } from '@/lib/cloud-computer';
 import { CloudComputer } from '@/components/cloud-computer';
 import { FreightSearch } from '@/components/freight-search';
 import { BrowserHandoff } from '@/components/browser-handoff';
@@ -19,7 +20,7 @@ function downloadResults(job: BrowserJob) {
 
 function BrowserPage() {
   const [jobs, setJobs] = useState<BrowserJob[] | null>(null);
-  const [sheet, setSheet] = useState<{ content: string }>();
+  const [sheet, setSheet] = useState<{ content: string } | ResearchSource>();
   function prepare(rows: string[][]) {
     setSheet({ content: rows.map(row => row.map(cell => cell.replace(/[\p{Cc}\p{Cf}]+/gu, ' ')).join('\t')).join('\n') });
   }
@@ -96,10 +97,14 @@ function BrowserPage() {
       <textarea id="pages" rows={3} className={appInput} value={pages} disabled={busy}
         placeholder="https://www.python.org/" onChange={(event) => setPages(event.target.value)} />
       <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
-      <div><button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button></div>
+      <div className="flex flex-wrap gap-2">
+        <button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button>
+        <button className={appButton('secondary')} disabled={busy || !pages.trim()}
+          onClick={() => setSheet({ urls: pages.split('\n').map(s => s.trim()).filter(Boolean) })}>Review for cloud spreadsheet</button>
+      </div>
     </section>
     <CloudComputer sheet={sheet} />
-    <FreightSearch prepare={prepare} />
+    <FreightSearch prepare={prepare} plan={setSheet} />
     <div><button className={appButton('secondary', 'sm')} onClick={() => void refresh()}>Refresh jobs</button></div>
     {refreshFailed && <p role="alert">Could not refresh jobs. Try again.</p>}
     {error && <p role="alert" className="text-ev-warn-ink">{error}</p>}
