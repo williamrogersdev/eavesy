@@ -338,6 +338,62 @@ describe('Reviewed cloud edits', () => {
     expect(fetch.mock.calls.filter(call => JSON.parse(call[1].body).op === 'append')).toHaveLength(1);
   });
 
+  it('requires a new owner decision for each interrupted edit and restores only the confirmed prefix', async () => {
+    const { machine, fetch, make } = setup();
+    const { id } = await (await machine.handle(propose())).json<ComputerView>();
+    await machine.handle({ op: 'run', id });
+    await machine.alarm();
+    fetch.mockResolvedValueOnce(new Response('first confirmed document'));
+    await machine.alarm();
+    fetch.mockRejectedValueOnce(new Error('uncertain second edit'));
+    await machine.alarm();
+    const next = make();
+    const current = async () => (await next.handle({ op: 'current' })).json<ComputerView>();
+    const first = (await current()).workflow!.recoveryId!;
+    expect(first).toBeTruthy();
+    expect((await next.handle({ op: 'continue', id, recoveryId: first })).status).toBe(409);
+    await next.handle({ op: 'recover', id });
+    await next.alarm();
+    expect(atob(JSON.parse(fetch.mock.calls.at(-1)![1].body).restore)).toBe('first confirmed document');
+    expect(await (await next.handle({ op: 'status', connection: 'agent', id })).json()).toEqual({
+      id, state: 'ready', phase: 'interrupted', completed: 1, total: 2, saved: true,
+    });
+    expect((await next.handle({ op: 'resume', id })).status).toBe(409);
+    expect((await next.handle({ op: 'key', id, key: 'Return' })).status).toBe(409);
+    expect((await next.handle({ op: 'continue', id, recoveryId: first })).ok).toBe(true);
+    expect((await next.handle({ op: 'continue', id, recoveryId: first })).status).toBe(409);
+    fetch.mockRejectedValueOnce(new Error('another interruption'));
+    await next.alarm();
+    await next.handle({ op: 'start', id });
+    await next.alarm();
+    const second = (await current()).workflow!.recoveryId!;
+    expect(second).not.toBe(first);
+    expect((await next.handle({ op: 'continue', id, recoveryId: first })).status).toBe(409);
+    expect((await next.handle({ op: 'continue', id, recoveryId: second })).ok).toBe(true);
+    await next.alarm();
+    expect((await current()).workflow).toEqual({ phase: 'complete', completed: 2, steps: deck.steps });
+    expect(fetch.mock.calls.map(c => JSON.parse(c[1].body)).filter(b => b.op === 'append').map(b => b.text))
+      .toEqual([deck.steps[0], deck.steps[1], deck.steps[1], deck.steps[1]]);
+  });
+
+  it('prevents retry after the owner takes over a restored file', async () => {
+    const { machine, fetch } = setup();
+    const { id } = await (await machine.handle(propose())).json<ComputerView>();
+    await machine.handle({ op: 'run', id });
+    await machine.alarm();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await machine.alarm();
+    await machine.handle({ op: 'recover', id });
+    await machine.alarm();
+    const restored = await (await machine.handle({ op: 'current' })).json<ComputerView>();
+    expect(restored.workflow?.phase).toBe('interrupted');
+    const recoveryId = restored.workflow!.recoveryId!;
+    expect(recoveryId).toBeTruthy();
+    await machine.handle({ op: 'takeover', id });
+    expect((await machine.handle({ op: 'continue', id, recoveryId })).status).toBe(409);
+    expect((await machine.handle({ op: 'type', text: 'manual', id })).ok).toBe(true);
+  });
+
   it('rejects malformed or oversized edits and never silently turns them into plain drafts', async () => {
     const { machine } = setup();
     for (const steps of [[], [''], Array(25).fill('test'), ['A'.repeat(45)], ['1\n2\n3\n4\n5\n6']]) {
