@@ -72,3 +72,29 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(second.phase, .running)
     }
 }
+
+extension WorkspaceTests {
+    func testSingleViewActions() throws {
+        let revision = UUID()
+        let page = AgentPage(revision: revision, controls: [
+            AgentControl(label: "About", kind: "click"), AgentControl(label: "Search", kind: "fill")
+        ], excerpt: "Example")
+        var call = BridgeRequest(request: UUID(), operation: "browser_act", steps: nil, job: UUID(),
+                                 assistant: nil, revision: revision, index: 0)
+        XCTAssertEqual(try page.selection(call).label, "About")
+        call.index = 1
+        XCTAssertThrowsError(try page.selection(call))
+        call.value = "Two lines\nHere"
+        XCTAssertThrowsError(try page.selection(call))
+        call.value = "Solar"
+        XCTAssertEqual(try page.selection(call).label, "Search")
+        call.index = 0
+        XCTAssertThrowsError(try page.selection(call))
+        call.value = nil
+        call.index = -1
+        XCTAssertThrowsError(try page.selection(call))
+        call.index = 0
+        call.revision = UUID()
+        XCTAssertThrowsError(try page.selection(call))
+    }
+}

@@ -29,6 +29,9 @@ extension DoWorkflow {
     }
     private var pending: String?
     var interactive: Bool { phase == .manual || completed }
+    func restart() {
+        if completed { phase = .running }
+    }
     func pause() {
         switch phase {
         case .running:
@@ -76,13 +79,22 @@ extension DoWorkflow {
     let browser: DoBrowser
     let gate = WorkspaceGate()
     let profile: String
-    let total: Int
+    @Published var observation: AgentPage?
+    @Published var sharing = false
+    var sharedHost: String?
+    @Published var question: String?
+    var agentPaused = false
+    var total: Int
     @Published var step = 0
     @Published var summary = ""
     var onChange: (() -> Void)?
 
-    init(_ plan: DoWorkflow, profile: String, proposal: BrowserProposal? = nil) throws {
+    init(_ plan: DoWorkflow, profile: String, proposal: BrowserProposal? = nil, shareHost: String? = nil) throws {
         self.proposal = proposal
+        if proposal?.assistant == false, profile == "Private", let shareHost {
+            sharedHost = shareHost
+            sharing = true
+        }
         id = proposal?.id ?? UUID()
         guard plan.browserOnly else { throw DoError("Background tasks can only use websites. Choose Foreground for Mac apps.") }
         self.profile = profile
@@ -112,6 +124,7 @@ extension DoWorkflow {
             do {
                 let result = try await runner.execute(plan, browser: browser)
                 succeeded = true
+                await snapshot()
                 gate.finish(result)
             } catch {
                 gate.finish(runner.cancelled ? "Stopped. Check the page before retrying." : error.localizedDescription)
@@ -120,6 +133,7 @@ extension DoWorkflow {
     }
 
     func stop() {
+        question = nil
         runner.cancel()
         browser.view.stopLoading()
         browser.panel.orderOut(nil)
@@ -133,6 +147,7 @@ extension DoWorkflow {
     func resume() {
         browser.panel.orderOut(nil)
         browser.panel.makeFirstResponder(nil)
+        agentPaused = false
         gate.resume()
     }
 }
@@ -171,7 +186,23 @@ struct JobRow: View {
                     Button("Stop", role: .destructive) { job.stop() }
                 }
             }
-            if job.proposal?.assistant == false && job.gate.completed && job.succeeded {
+            if let prompt = job.question {
+                Text("Local agent requests help").bold()
+                Text(verbatim: prompt)
+                Button("Acknowledge") { job.question = nil; job.onChange?() }
+            }
+            if job.sharing {
+                HStack {
+                    Text("Sharing page text and controls on " + (job.sharedHost ?? "")).font(.caption)
+                    Button("Stop sharing") {
+                        job.sharing = false
+                        job.observation = nil
+                        job.shared = nil
+                        if !job.gate.completed { job.stop() }
+                        job.onChange?()
+                    }
+                }
+            } else if job.proposal?.assistant == false && job.gate.completed && job.succeeded && !job.runner.cancelled {
                 ShareRow(job: job)
             }
             switch job.gate.phase {

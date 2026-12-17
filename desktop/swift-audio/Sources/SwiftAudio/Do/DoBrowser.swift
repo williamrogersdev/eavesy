@@ -138,6 +138,13 @@ import WebKit
         !a.hasAttribute('download') && a.href && a.href === matches[0].href)))
         return 'More than one matching control.';
     const e = matches[0];
+    if (revision) {
+        const snapshot = globalThis.eavesyView;
+        const original = snapshot?.elements[index];
+        if (snapshot?.revision !== revision || !original || original[0] !== e ||
+            original[1] !== e.href || original[2] !== e.type || original[3] !== e.outerHTML.slice(0,2048))
+            return 'Shared control changed. Inspect the page again.';
+    }
     if (fill) {
         if (!['search','text','textarea'].includes(e.type) || e.readOnly || e.value ||
             /password|passcode|pin\b|credit|card|payment|verification|one.time|secret|token|security.code|cvv|cc-|otp/i
@@ -169,7 +176,7 @@ import WebKit
     return true;
     """#
 
-    func act(label: String, text: String?, runner: Controller) async throws {
+    func act(label: String, text: String?, runner: Controller, revision: String = "", index: Int = -1) async throws {
         try checkFocus()
         // Start a fresh observation for each action. If navigation is blocked
         // after dispatch, report that separately from the completed input.
@@ -177,7 +184,7 @@ import WebKit
         guard let page, page == view.url, !view.isLoading else { throw DoError("Page changed. Stopped.") }
         func evaluate(_ commit: Bool, _ rect: [Double], _ link: Bool) async throws -> Any? {
             let args: [String: Any] = [
-                "label": label, "page": page.absoluteString, "fill": text != nil, "commit": commit,
+                "revision": revision, "index": index, "label": label, "page": page.absoluteString, "fill": text != nil, "commit": commit,
                 "rect": rect, "link": link, "value": commit ? (text ?? "") : ""
             ]
             let result: Any? = try await withCheckedThrowingContinuation { continuation in
@@ -211,7 +218,7 @@ import WebKit
         if let workspace {
             let action = text.map { "Enter “" + $0 + "” into " + label } ?? ("Click “" + label + "”")
             let destination = link.map { " → " + $0.absoluteString } ?? ""
-            try await workspace.checkpoint(review: action + " on " + (page.host ?? "") + destination)
+            try await workspace.checkpoint(review: !revision.isEmpty && automatic ? nil : action + " on " + (page.host ?? "") + destination)
         } else if runner.agentProposed || (text == nil && !automatic) {
             try await runner.review { try self.checkFocus() }
         } else { try await Task.sleep(for: .milliseconds(650)) }

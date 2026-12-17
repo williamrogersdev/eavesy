@@ -38,6 +38,10 @@ struct BridgeRequest: Decodable {
     let steps: String?
     let job: UUID?
     let assistant: Bool?
+    var revision: UUID?
+    var index: Int?
+    var value: String?
+    var after: String?
 }
 
 struct ClosedJobs {
@@ -59,6 +63,28 @@ extension DoWindow {
 
     func receive(_ line: String) {
         guard let request = try? JSONDecoder().decode(BridgeRequest.self, from: Data(line.utf8)) else { return }
+        if request.operation == "browser_wait", let id = request.job,
+           let last = request.after, let result = try? handle(request), result["cursor"] as? String == last {
+            // One bounded waiter per job. UI changes flush it immediately.
+            if let previous = waiters.updateValue(request, forKey: id) { respond(previous) }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, waiters[id]?.request == request.request else { return }
+                waiters[id] = nil
+                respond(request)
+            }
+        } else { respond(request) }
+    }
+
+    func flushChanges() {
+        for (id, pending) in waiters {
+            if let result = try? handle(pending), result["cursor"] as? String == pending.after { continue }
+            waiters[id] = nil
+            respond(pending)
+        }
+    }
+
+    func respond(_ request: BridgeRequest) {
         var reply: [String: Any] = ["request": request.request.uuidString]
         do { reply["result"] = try handle(request) }
         catch { reply["error"] = error.localizedDescription }
@@ -68,6 +94,20 @@ extension DoWindow {
     }
 
     func handle(_ request: BridgeRequest) throws -> [String: Any] {
+        var result = try process(request)
+        if request.operation == "browser_status" || request.operation == "browser_wait" {
+            let page = result["untrustedPage"] as? [String: Any]
+            let fields: [Any] = [result["state"] ?? "", result["step"] ?? 0, result["total"] ?? 0,
+                                 page?["revision"] ?? "", result["untrustedUserSharedText"] != nil, result["human"] ?? ""]
+            result["cursor"] = fields.map { String(describing: $0) }.joined(separator: "/")
+            if request.operation == "browser_wait", request.after == result["cursor"] as? String {
+                return ["cursor": request.after ?? "", "unchanged": true]
+            }
+        }
+        return result
+    }
+
+    func process(_ request: BridgeRequest) throws -> [String: Any] {
         if request.operation.hasPrefix("virtual_mac_") { return try handleGuest(request) }
         if request.operation == "browser_propose", let steps = request.steps {
             guard proposals.count + guests.pending.count < 4 else { throw DoError("Review existing requests in Do first.") }
@@ -79,7 +119,7 @@ extension DoWindow {
             updateStatus()
             return ["job": proposal.id.uuidString, "state": "awaiting_user", "next": "Review in the Do menu on this Mac."]
         }
-        guard ["browser_status", "browser_stop"].contains(request.operation), let id = request.job else {
+        guard ["browser_status", "browser_stop", "browser_act", "browser_wait", "browser_request_human", "browser_pause", "browser_resume"].contains(request.operation), let id = request.job else {
             throw DoError("Unknown browser request.")
         }
         let stop = request.operation == "browser_stop"
@@ -91,7 +131,39 @@ extension DoWindow {
         guard let job = jobs.first(where: { $0.id == id && $0.proposal != nil }) else {
             throw DoError("Unknown or expired browser job.")
         }
-        if stop && !job.gate.completed { job.stop() }
+        if job.proposal?.assistant == false {
+            switch request.operation {
+            case "browser_request_human":
+                guard let question = request.value, AgentControl.plain(question, limit: 400),
+                      job.question == nil, !job.runner.cancelled else { throw DoError("Invalid or pending request.") }
+                job.question = question
+                job.agentPaused = false
+                if !job.gate.completed { job.gate.pause() }
+                updateStatus()
+            case "browser_act":
+                guard job.question == nil else { throw DoError("Wait for the user.") }
+                try job.continueJob(request)
+            case "browser_pause":
+                if job.gate.phase == .running && job.question == nil {
+                    job.agentPaused = true
+                    job.gate.pause()
+                }
+            case "browser_resume":
+                guard job.agentPaused, job.gate.phase == .paused else {
+                    throw DoError("Only an agent pause can be resumed. Wait for the user in Do.")
+                }
+                job.resume()
+            default: break
+            }
+        }
+        if stop {
+            job.question = nil
+            job.sharing = false
+            job.observation = nil
+            job.shared = nil
+            job.stop()
+            updateStatus()
+        }
         var result: [String: Any] = ["step": job.step, "total": job.total]
         switch job.gate.phase {
         case .running: result["state"] = "running"
@@ -101,7 +173,13 @@ extension DoWindow {
             result["state"] = job.succeeded ? "finished" : "failed"
             if job.proposal?.assistant == false, let shared = job.shared { result["untrustedUserSharedText"] = shared }
         }
-        if job.runner.cancelled { result["state"] = "stopped" }
+        if job.question != nil { result["human"] = "requested"; result["state"] = "awaiting_user" }
+        if job.agentPaused && job.gate.phase == .paused { result["agentPaused"] = true }
+        if job.gate.phase == .pausing && job.question == nil { result["state"] = "pausing" }
+        if job.runner.cancelled { result["state"] = "stopped"; result["human"] = nil }
+        else if job.gate.completed, let page = job.observation, job.sharing {
+            result["untrustedPage"] = page.result
+        }
         return result
     }
 }
@@ -109,15 +187,33 @@ extension DoWindow {
 struct ProposalRow: View {
     @ObservedObject var owner: DoWindow
     let proposal: BrowserProposal
+    @State private var share = false
+    @State private var profile = "Private"
+    var host: String? {
+        guard case .visit(let url)? = proposal.plan.steps.first else { return nil }
+        return url.host
+    }
     var body: some View {
         VStack(alignment: .leading) {
-            Text((proposal.assistant ? "Eavesy assistant · " : "Local agent · ") + String(proposal.id.uuidString.prefix(8)) + " · Private browser").bold()
+            Text((proposal.assistant ? "Eavesy assistant · " : "Local agent · ") + String(proposal.id.uuidString.prefix(8)) + " · " + profile).bold()
             Text(verbatim: proposal.preview).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            Text(proposal.assistant ? "Only progress is sent back to this conversation." : "No page contents are returned unless you share them.").font(.caption)
+            Text(proposal.assistant ? "Only progress is sent back to this conversation." : "Share only what this agent needs. Never share passwords or codes.").font(.caption)
+            if !proposal.assistant {
+                if #available(macOS 14, *) {
+                    Picker("Browser storage", selection: $profile) {
+                        ForEach(["Private", "Agent 1", "Agent 2", "Agent 3", "Agent 4"], id: \.self) { Text($0) }
+                    }
+                }
+                if profile == "Private", let host {
+                    Toggle("Share text and controls on " + host + " for this task. Allow Help, About and Docs links there.", isOn: $share)
+                } else {
+                    Text("This profile keeps sign-ins. Only use it with an agent you trust. Share text manually.").font(.caption)
+                }
+            }
             HStack {
                 Button("Decline") { owner.recordClosed(proposal.id, "declined") }
-                Button("Start in private browser") {
-                    do { try owner.start(proposal.plan, proposal: proposal) }
+                Button(profile == "Private" ? "Start in private browser" : "Start with " + profile) {
+                    do { try owner.start(proposal.plan, proposal: proposal, agentProfile: profile, shareHost: share ? host : nil) }
                     catch { owner.message = error.localizedDescription }
                 }
             }
@@ -140,7 +236,7 @@ struct ShareRow: View {
                     }
                 }
                 TextEditor(text: $draft).frame(height: 92)
-                Button("Share this text with the agent") { job.shared = draft }
+                Button("Share this text with the agent") { job.shared = draft; job.onChange?() }
                     .disabled(draft.isEmpty || draft.utf8.count > 32000)
             }
         }
