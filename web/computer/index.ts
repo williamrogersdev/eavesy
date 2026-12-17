@@ -1,13 +1,15 @@
+import type { BrowserRun } from '@cloudflare/workers-types';
 import { DurableObject } from 'cloudflare:workers';
 import { ComputerController } from './machine';
 import type { ComputerRequest } from '../src/lib/cloud-computer';
 
 // There is no public fetch handler. Only Eavesy Workers bind this object.
-export class Computer extends DurableObject {
-  private machine = new ComputerController(this.ctx.storage, this.ctx.container!);
+type Env = { BROWSER: BrowserRun };
+export class Computer extends DurableObject<Env> {
+  private machine = new ComputerController(this.ctx.storage, this.ctx.container!, this.env.BROWSER);
   private tail = Promise.resolve();
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // The timeout belongs to this Durable Object instance. Reapply it
     // after eviction or a Worker rollout if the same desktop is still up.

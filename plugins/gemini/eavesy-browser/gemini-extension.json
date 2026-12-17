@@ -1,12 +1,12 @@
 {
   "name": "eavesy-browser",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Prepare public web research for human review and follow Eavesy cloud jobs.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
     "eavesy-browser": {
       "httpUrl": "https://mcp.eavesy.com",
-      "includeTools": ["find_freight_companies", "cloud_browser_propose", "cloud_browser_status", "cloud_browser_stop", "cloud_computer_propose", "cloud_computer_status", "cloud_computer_withdraw"],
+      "includeTools": ["find_freight_companies", "cloud_browser_propose", "cloud_browser_status", "cloud_browser_stop", "cloud_research_propose", "cloud_computer_propose", "cloud_computer_status", "cloud_computer_withdraw"],
       "oauth": { "enabled": true, "scopes": ["read", "write"] }
     }
   }

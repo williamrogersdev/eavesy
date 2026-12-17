@@ -1,6 +1,8 @@
+import type { BrowserRun } from '@cloudflare/workers-types';
+import { beginResearch, researchHeader, researchRows, researchSource, unreadable } from '../src/server/research-sheet';
 import { validDraft, type ComputerRequest, type ComputerView, type Control } from '../src/lib/cloud-computer';
 
-type Job = ComputerView & { connection: string | null; parts: number; startBy: number };
+type Job = ComputerView & { connection: string | null; parts: number; startBy: number; reading?: boolean };
 const minute = 60_000;
 const day = 1440 * minute;
 const unavailable = () => Response.json({ error: 'Refresh the cloud computer and try again.' }, { status: 409 });
@@ -11,11 +13,11 @@ const snapshotLimit = 1024 * 1024;
 function view(job?: Job) {
   if (!job) return Response.json(null);
   const { id, app, content, agent, state, until, expires, saved } = job;
-  return Response.json({ id, app, content, agent, state, until, expires, saved });
+  return Response.json({ id, app, content, agent, state, until, expires, saved, research: job.research });
 }
 
 export class ComputerController {
-  constructor(private store: DurableObjectStorage, private host: Container) {}
+  constructor(private store: DurableObjectStorage, private host: Container, private browser?: BrowserRun) {}
 
   // Cloudflare can stop a container between alarms when the owner leaves.
   // Allow two missed minute ticks. The original job deadline and the process
@@ -42,7 +44,8 @@ export class ComputerController {
     }
     // Store the document and its metadata in a single atomic multi-key put.
     changes.job = job;
-    const next = job.state === 'starting' ? Date.now() + 1000 :
+    const next = job.state === 'researching' ? Date.now() + (job.reading ? 45000 : 1000) :
+      job.state === 'starting' ? Date.now() + 1000 :
       job.state === 'ready' ? Math.min(job.until, Date.now() + minute) : job.expires;
     await this.store.setAlarm(Math.min(next, job.expires));
     await this.store.put(changes);
@@ -83,9 +86,46 @@ export class ComputerController {
     return job;
   }
 
+  private launch(job: Job) {
+    const now = Date.now();
+    job.state = 'starting';
+    job.startBy = now + 90_000;
+    job.until = Math.min(job.expires, now + 20 * minute);
+  }
+
+  private async collect(job: Job) {
+    const progress = job.research!;
+    // Claim one source before external I/O. After an interrupted request we
+    // record an uncertain result instead of automatically repeating a read.
+    let rows: string[];
+    const interrupted = job.reading;
+    if (!interrupted) {
+      job.reading = true;
+      await this.commit(job);
+    }
+    try {
+      if (interrupted) throw new Error('Interrupted');
+      rows = await researchRows(progress, this.browser);
+      progress.rows += rows.length;
+    } catch {
+      rows = [unreadable(progress)];
+      progress.failed++;
+    }
+    job.reading = false;
+    progress.completed++;
+    if (rows.length) job.content += '\n' + rows.join('\n');
+    if (job.expires <= Date.now()) return this.clear();
+    if (progress.completed >= progress.total) {
+      if (!validDraft('calc', job.content)) throw new Error('Research result exceeds desktop limits');
+      this.launch(job);
+    }
+    await this.commit(job);
+  }
+
   async alarm() {
     const job = await this.current();
     if (!job) return;
+    if (job.state === 'researching') return this.collect(job);
     if (job.state === 'starting') {
       if (Date.now() >= job.startBy) return this.suspend(job);
       // Set the watchdog before touching the container. A cold start can
@@ -117,10 +157,17 @@ export class ComputerController {
     if (input.op === 'purge') { await this.clear(); return Response.json(null); }
     const job = await this.current();
     if (input.op === 'current') return view(job);
-    if (input.op === 'propose') {
+    if (input.op === 'propose' || input.op === 'plan') {
       if (job) return error('Finish or discard the existing cloud document first.');
-      if (!validDraft(input.app, input.content)) return error('Check the document size and format.');
-      const draft: Job = { id: crypto.randomUUID(), content: input.content, app: input.app, agent: !!input.connection,
+      let research;
+      if (input.op === 'plan') {
+        try { research = beginResearch(researchSource(input.source)); }
+        catch { return error('Choose public HTTPS pages or a US city, state and cargo group.'); }
+      }
+      const app = input.op === 'plan' ? 'calc' : input.app;
+      const content = input.op === 'plan' ? researchHeader(input.source) : input.content;
+      if (!validDraft(app, content)) return error('Check the document size and format.');
+      const draft: Job = { id: crypto.randomUUID(), content, app, research, agent: !!input.connection,
         connection: input.connection, state: 'review', expires: Date.now() + 60 * minute, saved: 0, until: 0, parts: 0, startBy: 0 };
       await this.commit(draft);
       return input.connection ? Response.json({ id: draft.id, state: draft.state }) : view(draft);
@@ -132,7 +179,10 @@ export class ComputerController {
         await this.clear();
         return Response.json({ id: job.id, state: 'withdrawn' });
       }
-      return Response.json({ id: job.id, state: job.state, saved: !!job.saved });
+      const progress = job.research;
+      return Response.json({ id: job.id, state: job.state, saved: !!job.saved, ...(progress && {
+        completed: progress.completed, total: progress.total, failed: progress.failed, rows: progress.rows,
+      }) });
     }
     if (input.op === 'discard') { await this.clear(); return view(); }
     if (input.op === 'download' && job.saved) {
@@ -142,14 +192,25 @@ export class ComputerController {
         'content-disposition': 'attachment; filename="Eavesy.' + (calc ? 'ods' : 'odt') + '"',
       } });
     }
+    if (job.research && job.state === 'review') {
+      if (input.op !== 'research') return unavailable();
+      job.expires = Date.now() + day;
+      job.state = 'researching';
+      await this.commit(job);
+      return view(job);
+    }
+    if (job.research && ((input.op === 'pause' && job.state === 'researching') ||
+        (input.op === 'resume' && job.state === 'paused'))) {
+      job.state = input.op === 'pause' ? 'paused' : 'researching';
+      await this.commit(job);
+      return view(job);
+    }
     if (input.op === 'start' && ['review', 'sleeping', 'failed'].includes(job.state)) {
       if (this.host.running) await this.host.destroy();
       const now = Date.now();
       if (job.state === 'review') job.expires = now + day;
       if (job.expires <= now + 2 * minute) return error('This document expires soon. Download the saved copy.');
-      job.state = 'starting';
-      job.startBy = now + 90_000;
-      job.until = Math.min(job.expires, now + 20 * minute);
+      this.launch(job);
       await this.commit(job);
       return view(job);
     }
