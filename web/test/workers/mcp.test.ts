@@ -1525,7 +1525,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.5.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.6.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 
@@ -2493,8 +2493,8 @@ describe('cloud browser jobs', () => {
     });
   }, 10000);
 
-  it('requires owner review, isolates connections, saves progress and ignores redelivery', async () => {
-    const { token } = await mint(['write']);
+  it.each(['workspace', 'write'])('requires owner review, isolates connections, saves progress and ignores redelivery for %s', async scope => {
+    const { token } = await mint([scope]);
     const second = await mint(['write']);
     const readonly = await mint();
     await expect(invoke(readonly.token, 'cloud_browser_propose', { urls: pages })).rejects.toThrow('write access');

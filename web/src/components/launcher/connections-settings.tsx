@@ -530,7 +530,7 @@ function markFor(name: string): LucideIcon {
 }
 
 function usedLine(token: McpToken): string {
-  const access = token.canWrite ? 'Read & write' : 'Read-only';
+  const access = token.workspaceOnly ? 'Cloud workspace only' : token.canWrite ? 'Read & write' : 'Read-only';
   const used = token.lastUsedAt ? `used ${new Date(token.lastUsedAt).toLocaleDateString()}` : 'not used yet';
   const expired = token.expiresAt !== null && token.expiresAt <= Date.now();
   return `${access} · ${used}${expired ? ' · expired, sign in again from the app' : ''}`;
