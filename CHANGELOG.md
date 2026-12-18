@@ -6,6 +6,14 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-18 - desktop
+
+### Added
+
+- Mac app: rest the control as a tiny pill that opens into the bar on hover ([#601](https://github.com/williamrogersdev/eavesy/pull/601))
+- Mac app: connect background workspaces, notes and shared memory across clients ([#599](https://github.com/williamrogersdev/eavesy/pull/599))
+- Mac app: let agents observe and continue reviewed browser tasks ([#598](https://github.com/williamrogersdev/eavesy/pull/598))
+
 ## [0.26.0] - 2026-12-17 - desktop
 
 ### Added
