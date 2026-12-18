@@ -219,6 +219,7 @@ pub fn run() {
             commands::resize_meeting_control,
             commands::hud_options,
             commands::hud_capture_menu,
+            commands::hud_expand,
             commands::hud_ask_eavesy,
             commands::release_hud_input,
             sessions::sessions_badge,

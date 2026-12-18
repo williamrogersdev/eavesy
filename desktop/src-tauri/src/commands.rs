@@ -539,6 +539,15 @@ pub async fn hud_capture_menu(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_capture_menu(&app, open)).await.unwrap_or(false)
 }
 
+/// Opens the resting bar from the tiny pill, or folds it back; returns once
+/// the window has its size, with whether the bar is open. `hold_ms` keeps it
+/// open that long without the pointer on it.
+#[tauri::command]
+pub async fn hud_expand(app: AppHandle, open: bool, hold_ms: Option<u64>) -> bool {
+    let hold = hold_ms.map(|ms| std::time::Duration::from_millis(ms.min(10_000)));
+    tauri::async_runtime::spawn_blocking(move || crate::hud::set_expanded(&app, open, hold)).await.unwrap_or(false)
+}
+
 /// Asks Eavesy from an Eavesy window: validates and claims the turn atomically,
 /// closes HUD drawers, opens the main panel into the conversation, and runs it.
 #[tauri::command]

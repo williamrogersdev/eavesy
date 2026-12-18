@@ -601,13 +601,17 @@ geometry when Settings opens or closes.
 (Settings → Pill), not vibrancy glass. Unless a colour is chosen it follows
 the appearance: paper with navy ink by day, navy by night; Charcoal, Ink,
 Forest, Plum, Slate and Paper are fixed choices. CSS draws its corners so the shadow and the shape always match. Rust picks the
-window size from the phase (`hud::size_for`) and animates the native frame
-once per phase change, or when a receipt's drawer opens (`peek_hud`). Content never measures itself or resizes the window, so
-the pill can't jitter or flip while words arrive.
+window size from the phase (`hud::size_for`) and sets the native frame once
+per phase change, when a receipt's drawer opens (`peek_hud`), or when the
+resting bar opens from the mini and folds back (`hud_expand`: the renderer
+only asks to open, Rust watches the pointer and folds it). Content never
+measures itself or resizes the window, so the pill can't jitter or flip while
+words arrive.
 
 | Size | Px | Used for |
 |---|---|---|
-| pill | 300 × 36 | idle, saved, a video being written, a plain "Saved" |
+| mini | 72 × 24 | idle with nothing to say: the mascot and a mic (a click on it starts Talk). Resting the pointer on it opens the bar (the compact pill or the command bar, whichever Settings → Pill chose); the bar folds back about half a second after the pointer leaves. A menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open |
+| pill | 300 × 36 | the bar the mini opens into, saved, a video being written, a plain "Saved" |
 | video | 400 × 36 | a screen recording, one row. Before it starts: the count (3, 2, 1, never red), what will be recorded, **Start now** and ×. Live: the light, the time, the mic, **Highlight** (manila while the highlighter is out, when it reads **Done**), the number of highlights, Cancel and Stop. An error takes Highlight's place for a few seconds |
 | clip | 380 × 36 | a saved screen recording: **Saved · preparing**, then **Ready** with its length and highlights (or **Partly ready**), Open, Copy, collapse and ×. It stays until it is ready; Copy pressed early copies when it is |
 | bar | 340 × 40 | recording and writing with live words off (the default): the light, the time, the voice bars, the write chip, Cancel and Stop. The light and Stop are never cut off: the chip shortens its own name first |
@@ -618,7 +622,7 @@ the pill can't jitter or flip while words arrive.
 | shot | 360 × 172 | a screenshot, with its thumbnail |
 
 **The command bar** (the default; the sizes above are the compact pill's) is
-548 wide from rest to result. Its row is 46 tall in every phase, and only what
+548 wide from the open bar to the result (at rest it is the mini above). Its row is 46 tall in every phase, and only what
 opens under it (live words, a result, a meeting) changes the height. Open
 Eavesy stays at the left; Screenshots, Clipboard and Downloads stay at the
 right, so they are one click away while something records. The last slot puts
