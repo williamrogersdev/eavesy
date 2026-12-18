@@ -529,11 +529,23 @@ function Hud() {
   // At rest the control is a tiny pill. The bar opens from it under the
   // pointer, and Rust folds it back once the pointer has gone (`hud:rest`).
   const [expanded, setExpanded] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('open'));
-  useEvent('hud:rest', (payload) => setExpanded((payload as { expanded?: unknown } | null)?.expanded === true));
-  useEffect(() => { if (typeof state?.expanded === 'boolean') setExpanded(state.expanded); }, [state]);
+  useEvent('hud:rest', (payload) => { restKnown.current = true; setExpanded((payload as { expanded?: unknown } | null)?.expanded === true); });
+  // The first state says how the window is now; after that `hud:rest` alone
+  // does, so an older state arriving late can't fold or open the bar.
+  const restKnown = useRef(false);
+  useEffect(() => {
+    if (restKnown.current || typeof state?.expanded !== 'boolean') return;
+    restKnown.current = true;
+    setExpanded(state.expanded);
+  }, [state]);
   const mini = state?.phase === 'idle' && !expanded && !captureMenu;
   const openDwell = useRef<number | null>(null);
   const foldTimer = useRef<number | null>(null);
+  // The mic on the tiny pill starts Talk: aiming at it is not asking for the bar.
+  const armOpenDwell = (target: EventTarget | null) => {
+    if ((target as HTMLElement | null)?.closest?.('.ctl-mini-mic')) { cancelOpenDwell(); return; }
+    if (openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS);
+  };
   const cancelOpenDwell = () => { if (openDwell.current !== null) { window.clearTimeout(openDwell.current); openDwell.current = null; } };
   const openBar = useCallback((holdMs?: number) => {
     if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; }
@@ -2156,10 +2168,10 @@ function Hud() {
         }
       }}
       onMouseDown={pressSurface}
-      onMouseEnter={(event) => { if (mini && openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS); if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; } if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
+      onMouseEnter={(event) => { if (mini) armOpenDwell(event.target); if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; } if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
       onMouseMove={(event) => {
         // A pill that came up under a pointer already there never got its mouseenter.
-        if (mini && openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS);
+        if (mini) armOpenDwell(event.target);
         // Resting on a button (Allow, collapse) is aiming at it, not asking for the words.
         if (receipt) { if ((event.target as HTMLElement).closest('button')) cancelPeekDwell(); else openPeek(); }
         if (Date.now() - lastPointerMove.current < 1000) return;

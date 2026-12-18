@@ -601,11 +601,12 @@ geometry when Settings opens or closes.
 (Settings → Pill), not vibrancy glass. Unless a colour is chosen it follows
 the appearance: paper with navy ink by day, navy by night; Charcoal, Ink,
 Forest, Plum, Slate and Paper are fixed choices. CSS draws its corners so the shadow and the shape always match. Rust picks the
-window size from the phase (`hud::size_for`) and animates the native frame
-once per phase change, when a receipt's drawer opens (`peek_hud`), or when the
-resting bar opens from the mini and folds back (`hud_expand`; Rust watches the
-pointer and folds it, the renderer only asks to open). Content never measures itself or resizes the window, so
-the pill can't jitter or flip while words arrive.
+window size from the phase (`hud::size_for`) and sets the native frame once
+per phase change, when a receipt's drawer opens (`peek_hud`), or when the
+resting bar opens from the mini and folds back (`hud_expand`: the renderer
+only asks to open, Rust watches the pointer and folds it). Content never
+measures itself or resizes the window, so the pill can't jitter or flip while
+words arrive.
 
 | Size | Px | Used for |
 |---|---|---|

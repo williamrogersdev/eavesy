@@ -688,12 +688,35 @@ const EXPANDED_MISSES: u8 = 3;
 /// The pointer counts as on the bar this far outside it (physical pixels).
 const EXPANDED_REACH: f64 = 10.0;
 
+/// Whether a point is on a window at `origin` of `size`, or within reach of it.
+fn pointer_within(at: (f64, f64), origin: (f64, f64), size: (f64, f64)) -> bool {
+    at.0 >= origin.0 - EXPANDED_REACH && at.0 <= origin.0 + size.0 + EXPANDED_REACH
+        && at.1 >= origin.1 - EXPANDED_REACH && at.1 <= origin.1 + size.1 + EXPANDED_REACH
+}
+
+/// A pointer or window that can't be read counts as gone, so nothing unreadable keeps the bar open.
 fn pointer_on(app: &AppHandle) -> bool {
     let Some(window) = app.get_webview_window("hud") else { return false };
-    let (Ok(at), Ok(origin), Ok(size)) = (app.cursor_position(), window.outer_position(), window.outer_size()) else { return true };
-    let (left, top) = (f64::from(origin.x), f64::from(origin.y));
-    at.x >= left - EXPANDED_REACH && at.x <= left + f64::from(size.width) + EXPANDED_REACH
-        && at.y >= top - EXPANDED_REACH && at.y <= top + f64::from(size.height) + EXPANDED_REACH
+    let (Ok(at), Ok(origin), Ok(size)) = (app.cursor_position(), window.outer_position(), window.outer_size()) else { return false };
+    pointer_within((at.x, at.y), (f64::from(origin.x), f64::from(origin.y)), (f64::from(size.width), f64::from(size.height)))
+}
+
+/// The later of two holds: asking for a shorter one never cuts a longer one short.
+fn longer_hold(held: Option<std::time::Instant>, until: std::time::Instant) -> std::time::Instant {
+    held.map_or(until, |was| was.max(until))
+}
+
+fn held_at(until: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    until.is_some_and(|until| until > now)
+}
+
+fn held() -> bool {
+    held_at(*EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner()), std::time::Instant::now())
+}
+
+/// The misses in a row after a look: a pointer found on the bar starts the count again.
+fn misses_after(misses: u8, on: bool) -> u8 {
+    if on { 0 } else { misses.saturating_add(1) }
 }
 
 /// Opens the resting bar from the tiny pill, or folds it back, and gives the
@@ -701,17 +724,12 @@ fn pointer_on(app: &AppHandle) -> bool {
 /// Returns whether the bar is open. Never call on the main thread.
 pub fn set_expanded(app: &AppHandle, open: bool, hold: Option<std::time::Duration>) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
-    if open {
-        if let Some(hold) = hold {
-            let until = std::time::Instant::now() + hold;
-            let mut held = EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner());
-            if held.is_none_or(|was| was < until) {
-                *held = Some(until);
-            }
-        }
+    if let (true, Some(hold)) = (open, hold) {
+        let mut held = EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner());
+        *held = Some(longer_hold(*held, std::time::Instant::now() + hold));
     }
     let handle = app.clone();
-    let (done, fitted) = std::sync::mpsc::channel::<bool>();
+    let (done, fitted) = std::sync::mpsc::channel::<()>();
     let dispatched = app.run_on_main_thread(move || {
         let opened = {
             let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
@@ -721,57 +739,69 @@ pub fn set_expanded(app: &AppHandle, open: bool, hold: Option<std::time::Duratio
         };
         fit_on_main(&handle);
         emit_expanded(&handle);
-        let _ = done.send(opened);
+        // Started here, with the flag, so an open bar always has its watcher,
+        // also when the caller below has stopped waiting for this to run.
+        if opened && !EXPANDED_WATCH.swap(true, SeqCst) {
+            let app = handle.clone();
+            std::thread::spawn(move || watch_expanded(&app));
+        }
+        let _ = done.send(());
     });
-    let opened = dispatched.is_ok() && fitted.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(false);
-    if opened && !EXPANDED_WATCH.swap(true, SeqCst) {
-        let app = app.clone();
-        std::thread::spawn(move || watch_expanded(&app));
+    if dispatched.is_ok() {
+        let _ = fitted.recv_timeout(std::time::Duration::from_millis(500));
     }
-    opened
+    // The flag is the truth. Should the main thread answer late, the
+    // renderer still hears how the bar is from `hud:rest`.
+    expanded()
 }
 
 /// Folds the open bar back into the tiny pill once the pointer has left it.
 /// A capture keeps the bar as it is; the look starts again when it is over.
 fn watch_expanded(app: &AppHandle) {
     use std::sync::atomic::Ordering::SeqCst;
-    let mut misses = 0u8;
-    while expanded() {
-        std::thread::sleep(EXPANDED_LOOK);
-        let held = EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner()).is_some_and(|until| until > std::time::Instant::now());
-        if held || current().phase != Phase::Idle || capture_menu_open() {
-            misses = 0;
-            continue;
-        }
-        let (tx, rx) = std::sync::mpsc::channel::<bool>();
-        let handle = app.clone();
-        if app.run_on_main_thread(move || { let _ = tx.send(pointer_on(&handle)); }).is_err() {
-            break;
-        }
-        misses = if rx.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(true) { 0 } else { misses + 1 };
-        if misses < EXPANDED_MISSES {
-            continue;
-        }
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            {
-                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
-                // A menu opened, or a capture began, since the last look.
-                if current().phase != Phase::Idle || capture_menu_open() {
-                    return;
-                }
-                EXPANDED.store(false, SeqCst);
+    loop {
+        let mut misses = 0u8;
+        while expanded() {
+            std::thread::sleep(EXPANDED_LOOK);
+            if held() || current().phase != Phase::Idle || capture_menu_open() {
+                misses = 0;
+                continue;
             }
-            fit_on_main(&handle);
-            emit_expanded(&handle);
-        });
-        misses = 0;
-        std::thread::sleep(EXPANDED_LOOK);
-    }
-    EXPANDED_WATCH.store(false, SeqCst);
-    // Opened again between the last look and standing down: watch that one.
-    if expanded() && !EXPANDED_WATCH.swap(true, SeqCst) {
-        watch_expanded(app);
+            let (tx, rx) = std::sync::mpsc::channel::<bool>();
+            let handle = app.clone();
+            if app.run_on_main_thread(move || { let _ = tx.send(pointer_on(&handle)); }).is_err() {
+                // No main thread left to fold on: the app is going away.
+                EXPANDED_WATCH.store(false, SeqCst);
+                return;
+            }
+            // A main thread too busy to answer says nothing about the pointer.
+            let Ok(on) = rx.recv_timeout(std::time::Duration::from_millis(500)) else { continue };
+            misses = misses_after(misses, on);
+            if misses < EXPANDED_MISSES {
+                continue;
+            }
+            misses = 0;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                {
+                    let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+                    // A menu opened, a capture began or something asked to
+                    // be read since the last look.
+                    if held() || current().phase != Phase::Idle || capture_menu_open() {
+                        return;
+                    }
+                    EXPANDED.store(false, SeqCst);
+                }
+                fit_on_main(&handle);
+                emit_expanded(&handle);
+            });
+        }
+        EXPANDED_WATCH.store(false, SeqCst);
+        // Opened again between the last look and standing down: this thread
+        // watches that one too, unless another has already taken it.
+        if !expanded() || EXPANDED_WATCH.swap(true, SeqCst) {
+            return;
+        }
     }
 }
 
@@ -1630,6 +1660,32 @@ mod tests {
         // A capture and what came of it are never squeezed into the tiny pill.
         for phase in [Phase::Recording, Phase::Transcribing, Phase::Done, Phase::Saved, Phase::Failed, Phase::Prompt] {
             assert!(!rests_small(&state(phase, Some("audio"), None), false, false));
+        }
+        // A stamp to read holds the bar open until its time is up, and a shorter hold never cuts it short.
+        use super::{held_at, longer_hold, misses_after, pointer_within, EXPANDED_MISSES, EXPANDED_REACH};
+        let now = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+        assert!(!held_at(None, now));
+        assert!(held_at(Some(now + second), now));
+        assert!(!held_at(Some(now), now) && !held_at(Some(now), now + second));
+        assert_eq!(longer_hold(None, now + second), now + second);
+        assert_eq!(longer_hold(Some(now + 3 * second), now + second), now + 3 * second);
+        assert_eq!(longer_hold(Some(now + second), now + 3 * second), now + 3 * second);
+        // It folds only after the pointer was missed several looks in a row.
+        let mut misses = 0;
+        for on in [false, false, true, false, false] {
+            misses = misses_after(misses, on);
+            assert!(misses < EXPANDED_MISSES);
+        }
+        assert_eq!(misses_after(misses, false), EXPANDED_MISSES);
+        assert_eq!(misses_after(u8::MAX, false), u8::MAX);
+        // On the bar, or just off its edge; not further out on any side.
+        let (origin, size) = ((100.0, 50.0), (548.0, 46.0));
+        assert!(pointer_within((374.0, 73.0), origin, size));
+        assert!(pointer_within((100.0 - EXPANDED_REACH, 50.0 - EXPANDED_REACH), origin, size));
+        assert!(pointer_within((648.0 + EXPANDED_REACH, 96.0 + EXPANDED_REACH), origin, size));
+        for away in [(100.0 - EXPANDED_REACH - 1.0, 73.0), (648.0 + EXPANDED_REACH + 1.0, 73.0), (374.0, 50.0 - EXPANDED_REACH - 1.0), (374.0, 96.0 + EXPANDED_REACH + 1.0)] {
+            assert!(!pointer_within(away, origin, size));
         }
         // Smaller than either bar it opens into, both ways.
         assert!(MINI_SIZE.0 < DEFAULT_SIZE.0 && MINI_SIZE.1 < DEFAULT_SIZE.1);
