@@ -45,6 +45,8 @@ interface HudState {
   written?: WrittenAs | null;
   /** Whether the bar sits in the lower half of the screen (drawers open upward). */
   low?: boolean;
+  /** The resting bar is open (hud.rs `EXPANDED`); otherwise idle is the tiny pill. */
+  expanded?: boolean;
 }
 
 /**
@@ -86,6 +88,10 @@ const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false
 const OPTIONS_HEIGHT = 292;
 /** How much taller the command bar's row is than the compact pill's controls (`CONTROLS_ROW` in hud.rs). */
 const TALLER_ROW = 8;
+/** The control at rest: the mascot and a mic (`MINI_SIZE` in hud.rs). */
+const MINI_SIZE: [number, number] = [72, 24];
+/** How long the pointer rests on the tiny pill before the bar opens, so passing over it opens nothing. */
+const OPEN_DWELL_MS = 70;
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
@@ -520,6 +526,21 @@ function Hud() {
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [barStamp, setBarStamp] = useState<string | null>(null);
+  // At rest the control is a tiny pill. The bar opens from it under the
+  // pointer, and Rust folds it back once the pointer has gone (`hud:rest`).
+  const [expanded, setExpanded] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('open'));
+  useEvent('hud:rest', (payload) => setExpanded((payload as { expanded?: unknown } | null)?.expanded === true));
+  useEffect(() => { if (typeof state?.expanded === 'boolean') setExpanded(state.expanded); }, [state]);
+  const mini = state?.phase === 'idle' && !expanded && !captureMenu;
+  const openDwell = useRef<number | null>(null);
+  const foldTimer = useRef<number | null>(null);
+  const cancelOpenDwell = () => { if (openDwell.current !== null) { window.clearTimeout(openDwell.current); openDwell.current = null; } };
+  const openBar = useCallback((holdMs?: number) => {
+    if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; }
+    if (!tauri()) { setExpanded(true); return; }
+    void invoke('hud_expand', { open: true, holdMs: holdMs ?? null }).then((opened) => setExpanded(opened === true)).catch(() => {});
+  }, []);
+  useEffect(() => () => { cancelOpenDwell(); if (foldTimer.current !== null) window.clearTimeout(foldTimer.current); }, []);
   const [dragActive, setDragActive] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('drag'));
   const [htmlDragActive, setHtmlDragActive] = useState(false);
   const omniFileRef = useRef<HTMLInputElement>(null);
@@ -531,6 +552,10 @@ function Hud() {
   }, []);
   useEffect(() => () => { if (barStampTimer.current !== null) window.clearTimeout(barStampTimer.current); }, []);
   useEvent('hud:drag', (payload) => setDragActive(payload === true));
+  // Something to read or a file on its way in opens the bar by itself, and
+  // holds it open long enough to be read without the pointer on it.
+  const wantsBar = dragActive || htmlDragActive || barStamp !== null || actionError !== null;
+  useEffect(() => { if (mini && wantsBar) openBar(3000); }, [mini, wantsBar, openBar]);
   useEvent('hud:dropped', (payload) => {
     const res = payload as { added?: number; images?: number; error?: string | null } | null;
     if (res?.added && res.added > 0) {
@@ -992,8 +1017,8 @@ function Hud() {
       : size === 'wide' && live
         ? [400, 62 + 20 * look.lines]
         : PREVIEW_SIZES[size];
-    const width = look.compact ? pillWidth : restSize[0];
-    const rest = look.compact ? pillHeight : pillHeight <= restSize[1] ? restSize[1] : pillHeight + TALLER_ROW;
+    const width = mini ? MINI_SIZE[0] : look.compact ? pillWidth : restSize[0];
+    const rest = mini ? MINI_SIZE[1] : look.compact ? pillHeight : pillHeight <= restSize[1] ? restSize[1] : pillHeight + TALLER_ROW;
     const height = choosing && state?.phase === 'recording'
       ? OPTIONS_HEIGHT + (look.compact ? 0 : TALLER_ROW)
       : captureMenu && state?.phase === 'idle'
@@ -1003,7 +1028,7 @@ function Hud() {
     if (root) Object.assign(root.style, { width: `${width}px`, height: `${height}px`, margin: '28px auto 0' });
     document.body.style.background = 'linear-gradient(160deg, #e9e4dc, #cfd6dd)';
     document.body.style.minHeight = '100vh';
-  }, [size, look.lines, look.compact, state?.phase, choosing, captureMenu]);
+  }, [size, look.lines, look.compact, state?.phase, choosing, captureMenu, mini]);
 
   const snapshotWords = lines.map((line) => line.text).join(' ');
   const heard = snapshotWords || PREVIEW_WORDS;
@@ -2091,7 +2116,8 @@ function Hud() {
       data-translucent={(look.opacity < 100 && !video) || undefined}
       data-tint={look.tint === DEFAULT_LOOK.tint ? undefined : look.tint}
       data-options={(choosing && state.phase === 'recording') || undefined}
-      data-command={!look.compact || undefined}
+      data-command={(!look.compact && !mini) || undefined}
+      data-mini={mini || undefined}
       data-capture-menu={(captureMenu && state.phase === 'idle') || undefined}
       data-low={(lowPos ?? state.low ?? look.low) || undefined}
       data-drag={anyDragActive || undefined}
@@ -2130,8 +2156,10 @@ function Hud() {
         }
       }}
       onMouseDown={pressSurface}
-      onMouseEnter={(event) => { if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
+      onMouseEnter={(event) => { if (mini && openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS); if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; } if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
       onMouseMove={(event) => {
+        // A pill that came up under a pointer already there never got its mouseenter.
+        if (mini && openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS);
         // Resting on a button (Allow, collapse) is aiming at it, not asking for the words.
         if (receipt) { if ((event.target as HTMLElement).closest('button')) cancelPeekDwell(); else openPeek(); }
         if (Date.now() - lastPointerMove.current < 1000) return;
@@ -2140,12 +2168,25 @@ function Hud() {
         setPointer('over');
         setPointerMoved((n) => n + 1);
       }}
-      onMouseLeave={() => { cancelPeekDwell(); setPointer((was) => was === 'over' ? 'left' : was); }}
+      onMouseLeave={() => {
+        cancelOpenDwell();
+        // The window's own watcher folds the bar; a browser preview has none.
+        if (!tauri() && expanded && !captureMenu && foldTimer.current === null) foldTimer.current = window.setTimeout(() => { foldTimer.current = null; setExpanded(false); }, 450);
+        cancelPeekDwell();
+        setPointer((was) => was === 'over' ? 'left' : was);
+      }}
       className="launcher-scope ev eavesy-control"
     >
-      <div className="ctl-top">
+      {mini ? (
+        <div className="ctl-top ctl-mini" title={`Eavesy${shortcut ? ` · ${shortcut} to talk` : ''}`}>
+          <Mascot size={16} state="idle" detail="mini" />
+          <button type="button" disabled={busy} className="ctl-mini-mic" aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} onClick={() => void startRecording()}>
+            <Mic className="h-3 w-3" />
+          </button>
+        </div>
+      ) : <div className="ctl-top">
         {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
-      </div>
+      </div>}
       {below && <div className="ctl-below" data-busy={rewriting || undefined} data-finding={finding || choosing || undefined} onMouseDown={(event) => event.stopPropagation()}>{below}</div>}
       {foot && <div className="ctl-foot" onMouseDown={(event) => event.stopPropagation()}>{foot}</div>}
       {size === 'meeting' && <span className="ctl-grip" aria-hidden title="Drag to resize" onMouseDown={pressGrip} />}

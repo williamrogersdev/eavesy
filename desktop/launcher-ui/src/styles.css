@@ -1277,6 +1277,28 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .ev-clip-main { max-width: 260px; background: var(--ev-brand); color: var(--ev-on-brand); }
 .ev-clip-main:hover:not(:disabled) { background: var(--ev-brand-hover); color: var(--ev-on-brand); }
 
+/* The control at rest (72×24): the mascot and a mic. The bar opens from it
+   under the pointer and folds back when the pointer has gone. */
+.eavesy-control[data-mini] { border-radius: 12px; }
+.eavesy-control[data-mini] > .ctl-mini {
+  height: 24px;
+  padding: 0 3px 0 7px;
+  gap: 2px;
+  justify-content: space-between;
+}
+.ctl-mini-mic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 18px;
+  border-radius: 9px;
+  color: var(--ctl-ink-2);
+  transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+.ctl-mini-mic:hover:not(:disabled) { background: var(--ctl-hover); color: var(--ctl-ink); }
+.ctl-mini-mic:disabled { opacity: 0.45; }
+
 /* --------------------------------------------------------------------------
  * Redesigned Omni-Bar (idle HUD, 548×46 default) + Capture Menu + Omni-Drawer + Drag/Drop
  * -------------------------------------------------------------------------- */

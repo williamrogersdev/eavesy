@@ -261,9 +261,13 @@ pub fn show_stopping(app: &AppHandle, session_id: &str) {
 /// stands down for the same time (`audio::JUST_STOPPED_FOR`).
 pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The compact resting pill: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
+/// The control at rest with nothing to say: the mascot and a mic. The bar
+/// below opens from it under the pointer and folds back when the pointer has
+/// gone. Keep in step with `MINI_SIZE` in launcher-ui/src/hud.tsx.
+const MINI_SIZE: (f64, f64) = (72.0, 24.0);
+/// The compact pill the tiny one opens into: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
-/// The expanded resting command bar: Home, + Capture/Attach menu, unified Omni-Bar
+/// The command bar the tiny pill opens into: Home, + Capture/Attach menu, unified Omni-Bar
 /// (Ask AI / Quick Note / Search / Mic / Drop), live Sessions overview pill, Screenshots, Clipboard and close.
 const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 /// The resting bar with the quick-capture menu open above (or below) it.
@@ -481,6 +485,8 @@ fn fit_for_on_main(app: &AppHandle, state: &HudState) {
     let size = if meeting {
         let fitted = MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
         meeting_size(meeting_wanted(fitted, (from.2, from.3), prefs.meeting.map(|size| (size.width, size.height))).or(Some(meeting_default(prefs.compact))), screen_of(app, from))
+    } else if rests_small(state, expanded(), capture_menu_open()) {
+        MINI_SIZE
     } else {
         size_for_mode(state, prefs.lines, peeking(state) || opens_by_itself(state, prefs.preview), options_open(), prefs.compact, capture_menu_open())
     };
@@ -652,6 +658,123 @@ pub fn close_idle_drawers_on_main(app: &AppHandle) {
     }
 }
 
+/// The resting bar is open: the pointer is on it, or it has something to show.
+static EXPANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The open bar stays open until then whatever the pointer does: a stamp to
+/// read ("Saved image"), or a drag on its way in.
+static EXPANDED_HOLD: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// One thread at a time watches for the pointer leaving the open bar.
+static EXPANDED_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn expanded() -> bool {
+    EXPANDED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// At rest the control is the tiny pill: idle, not opened by the pointer, and
+/// with no menu open on it.
+fn rests_small(state: &HudState, expanded: bool, capture_menu: bool) -> bool {
+    state.phase == Phase::Idle && !expanded && !capture_menu
+}
+
+fn emit_expanded(app: &AppHandle) {
+    let _ = app.emit_to("hud", "hud:rest", serde_json::json!({ "expanded": expanded() }));
+}
+
+/// How often the open bar looks for the pointer, and how many looks in a row
+/// must miss it before the bar folds: about half a second, so cutting a
+/// corner on the way to a button does not close it.
+const EXPANDED_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
+const EXPANDED_MISSES: u8 = 3;
+/// The pointer counts as on the bar this far outside it (physical pixels).
+const EXPANDED_REACH: f64 = 10.0;
+
+fn pointer_on(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("hud") else { return false };
+    let (Ok(at), Ok(origin), Ok(size)) = (app.cursor_position(), window.outer_position(), window.outer_size()) else { return true };
+    let (left, top) = (f64::from(origin.x), f64::from(origin.y));
+    at.x >= left - EXPANDED_REACH && at.x <= left + f64::from(size.width) + EXPANDED_REACH
+        && at.y >= top - EXPANDED_REACH && at.y <= top + f64::from(size.height) + EXPANDED_REACH
+}
+
+/// Opens the resting bar from the tiny pill, or folds it back, and gives the
+/// window its size. `hold` keeps it open that long without the pointer.
+/// Returns whether the bar is open. Never call on the main thread.
+pub fn set_expanded(app: &AppHandle, open: bool, hold: Option<std::time::Duration>) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if open {
+        if let Some(hold) = hold {
+            let until = std::time::Instant::now() + hold;
+            let mut held = EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner());
+            if held.is_none_or(|was| was < until) {
+                *held = Some(until);
+            }
+        }
+    }
+    let handle = app.clone();
+    let (done, fitted) = std::sync::mpsc::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let opened = {
+            let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+            let opened = open && current().phase == Phase::Idle;
+            EXPANDED.store(opened, SeqCst);
+            opened
+        };
+        fit_on_main(&handle);
+        emit_expanded(&handle);
+        let _ = done.send(opened);
+    });
+    let opened = dispatched.is_ok() && fitted.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(false);
+    if opened && !EXPANDED_WATCH.swap(true, SeqCst) {
+        let app = app.clone();
+        std::thread::spawn(move || watch_expanded(&app));
+    }
+    opened
+}
+
+/// Folds the open bar back into the tiny pill once the pointer has left it.
+/// A capture keeps the bar as it is; the look starts again when it is over.
+fn watch_expanded(app: &AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut misses = 0u8;
+    while expanded() {
+        std::thread::sleep(EXPANDED_LOOK);
+        let held = EXPANDED_HOLD.lock().unwrap_or_else(|error| error.into_inner()).is_some_and(|until| until > std::time::Instant::now());
+        if held || current().phase != Phase::Idle || capture_menu_open() {
+            misses = 0;
+            continue;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let handle = app.clone();
+        if app.run_on_main_thread(move || { let _ = tx.send(pointer_on(&handle)); }).is_err() {
+            break;
+        }
+        misses = if rx.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(true) { 0 } else { misses + 1 };
+        if misses < EXPANDED_MISSES {
+            continue;
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            {
+                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+                // A menu opened, or a capture began, since the last look.
+                if current().phase != Phase::Idle || capture_menu_open() {
+                    return;
+                }
+                EXPANDED.store(false, SeqCst);
+            }
+            fit_on_main(&handle);
+            emit_expanded(&handle);
+        });
+        misses = 0;
+        std::thread::sleep(EXPANDED_LOOK);
+    }
+    EXPANDED_WATCH.store(false, SeqCst);
+    // Opened again between the last look and standing down: watch that one.
+    if expanded() && !EXPANDED_WATCH.swap(true, SeqCst) {
+        watch_expanded(app);
+    }
+}
+
 /// Whether the HUD currently sits in the lower half of its screen.
 fn is_low(app: &AppHandle) -> bool {
     if let Some(window) = app.get_webview_window("hud") {
@@ -689,6 +812,7 @@ pub fn shown(app: &AppHandle, state: &HudState) -> serde_json::Value {
         }
         object.insert("opensItself".into(), opens_by_itself(state, prefs(app).preview).into());
         object.insert("low".into(), is_low(app).into());
+        object.insert("expanded".into(), expanded().into());
         let paused = PAUSED.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(at_ms) = paused_at(paused.as_ref(), state) {
             object.insert("pausedAtMs".into(), at_ms.into());
@@ -1493,6 +1617,23 @@ mod tests {
         assert_eq!(size_for(&state(Phase::Transcribing, talk, None), 4, false, false), WIDE);
         assert_eq!(size_for(&state(Phase::Done, talk, Some("hello there")), 4, true, false), RESULT);
         assert_eq!(RESULT.0, WIDE.0);
+    }
+
+    #[test]
+    fn the_control_rests_tiny_until_the_pointer_or_a_capture_opens_it() {
+        use super::{rests_small, COMMAND_BAR_SIZE, MINI_SIZE};
+        let idle = HudState::idle();
+        assert!(rests_small(&idle, false, false));
+        // Under the pointer, or with its menu open, it is the bar.
+        assert!(!rests_small(&idle, true, false));
+        assert!(!rests_small(&idle, false, true));
+        // A capture and what came of it are never squeezed into the tiny pill.
+        for phase in [Phase::Recording, Phase::Transcribing, Phase::Done, Phase::Saved, Phase::Failed, Phase::Prompt] {
+            assert!(!rests_small(&state(phase, Some("audio"), None), false, false));
+        }
+        // Smaller than either bar it opens into, both ways.
+        assert!(MINI_SIZE.0 < DEFAULT_SIZE.0 && MINI_SIZE.1 < DEFAULT_SIZE.1);
+        assert!(MINI_SIZE.0 < COMMAND_BAR_SIZE.0 && MINI_SIZE.1 < COMMAND_BAR_SIZE.1);
     }
 
     #[test]
