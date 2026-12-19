@@ -597,7 +597,6 @@ export function DesktopPanel() {
           connect={connect}
           disconnect={disconnect}
           runTask={runTask}
-          mascot={!live ? 'idle' : live.phase === 'thinking' ? 'thinking' : live.sessionId !== null ? 'listening' : 'idle'}
           activeTab={conversation ? 'ask' : 'captures'}
           onTabChange={(tab) => (tab === 'ask' ? openConversation() : closeConversation())}
           waitingCount={eavesy.state?.cards.length ?? 0}

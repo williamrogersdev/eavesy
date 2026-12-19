@@ -261,10 +261,10 @@ pub fn show_stopping(app: &AppHandle, session_id: &str) {
 /// stands down for the same time (`audio::JUST_STOPPED_FOR`).
 pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The control at rest with nothing to say: the mascot and a mic. The bar
-/// below opens from it under the pointer and folds back when the pointer has
-/// gone. Keep in step with `MINI_SIZE` in launcher-ui/src/hud.tsx.
-const MINI_SIZE: (f64, f64) = (72.0, 24.0);
+/// The control at rest with nothing to say: a small unmarked capsule. A click
+/// on it opens the bar below, which folds back when the pointer has gone.
+/// Keep in step with `MINI_SIZE` in launcher-ui/src/hud.tsx.
+const MINI_SIZE: (f64, f64) = (56.0, 16.0);
 /// The compact pill the tiny one opens into: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
 /// The command bar the tiny pill opens into: Home, + Capture/Attach menu, unified Omni-Bar
@@ -685,6 +685,8 @@ fn emit_expanded(app: &AppHandle) {
 /// corner on the way to a button does not close it.
 const EXPANDED_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
 const EXPANDED_MISSES: u8 = 3;
+/// How long the renderer gets to draw the capsule before the window shrinks to it.
+const FOLD_PAINT: std::time::Duration = std::time::Duration::from_millis(80);
 /// The pointer counts as on the bar this far outside it (physical pixels).
 const EXPANDED_REACH: f64 = 10.0;
 
@@ -783,18 +785,21 @@ fn watch_expanded(app: &AppHandle) {
             misses = 0;
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
-                {
-                    let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
-                    // A menu opened, a capture began or something asked to
-                    // be read since the last look.
-                    if held() || current().phase != Phase::Idle || capture_menu_open() {
-                        return;
-                    }
-                    EXPANDED.store(false, SeqCst);
+                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+                // A menu opened, a capture began or something asked to
+                // be read since the last look.
+                if held() || current().phase != Phase::Idle || capture_menu_open() {
+                    return;
                 }
-                fit_on_main(&handle);
+                EXPANDED.store(false, SeqCst);
                 emit_expanded(&handle);
             });
+            // The renderer draws the capsule first, in the bar's window, and
+            // only then does the window shrink around it: the other way
+            // round, the bar shows cut off in the small window for a frame.
+            std::thread::sleep(FOLD_PAINT);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || fit_on_main(&handle));
         }
         EXPANDED_WATCH.store(false, SeqCst);
         // Opened again between the last look and standing down: this thread

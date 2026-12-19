@@ -139,7 +139,9 @@ never animates to ask for attention.
 **Where it appears**
 - **HUD:** never. The floating control is unbranded so it can sit on a
   shared screen or in a recorded meeting without advertising itself.
-- **Title bar:** 18px, low detail, idle/sleeping. It doesn't react to clicks.
+- **Title bar:** never. The name is enough there, and a face in every
+  window's chrome starts to feel watched. The mascot belongs to empty states
+  and onboarding.
 - **Empty states:** 72px with a speech bubble.
 - **Onboarding guide:** 96px. It walks you through each step and changes
   state with it (see §6).
@@ -278,9 +280,8 @@ another, and the name opens the meeting on eavesy.com.
 
 **One surface, one mascot, one live signal.** (From
 [assistant.md](../docs/plans/assistant.md), Visual rules.)
-- The panel has one mascot, in the title bar. While a capture runs it
-  carries the capture's state (hat up while the mic is live); nothing below
-  repeats it.
+- The panel's chrome has no mascot. While a capture runs, the live row is
+  the one place that says so.
 - A live capture shows in the panel as the **live card**: the pill carried
   in, in the pill colours with the coral light, the label, the time,
   Stop, and the same number of lines the pill shows (newest in full ink,
@@ -351,7 +352,7 @@ robot glyph to stand for Eavesy itself.
 
 ```
 ┌──────────────────────────────────────────────┐
-│ ×              [m] Eavesy                 ⚙  │ 44  title bar, drag region
+│ ×  Eavesy                                 ⚙  │ 44  title bar, drag region
 ├──────────────────────────────────────────────┤
 │ New capture            Saves to (▭ eavesy ▾) │ 26  section label, project chip
 │ ┌──────┐ ┌───────┐ ┌──────────┐ ┌───────┐    │
@@ -390,8 +391,8 @@ filter and scroll are kept):
 ```
 
 **Title bar (44):** three columns. Left: close (18px circle, `--ev-ink-3`,
-hover `--ev-well`, not red). Centre: the 22px mascot and "Eavesy" in round
-13.5/700, centred on the panel. Right: the Update pill when one is ready,
+hover `--ev-well`, not red) and "Eavesy" in round 13.5/700, with no mascot.
+Centre: the Library / Ask Eavesy switch. Right: the Update pill when one is ready,
 "Sign in" when signed out, and the gear, a `Menu` holding the account
 (name/email and a leaf "Syncing to eavesy.com" dot), Settings ⌘,, Open
 eavesy.com, **Open ~/Eavesy folder** and Sign out. The side columns share
@@ -443,8 +444,7 @@ Every tile is visually equal: no lead button and no colour fill. Hover
 darkens the surface a touch and strengthens the line. While a capture runs,
 the label row goes and the tiles become the live bar in place: a 28px head
 row (status, elapsed time, cancel and Stop) over up to four lines of the
-newest words, on the pill colours. The title bar's mascot is the only
-mascot while it runs. Starting and writing use the same bar without Stop.
+newest words, on the pill colours. Starting and writing use the same bar without Stop.
 There is no second listening card or expandable text box above search. The
 bar's height follows its lines, not the 90px of label and tiles it replaces,
 so the list bar and history shift when a capture starts, as its words come
@@ -464,10 +464,20 @@ Meeting means mic + computer audio, and Talk means mic only.
   `--ev-manila-soft` and `--ev-manila-ink`.
 - Day groups: "Today", "Yesterday", weekday, then "Mar 4". A sticky header
   over 92% paper.
-- Rows: no cards, no thread, no discs. The words are the row: they start at
-  the row's left edge, full width. Above them a quiet 20px meta line in
-  ink-3: 13px kind icon, kind label (round 11.5/600, ink-2), duration
-  (tabular), time on the right.
+- Rows: no cards, no thread, no discs. A row has no box of its own: a
+  hairline under it, and a 5% ink wash only under the pointer or the
+  keyboard's selection. The words are the row: they start at the row's left
+  edge, full width. Above them a quiet meta line in ink-3: the kind's icon
+  in its ink with no tile behind it, kind label (round 11.5/600), duration
+  (tabular), time on the right. The row's actions (ask, copy, Rewrite, More)
+  stay out of the way until the row is under the pointer, selected or
+  focused.
+- The capture buttons and the kind filters are plain rows too: no tile or
+  pill outline at rest, a wash on hover, a soft fill on the chosen filter.
+- Places: Screenshots, Clipboard and Downloads open in their own window. The
+  library links to all three from the end of the filter row (names when
+  there is room, icons when the panel is narrow), pinned there while the
+  kinds scroll under them.
 - Long text: clamp at 3 lines with a fade to paper. "More" toggles, in
   round 11.5 coat.
 - Thumbnails: take the image's own width (no letterbox), max-height 148, r8,
@@ -603,14 +613,14 @@ the appearance: paper with navy ink by day, navy by night; Charcoal, Ink,
 Forest, Plum, Slate and Paper are fixed choices. CSS draws its corners so the shadow and the shape always match. Rust picks the
 window size from the phase (`hud::size_for`) and sets the native frame once
 per phase change, when a receipt's drawer opens (`peek_hud`), or when the
-resting bar opens from the mini and folds back (`hud_expand`: the renderer
-only asks to open, Rust watches the pointer and folds it). Content never
+resting bar opens from the mini on a click and folds back (`hud_expand`: the
+renderer only asks to open, Rust watches the pointer and folds it). Content never
 measures itself or resizes the window, so the pill can't jitter or flip while
 words arrive.
 
 | Size | Px | Used for |
 |---|---|---|
-| mini | 72 × 24 | idle with nothing to say: the mascot and a mic (a click on it starts Talk). Resting the pointer on it opens the bar (the compact pill or the command bar, whichever Settings → Pill chose); the bar folds back about half a second after the pointer leaves. A menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open |
+| mini | 56 × 16 | idle with nothing to say: a small unmarked capsule with three dots. No mascot, no name and no mic, like the resting indicators of other dictation tools, so it reads as part of the screen. A click opens the bar (the compact pill or the command bar, whichever Settings → Pill chose) and a drag moves it. Resting the pointer on it does nothing. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open. The capsule keeps its own size and place while the window changes size around it: on the way open the window grows first, on the way back the capsule is drawn first |
 | pill | 300 × 36 | the bar the mini opens into, saved, a video being written, a plain "Saved" |
 | video | 400 × 36 | a screen recording, one row. Before it starts: the count (3, 2, 1, never red), what will be recorded, **Start now** and ×. Live: the light, the time, the mic, **Highlight** (manila while the highlighter is out, when it reads **Done**), the number of highlights, Cancel and Stop. An error takes Highlight's place for a few seconds |
 | clip | 380 × 36 | a saved screen recording: **Saved · preparing**, then **Ready** with its length and highlights (or **Partly ready**), Open, Copy, collapse and ×. It stays until it is ready; Copy pressed early copies when it is |

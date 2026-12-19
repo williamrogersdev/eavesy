@@ -129,8 +129,7 @@ export const LIVE_CARD_LINES = 1;
 
 /**
  * The pill, carried into the panel: the same card, coral light and
- * newest lines, in place of the capture shelf. The title bar's mascot is the
- * only mascot while it runs.
+ * newest lines, in place of the capture shelf.
  */
 function LiveBar({ live, stopKey, onStop, onCancel, onScreenshot }: { live: LiveCapture; stopKey: string; onStop: () => void; onCancel: () => void; onScreenshot?: () => void }) {
   const lines = useLiveLines(live.sessionId, LIVE_CARD_LINES);
