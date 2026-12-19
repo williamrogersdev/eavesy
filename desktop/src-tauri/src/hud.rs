@@ -802,6 +802,7 @@ fn watch_expanded(app: &AppHandle) {
             // and the fit reads the state as it is now, not as it was.
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
+                let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
                 if !expanded() {
                     fit_on_main(&handle);
                 }
