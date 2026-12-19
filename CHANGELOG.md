@@ -6,6 +6,17 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-19 - desktop
+
+### Added
+
+- Mac app: one pill from rest to result, with an inbox line for agents ([#605](https://github.com/williamrogersdev/eavesy/pull/605))
+
+### Fixed
+
+- Mac app: fold the bar when the capsule is painted, not after a fixed wait ([#606](https://github.com/williamrogersdev/eavesy/pull/606))
+- Mac app: unmarked resting capsule, no hover-open, and a flat library list ([#604](https://github.com/williamrogersdev/eavesy/pull/604))
+
 ## [0.26.1] - 2026-12-18 - desktop
 
 ### Added
