@@ -1277,9 +1277,9 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .ev-clip-main { max-width: 260px; background: var(--ev-brand); color: var(--ev-on-brand); }
 .ev-clip-main:hover:not(:disabled) { background: var(--ev-brand-hover); color: var(--ev-on-brand); }
 
-/* The control at rest (56×16): a small unmarked capsule, no mascot and no
-   name, so it can sit on a shared screen. A click opens the bar; the pointer
-   resting on it only lifts its dots. The capsule keeps its own size and place
+/* The control at rest (208×32): the note pill, no mascot and no
+   name, so it can sit on a shared screen. A click starts a note and the dots
+   open the bar; the pointer resting on it opens nothing. The pill keeps its own size and place
    (top centre, bottom centre in the lower half of the screen) whatever size
    the window is, so the window can grow or shrink around it without a frame
    of stretched or clipped content. */
@@ -1296,25 +1296,51 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 56px;
-  height: 16px;
-  border-radius: 8px;
+  gap: 7px;
+  width: 208px;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  border-radius: 16px;
   background: rgb(var(--ctl-bg) / 0.97);
-  box-shadow: inset 0 0 0 1px var(--ctl-line);
+  box-shadow: inset 0 0 0 1px var(--ctl-line), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: rgb(var(--ctl-fg) / 0.78);
+  cursor: text;
+  transition: color 100ms ease-out;
 }
 .eavesy-control[data-translucent] > .ctl-mini { background: rgb(var(--ctl-bg) / max(var(--ctl-alpha, 0.64), 0.8)); }
-.ctl-mini > i {
+.ctl-mini:hover,
+.ctl-mini:focus-visible { color: rgb(var(--ctl-fg)); }
+.ctl-mini:focus-visible { outline: 2px solid rgb(var(--ctl-fg) / 0.7); outline-offset: -2px; }
+.ctl-mini-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The way into the full bar: three dots at the end of the pill. */
+.ctl-mini-more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 26px;
+  height: 24px;
+  border-radius: 12px;
+  cursor: default;
+}
+.ctl-mini-more:hover,
+.ctl-mini-more:focus-visible { background: rgb(var(--ctl-fg) / 0.12); }
+.ctl-mini-more > i {
   width: 3px;
   height: 3px;
   border-radius: 50%;
-  background: rgb(var(--ctl-fg) / 0.42);
-  transition: background-color 100ms ease-out;
+  background: rgb(var(--ctl-fg) / 0.55);
 }
-.ctl-mini:hover > i,
-.ctl-mini:focus-visible > i { background: rgb(var(--ctl-fg) / 0.8); }
-.ctl-mini:focus-visible { outline: 2px solid rgb(var(--ctl-fg) / 0.7); outline-offset: -2px; }
+.ctl-mini-more:hover > i { background: rgb(var(--ctl-fg) / 0.9); }
 
 /* --------------------------------------------------------------------------
  * Redesigned Omni-Bar (idle HUD, 548×46 default) + Capture Menu + Omni-Drawer + Drag/Drop

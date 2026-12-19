@@ -261,10 +261,11 @@ pub fn show_stopping(app: &AppHandle, session_id: &str) {
 /// stands down for the same time (`audio::JUST_STOPPED_FOR`).
 pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The control at rest with nothing to say: a small unmarked capsule. A click
-/// on it opens the bar below, which folds back when the pointer has gone.
+/// The control at rest with nothing to say: the note pill. A click on it
+/// starts a note, a drop saves one, and its dots open the bar below, which
+/// folds back when the pointer has gone.
 /// Keep in step with `MINI_SIZE` in launcher-ui/src/hud.tsx.
-const MINI_SIZE: (f64, f64) = (56.0, 16.0);
+const MINI_SIZE: (f64, f64) = (208.0, 32.0);
 /// The compact pill the tiny one opens into: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
 /// The command bar the tiny pill opens into: Home, + Capture/Attach menu, unified Omni-Bar

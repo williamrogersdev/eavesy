@@ -87,8 +87,8 @@ const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false
 const OPTIONS_HEIGHT = 292;
 /** How much taller the command bar's row is than the compact pill's controls (`CONTROLS_ROW` in hud.rs). */
 const TALLER_ROW = 8;
-/** The control at rest: a small unmarked capsule (`MINI_SIZE` in hud.rs). */
-const MINI_SIZE: [number, number] = [56, 16];
+/** The control at rest: the note pill (`MINI_SIZE` in hud.rs). */
+const MINI_SIZE: [number, number] = [208, 32];
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
@@ -523,8 +523,8 @@ function Hud() {
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [barStamp, setBarStamp] = useState<string | null>(null);
-  // At rest the control is a small unmarked capsule. A click opens the bar
-  // from it; resting the pointer on it does nothing. Rust folds the bar back
+  // At rest the control is the note pill: a click starts a note, its dots
+  // open the bar, and resting the pointer on it opens nothing. Rust folds the bar back
   // once the pointer has left it (`hud:rest`).
   const [expanded, setExpanded] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('open'));
   useEvent('hud:rest', (payload) => { restKnown.current = true; setExpanded((payload as { expanded?: unknown } | null)?.expanded === true); });
@@ -1093,6 +1093,11 @@ function Hud() {
   const kbd = keys ? ` (${keys})` : '';
   const learnedStamp = learned && <Stamp tone={learned.tone} fit title={learned.title}>{learned.text}</Stamp>;
 
+  const quickNote = () => {
+    closeCaptureMenu();
+    if (tauri()) void invoke('spotlight_show', { query: null, mode: 'note' }).catch(() => setActionError('Couldn’t open Quick note'));
+    else flashBarStamp('Quick note');
+  };
   const pressSurface = (e: MouseEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input, .ctl-omni, .ctl-below')) return;
     const origin = { x: e.screenX, y: e.screenY };
@@ -1109,8 +1114,8 @@ function Hud() {
     // listener away when it starts one.
     const up = () => {
       cleanup();
-      // A click on the capsule at rest opens the bar; on the bar it opens Eavesy.
-      if (mini) openBar(); else act('show_launcher');
+      // A click on the pill at rest starts a note; on the bar it opens Eavesy.
+      if (mini) quickNote(); else act('show_launcher');
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -2019,11 +2024,7 @@ function Hud() {
         </div>
 
         <button type="button" className="ctl-btn" title={noteShortcut ? `Quick note (${noteShortcut})` : 'Quick note'}
-          onClick={() => {
-            closeCaptureMenu();
-            if (tauri()) void invoke('spotlight_show', { query: null, mode: 'note' }).catch(() => setActionError('Couldn’t open Quick note'));
-            else flashBarStamp('Quick note');
-          }}>
+          onClick={quickNote}>
           <PencilLine className="h-3.5 w-3.5" />Note
         </button>
 
@@ -2185,9 +2186,13 @@ function Hud() {
           className="ctl-mini"
           role="button"
           tabIndex={0}
-          aria-label="Open the Eavesy bar"
-          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openBar(); } }}
-        ><i /><i /><i /></div>
+          aria-label="Write a note"
+          onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); quickNote(); } }}
+        >
+          <PencilLine className="ctl-mini-icon h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="ctl-mini-label">Write or drop a note</span>
+          <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
+        </div>
       ) : <div className="ctl-top">
         {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
       </div>}

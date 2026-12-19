@@ -613,14 +613,14 @@ the appearance: paper with navy ink by day, navy by night; Charcoal, Ink,
 Forest, Plum, Slate and Paper are fixed choices. CSS draws its corners so the shadow and the shape always match. Rust picks the
 window size from the phase (`hud::size_for`) and sets the native frame once
 per phase change, when a receipt's drawer opens (`peek_hud`), or when the
-resting bar opens from the mini on a click and folds back (`hud_expand`: the
+resting bar opens from the mini's dots and folds back (`hud_expand`: the
 renderer only asks to open, Rust watches the pointer and folds it). Content never
 measures itself or resizes the window, so the pill can't jitter or flip while
 words arrive.
 
 | Size | Px | Used for |
 |---|---|---|
-| mini | 56 × 16 | idle with nothing to say: a small unmarked capsule with three dots. No mascot, no name and no mic, like the resting indicators of other dictation tools, so it reads as part of the screen. A click opens the bar (the compact pill or the command bar, whichever Settings → Pill chose) and a drag moves it. Resting the pointer on it opens nothing; the dots only brighten. Enter or Space opens the bar when the capsule has the keyboard. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open. The capsule keeps its own size and place while the window changes size around it: on the way open the window grows first, on the way back the capsule is drawn first |
+| mini | 208 × 32 | idle with nothing to say: the note pill, a pencil and "Write or drop a note" with three dots at its end. No mascot and no name. A click on it opens Quick note; text or a file dropped on it is saved; the dots open the bar (the compact pill or the command bar, whichever Settings → Pill chose); a drag moves it. Nothing opens on hover. Enter or Space starts a note when the pill has the keyboard. It is big enough to aim at and to drop on: a smaller unmarked capsule read as a stray dot and gave nothing to click into. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open. The capsule keeps its own size and place while the window changes size around it: on the way open the window grows first, on the way back the capsule is drawn first |
 | pill | 300 × 36 | the bar the mini opens into, saved, a video being written, a plain "Saved" |
 | video | 400 × 36 | a screen recording, one row. Before it starts: the count (3, 2, 1, never red), what will be recorded, **Start now** and ×. Live: the light, the time, the mic, **Highlight** (manila while the highlighter is out, when it reads **Done**), the number of highlights, Cancel and Stop. An error takes Highlight's place for a few seconds |
 | clip | 380 × 36 | a saved screen recording: **Saved · preparing**, then **Ready** with its length and highlights (or **Partly ready**), Open, Copy, collapse and ×. It stays until it is ready; Copy pressed early copies when it is |
