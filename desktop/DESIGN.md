@@ -620,23 +620,25 @@ words arrive.
 
 | Size | Px | Used for |
 |---|---|---|
-| mini | 208 × 32 | idle with nothing to say: the note pill, a pencil and "Write or drop a note" with three dots at its end. No mascot and no name. A click on it opens Quick note; text or a file dropped on it is saved; the dots open the bar (the compact pill or the command bar, whichever Settings → Pill chose); a drag moves it. Nothing opens on hover. Enter or Space starts a note when the pill has the keyboard. It is big enough to aim at and to drop on: a smaller unmarked capsule read as a stray dot and gave nothing to click into. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp ("Saved image") or an error keeps it open. The capsule keeps its own size and place while the window changes size around it: on the way open the window grows first, on the way back the capsule is drawn first |
-| pill | 300 × 36 | the bar the mini opens into, saved, a video being written, a plain "Saved" |
+| mini | 360 × 36 | idle with nothing to say: the inbox line. A pencil, a field that reads "Note, drop, or ask", a mic and three dots. No mascot and no name. You type straight into it: Enter saves a note, ⌘Enter asks Eavesy, Esc clears it and hands the keyboard back. Text or a file dropped on it is saved; the mic starts Talk; the dots open the bar; a drag on its bare edge moves it. Nothing opens on hover. **When an agent is waiting for you** (a Claude Code session that stopped to ask, or `ask_human` / `send_to_human` from another agent) the same pill becomes its line: a dot, the agent's name and what it says, a **Reply** field and ×. What you type there goes back to that agent (`agents_send`, or `agents_answer` for a remote one); × dismisses it; then the pill is the note field again. It answers with one word in the field ("Saved", "Sent") and never changes size. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp or an error keeps it open |
+| pill | 360 × 36 (300 × 36 for the compact bar the dots open) | saved, a video being written, a plain "Saved", and a failure short enough for one line ("No speech was heard" in warn, and ×). A longer failure takes `wide` |
 | video | 400 × 36 | a screen recording, one row. Before it starts: the count (3, 2, 1, never red), what will be recorded, **Start now** and ×. Live: the light, the time, the mic, **Highlight** (manila while the highlighter is out, when it reads **Done**), the number of highlights, Cancel and Stop. An error takes Highlight's place for a few seconds |
 | clip | 380 × 36 | a saved screen recording: **Saved · preparing**, then **Ready** with its length and highlights (or **Partly ready**), Open, Copy, collapse and ×. It stays until it is ready; Copy pressed early copies when it is |
-| bar | 340 × 40 | recording and writing with live words off (the default): the light, the time, the voice bars, the write chip, Cancel and Stop. The light and Stop are never cut off: the chip shortens its own name first |
+| bar | 360 × 36 | recording and writing with live words off (the default): the light, the time, the voice bars, the write chip, Cancel and a quiet Stop (a tinted chip that turns red under the pointer: the light already says it is live, and Talk is stopped with its key). A meeting records here too: the light, the time, **Meeting**, Cancel, a chevron and Stop. The chevron opens the transcript, Overview and Ask under the row (`hud_meeting_open`), where the screenshot and hide buttons live; every meeting starts folded |
 | options | bar or wide width × 256 | a dictation being recorded with its options open: the six ways it is written, then **Type as I talk** |
 | wide | 400 × 62 + 20 per line | recording and writing with 1, 2 or 4 lines of live words, failed, a save that wasn't typed (**Not typed** and why) |
-| receipt | 248 × 36 | a finished dictation with "Show the words when it's done" off, or **Not pasted** |
+| receipt | 360 × 36 | a finished dictation with "Show the words when it's done" off, or **Not pasted** |
 | result | 400 × 176 | a finished dictation's drawer: the words that went out, editable, and the tone row (the dictation setting: the write chip, then Translate). Opens by itself unless that switch is off; then hovering the receipt opens it |
 | shot | 360 × 172 | a screenshot, with its thumbnail |
 
-**The command bar** (the default; the sizes above are the compact pill's) is
-548 wide from the open bar to the result (at rest it is the mini above). Its row is 46 tall in every phase, and only what
-opens under it (live words, a result, a meeting) changes the height. Open
-Eavesy stays at the left; Screenshots, Clipboard and Downloads stay at the
-right, so they are one click away while something records. The last slot puts
-away what is showing: × at rest, hide while recording, – on a result. Only the
+**One pill from rest to result.** The control rests 360 wide and stays 360
+wide while it records, writes and shows the receipt, so nothing jumps sideways
+when Talk starts or ends; only what opens under its row (live words, a result,
+a meeting's transcript) makes it larger. **The command bar** (548 × 46, or the
+300 × 36 compact pill, whichever Settings → Pill chose) is only what the dots
+open at rest: Open Eavesy at the left, the capture menu, search, and
+Screenshots, Clipboard and Downloads at the right. A capture never happens in
+it. Only the
 middle changes between phases, and only it fades. Open on a result shows that
 capture in the panel, not wherever the panel was left.
 
