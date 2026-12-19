@@ -798,8 +798,14 @@ fn watch_expanded(app: &AppHandle) {
             // only then does the window shrink around it: the other way
             // round, the bar shows cut off in the small window for a frame.
             std::thread::sleep(FOLD_PAINT);
+            // Opened again in that time: the open already sized the window,
+            // and the fit reads the state as it is now, not as it was.
             let handle = app.clone();
-            let _ = app.run_on_main_thread(move || fit_on_main(&handle));
+            let _ = app.run_on_main_thread(move || {
+                if !expanded() {
+                    fit_on_main(&handle);
+                }
+            });
         }
         EXPANDED_WATCH.store(false, SeqCst);
         // Opened again between the last look and standing down: this thread

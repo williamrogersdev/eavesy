@@ -1105,6 +1105,8 @@ function Hud() {
       cleanup();
       void invoke('plugin:window|start_dragging', { label: 'hud' }).catch(() => {});
     };
+    // Only a press that did not become a drag gets here: `move` takes this
+    // listener away when it starts one.
     const up = () => {
       cleanup();
       // A click on the capsule at rest opens the bar; on the bar it opens Eavesy.
@@ -2179,7 +2181,13 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       {mini ? (
-        <div className="ctl-mini" role="button" aria-label="Open the Eavesy bar"><i /><i /><i /></div>
+        <div
+          className="ctl-mini"
+          role="button"
+          tabIndex={0}
+          aria-label="Open the Eavesy bar"
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openBar(); } }}
+        ><i /><i /><i /></div>
       ) : <div className="ctl-top">
         {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
       </div>}

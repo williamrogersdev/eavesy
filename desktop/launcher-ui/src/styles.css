@@ -1312,7 +1312,9 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   background: rgb(var(--ctl-fg) / 0.42);
   transition: background-color 100ms ease-out;
 }
-.ctl-mini:hover > i { background: rgb(var(--ctl-fg) / 0.8); }
+.ctl-mini:hover > i,
+.ctl-mini:focus-visible > i { background: rgb(var(--ctl-fg) / 0.8); }
+.ctl-mini:focus-visible { outline: 2px solid rgb(var(--ctl-fg) / 0.7); outline-offset: -2px; }
 
 /* --------------------------------------------------------------------------
  * Redesigned Omni-Bar (idle HUD, 548×46 default) + Capture Menu + Omni-Drawer + Drag/Drop
