@@ -539,6 +539,13 @@ pub async fn hud_capture_menu(app: AppHandle, open: bool) -> bool {
     tauri::async_runtime::spawn_blocking(move || crate::hud::set_capture_menu(&app, open)).await.unwrap_or(false)
 }
 
+/// Opens a meeting's transcript under its pill, or folds it away; returns
+/// once the window has its size, with whether it is open.
+#[tauri::command]
+pub async fn hud_meeting_open(app: AppHandle, open: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || crate::hud::set_meeting_open(&app, open)).await.unwrap_or(false)
+}
+
 /// Opens the resting bar from the tiny pill, or folds it back; returns once
 /// the window has its size, with whether the bar is open. `hold_ms` keeps it
 /// open that long without the pointer on it.
@@ -570,6 +577,19 @@ pub async fn hud_ask_eavesy(app: AppHandle, window: tauri::WebviewWindow, text: 
         crate::assistant::thread::run_claimed(&send_app, trimmed, false, guard);
     });
     Ok(())
+}
+
+/// Gives the keyboard to the resting pill's note field. Only at rest: a
+/// capture's own editor asks through `focus_preview_editor`.
+#[tauri::command]
+pub fn focus_hud_input(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if crate::hud::current().phase == crate::hud::Phase::Idle {
+            crate::hud::focus_editor_on_main(&handle);
+        }
+    })
+    .map_err(|error| format!("Could not give the note field the keyboard: {error}"))
 }
 
 /// Hands keyboard focus back from the floating bar's inline Quick Note input.

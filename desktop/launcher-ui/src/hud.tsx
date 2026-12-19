@@ -87,8 +87,8 @@ const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false
 const OPTIONS_HEIGHT = 292;
 /** How much taller the command bar's row is than the compact pill's controls (`CONTROLS_ROW` in hud.rs). */
 const TALLER_ROW = 8;
-/** The control at rest: a small unmarked capsule (`MINI_SIZE` in hud.rs). */
-const MINI_SIZE: [number, number] = [56, 16];
+/** The control at rest: the note pill (`MINI_SIZE` in hud.rs). */
+const MINI_SIZE: [number, number] = [360, 36];
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
@@ -170,7 +170,9 @@ function wordCount(text: string): string {
 /** The HUD mode for talking to Eavesy (`voice::MODE` in Rust). */
 const EAVESY_MODE = 'assistant';
 
-function sizeFor(state: HudState, lines: Look['lines'], peek: boolean): Size {
+/** A failure this short is read on the pill (`FAILED_LINE` in hud.rs). */
+const FAILED_LINE = 44;
+function sizeFor(state: HudState, lines: Look['lines'], peek: boolean, meetingOpen: boolean): Size {
   const video = state.mode === 'video';
   switch (state.phase) {
     case 'idle':
@@ -180,12 +182,13 @@ function sizeFor(state: HudState, lines: Look['lines'], peek: boolean): Size {
       return state.notice ? 'wide' : 'pill';
     case 'recording':
       if (video) return 'video';
-      // Same as `size_for` in hud.rs: a meeting always has its transcript.
-      if (state.mode === 'meeting') return 'meeting';
+      // Same as `size_for` in hud.rs: a meeting records in the pill until its transcript is opened.
+      if (state.mode === 'meeting') return meetingOpen ? 'meeting' : 'bar';
       return lines === 0 ? 'bar' : 'wide';
     case 'transcribing':
       return video ? 'pill' : lines === 0 ? 'bar' : 'wide';
     case 'failed':
+      return (state.message?.trim().length ?? 0) <= FAILED_LINE ? 'pill' : 'wide';
     case 'prompt':
       return 'wide';
     case 'done':
@@ -197,7 +200,7 @@ function sizeFor(state: HudState, lines: Look['lines'], peek: boolean): Size {
   }
 }
 
-const PREVIEW_SIZES: Record<Size, [number, number]> = { pill: [300, 36], receipt: [248, 36], bar: [340, 40], wide: [400, 142], result: [400, 176], shot: [360, 172], video: [400, 36], clip: [380, 36], meeting: [400, 380] };
+const PREVIEW_SIZES: Record<Size, [number, number]> = { pill: [300, 36], receipt: [360, 36], bar: [360, 36], wide: [400, 142], result: [400, 176], shot: [360, 172], video: [400, 36], clip: [380, 36], meeting: [400, 380] };
 
 function browserPreviewState(): HudState | null {
   if (tauri()) return null;
@@ -523,8 +526,8 @@ function Hud() {
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [barStamp, setBarStamp] = useState<string | null>(null);
-  // At rest the control is a small unmarked capsule. A click opens the bar
-  // from it; resting the pointer on it does nothing. Rust folds the bar back
+  // At rest the control is the note pill: a click starts a note, its dots
+  // open the bar, and resting the pointer on it opens nothing. Rust folds the bar back
   // once the pointer has left it (`hud:rest`).
   const [expanded, setExpanded] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('open'));
   useEvent('hud:rest', (payload) => { restKnown.current = true; setExpanded((payload as { expanded?: unknown } | null)?.expanded === true); });
@@ -681,6 +684,51 @@ function Hud() {
     })().catch(() => setActionError('Status unavailable'));
     return () => { disposed = true; unlisten?.(); };
   }, []);
+
+  // What an agent has waiting for the person: the resting pill shows the
+  // front one, and what is typed there is the reply to it.
+  const [agentItems, setAgentItems] = useState<AgentItem[]>(() => {
+    // Browser preview: ?agent=<what it asks>.
+    const asks = tauri() ? null : new URLSearchParams(window.location.search).get('agent');
+    return asks === null ? [] : [{ id: 1, session_id: 'preview', name: 'Claude Code', kind: 'question', summary: asks || 'Merge the fix now?', message: null }];
+  });
+  const takeAgents = useCallback((next: unknown) => {
+    const items = (next as { items?: unknown } | null)?.items;
+    if (Array.isArray(items)) setAgentItems(items as AgentItem[]);
+  }, []);
+  useEffect(() => { if (tauri()) void invoke('agents_state').then(takeAgents).catch(() => {}); }, [takeAgents]);
+  useEvent('agents:state', takeAgents);
+  const waiting = agentItems[0] ?? null;
+  const [pillText, setPillText] = useState('');
+  const [pillBusy, setPillBusy] = useState(false);
+  const [pillSaid, setPillSaid] = useState<string | null>(null);
+  const pillInput = useRef<HTMLInputElement>(null);
+  const pillSaidTimer = useRef<number | null>(null);
+  const sayOnPill = (words: string) => {
+    if (pillSaidTimer.current !== null) window.clearTimeout(pillSaidTimer.current);
+    setPillSaid(words);
+    pillSaidTimer.current = window.setTimeout(() => { pillSaidTimer.current = null; setPillSaid(null); }, 1600);
+  };
+  useEffect(() => () => { if (pillSaidTimer.current !== null) window.clearTimeout(pillSaidTimer.current); }, []);
+  const leavePill = () => {
+    pillInput.current?.blur();
+    if (tauri()) void invoke('release_hud_input').catch(() => {});
+  };
+  /** Enter on the pill: a reply to the agent that is waiting, else a note. ⌘Enter asks Eavesy. */
+  const submitPill = (ask: boolean) => {
+    const text = pillText.trim();
+    if (!text || pillBusy) return;
+    const done = (words: string) => { setPillText(''); sayOnPill(words); leavePill(); };
+    if (!tauri()) { done(waiting ? 'Sent' : ask ? 'Asked' : 'Saved'); if (waiting) setAgentItems((items) => items.slice(1)); return; }
+    setPillBusy(true);
+    const sent = waiting
+      ? (waiting.session_id.startsWith('remote:') ? invoke('agents_answer', { id: waiting.id, text }) : invoke('agents_send', { id: waiting.id, sessionId: waiting.session_id, text }))
+          .then((how) => done(how === 'copied' ? 'Copied: paste it there' : 'Sent'))
+      : ask
+        ? invoke('hud_ask_eavesy', { text }).then(() => done('Asked'))
+        : invoke('save_note', { text }).then(() => done('Saved'));
+    void sent.catch((error) => setActionError(hudError(error, waiting ? 'Couldn’t send that reply' : 'Couldn’t save that note'))).finally(() => setPillBusy(false));
+  };
 
   // A Talk that started as an answer to a Claude Code card: the pill says where
   // the words are going, since they won't be pasted into the app in front.
@@ -936,11 +984,22 @@ function Hud() {
   const eavesy = state?.mode === EAVESY_MODE;
   // This Talk's words go to an agent's card, not the app in front.
   const replying = !eavesy && !!state?.sessionId && answering?.sessionId === state.sessionId ? answering : null;
-  const look: Look = eavesy && settingsLook.lines === 0 ? { ...settingsLook, lines: 1 } : settingsLook;
+  // A capture happens in the pill the control rests as, whatever the bar at rest looks like (`size_for_mode` in hud.rs).
+  const inPill = !!state && state.phase !== 'idle';
+  const look: Look = { ...settingsLook, lines: eavesy && settingsLook.lines === 0 ? 1 : settingsLook.lines, compact: settingsLook.compact || inPill };
   // Drawn only once the window has room for it: until then the words stay a stamp on the pill.
   const rowOnly = viewportHeight !== null && viewportHeight < ROOM_FOR_WORDS;
   const drawer = (peeking || keepDrawer || opensItself) && !rowOnly;
-  const wanted = state ? sizeFor(state, look.lines, drawer) : 'pill';
+  // A meeting's transcript, opened from its pill; shut again for the next meeting.
+  const [meetingOpen, setMeetingOpen] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('transcript'));
+  const recordsMeeting = state?.phase === 'recording' && state.mode === 'meeting';
+  useEffect(() => { if (!recordsMeeting && tauri()) setMeetingOpen(false); }, [recordsMeeting]);
+  const toggleMeeting = () => {
+    const next = !meetingOpen;
+    if (!tauri()) { setMeetingOpen(next); return; }
+    void invoke('hud_meeting_open', { open: next }).then((opened) => setMeetingOpen(opened === true)).catch(() => {});
+  };
+  const wanted = state ? sizeFor(state, look.lines, drawer, meetingOpen) : 'pill';
   // Live words with no room under the controls yet: the controls alone, as with live words off.
   // In a window still the resting pill's height, the pill's own row.
   const size: Size = rowOnly && (wanted === 'wide' || wanted === 'bar') && (state?.phase === 'recording' || state?.phase === 'transcribing')
@@ -1017,7 +1076,7 @@ function Hud() {
     if (tauri()) return;
     const live = state?.phase === 'recording' || state?.phase === 'transcribing';
     // Same as `live_size` and `size_for_mode` in hud.rs.
-    const restSize: [number, number] = look.compact ? [300, 36] : [548, 46];
+    const restSize: [number, number] = state?.phase !== 'idle' ? MINI_SIZE : look.compact ? [300, 36] : [548, 46];
     const [pillWidth, pillHeight] = size === 'pill'
       ? restSize
       : size === 'wide' && live
@@ -1096,6 +1155,11 @@ function Hud() {
   const kbd = keys ? ` (${keys})` : '';
   const learnedStamp = learned && <Stamp tone={learned.tone} fit title={learned.title}>{learned.text}</Stamp>;
 
+  const quickNote = () => {
+    closeCaptureMenu();
+    if (tauri()) void invoke('spotlight_show', { query: null, mode: 'note' }).catch(() => setActionError('Couldn’t open Quick note'));
+    else flashBarStamp('Quick note');
+  };
   const pressSurface = (e: MouseEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input, .ctl-omni, .ctl-below')) return;
     const origin = { x: e.screenX, y: e.screenY };
@@ -1112,8 +1176,8 @@ function Hud() {
     // listener away when it starts one.
     const up = () => {
       cleanup();
-      // A click on the capsule at rest opens the bar; on the bar it opens Eavesy.
-      if (mini) openBar(); else act('show_launcher');
+      // A click on the pill at rest puts the cursor in its field; on the bar it opens Eavesy.
+      if (mini) pillInput.current?.focus(); else act('show_launcher');
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -1625,12 +1689,6 @@ function Hud() {
       </button>
     </>
   );
-  // The compact pill has room for one way there while something records: the
-  // clipboard, with Screenshots and Downloads beside it. At rest it has its
-  // own, and a result is gone in seconds.
-  const compactPlaces = look.compact && (state.phase === 'recording' || state.phase === 'transcribing') && (
-    <button type="button" onClick={() => void act('show_clipboard', { view: 'clipboard' })} aria-label="Clipboard, screenshots and downloads" title={`Clipboard, screenshots and downloads${clipShortcut ? ` (${clipShortcut})` : ''}`} className="ctl-btn ctl-icon"><ClipboardList className="h-3.5 w-3.5" /></button>
-  );
   // The last slot puts away what is showing: a recording's control, then its result.
   const putAway = state.phase === 'recording'
     ? (
@@ -1710,13 +1768,13 @@ function Hud() {
         {video && !opening && !errorSay && !paused && <Marking state={marking} act={act} />}
         {eavesy && <Stamp tone="manila" fit title="Talk to Eavesy: what you say is a question for Eavesy. Nothing is typed into your app.">Asking Eavesy</Stamp>}
         {replying && !opening && <Stamp tone="agent" fit title={`Eavesy just read out a question from ${replying.name || 'a Claude Code session'}, so this Talk is your answer to it. Nothing is typed into your app.`}>Replying to Claude</Stamp>}
-        {meeting && !opening && <span className="ctl-say" role="status">Recording meeting</span>}
+        {meeting && !opening && <span className="ctl-say ctl-quiet" role="status" aria-label="Recording meeting">Meeting</span>}
         <span className="ctl-fill" />
         {dictating && !opening && writeChip(prefs ?? PLAIN, cancelDisabled, () => void showOptions(!choosing))}
-        {meeting && !opening && (
+        {meeting && !opening && meetingOpen && (
           <button type="button" disabled={!state.sessionId || starting} onClick={() => void startRecording('image')} aria-label="Add a screenshot to this meeting" title="Add a screenshot to this meeting" className="ctl-btn ctl-icon"><Camera className="h-3.5 w-3.5" /></button>
         )}
-        {meeting && !opening && look.compact && (
+        {meeting && !opening && meetingOpen && look.compact && (
           <button type="button" disabled={!state.sessionId} onClick={() => { if (tauri()) void invoke('tuck_hud').catch((error: unknown) => setActionError(hudError(error, 'Couldn’t hide Eavesy. Try again?'))); }}
             aria-label="Hide Eavesy while it records" title={`Hide this while you share your screen. The recording carries on${hideShortcut ? `; ${hideShortcut} brings it back` : '; Eavesy in the menu bar brings it back'}.`} className="ctl-btn ctl-icon"><EyeOff className="h-3.5 w-3.5" /></button>
         )}
@@ -1726,6 +1784,11 @@ function Hud() {
         {discarding === state.sessionId
           ? <button type="button" disabled={cancelDisabled} onClick={() => cancelRecording(state.sessionId, elapsedSec)} aria-label="Discard this recording" title="Click again to throw this recording away" className="ctl-btn ctl-discard">Discard</button>
           : <button type="button" disabled={cancelDisabled} onClick={() => cancelRecording(state.sessionId, elapsedSec)} aria-label="Cancel recording" title="Cancel: throw this recording away without saving" className="ctl-btn ctl-icon"><X className="h-3.5 w-3.5" /></button>}
+        {meeting && !opening && (
+          <button type="button" aria-expanded={meetingOpen} onClick={toggleMeeting} aria-label={meetingOpen ? 'Hide the transcript' : 'Show the transcript'} title={meetingOpen ? 'Hide the transcript. The recording carries on.' : 'Read along: transcript, overview and Ask'} className="ctl-btn ctl-icon">
+            <ChevronDown className="h-3.5 w-3.5" style={meetingOpen ? { transform: 'rotate(180deg)' } : undefined} />
+          </button>
+        )}
         <button type="button" disabled={opening || !state.sessionId || stopping === state.sessionId} onClick={() => stopRecording(state.sessionId)} aria-label={`Stop${kbd}`} title={`Stop${video ? ' and save recording' : meeting ? ' and save the meeting' : eavesy ? ' and send to Eavesy' : replying ? ' and send your reply' : ' and paste'}${kbd}`} className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>
       </>
     );
@@ -1733,7 +1796,8 @@ function Hud() {
     const doneHint = eavesy ? (talkShortcut ? `tap ${talkShortcut} to send` : 'press Stop to send')
       : replying ? (shortcut ? `tap ${shortcut} to send your reply` : 'press Stop to send your reply')
       : shortcut ? `tap ${shortcut} to paste` : 'press Stop to paste';
-    if (meeting) below = <MeetingPanel sessionId={state.sessionId ?? null} rows={lines.length ? lines : PREVIEW_MEETING} startedAtMs={state.startedAtMs ?? null} releaseKeys={() => void releaseEditor(state.sessionId)} empty={actionError ?? (opening ? 'Opening the mic…' : noLiveWords ? 'Live words are off on this Mac. The meeting is still recording, and its transcript is written when you press Stop.' : 'Recording both sides of the call. What is said shows up here.')} />;
+    if (meeting && !meetingOpen) below = null;
+    else if (meeting) below = <MeetingPanel sessionId={state.sessionId ?? null} rows={lines.length ? lines : PREVIEW_MEETING} startedAtMs={state.startedAtMs ?? null} releaseKeys={() => void releaseEditor(state.sessionId)} empty={actionError ?? (opening ? 'Opening the mic…' : noLiveWords ? 'Live words are off on this Mac. The meeting is still recording, and its transcript is written when you press Stop.' : 'Recording both sides of the call. What is said shows up here.')} />;
     else if (dictating && choosing && !opening && !rowOnly) below = (
       <div className="ctl-options">
         {writeMenu(prefs ?? PLAIN, cancelDisabled, (next) => { void pickWhileRecording(next); void showOptions(false); })}
@@ -1869,8 +1933,14 @@ function Hud() {
   } else if (state.phase === 'failed') {
     // A raw error isn't proof nothing was saved (the words may already be pasted): stay neutral.
     const why = state.message ? hudError(state.message, 'Something went wrong. Try again?') : 'Nothing was saved. Try again?';
-    top = <><span className="ctl-say ctl-warn">Didn’t catch that</span><span className="ctl-fill" />{history}{minimize}{close}</>;
-    below = errorSay ? <p role="alert" className="ctl-line ctl-warn" title={actionError ?? undefined}>{actionError}</p> : <p className="ctl-line ctl-quiet" title={why}>{why}</p>;
+    if (size === 'pill') {
+      // Short enough to read where it happened: one line on the pill, then it rests.
+      const line = actionError ?? why;
+      top = <><span className="ctl-say ctl-warn" role={actionError ? 'alert' : 'status'} title={line}>{line}</span><span className="ctl-fill" />{close}</>;
+    } else {
+      top = <><span className="ctl-say ctl-warn">Didn’t catch that</span><span className="ctl-fill" />{history}{minimize}{close}</>;
+      below = errorSay ? <p role="alert" className="ctl-line ctl-warn" title={actionError ?? undefined}>{actionError}</p> : <p className="ctl-line ctl-quiet" title={why}>{why}</p>;
+    }
   } else if (errorSay) {
     // Idle has no status slot: the error stands in for the capture buttons until it clears.
     top = <>{errorSay}<span className="ctl-fill" />{close}</>;
@@ -2022,11 +2092,7 @@ function Hud() {
         </div>
 
         <button type="button" className="ctl-btn" title={noteShortcut ? `Quick note (${noteShortcut})` : 'Quick note'}
-          onClick={() => {
-            closeCaptureMenu();
-            if (tauri()) void invoke('spotlight_show', { query: null, mode: 'note' }).catch(() => setActionError('Couldn’t open Quick note'));
-            else flashBarStamp('Quick note');
-          }}>
+          onClick={quickNote}>
           <PencilLine className="h-3.5 w-3.5" />Note
         </button>
 
@@ -2184,21 +2250,48 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       {mini ? (
-        <div
-          className="ctl-mini"
-          role="button"
-          tabIndex={0}
-          aria-label="Open the Eavesy bar"
-          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openBar(); } }}
-        ><i /><i /><i /></div>
+        <div className="ctl-mini" role="group" aria-label="Eavesy" data-agent={waiting ? true : undefined}>
+          {waiting ? <span className="ctl-mini-dot" aria-hidden /> : <PencilLine className="ctl-mini-icon h-3.5 w-3.5 shrink-0" aria-hidden />}
+          {waiting && !pillText && (
+            <span className="ctl-mini-from" title={agentLine(waiting)}><b>{waiting.name || 'An agent'}</b>{agentLine(waiting)}</span>
+          )}
+          <input
+            ref={pillInput}
+            className="ctl-mini-input"
+            value={pillText}
+            disabled={pillBusy}
+            aria-label={waiting ? `Reply to ${waiting.name || 'the agent'}` : 'Write a note'}
+            placeholder={pillSaid ?? (waiting ? 'Reply' : 'Note, drop, or ask')}
+            data-said={pillSaid ? true : undefined}
+            onChange={(event) => setPillText(event.target.value)}
+            onFocus={() => { if (tauri()) void invoke('focus_hud_input').catch(() => {}); }}
+            onBlur={() => { if (tauri()) void invoke('release_hud_input').catch(() => {}); }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submitPill(event.metaKey && !waiting); }
+              else if (event.key === 'Escape') { event.preventDefault(); setPillText(''); leavePill(); }
+            }}
+          />
+          {waiting && !pillText
+            ? <button type="button" className="ctl-mini-x" aria-label="Dismiss" title="Dismiss" onClick={() => { if (tauri()) void invoke('agents_dismiss', { id: waiting.id }).catch(() => {}); else setAgentItems((items) => items.slice(1)); }}><X className="h-3 w-3" /></button>
+            : pillText
+              ? <button type="button" className="ctl-mini-go" disabled={pillBusy} onClick={() => submitPill(false)}>{waiting ? 'Send' : 'Save'}</button>
+              : <button type="button" className="ctl-mini-btn" disabled={busy} aria-label="Talk" title={`Talk (${shortcut || 'fn'})`} onClick={() => void startRecording()}><Mic className="h-3.5 w-3.5" /></button>}
+          <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
+        </div>
       ) : <div className="ctl-top">
-        {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
+        {state.phase === 'idle' ? top : look.compact ? top : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
       </div>}
       {below && <div className="ctl-below" data-busy={rewriting || undefined} data-finding={finding || choosing || undefined} onMouseDown={(event) => event.stopPropagation()}>{below}</div>}
       {foot && <div className="ctl-foot" onMouseDown={(event) => event.stopPropagation()}>{foot}</div>}
       {size === 'meeting' && <span className="ctl-grip" aria-hidden title="Drag to resize" onMouseDown={pressGrip} />}
     </div>
   );
+}
+
+/** One thing an agent has waiting (`agents::queue::Item`, the fields the pill reads). */
+type AgentItem = { id: number; session_id: string; name: string; kind: string; summary: string | null; message: string | null };
+function agentLine(item: AgentItem): string {
+  return (item.summary ?? item.message ?? (item.kind === 'approval' ? 'Needs your approval' : 'Is waiting for you')).replace(/\s+/g, ' ').trim();
 }
 
 type MeetingOverview = { tldr: string; decisions: { text: string }[]; actionItems: { text: string; owner?: string | null; due?: string | null }[]; openQuestions: { text: string }[] };

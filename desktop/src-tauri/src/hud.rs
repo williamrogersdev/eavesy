@@ -261,10 +261,11 @@ pub fn show_stopping(app: &AppHandle, session_id: &str) {
 /// stands down for the same time (`audio::JUST_STOPPED_FOR`).
 pub(crate) const STOPPING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The control at rest with nothing to say: a small unmarked capsule. A click
-/// on it opens the bar below, which folds back when the pointer has gone.
+/// The control at rest with nothing to say: the note pill. A click on it
+/// starts a note, a drop saves one, and its dots open the bar below, which
+/// folds back when the pointer has gone.
 /// Keep in step with `MINI_SIZE` in launcher-ui/src/hud.tsx.
-const MINI_SIZE: (f64, f64) = (56.0, 16.0);
+const MINI_SIZE: (f64, f64) = (360.0, 36.0);
 /// The compact pill the tiny one opens into: Open Eavesy, Talk, Meeting, Screenshot, Video, Clipboard and close.
 const DEFAULT_SIZE: (f64, f64) = (300.0, 36.0);
 /// The command bar the tiny pill opens into: Home, + Capture/Attach menu, unified Omni-Bar
@@ -274,17 +275,11 @@ const COMMAND_BAR_SIZE: (f64, f64) = (548.0, 46.0);
 /// Keep in step with `CAPTURE_MENU_HEIGHT` in launcher-ui/src/hud.tsx.
 const CAPTURE_MENU_HEIGHT: f64 = 246.0;
 
-/// The controls' row above live words, a result or a meeting on the compact pill.
-/// Keep in step with `.ctl-top` in launcher-ui/src/styles.css, and the difference
-/// from the command bar's with `TALLER_ROW` in hud.tsx.
-const CONTROLS_ROW: f64 = 38.0;
-
-/// The command bar with a notice under it, and nothing to press.
-const NOTICE_HEIGHT: f64 = 100.0;
-
 /// A meeting's box until it is dragged to another size.
 fn meeting_default(compact: bool) -> (f64, f64) {
-    if compact { MEETING } else { (COMMAND_BAR_SIZE.0, MEETING.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW) }
+    // A meeting opens under the pill's row, like every capture, whatever the bar at rest is.
+    let _ = compact;
+    MEETING
 }
 
 pub(crate) fn resting_size(compact: bool) -> (f64, f64) {
@@ -299,8 +294,50 @@ const MEETING: (f64, f64) = (400.0, 380.0);
 const MEETING_MIN: (f64, f64) = (320.0, 200.0);
 const MEETING_MAX: (f64, f64) = (900.0, 1200.0);
 
+/// A meeting with its transcript open: the box that can be dragged to a size.
+/// Until then a meeting records in the pill, like a Talk.
 fn is_meeting(state: &HudState) -> bool {
+    records_meeting(state) && meeting_open()
+}
+
+fn records_meeting(state: &HudState) -> bool {
     state.phase == Phase::Recording && state.mode.as_deref() == Some(MEETING_MODE)
+}
+
+/// Whether the meeting being recorded has its transcript open under the pill.
+/// Shut for every new meeting: it records quietly until you ask to read along.
+static MEETING_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn meeting_open() -> bool {
+    // The sizes under test are an open meeting's; folded is the pill's.
+    cfg!(test) || MEETING_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Opens a meeting's transcript under its pill, or folds it away, and resizes
+/// the window; returns whether it is open.
+pub fn set_meeting_open(app: &AppHandle, open: bool) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let handle = app.clone();
+    let (done, fitted) = std::sync::mpsc::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let opened = {
+            let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
+            let opened = open && records_meeting(&current());
+            MEETING_OPEN.store(opened, SeqCst);
+            opened
+        };
+        fit_on_main(&handle);
+        let _ = done.send(opened);
+    });
+    dispatched.is_ok() && fitted.recv_timeout(std::time::Duration::from_millis(500)).unwrap_or(false)
+}
+
+/// A failure this short is read on the pill; a longer one gets the room to be read.
+/// Keep in step with `FAILED_LINE` in launcher-ui/src/hud.tsx.
+const FAILED_LINE: usize = 44;
+
+fn fails_in_a_line(state: &HudState) -> bool {
+    state.message.as_deref().map_or(0, |text| text.trim().chars().count()) <= FAILED_LINE
 }
 
 /// A meeting's box at the size `wanted` (the one the user dragged it to, or
@@ -317,7 +354,7 @@ fn meeting_size(wanted: Option<(f64, f64)>, area: Option<(f64, f64)>) -> (f64, f
 /// bars, how the words are written, Cancel and Stop. The fixed parts take about
 /// 205pt; the rest is the write chip's, which shortens its own name with an
 /// ellipsis before anything else in the row gives way.
-const BAR: (f64, f64) = (340.0, 40.0);
+const BAR: (f64, f64) = MINI_SIZE;
 /// The controls with the dictation options open under them: the six ways the
 /// words are written, "Attach transcript" (always shown, live only for an AI
 /// prompt), then "Type as I talk". They take the live words' place. Keep in
@@ -333,7 +370,7 @@ fn live_size(lines: u8) -> (f64, f64) {
 const RESULT: (f64, f64) = (400.0, 176.0);
 /// A finished dictation at rest: the pill with what happened to the words
 /// ("Pasted · 16 words", "Copied", "Not pasted" and Allow).
-const RECEIPT: (f64, f64) = (248.0, 36.0);
+const RECEIPT: (f64, f64) = MINI_SIZE;
 /// A screen recording: one row, with the timer, Highlight, cancel and Stop.
 const VIDEO_LIVE: (f64, f64) = (400.0, 36.0);
 /// A saved screen recording: how long it is, whether it is ready, Open and Copy.
@@ -351,20 +388,13 @@ pub fn size_for(state: &HudState, lines: u8, peek: bool, options: bool) -> (f64,
 
 /// Full sizing including compact vs expanded command bar and the idle capture menu.
 ///
-/// The command bar keeps its width through every phase, so recording, writing
-/// and the result happen inside the bar that was there, and Home, Screenshots
-/// and Clipboard never move. Only what opens under its row changes its height.
+/// Only the bar opened at rest is a command bar. A capture happens in the pill
+/// the control rests as: the same width from rest through recording, writing
+/// and the receipt, so nothing jumps sideways when Talk starts or ends. Only
+/// what opens under its row (live words, a result, a meeting) makes it larger.
 pub fn size_for_mode(state: &HudState, lines: u8, peek: bool, options: bool, compact: bool, capture_menu: bool) -> (f64, f64) {
-    let size = pill_size(state, lines, peek, options, resting_size(compact), capture_menu);
-    if compact || state.phase == Phase::Idle {
-        return size;
-    }
-    // Two lines at this width say why nothing was typed; the pill needs more.
-    if size == WIDE && state.notice.is_some() && matches!(state.phase, Phase::Saved | Phase::Done) {
-        return (COMMAND_BAR_SIZE.0, NOTICE_HEIGHT);
-    }
-    let height = if size.1 <= COMMAND_BAR_SIZE.1 { COMMAND_BAR_SIZE.1 } else { size.1 + COMMAND_BAR_SIZE.1 - CONTROLS_ROW };
-    (COMMAND_BAR_SIZE.0, height)
+    let rest = if state.phase == Phase::Idle { resting_size(compact) } else { MINI_SIZE };
+    pill_size(state, lines, peek, options, rest, capture_menu)
 }
 
 fn pill_size(state: &HudState, lines: u8, peek: bool, options: bool, rest: (f64, f64), capture_menu: bool) -> (f64, f64) {
@@ -379,10 +409,11 @@ fn pill_size(state: &HudState, lines: u8, peek: bool, options: bool, rest: (f64,
         Phase::Idle | Phase::Saved => rest,
         Phase::Recording if video => VIDEO_LIVE,
         Phase::Transcribing if video => rest,
-        Phase::Recording if state.mode.as_deref() == Some(MEETING_MODE) => MEETING,
+        Phase::Recording if state.mode.as_deref() == Some(MEETING_MODE) => if meeting_open() { MEETING } else { BAR },
         Phase::Recording | Phase::Transcribing if eavesy => live_size(lines.max(1)),
         Phase::Recording if options && state.mode.as_deref() == Some("audio") => (live_size(lines).0, OPTIONS_HEIGHT),
         Phase::Recording | Phase::Transcribing => live_size(lines),
+        Phase::Failed if fails_in_a_line(state) => rest,
         Phase::Failed | Phase::Prompt => WIDE,
         Phase::Done => match state.mode.as_deref() {
             Some("image") => SHOT,
@@ -478,6 +509,11 @@ pub fn fit_on_main(app: &AppHandle) {
 
 /// Gives the control the size of `state`.
 fn fit_for_on_main(app: &AppHandle, state: &HudState) {
+    // Before anything can return early: the next meeting starts folded even
+    // if this fit had no window to size.
+    if !records_meeting(state) {
+        MEETING_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
     let Some(window) = app.get_webview_window("hud") else { return };
     let Some(from) = frame_of(&window) else { return };
     let prefs = prefs(app);
@@ -1694,7 +1730,8 @@ mod tests {
         let saved = HudState { notice: Some("Saved. Sign in to have it typed for you".into()), ..state(Phase::Saved, Some("audio"), None) };
         assert_eq!(size_for(&saved, 4, false, false), WIDE);
         assert_eq!(size_for(&saved, 0, false, false), WIDE);
-        let failed = HudState { notice: Some("x".into()), ..state(Phase::Failed, Some("audio"), Some("no mic")) };
+        // A failure with more to say than the pill's line has gets the same room.
+        let failed = HudState { notice: Some("x".into()), ..state(Phase::Failed, Some("audio"), Some("The microphone stopped answering, so nothing was saved.")) };
         assert_eq!(size_for(&saved, 4, false, false), size_for(&failed, 4, false, false));
     }
 
@@ -1793,7 +1830,6 @@ mod tests {
             assert!(!pointer_within(away, origin, size));
         }
         // Smaller than either bar it opens into, both ways.
-        assert!(MINI_SIZE.0 < DEFAULT_SIZE.0 && MINI_SIZE.1 < DEFAULT_SIZE.1);
         assert!(MINI_SIZE.0 < COMMAND_BAR_SIZE.0 && MINI_SIZE.1 < COMMAND_BAR_SIZE.1);
     }
 
@@ -1840,7 +1876,7 @@ mod tests {
         assert_eq!(size_for(&state(Phase::Recording, talk, None), 1, false, false), (WIDE.0, 82.0));
         assert_eq!(size_for(&state(Phase::Transcribing, talk, None), 2, false, false), (WIDE.0, 102.0));
         assert_eq!(size_for(&state(Phase::Recording, talk, None), 0, false, false), BAR);
-        assert_eq!(size_for(&state(Phase::Failed, talk, Some("no mic")), 0, false, false), WIDE);
+        assert_eq!(size_for(&state(Phase::Failed, talk, Some("no mic")), 0, false, false), super::MINI_SIZE);
     }
 
     #[test]
@@ -1857,9 +1893,9 @@ mod tests {
     #[test]
     fn resting_saved_and_video_stay_a_small_pill() {
         assert_eq!(size_for(&HudState::idle(), 4, false, false), DEFAULT_SIZE);
-        assert_eq!(size_for(&state(Phase::Saved, Some("audio"), None), 4, false, false), DEFAULT_SIZE);
-        assert_eq!(size_for(&state(Phase::Transcribing, Some("video"), None), 4, false, false), DEFAULT_SIZE);
-        assert_eq!(size_for(&state(Phase::Done, Some("audio"), Some("  ")), 4, false, false), DEFAULT_SIZE);
+        assert_eq!(size_for(&state(Phase::Saved, Some("audio"), None), 4, false, false), super::MINI_SIZE);
+        assert_eq!(size_for(&state(Phase::Transcribing, Some("video"), None), 4, false, false), super::MINI_SIZE);
+        assert_eq!(size_for(&state(Phase::Done, Some("audio"), Some("  ")), 4, false, false), super::MINI_SIZE);
     }
 
     #[test]
@@ -1939,27 +1975,25 @@ mod tests {
     }
 
     #[test]
-    fn the_command_bar_keeps_its_width_from_rest_to_result() {
-        use super::{meeting_default, size_for_mode, COMMAND_BAR_SIZE};
-        // Rust places the window, and the page draws in it: both give a meeting the taller row.
-        assert_eq!(meeting_default(false), (COMMAND_BAR_SIZE.0, MEETING.1 + 8.0));
+    fn a_capture_happens_in_the_pill_whatever_the_bar_at_rest_is() {
+        use super::{meeting_default, size_for_mode, COMMAND_BAR_SIZE, MINI_SIZE};
+        assert_eq!(meeting_default(false), MEETING);
         assert_eq!(meeting_default(true), MEETING);
-        let saved = HudState { notice: Some("Saved. Sign in to have it typed for you".into()), ..state(Phase::Saved, Some("audio"), None) };
-        assert_eq!(size_for_mode(&saved, 0, false, false, false, false), (COMMAND_BAR_SIZE.0, 100.0));
+        assert_eq!(size_for_mode(&HudState::idle(), 0, false, false, false, false), COMMAND_BAR_SIZE);
         let talk = Some("audio");
-        for (phase, mode, message) in [
-            (Phase::Recording, talk, None),
-            (Phase::Transcribing, talk, None),
-            (Phase::Done, talk, Some("hello there")),
-            (Phase::Recording, Some("video"), None),
-            (Phase::Done, Some("video"), None),
-            (Phase::Saved, talk, None),
-        ] {
-            assert_eq!(size_for_mode(&state(phase, mode, message), 0, false, false, false, false), COMMAND_BAR_SIZE);
+        // Rest, recording, writing, the receipt and saved are one pill: nothing jumps sideways.
+        for (phase, message) in [(Phase::Recording, None), (Phase::Transcribing, None), (Phase::Done, Some("hello there")), (Phase::Saved, None), (Phase::Failed, Some("No speech was heard"))] {
+            for compact in [false, true] {
+                assert_eq!(size_for_mode(&state(phase.clone(), talk, message), 0, false, false, compact, false), MINI_SIZE);
+            }
         }
-        // What opens under the row is as tall as on the pill, below the taller row.
-        assert_eq!(size_for_mode(&state(Phase::Done, talk, Some("hello there")), 0, true, false, false, false), (COMMAND_BAR_SIZE.0, RESULT.1 + 8.0));
-        assert_eq!(size_for_mode(&state(Phase::Recording, talk, None), 2, false, false, false, false), (COMMAND_BAR_SIZE.0, 110.0));
-        assert_eq!(size_for_mode(&state(Phase::Done, Some("image"), None), 0, false, false, false, false), (COMMAND_BAR_SIZE.0, SHOT.1 + 8.0));
+        // What opens under the row is the same with either bar at rest.
+        for compact in [false, true] {
+            assert_eq!(size_for_mode(&state(Phase::Done, talk, Some("hello there")), 0, true, false, compact, false), RESULT);
+            assert_eq!(size_for_mode(&state(Phase::Done, Some("image"), None), 0, false, false, compact, false), SHOT);
+        }
+        // A failure too long for the pill's line gets the room to be read.
+        let long = "The microphone stopped answering part way through, so nothing after the first minute was saved.";
+        assert_eq!(size_for_mode(&state(Phase::Failed, talk, Some(long)), 0, false, false, false, false), WIDE);
     }
 }
