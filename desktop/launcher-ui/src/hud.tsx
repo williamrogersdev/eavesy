@@ -1,6 +1,5 @@
 import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
-import { Mascot } from '@/components/launcher/ui/mascot';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
 import { clock } from '@/components/launcher/history-model';
@@ -88,10 +87,8 @@ const DEFAULT_LOOK: Look = { lines: 0, tint: 'auto', opacity: 64, compact: false
 const OPTIONS_HEIGHT = 292;
 /** How much taller the command bar's row is than the compact pill's controls (`CONTROLS_ROW` in hud.rs). */
 const TALLER_ROW = 8;
-/** The control at rest: the mascot and a mic (`MINI_SIZE` in hud.rs). */
-const MINI_SIZE: [number, number] = [72, 24];
-/** How long the pointer rests on the tiny pill before the bar opens, so passing over it opens nothing. */
-const OPEN_DWELL_MS = 70;
+/** The control at rest: a small unmarked capsule (`MINI_SIZE` in hud.rs). */
+const MINI_SIZE: [number, number] = [56, 16];
 /** The window's height with the idle capture menu open (`CAPTURE_MENU_HEIGHT` in hud.rs). */
 const CAPTURE_MENU_HEIGHT = 246;
 /** How long Stop waits for a live correction to reach the app before stopping anyway. */
@@ -526,8 +523,9 @@ function Hud() {
   // Idle Omni-Bar: unified Search + Ask AI + Quick Note + Capture menu + Image Drop/Paste.
   const [captureMenu, setCaptureMenu] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('menu'));
   const [barStamp, setBarStamp] = useState<string | null>(null);
-  // At rest the control is a tiny pill. The bar opens from it under the
-  // pointer, and Rust folds it back once the pointer has gone (`hud:rest`).
+  // At rest the control is a small unmarked capsule. A click opens the bar
+  // from it; resting the pointer on it does nothing. Rust folds the bar back
+  // once the pointer has left it (`hud:rest`).
   const [expanded, setExpanded] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('open'));
   useEvent('hud:rest', (payload) => { restKnown.current = true; setExpanded((payload as { expanded?: unknown } | null)?.expanded === true); });
   // The first state says how the window is now; after that `hud:rest` alone
@@ -539,20 +537,13 @@ function Hud() {
     setExpanded(state.expanded);
   }, [state]);
   const mini = state?.phase === 'idle' && !expanded && !captureMenu;
-  const openDwell = useRef<number | null>(null);
   const foldTimer = useRef<number | null>(null);
-  // The mic on the tiny pill starts Talk: aiming at it is not asking for the bar.
-  const armOpenDwell = (target: EventTarget | null) => {
-    if ((target as HTMLElement | null)?.closest?.('.ctl-mini-mic')) { cancelOpenDwell(); return; }
-    if (openDwell.current === null) openDwell.current = window.setTimeout(() => { openDwell.current = null; openBar(); }, OPEN_DWELL_MS);
-  };
-  const cancelOpenDwell = () => { if (openDwell.current !== null) { window.clearTimeout(openDwell.current); openDwell.current = null; } };
   const openBar = useCallback((holdMs?: number) => {
     if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; }
     if (!tauri()) { setExpanded(true); return; }
     void invoke('hud_expand', { open: true, holdMs: holdMs ?? null }).then((opened) => setExpanded(opened === true)).catch(() => {});
   }, []);
-  useEffect(() => () => { cancelOpenDwell(); if (foldTimer.current !== null) window.clearTimeout(foldTimer.current); }, []);
+  useEffect(() => () => { if (foldTimer.current !== null) window.clearTimeout(foldTimer.current); }, []);
   const [dragActive, setDragActive] = useState(() => !tauri() && new URLSearchParams(window.location.search).has('drag'));
   const [htmlDragActive, setHtmlDragActive] = useState(false);
   const omniFileRef = useRef<HTMLInputElement>(null);
@@ -1003,7 +994,7 @@ function Hud() {
   // second frame (the first lays it out, the second has painted it), and
   // again a moment later in case frames are stalled or a slow resize landed
   // after them. Recomputing the shadow twice is harmless; too early is not.
-  const phaseKey = state ? `${isOpening(state) ? 'starting' : state.phase}:${size}` : '';
+  const phaseKey = state ? `${isOpening(state) ? 'starting' : state.phase}:${size}${mini ? ':rest' : ''}` : '';
   const shape = phaseKey && `${phaseKey}:${look.lines}`;
   useEffect(() => {
     if (!tauri() || !shape) return;
@@ -1114,9 +1105,12 @@ function Hud() {
       cleanup();
       void invoke('plugin:window|start_dragging', { label: 'hud' }).catch(() => {});
     };
+    // Only a press that did not become a drag gets here: `move` takes this
+    // listener away when it starts one.
     const up = () => {
       cleanup();
-      act('show_launcher');
+      // A click on the capsule at rest opens the bar; on the bar it opens Eavesy.
+      if (mini) openBar(); else act('show_launcher');
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -1611,8 +1605,8 @@ function Hud() {
   // it is resting, recording or showing a result, so your screenshots and
   // everything you copied are one click away without stopping anything.
   const home = (
-    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-mascot-btn">
-      <Mascot size={20} state="idle" detail="mini" />
+    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home">
+      <House className="h-3.5 w-3.5" />
     </button>
   );
   const places = (
@@ -1901,7 +1895,7 @@ function Hud() {
       </>
     );
   } else {
-    // Expanded Omni-Bar: Mascot home, + Capture/Attach menu, Unified Search/Ask/Note/Mic/Image-Drop pill, Sessions, Screenshots, Clipboard, Close.
+    // Expanded Omni-Bar: Home, + Capture/Attach menu, Unified Search/Ask/Note/Mic/Image-Drop pill, Sessions, Screenshots, Clipboard, Close.
     const toggleCaptureMenu = () => {
       const next = !captureMenu;
       if (!tauri()) {
@@ -2168,10 +2162,8 @@ function Hud() {
         }
       }}
       onMouseDown={pressSurface}
-      onMouseEnter={(event) => { if (mini) armOpenDwell(event.target); if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; } if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
+      onMouseEnter={(event) => { if (foldTimer.current !== null) { window.clearTimeout(foldTimer.current); foldTimer.current = null; } if (pointer !== 'over') overSince.current = Date.now(); setPointer('over'); if (receipt && !(event.target as HTMLElement).closest('button')) openPeek(); }}
       onMouseMove={(event) => {
-        // A pill that came up under a pointer already there never got its mouseenter.
-        if (mini) armOpenDwell(event.target);
         // Resting on a button (Allow, collapse) is aiming at it, not asking for the words.
         if (receipt) { if ((event.target as HTMLElement).closest('button')) cancelPeekDwell(); else openPeek(); }
         if (Date.now() - lastPointerMove.current < 1000) return;
@@ -2181,7 +2173,6 @@ function Hud() {
         setPointerMoved((n) => n + 1);
       }}
       onMouseLeave={() => {
-        cancelOpenDwell();
         // The window's own watcher folds the bar; a browser preview has none.
         if (!tauri() && expanded && !captureMenu && foldTimer.current === null) foldTimer.current = window.setTimeout(() => { foldTimer.current = null; setExpanded(false); }, 450);
         cancelPeekDwell();
@@ -2190,12 +2181,13 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       {mini ? (
-        <div className="ctl-top ctl-mini" title={`Eavesy${shortcut ? ` · ${shortcut} to talk` : ''}`}>
-          <Mascot size={16} state="idle" detail="mini" />
-          <button type="button" disabled={busy} className="ctl-mini-mic" aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} onClick={() => void startRecording()}>
-            <Mic className="h-3 w-3" />
-          </button>
-        </div>
+        <div
+          className="ctl-mini"
+          role="button"
+          tabIndex={0}
+          aria-label="Open the Eavesy bar"
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openBar(); } }}
+        ><i /><i /><i /></div>
       ) : <div className="ctl-top">
         {state.phase === 'idle' ? top : look.compact ? <>{top}{compactPlaces}</> : <>{home}<div className="ctl-mid">{top}</div>{state.phase !== 'recording' && !receipt && places}{putAway}</>}
       </div>}

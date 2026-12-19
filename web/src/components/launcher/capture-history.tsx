@@ -11,9 +11,12 @@ import {
   AudioLines,
   Camera,
   Clapperboard,
+  ClipboardList,
   Copy,
   ClipboardPaste,
+  FolderDown,
   FolderOpen,
+  Images,
   MessageCircleQuestion,
   MessageSquareText,
   Image as ImageIcon,
@@ -45,6 +48,7 @@ import {
   openMeeting,
   recordingMoments,
   revealInFinder,
+  showClipboard,
   type RecordingMoment,
 } from '@/lib/desktop/bridge';
 import { loadRecordingDetails } from '@/lib/launcher/data';
@@ -687,7 +691,6 @@ const CaptureRow = memo(function CaptureRow({
               </span>
             </header>
             <div className="ev-row-media-title" dir="auto">{mediaTitle ?? 'Screen capture'}</div>
-            <div className="ev-row-media-sub">Click preview to view full size</div>
           </div>
         </div>
       ) : (
@@ -802,6 +805,12 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
 }
 
 const NO_ROWS: Recording[] = [];
+/** Kept outside the library, one click away from it. */
+const PLACES: { view: 'screenshots' | 'clipboard' | 'downloads'; label: string; title: string; icon: LucideIcon }[] = [
+  { view: 'screenshots', label: 'Screenshots', title: 'Every screenshot on this Mac', icon: Images },
+  { view: 'clipboard', label: 'Clipboard', title: 'Clipboard history', icon: ClipboardList },
+  { view: 'downloads', label: 'Downloads', title: 'Recent downloads', icon: FolderDown },
+];
 const quietFocus = new WeakSet<EventTarget>();
 const askedFocus = new WeakSet<EventTarget>();
 function focusMarked(input: HTMLInputElement, marks: WeakSet<EventTarget>) {
@@ -1105,6 +1114,16 @@ export const CaptureHistory = memo(function CaptureHistory({
                 {f.label}
               </Chip>
             ))}
+            {/* The other places things are kept: each opens in its own window. */}
+            <span className="ev-places" role="group" aria-label="Open">
+              {PLACES.map((place) => (
+                <button key={place.view} type="button" className="ev-place" title={place.title} aria-label={place.label}
+                  onClick={() => runTask(() => showClipboard(place.view), `Couldn’t open ${place.label.toLowerCase()}`)}>
+                  <place.icon size={13} strokeWidth={1.75} aria-hidden />
+                  <span className="ev-place-label">{place.label}</span>
+                </button>
+              ))}
+            </span>
           </div>
         </div>
       )}

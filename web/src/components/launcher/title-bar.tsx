@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ArrowDownCircle, FolderOpen, Globe, Laptop, Layers, LogOut, Settings, Sparkles, X } from 'lucide-react';
 import { hidePanel, installUpdate, openRecordingsFolder, openSettingsWindow, openWebApp } from '@/lib/desktop/bridge';
 import { type AccountState } from '@/components/launcher/settings-view';
-import { Button, IconButton, Mascot, Menu, type MenuItem } from './ui';
+import { Button, IconButton, Menu, type MenuItem } from './ui';
 import { type RunTask } from './types';
 import { useUpdateStatus } from './use-update-status';
 
@@ -36,14 +36,10 @@ function UpdateButton({ runTask }: { runTask: RunTask }) {
   );
 }
 
-/** What the panel's one mascot shows: idle, or the live capture's state (hat up while the mic is live). */
-export type TitleMascot = 'idle' | 'listening' | 'thinking';
-
 /**
- * 44px drag region: close on the left, the mascot and name centred, then
- * "Sign in" when signed out and one Settings menu that also holds the account.
- * The mascot is the panel's only one, so it carries the live capture's state;
- * the live card below has the words and Stop. The project chip lives in the
+ * 44px drag region: close and the name on the left, then "Sign in" when
+ * signed out and one Settings menu that also holds the account. No mascot:
+ * the live row below says what is recording. The project chip lives in the
  * capture toolbar, next to the buttons it applies to.
  */
 export function TitleBar({
@@ -55,7 +51,6 @@ export function TitleBar({
   connect,
   disconnect,
   runTask,
-  mascot = 'idle',
   activeTab,
   onTabChange,
   waitingCount = 0,
@@ -71,7 +66,6 @@ export function TitleBar({
   connect: () => void;
   disconnect: () => void;
   runTask: RunTask;
-  mascot?: TitleMascot;
   activeTab?: 'captures' | 'ask';
   onTabChange?: (tab: 'captures' | 'ask') => void;
   waitingCount?: number;
@@ -101,10 +95,7 @@ export function TitleBar({
         >
           <X size={11} strokeWidth={2.5} aria-hidden />
         </button>
-        <div data-tauri-drag-region className="ev-tb-brand">
-          <Mascot size={20} state={mascot} recording={mascot === 'listening'} />
-          <span data-tauri-drag-region className="ev-tb-word">Eavesy</span>
-        </div>
+        <span data-tauri-drag-region className="ev-tb-word">Eavesy</span>
       </div>
       {!setup && onTabChange ? (
         <div className="ev-tb-nav" role="group" aria-label="Panel view">
