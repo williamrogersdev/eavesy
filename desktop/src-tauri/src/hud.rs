@@ -842,22 +842,21 @@ fn watch_expanded(app: &AppHandle) {
                 emit_expanded(&handle);
                 let _ = tx.send(true);
             });
-            match folded.recv_timeout(std::time::Duration::from_millis(500)) {
-                Ok(true) => {}
-                // Not folded after all, or the main thread is gone and never
-                // will: there is no capsule to wait for.
-                Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => continue,
-                // The main thread is busy and may fold yet. The fit below
-                // queues behind that fold and does nothing if it is called
-                // off, so going on is right either way.
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // Wait for the fold itself, however busy the main thread is: the
+            // capsule can't be painted before the renderer is told of it.
+            // Not folded after all, or the main thread is gone and never
+            // will: there is no capsule to wait for.
+            if folded.recv() != Ok(true) {
+                continue;
             }
             // The renderer draws the capsule first, in the bar's window, and
             // only then does the window shrink around it: the other way
             // round, the bar shows cut off in the small window for a frame.
             // It says when the capsule is drawn (`hud_painted`); the limit is
             // for a renderer that doesn't.
-            REST_PAINTS.wait_after(painted, FOLD_PAINT_LIMIT);
+            if !REST_PAINTS.wait_after(painted, FOLD_PAINT_LIMIT) {
+                tracing::debug!("capture control: no word of the capsule being painted, folding anyway");
+            }
             // Opened again in that time: the open already sized the window,
             // and the fit reads the state as it is now, not as it was.
             let handle = app.clone();
@@ -1607,7 +1606,7 @@ mod tests {
         });
         let began = Instant::now();
         assert!(paints.wait_after(since, Duration::from_secs(10)));
-        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_secs(2));
         painter.join().unwrap();
         // Painted between reading the count and waiting: still heard, at once.
         let since = paints.seen();
