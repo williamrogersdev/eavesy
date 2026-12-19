@@ -685,8 +685,51 @@ fn emit_expanded(app: &AppHandle) {
 /// corner on the way to a button does not close it.
 const EXPANDED_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
 const EXPANDED_MISSES: u8 = 3;
-/// How long the renderer gets to draw the capsule before the window shrinks to it.
-const FOLD_PAINT: std::time::Duration = std::time::Duration::from_millis(80);
+/// The longest the fold waits to hear the capsule is drawn before the window
+/// shrinks to it anyway: a renderer that never answers must not leave the
+/// bar's window open.
+const FOLD_PAINT_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Counts how often the renderer has said a shape is on screen, so a thread
+/// can wait for the next time it says so.
+struct Paints {
+    seen: std::sync::Mutex<u64>,
+    more: std::sync::Condvar,
+}
+
+impl Paints {
+    const fn new() -> Self {
+        Self { seen: std::sync::Mutex::new(0), more: std::sync::Condvar::new() }
+    }
+
+    fn seen(&self) -> u64 {
+        *self.seen.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn mark(&self) {
+        *self.seen.lock().unwrap_or_else(|error| error.into_inner()) += 1;
+        self.more.notify_all();
+    }
+
+    /// Waits for a paint later than the count `since`, at most `limit`.
+    /// Returns whether one came. One marked between reading `since` and
+    /// calling this counts: nothing is lost in that gap.
+    fn wait_after(&self, since: u64, limit: std::time::Duration) -> bool {
+        let seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
+        let (seen, _) = self.more.wait_timeout_while(seen, limit, |seen| *seen == since)
+            .unwrap_or_else(|error| error.into_inner());
+        *seen != since
+    }
+}
+
+/// The resting capsule's paints, as the renderer reports them.
+static REST_PAINTS: Paints = Paints::new();
+
+/// The renderer has the resting capsule on screen: a fold waiting to shrink
+/// the window around it can go on. Safe from any thread.
+pub fn rest_painted() {
+    REST_PAINTS.mark();
+}
 /// The pointer counts as on the bar this far outside it (physical pixels).
 const EXPANDED_REACH: f64 = 10.0;
 
@@ -784,20 +827,36 @@ fn watch_expanded(app: &AppHandle) {
             }
             misses = 0;
             let handle = app.clone();
+            // Read before the renderer is told, so its answer can't be missed.
+            let painted = REST_PAINTS.seen();
+            let (tx, folded) = std::sync::mpsc::channel::<bool>();
             let _ = app.run_on_main_thread(move || {
                 let _transition = TRANSITION.lock().unwrap_or_else(|error| error.into_inner());
                 // A menu opened, a capture began or something asked to
                 // be read since the last look.
                 if held() || current().phase != Phase::Idle || capture_menu_open() {
+                    let _ = tx.send(false);
                     return;
                 }
                 EXPANDED.store(false, SeqCst);
                 emit_expanded(&handle);
+                let _ = tx.send(true);
             });
+            // Wait for the fold itself, however busy the main thread is: the
+            // capsule can't be painted before the renderer is told of it.
+            // Not folded after all, or the main thread is gone and never
+            // will: there is no capsule to wait for.
+            if folded.recv() != Ok(true) {
+                continue;
+            }
             // The renderer draws the capsule first, in the bar's window, and
             // only then does the window shrink around it: the other way
             // round, the bar shows cut off in the small window for a frame.
-            std::thread::sleep(FOLD_PAINT);
+            // It says when the capsule is drawn (`hud_painted`); the limit is
+            // for a renderer that doesn't.
+            if !REST_PAINTS.wait_after(painted, FOLD_PAINT_LIMIT) {
+                tracing::debug!("capture control: no word of the capsule being painted, folding anyway");
+            }
             // Opened again in that time: the open already sized the window,
             // and the fit reads the state as it is now, not as it was.
             let handle = app.clone();
@@ -1534,6 +1593,40 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::{paused_at, started_after_pause, Prefs, OPTIONS_HEIGHT, meeting_size, meeting_wanted, MEETING_MAX, MEETING_MIN, anchored, is_active, keeps_tuck, live_size, opens_by_itself, receipt, refit, refit_cocoa, resting, settle_left, size_for, HudFrame, Placement, FOCUS_SETTLE, HudState, Phase, BAR, DEFAULT_SIZE, MEETING, MEETING_MODE, RECEIPT, RESULT, SHOT, VIDEO_DONE, VIDEO_LIVE, WIDE};
+
+    #[test]
+    fn a_fold_goes_on_as_soon_as_the_capsule_is_painted() {
+        use std::time::{Duration, Instant};
+        let paints = std::sync::Arc::new(super::Paints::new());
+        let since = paints.seen();
+        let renderer = paints.clone();
+        let painter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            renderer.mark();
+        });
+        let began = Instant::now();
+        assert!(paints.wait_after(since, Duration::from_secs(10)));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        painter.join().unwrap();
+        // Painted between reading the count and waiting: still heard, at once.
+        let since = paints.seen();
+        paints.mark();
+        assert!(paints.wait_after(since, Duration::ZERO));
+    }
+
+    #[test]
+    fn a_fold_stops_waiting_for_a_capsule_that_is_never_painted() {
+        use std::time::{Duration, Instant};
+        let paints = super::Paints::new();
+        // An earlier paint is not the one being waited for.
+        paints.mark();
+        let since = paints.seen();
+        let limit = Duration::from_millis(40);
+        let began = Instant::now();
+        assert!(!paints.wait_after(since, limit));
+        assert!(began.elapsed() >= limit);
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn only_real_editor_handoffs_start_a_focus_wait() {

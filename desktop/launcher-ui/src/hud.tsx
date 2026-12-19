@@ -998,12 +998,15 @@ function Hud() {
   const shape = phaseKey && `${phaseKey}:${look.lines}`;
   useEffect(() => {
     if (!tauri() || !shape) return;
-    const send = () => { void invoke('hud_painted').catch(() => {}); };
+    // `rest`: the capsule is what was painted. A fold waits to hear it
+    // before the window shrinks around the capsule.
+    const send = () => { void invoke('hud_painted', { rest: mini }).catch(() => {}); };
     let second = 0;
     const first = window.requestAnimationFrame(() => { second = window.requestAnimationFrame(send); });
     const settled = window.setTimeout(send, 500);
     return () => { window.cancelAnimationFrame(first); window.cancelAnimationFrame(second); window.clearTimeout(settled); };
-  }, [shape]);
+    // `mini` is part of `shape`: it never changes without it.
+  }, [shape, mini]);
   // Alternating `swap` restarts the content's fade-in on every change of
   // phase (not of line count mid-recording). Set before paint.
   const [swap, setSwap] = useState(0);

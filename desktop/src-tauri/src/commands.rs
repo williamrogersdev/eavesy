@@ -888,8 +888,13 @@ pub async fn replace_dictation(app: AppHandle, session_id: String, text: String)
 }
 
 /// The capture control painted a new phase: its native shadow can follow now.
+/// `rest` says the shape painted is the resting capsule, which a fold waits
+/// for before it shrinks the window.
 #[tauri::command]
-pub fn hud_painted(app: AppHandle) {
+pub fn hud_painted(app: AppHandle, rest: Option<bool>) {
+    if rest == Some(true) {
+        crate::hud::rest_painted();
+    }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || crate::hud::repainted_on_main(&handle));
 }
