@@ -509,12 +509,14 @@ pub fn fit_on_main(app: &AppHandle) {
 
 /// Gives the control the size of `state`.
 fn fit_for_on_main(app: &AppHandle, state: &HudState) {
-    let Some(window) = app.get_webview_window("hud") else { return };
-    let Some(from) = frame_of(&window) else { return };
-    let prefs = prefs(app);
+    // Before anything can return early: the next meeting starts folded even
+    // if this fit had no window to size.
     if !records_meeting(state) {
         MEETING_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+    let Some(window) = app.get_webview_window("hud") else { return };
+    let Some(from) = frame_of(&window) else { return };
+    let prefs = prefs(app);
     let meeting = is_meeting(state);
     let size = if meeting {
         let fitted = MEETING_FITTED.load(std::sync::atomic::Ordering::SeqCst);
