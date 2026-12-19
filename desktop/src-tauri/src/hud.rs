@@ -842,9 +842,15 @@ fn watch_expanded(app: &AppHandle) {
                 emit_expanded(&handle);
                 let _ = tx.send(true);
             });
-            // Not folded after all: there is no capsule to wait for.
-            if folded.recv_timeout(std::time::Duration::from_millis(500)) == Ok(false) {
-                continue;
+            match folded.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(true) => {}
+                // Not folded after all, or the main thread is gone and never
+                // will: there is no capsule to wait for.
+                Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => continue,
+                // The main thread is busy and may fold yet. The fit below
+                // queues behind that fold and does nothing if it is called
+                // off, so going on is right either way.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             // The renderer draws the capsule first, in the bar's window, and
             // only then does the window shrink around it: the other way
@@ -1620,6 +1626,7 @@ mod tests {
         let began = Instant::now();
         assert!(!paints.wait_after(since, limit));
         assert!(began.elapsed() >= limit);
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
