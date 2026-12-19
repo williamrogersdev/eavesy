@@ -1099,7 +1099,9 @@ function Hud() {
     else flashBarStamp('Quick note');
   };
   const pressSurface = (e: MouseEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('button, textarea, input, .ctl-omni, .ctl-below')) return;
+    // The note pill's own button is the one button a press may drag from.
+    const pressed = e.target as HTMLElement;
+    if (e.button !== 0 || (!pressed.closest('.ctl-mini-note') && pressed.closest('button, textarea, input, .ctl-omni, .ctl-below'))) return;
     const origin = { x: e.screenX, y: e.screenY };
     const cleanup = () => {
       window.removeEventListener('mousemove', move);
@@ -2182,15 +2184,12 @@ function Hud() {
       className="launcher-scope ev eavesy-control"
     >
       {mini ? (
-        <div
-          className="ctl-mini"
-          role="button"
-          tabIndex={0}
-          aria-label="Write a note"
-          onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); quickNote(); } }}
-        >
-          <PencilLine className="ctl-mini-icon h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="ctl-mini-label">Write or drop a note</span>
+        <div className="ctl-mini" role="group" aria-label="Eavesy">
+          {/* A mouse click arrives through pressSurface, which also tells it from a drag; this click is the keyboard's or a screen reader's. */}
+          <button type="button" className="ctl-mini-note" onClick={(event) => { if (event.detail === 0) quickNote(); }}>
+            <PencilLine className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="ctl-mini-label">Write or drop a note</span>
+          </button>
           <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
         </div>
       ) : <div className="ctl-top">
