@@ -95,6 +95,74 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The same checks as ci.yml, on the exact commit being released. They run
+  # beside the build, in jobs that hold no secrets. The draft release waits for
+  # both, so nothing is published when one fails.
+  verify-web:
+    name: Verify web and Worker code
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.13
+
+      - name: Install locked dependencies
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          cd ../workers/processing
+          bun install --frozen-lockfile
+          cd ../mcp
+          bun install --frozen-lockfile
+
+      - name: Verify web and Worker code
+        run: |
+          cd web
+          # Build first: it generates the route tree that lint and typecheck
+          # read (ci.yml runs them in the same order).
+          bun run build
+          bun run lint
+          bun run typecheck
+          bun run test
+          cd ../workers/processing
+          bun run typecheck
+          bunx wrangler deploy --dry-run --outdir "${RUNNER_TEMP}/processing-dry-run"
+          cd ../mcp
+          bun run typecheck
+          bunx wrangler deploy --dry-run --outdir "${RUNNER_TEMP}/mcp-dry-run"
+
+  verify-rust:
+    name: Verify desktop Rust core
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.13
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+
+      # The Rust build script needs the launcher UI and the SwiftAudio sidecar.
+      - name: Prebuild launcher UI and SwiftAudio sidecar
+        run: desktop/scripts/prebuild.sh
+
+      # No cargo check first: the release build compiles the same code.
+      - name: Test
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
   build:
     name: Build, sign, and notarize
     needs: prepare
@@ -117,43 +185,10 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
 
-      - name: Install locked dependencies
-        run: |
-          cd web
-          bun install --frozen-lockfile
-          cd ../workers/processing
-          bun install --frozen-lockfile
-          cd ../mcp
-          bun install --frozen-lockfile
-          cd ../../desktop/launcher-ui
-          bun install --frozen-lockfile
-
-      - name: Verify web and Worker code
-        run: |
-          cd web
-          # Build first: it generates the route tree that lint and typecheck
-          # read (ci.yml runs them in the same order).
-          bun run build
-          bun run lint
-          bun run typecheck
-          bun run test
-          cd ../workers/processing
-          bun run typecheck
-          bunx wrangler deploy --dry-run --outdir "${RUNNER_TEMP}/processing-dry-run"
-          cd ../mcp
-          bun run typecheck
-          bunx wrangler deploy --dry-run --outdir "${RUNNER_TEMP}/mcp-dry-run"
-
       # The Rust build script needs the launcher UI and the SwiftAudio sidecar
       # (ci.yml runs the same prebuild before its Rust tests).
       - name: Prebuild launcher UI and SwiftAudio sidecar
         run: desktop/scripts/prebuild.sh
-
-      - name: Verify desktop Rust core
-        working-directory: desktop/src-tauri
-        run: |
-          cargo check --locked
-          cargo test --locked
 
       - name: Import Developer ID certificate
         env:
@@ -315,9 +350,9 @@ jobs:
 
   github-release:
     name: Create draft GitHub Release
-    needs: [prepare, build, linux]
+    needs: [prepare, verify-web, verify-rust, build, linux]
     # Without the Linux packages if they failed to build.
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
+    if: ${{ !cancelled() && needs.verify-web.result == 'success' && needs.verify-rust.result == 'success' && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
