@@ -1775,7 +1775,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const memory = schema.agentMemories;
       const words = [...new Set(query.match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
         .filter(word => !/^(the|how|that|what|and|from|with|our|did|for|who|this|are|about|last|when|was|can|have|they|has|does|should|all|you|will|memor(?:y|ies)|decisions?|preferences?|handoffs?)$/i.test(word)).slice(0, 6);
-      // The whole question, at least half of its words, or a memory whose topic the question names: one
+      // The whole question, half of its words (every one of a question of two), or a memory whose topic the question names: one
       // word somewhere in the text is not the same topic. A topic is what `remember` put between the dots.
       const topic = sql`substr(${c.title}, 10, length(${c.title}) - length(${memory.category}) - 12)`;
       // Whole words only, so "capital" does not name a topic called "API".
@@ -1784,7 +1784,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const named = sql`(${c.title} like 'Memory · %' and length(${topic}) > 2 and instr(${asked}, ' ' || trim(lower(${spaced(topic)})) || ' ') > 0)`;
       const has = (text: string) => or(contains(c.title, text), contains(c.transcript, text))!;
       const found = words.length ? sql<number>`(${sql.join(words.map(word => sql`(${has(word)})`), sql` + `)})` : sql<number>`(0 + 0)`;
-      const matching = words.length ? or(has(query), named, sql`${found} >= ${Math.ceil(words.length / 2)}`) : or(has(query), named);
+      const enough = words.length <= 2 ? words.length : Math.ceil(words.length / 2);
+      const matching = words.length ? or(has(query), named, sql`${found} >= ${enough}`) : or(has(query), named);
       const [memories, result] = await Promise.all([
         db.select({ id:c.id, title:c.title, category:memory.category, author:c.appName,
           text:sql<string>`substr(${c.transcript}, 1, 600)`, updated:c.updatedAt, folder:c.folderId })

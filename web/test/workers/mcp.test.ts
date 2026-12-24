@@ -895,6 +895,9 @@ describe('MCP write tools', () => {
     const api = await call(writer.token, 'remember', { topic: 'API', category: 'decision', text: 'Version it in the path' });
     expect((await call(writer.token, 'agent_context', { query: 'capital raise' })).memories).toEqual([]);
     expect((await call(writer.token, 'agent_context', { query: 'our API, and who calls it' })).memories).toMatchObject([{ id: api.id }]);
+    // A short question needs all of its words: sharing one is not the same subject.
+    expect((await call(writer.token, 'agent_context', { query: 'path lighting' })).memories).toEqual([]);
+    expect((await call(writer.token, 'agent_context', { query: 'version path' })).memories).toMatchObject([{ id: api.id }]);
     expect(await call(writer.token, 'search_dictations', { query: 'a sentence nobody ever dictated, which is well past fifty bytes' })).toEqual([]);
   });
 
