@@ -50,6 +50,17 @@ test('Esc closes a quick note and keeps its words for the next one', async ({ pa
   await expect(note(page)).toHaveValue('Pump and lights, and heater');
 });
 
+test('a quick note opened again goes on at its end, even when the caret was lost with the window', async ({ page }) => {
+  await open(page, { wasVisible: false, mode: 'note' });
+  await page.keyboard.type('Pump and lights');
+  await page.keyboard.press('Escape');
+  // What the Mac's web view does as its window hides.
+  await note(page).evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(0, 0));
+  await open(page, { wasVisible: false, mode: 'note' });
+  await page.keyboard.type(', and heater');
+  await expect(note(page)).toHaveValue('Pump and lights, and heater');
+});
+
 test('the note shortcut pressed again keeps the words, the caret and the keyboard', async ({ page }) => {
   await open(page, { wasVisible: false, mode: 'note' });
   await page.keyboard.type('Pump and lights');

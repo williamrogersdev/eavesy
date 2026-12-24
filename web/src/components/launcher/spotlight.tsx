@@ -466,15 +466,15 @@ export function Spotlight() {
     [flash],
   );
 
-  const focusField = useCallback(() => {
+  const focusField = useCallback((stay = false) => {
     const field = inputRef.current;
-    const had = document.activeElement === field;
     field?.focus({ preventScroll: true });
-    // The next key replaces an old search, but goes on with a note: where the caret was, or at its end.
+    // The next key replaces an old search, but goes on with a note: at its end, or where the caret
+    // was while the window stayed open. The Mac's web view forgets the caret once the window hides.
     if (!(field instanceof HTMLTextAreaElement)) field?.select();
-    else if (!had) field.setSelectionRange(field.value.length, field.value.length);
+    else if (!stay) field.setSelectionRange(field.value.length, field.value.length);
   }, []);
-  const focusSearch = useCallback(() => { requestAnimationFrame(focusField); }, [focusField]);
+  const focusSearch = useCallback(() => { requestAnimationFrame(() => focusField()); }, [focusField]);
 
   const loadAllData = useCallback(async () => {
     if (!desktop) {
@@ -517,7 +517,7 @@ export function Spotlight() {
             setActionsOpen(false);
             setActionsQuery('');
           });
-          focusField();
+          focusField(keep);
           runTask(loadAllData);
         }),
         onSpotlightAppsUpdated(() => {
