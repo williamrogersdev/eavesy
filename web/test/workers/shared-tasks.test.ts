@@ -581,7 +581,7 @@ describe('an agent whose context was reset', () => {
   it('is not led by history: what later entries put aside is marked where it stands', async () => {
     const { task } = await halfDone();
     const [created, progress] = (await reset(planner).read(task.id)).log as unknown as Record<string, unknown>[];
-    expect(created).toMatchObject({ constraints: [expect.stringContaining('live invoices')], superseded: ['Backfill in one batch', 'Find every writer'] });
+    expect(created).toMatchObject({ constraints: [expect.stringContaining('live invoices')], superseded: ['Backfill in one batch'], past_next_steps: ['Find every writer'] });
     expect(created).not.toHaveProperty('decisions');
     expect(created).not.toHaveProperty('next_steps');
     expect(progress).toMatchObject({ next_steps: ['Move the writer in refunds.ts', 'Run the billing tests'] });
@@ -651,6 +651,7 @@ describe('an agent whose context was reset', () => {
     const read = await planner.read(task.id);
     expect(read.next_steps).toBeNull();
     expect(read.log.some((entry) => 'next_steps' in entry)).toBe(false);
+    expect(read.log.some((entry) => 'past_next_steps' in entry)).toBe(true);
     const other = await planner.create({ claim: true, next_steps: ['Move it'] });
     await planner.update(other.id, 'done', 'Moved.', { claim_id: other.claim_id, next_steps: ['Drop the old table in a week'] });
     expect((await planner.read(other.id)).next_steps).toMatchObject({ steps: ['Drop the old table in a week'] });

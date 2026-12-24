@@ -164,7 +164,7 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
     name: 'claim_shared_task',
     title: 'Take a shared task',
     description:
-      'Take a task before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_shared_task needs, with the brief and the log so far (superseded marks what no longer holds): read the last handoff and its refs before you start. ' +
+      'Take a task before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_shared_task needs, with the brief and the log so far: read the last handoff and its refs before you start. superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished or replaced. ' +
       `The claim lasts ${LEASE_MIN} minutes from your last update with it, so log progress at least that often. After that another agent may take the task. ` +
       'resume gives you back a claim you made yourself, under the same agent name on this connection, and lost with your context: a new claim_id, what is in force, and news logged since your last entry, but not the brief and log, which resume_work or get_shared_task give. ' +
       'take_over takes it from a holder whose claim still runs: only when the user says so, or you know that session has ended.',

@@ -279,8 +279,9 @@ function shownFacts(row: EntryRow, live: Set<string>, planSeq: number | undefine
     superseded: [
       ...facts.decisions.filter((words, i) => !holds('d')(words, i)),
       ...facts.constraints.filter((words, i) => !holds('c')(words, i)),
-      ...(current ? [] : facts.next_steps),
     ],
+    // Done or replaced, which nobody recorded: so not called wrong either.
+    past_next_steps: current ? [] : facts.next_steps,
   };
   return Object.fromEntries(Object.entries(shown).filter(([, list]) => list.length)) as Partial<typeof shown>;
 }
@@ -648,7 +649,7 @@ function howToContinue(row: TaskRow, connectionId: string, agent: string, now: n
   if (!row.claimId) return 'Nobody holds this. Call claim_shared_task before you work on it.';
   if (row.holderConnectionId === connectionId && (!agent || agent === row.holder?.toLowerCase())) {
     return (
-      `Held on this connection as "${row.holder}". If your context was reset, or the user told you to carry on with this, take it as yours: call claim_shared_task with agent "${row.holder}" and resume true. ` +
+      `Held on this connection as "${row.holder}". If your context was reset, or the user told you to carry on with this, take it as yours: call claim_shared_task with id "${row.id}", agent "${row.holder}" and resume true. ` +
       'You get a new claim_id and the old one stops working, so a session still using it is stopped at its next update. With neither sign, ask the user first.'
     );
   }
