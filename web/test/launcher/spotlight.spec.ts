@@ -72,6 +72,23 @@ test('the note shortcut pressed again keeps the words, the caret and the keyboar
   await expect(note(page)).toHaveValue('Buy: Pump and lights');
 });
 
+test('Esc closes an empty quick note', async ({ page }) => {
+  await open(page, { wasVisible: false, mode: 'note' });
+  await expect(note(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => called(page, 'spotlight_hide')).toBe(1);
+});
+
+test('saving from the actions leaves the keyboard in the note', async ({ page }) => {
+  await open(page, { wasVisible: false, mode: 'note' });
+  await page.keyboard.type('Pump and lights');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('button', { name: 'Save note', exact: true }).click();
+  await expect(page.getByText('Note saved')).toBeVisible();
+  await page.keyboard.type('deck');
+  await expect(note(page)).toHaveValue('deck');
+});
+
 test('a saved or cleared quick note does not come back', async ({ page }) => {
   await open(page, { wasVisible: false, mode: 'note' });
   await page.keyboard.type('Pump and lights');

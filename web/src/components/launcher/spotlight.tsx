@@ -474,6 +474,8 @@ export function Spotlight() {
     if (!(field instanceof HTMLTextAreaElement)) field?.select();
     else if (!stay) field.setSelectionRange(field.value.length, field.value.length);
   }, []);
+  // The note's field and the search's replace each other, and the keys go to the new one.
+  useLayoutEffect(() => focusField(), [openMode, focusField]);
   const focusSearch = useCallback(() => { requestAnimationFrame(() => focusField()); }, [focusField]);
 
   const loadAllData = useCallback(async () => {
@@ -1086,14 +1088,14 @@ export function Spotlight() {
   /* ---- Contextual Actions Menu (⌘K) -------------------------------------- */
   const actions = useMemo<SpotlightAction[]>(() => {
     if (!currentRow) return [];
-    if (openMode === 'note') return [{
-      id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
-      run: async () => { setActionsOpen(false); await executeRow(currentRow); },
-    }];
     const close = () => {
       setActionsOpen(false);
       focusSearch();
     };
+    if (openMode === 'note') return [{
+      id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
+      run: async () => { close(); await executeRow(currentRow); },
+    }];
     const q = query.trim() || undefined;
 
     switch (currentRow.kind) {
@@ -1519,14 +1521,12 @@ export function Spotlight() {
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (query.trim() && openMode === 'note') {
+        if (openMode === 'note') {
           // Words someone wrote are never thrown away by Esc: they wait for the next quick note.
           runTask(hideSpotlight);
         } else if (query) {
           setQuery('');
           setSelected(0);
-        } else if (openMode) {
-          setOpenMode(null);
         } else {
           runTask(hideSpotlight);
         }

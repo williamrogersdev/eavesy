@@ -281,6 +281,28 @@ test('the picked capture’s actions open from the keyboard', async ({ page }) =
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'Handoff: onboarding email' })).toBeVisible();
 });
 
+test('a menu opened with ⌘K stays closed once closed, whatever brings its capture back', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('handoff');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  const menu = (await page.getByRole('menu').boundingBox())!;
+  expect(menu.y).toBeGreaterThanOrEqual(0);
+  expect(menu.y + menu.height, 'whole menu on screen').toBeLessThanOrEqual(page.viewportSize()!.height);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await press(page, page.getByRole('button', { name: 'Clear search' }));
+  for (const name of ['Meetings', 'All', 'Meetings', 'Notes']) {
+    await press(page, filter(page, name));
+    await expect(filter(page, name)).toHaveAttribute('aria-pressed', 'true');
+    if (name !== 'Meetings') await expect(row(page, /^Note, Handoff/)).toBeAttached();
+    else await expect(row(page, /^Note, Handoff/)).toHaveCount(0);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+});
+
 test('moving through results keeps the line above them whole', async ({ page }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('onboarding');

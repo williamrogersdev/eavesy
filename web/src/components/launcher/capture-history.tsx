@@ -439,7 +439,8 @@ const CaptureRow = memo(function CaptureRow({
   onAskAbout,
   flags = NO_FLAGS,
   onResolveFlags,
-  menuRequest = 0,
+  menuAsked = false,
+  onMenuShown,
 }: {
   rec: Recording;
   player: Playback;
@@ -459,11 +460,16 @@ const CaptureRow = memo(function CaptureRow({
   /** What agents flagged in it over MCP and the user hasn't dealt with. */
   flags?: readonly AgentFeedback[];
   onResolveFlags?: ResolveFlags;
-  /** Changes each time ⌘K asks for this row's actions; 0 until then. */
-  menuRequest?: number;
+  /** ⌘K asks for this row's actions, once: `onMenuShown` ends the ask, or the menu would come back whenever the row does. */
+  menuAsked?: boolean;
+  onMenuShown?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => { if (menuRequest) setMenuOpen(true); }, [menuRequest]);
+  useEffect(() => {
+    if (!menuAsked) return;
+    setMenuOpen(true);
+    onMenuShown?.();
+  }, [menuAsked, onMenuShown]);
   const [editing, setEditing] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
@@ -1053,12 +1059,13 @@ export const CaptureHistory = memo(function CaptureHistory({
   const queued = useRef<{ arrows: (1 | -1)[]; open: boolean }>({ arrows: [], open: false });
   const forget = useCallback(() => { queued.current = { arrows: [], open: false }; }, []);
   useEffect(forget, [query, filter, openKey, forget]);
-  const [menuFor, setMenuFor] = useState({ id: '', nonce: 0 });
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const menuShown = useCallback(() => setMenuFor(null), []);
   /** ⌘K: the picked capture's actions, without tabbing to its ⋯ button. */
   const onActionsKey = useCallback((e: ReactKeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k' || !picked) return;
     e.preventDefault();
-    setMenuFor((last) => ({ id: picked, nonce: last.nonce + 1 }));
+    setMenuFor(picked);
   }, [picked]);
   const searchNow = history.searchNow;
   const onArrow = useCallback((delta: 1 | -1) => {
@@ -1271,7 +1278,8 @@ export const CaptureHistory = memo(function CaptureHistory({
                     onAskAbout={onAskAbout}
                     flags={flagsById.get(rec.id)}
                     onResolveFlags={resolveFlags}
-                    menuRequest={menuFor.id === rec.id ? menuFor.nonce : 0}
+                    menuAsked={menuFor === rec.id}
+                    onMenuShown={menuShown}
                   />
                 </div>
               ))}

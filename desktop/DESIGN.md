@@ -892,7 +892,7 @@ Keys:
 | Enter | Run the selected result; ⌘Enter pastes it where it applies |
 | Tab | Open the selected result's actions (same as ⌘K) |
 | Tab or ⇧Tab in actions, Esc | Back to the search box |
-| Esc | Clear the search, then close. A quick note with words on it closes and keeps them for the next one; an empty one goes back to the search |
+| Esc | Clear the search, then close. A quick note closes at once and keeps its words for the next one |
 | ⌘, | Settings |
 
 Focus stays in the search box; results are a listbox it points to

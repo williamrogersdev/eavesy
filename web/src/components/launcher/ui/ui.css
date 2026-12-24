@@ -253,6 +253,9 @@
   font: var(--ev-t-ui);
   outline: none;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  /* A menu taller than the room left scrolls, so its last items can always be reached. */
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
   animation: ev-pop-in var(--ev-d-state) var(--ev-ease-out);
 }
 @keyframes ev-pop-in { from { opacity: 0; transform: scale(0.97) translateY(-2px); } }
