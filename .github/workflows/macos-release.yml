@@ -95,9 +95,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The same checks as ci.yml, on the exact commit being released. They run
-  # beside the build, in jobs that hold no secrets. The draft release waits for
-  # both, so nothing is published when one fails.
+  # The web, Worker and desktop Rust checks, on the exact commit being released
+  # (ci.yml ran the full set before it merged). They run beside the build, in
+  # jobs that hold no secrets. The draft release waits for both, so nothing is
+  # published when one fails.
   verify-web:
     name: Verify web and Worker code
     needs: prepare
@@ -169,9 +170,6 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     environment: macos-signing
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
     steps:
       - name: Check out source
@@ -239,6 +237,8 @@ jobs:
       # notarize the .app; the next step notarizes the exact final DMG.
       - name: Build signed release candidate
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           EAVESY_POSTHOG_KEY: ${{ vars.DESKTOP_POSTHOG_KEY }}
           EAVESY_POSTHOG_HOST: ${{ vars.DESKTOP_POSTHOG_HOST }}
           # All of the runner's cores: the script's default of 2 is for a Mac
