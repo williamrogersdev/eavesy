@@ -466,9 +466,7 @@ export function DesktopPanel() {
     let unlisten: (() => void) | undefined;
     runTask(async () => {
       const stopListening = await onLauncherOpened(() => {
-        // Let go in a step of its own: the Mac's web view otherwise goes on drawing the focus ring
-        // of the button that had the keys when the panel closed.
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const held = document.activeElement;
         setupForced.current = false;
         setView((v) => (v === 'setup' ? v : 'list'));
         historyRef.current?.scrollTo({ top: 0 });
@@ -477,7 +475,15 @@ export function DesktopPanel() {
         runTask(() => refreshSetup(true), 'Couldn’t refresh setup status');
         runTask(refreshAccount);
         // Back mid-conversation: the ask bar takes the keys. Otherwise search does, quietly.
-        requestAnimationFrame(() => (conversationRef.current ? composerRef.current?.focus() : focusPanel()));
+        requestAnimationFrame(() => {
+          if (conversationRef.current) composerRef.current?.focus();
+          else focusPanel();
+          // The Mac's web view doesn't restyle the button that had the keys when the panel closed, so
+          // its focus ring stays on. A change to its own style makes it.
+          if (!(held instanceof HTMLElement) || held === document.activeElement) return;
+          held.style.setProperty('--ev-restyle', '1');
+          requestAnimationFrame(() => held.style.removeProperty('--ev-restyle'));
+        });
       });
       if (disposed) stopListening();
       else unlisten = stopListening;
