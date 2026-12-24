@@ -1,6 +1,6 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link as RouterLink, useLocation, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
@@ -76,13 +76,17 @@ function AgentsPage() {
     }
   }, [filter]);
 
-  // The open task is in the address, so a link an agent gives opens it and Back closes it.
-  useEffect(() => {
-    const follow = () => setSelected(window.location.hash.slice(1));
-    follow();
-    window.addEventListener('hashchange', follow);
-    return () => window.removeEventListener('hashchange', follow);
-  }, []);
+  // The open task is in the address, so a link an agent gives opens it and Back closes it. It is asked of
+  // the router, since following a link inside the app fires no hashchange, and only once mounted, since
+  // the server never sees a hash.
+  const navigate = useNavigate();
+  const hash = useLocation({ select: (location) => location.hash });
+  useEffect(() => setSelected(hash), [hash]);
+  // The shell scrolls, not the window: a task opens at its top, and the list where it was left.
+  const listTop = useRef(0);
+  useLayoutEffect(() => {
+    document.getElementById('app-content')?.scrollTo({ top: selected ? 0 : listTop.current });
+  }, [selected]);
   useEffect(() => {
     // Again on the way back from a task, which may have been changed there.
     if (selected) return;
@@ -92,14 +96,15 @@ function AgentsPage() {
   }, [refresh, selected]);
 
   const open = (id: string) => {
-    window.location.hash = id;
+    if (!selected) listTop.current = document.getElementById('app-content')?.scrollTop ?? 0;
+    void navigate({ to: '/app/agents', hash: id, resetScroll: false });
   };
   const tasks = list?.filter === filter ? list.tasks : null;
 
   if (selected) {
     return (
       <AppPage width="reading">
-        <TaskView key={selected} id={selected} onBack={() => open('')} />
+        <TaskView key={selected} id={selected} onOpen={open} onBack={() => open('')} />
       </AppPage>
     );
   }
@@ -205,7 +210,7 @@ function NewTask({ onClose, onCreated }: { onClose: () => void; onCreated: (id: 
   );
 }
 
-function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
+function TaskView({ id, onOpen, onBack }: { id: string; onOpen: (id: string) => void; onBack: () => void }) {
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [older, setOlder] = useState<{ log: TaskEntry[]; before?: number } | null>(null);
   const [error, setError] = useState('');
@@ -273,7 +278,7 @@ function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
         <Status task={task} />
         <p className="text-sm text-ev-ink-2">
           From {task.created_by} · {when(task.created_at)}{task.project ? ` · ${task.project}` : ''}{task.workspace ? ` · in ${task.workspace}` : ''}
-          {task.parent_id ? <> · <a href={`#${task.parent_id}`} className="underline">Part of a larger task</a></> : null}
+          {task.parent_id ? <> · <RouterLink to="/app/agents" hash={task.parent_id} resetScroll={false} className="underline">Part of a larger task</RouterLink></> : null}
         </p>
       </header>
       {error ? <AppAlert>{error}</AppAlert> : null}
@@ -282,7 +287,7 @@ function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
       {task.subtasks.length ? (
         <section className="grid gap-2">
           <h2 className="font-round text-[15px] font-bold text-ev-ink">Parts</h2>
-          <TaskList tasks={task.subtasks} label="Parts" onOpen={(part) => { window.location.hash = part; }} />
+          <TaskList tasks={task.subtasks} label="Parts" onOpen={onOpen} />
         </section>
       ) : null}
       <section className="grid gap-3">
