@@ -25,10 +25,10 @@ if [ -z "$udid" ]; then
   done
   [ -n "$udid" ] || { echo "No iPhone Pro Max simulator can be made with the installed runtimes." >&2; exit 1; }
 fi
-xcrun simctl bootstatus "$udid" -b >/dev/null
-# A clean start every time: no account or library left from the last run.
-xcrun simctl uninstall "$udid" com.eavesy.mobile >/dev/null 2>&1 || true
-xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 >/dev/null 2>&1 || true
+# A new simulator takes minutes to boot for the first time, so it boots while the
+# app builds. An error here (already booted, say) is settled by bootstatus below.
+xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true' EXIT
 
 run=()
 if command -v mulchie >/dev/null 2>&1; then run=(mulchie run --label "eavesy: iOS smoke" --); fi
@@ -40,12 +40,19 @@ if [ -n "$shots" ]; then
   env=(TEST_RUNNER_SCREENSHOTS_DIR="$shots")
 fi
 
+smoke=(-project "$root/Eavesy.xcodeproj" -scheme Eavesy -destination "id=$udid"
+  -derivedDataPath "$out/DerivedData" -only-testing:EavesyUITests)
+${run[@]+"${run[@]}"} xcodebuild build-for-testing "${smoke[@]}"
+
+xcrun simctl bootstatus "$udid" -b >/dev/null
+# A clean start every time: no account or library left from the last run.
+xcrun simctl uninstall "$udid" com.eavesy.mobile >/dev/null 2>&1 || true
+xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 >/dev/null 2>&1 || true
+
 rm -rf "$out/smoke.xcresult"
 status=0
-env ${env[@]+"${env[@]}"} ${run[@]+"${run[@]}"} xcodebuild test -project "$root/Eavesy.xcodeproj" -scheme Eavesy \
-  -destination "id=$udid" -derivedDataPath "$out/DerivedData" -resultBundlePath "$out/smoke.xcresult" \
-  -only-testing:EavesyUITests || status=$?
-xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+env ${env[@]+"${env[@]}"} ${run[@]+"${run[@]}"} xcodebuild test-without-building "${smoke[@]}" \
+  -resultBundlePath "$out/smoke.xcresult" || status=$?
 if [ "$status" -ne 0 ]; then
   echo "The smoke test failed. The result, with a screenshot of each step, is in $out/smoke.xcresult" >&2
   exit "$status"
