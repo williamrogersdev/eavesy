@@ -46,8 +46,9 @@ as a fallback (see [desktop/BUILD.md](../desktop/BUILD.md)).
    both are green.
 3. **github-release** waits for the build and both checks, then creates a
    **draft** release `desktop-vX.Y.Z` with `Eavesy_X.Y.Z_aarch64.dmg`,
-   `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig` and `SHA256SUMS`. Download the DMG from the draft and acceptance-test it
-   before you approve the next job.
+   `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig` and `SHA256SUMS`.
+   Download the DMG from the draft and acceptance-test it before you approve
+   the next job.
 4. **publish** (environment `macos-release`, required reviewer) runs
    `release-macos.sh --publish`. The DMG is already stapled, so the script
    skips signing and goes straight to validation, the R2 upload of
