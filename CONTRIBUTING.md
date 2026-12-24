@@ -91,6 +91,7 @@ bun run typecheck
 bun run lint
 bun test src                     # unit tests
 bun run test:workers             # Miniflare-based worker tests, no credentials
+bun run test:launcher            # the desktop panel in Chrome, by pointer and keyboard (needs desktop/launcher-ui installed)
 bun bench/score.ts --check       # two-track transcription bench
 (cd ../workers/processing && bun run typecheck && bunx wrangler deploy --dry-run --outdir /tmp/p)
 (cd ../workers/mcp && bun run typecheck && bunx wrangler deploy --dry-run --outdir /tmp/m)

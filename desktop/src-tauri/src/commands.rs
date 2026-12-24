@@ -1095,9 +1095,11 @@ pub fn list_recordings(app: AppHandle, offset: Option<usize>, limit: Option<usiz
     let mut page = store::page(&app, offset.unwrap_or(0), limit.unwrap_or(50), query.as_deref().unwrap_or(""), match filter.as_deref() { None | Some("all") => "library", Some(name) => name }, token.as_ref())?;
     let mut origins = crate::cloud_pull::origins(&app);
     origins.extend(crate::capture_sync::origins(&app));
+    let saved_by = crate::capture_sync::saved_by(&app);
     let unsent = crate::capture_sync::unsent_edits(&app);
     for item in &mut page.items {
         item.device = origins.get(&item.id).cloned();
+        item.saved_by = saved_by.get(&item.id).cloned();
         item.unsynced = unsent.contains(&item.id);
     }
     Ok(page)

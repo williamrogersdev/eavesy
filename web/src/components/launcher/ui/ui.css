@@ -235,7 +235,7 @@
   box-shadow: inset 0 0 0 1px var(--ev-line-strong);
 }
 .ev-seg:active:not(:disabled) { transform: scale(0.975); }
-.ev-seg-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.005em; }
+.ev-seg-label { min-width: 0; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.005em; }
 .ev-seg-kbd { position: static; flex: none; margin-left: 1px; }
 .ev-seg .ev-kbd kbd { min-width: 0; padding: 2px 4px 1px; font-size: 9.5px; }
 .ev-seg:disabled { cursor: default; opacity: 0.55; }
@@ -574,22 +574,32 @@
   .ev-spin { animation: none; }
 }
 
-.ev-composer-pasted { display: flex; align-items: center; gap: 2px; margin: 2px 0 2px; }
+.ev-composer-pasted { display: flex; align-items: flex-start; gap: 2px; margin: 2px 0 2px; }
 .ev-composer-pasted-open {
   flex: 1;
   min-width: 0;
-  height: 24px;
-  padding: 0 9px;
+  display: grid;
+  gap: 3px;
+  padding: 7px 9px;
   border: 0;
   border-radius: 7px;
   background: var(--ev-coat-soft);
-  color: var(--ev-coat);
-  font: 600 12px/1 var(--ev-font-round);
+  color: var(--ev-ink);
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
+.ev-composer-pasted-open:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+/* The first lines of a paste, so what will be saved can be told before saving it. */
+.ev-composer-pasted-words {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 400 12.5px/17px var(--ev-font-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.ev-composer-pasted-size { color: var(--ev-ink-2); font: 500 12px/1.3 var(--ev-font-round); font-variant-numeric: tabular-nums; }
+.ev-composer-pasted-edit { color: var(--ev-coat); font-weight: 650; }
 
 /* Account chip (title bar). Signed out it is a ghost "Sign in" Button instead. */
 .ev-acct {
@@ -607,10 +617,10 @@
 .ev-acct:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 .ev-acct[data-size='lg'] { width: 36px; height: 36px; flex: none; font-size: 15px; }
 
-/* ---------- Project chip (title bar) ---------- */
-.ev-proj { height: 24px; padding: 0 8px; gap: 4px; max-width: 168px; }
+/* ---------- Project chip (capture toolbar) ---------- */
+.ev-proj { height: 26px; padding: 0 8px; gap: 4px; max-width: 168px; }
 .ev-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ev-proj-auto { font: 500 10.5px/1 var(--ev-font-text); color: var(--ev-ink-3); }
+.ev-proj-auto { font: 500 11.5px/1 var(--ev-font-text); color: var(--ev-ink-2); }
 
 /* Words as chips in a field (TagInput). */
 .ev-tags {

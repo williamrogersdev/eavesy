@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Archive,
+  ChevronLeft,
   CornerDownLeft,
   File as FileIcon,
   FileAudio,
@@ -15,10 +16,13 @@ import {
   Package,
   Search,
   Text,
+  X,
 } from 'lucide-react';
 import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
-import { captureThumbnailUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
+import { Button } from '@/components/launcher/ui/button';
+import { IconButton } from '@/components/launcher/ui/icon-button';
+import { captureThumbnailUrl, errMsg, getSettings, showLauncher } from '@/lib/desktop/bridge';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { ON_LINUX } from '@/lib/launcher/platform';
 import {
@@ -428,6 +432,9 @@ function ClipboardPanel() {
       ? downloadDetail.image
       : tauri()?.core?.convertFileSrc?.(downloadDetail.image) ?? null
     : null;
+  const close = () => void invoke('hide_clipboard');
+  // The library first: closed after it, this window hands the keyboard to the library, not to the last app.
+  const toLibrary = () => void showLauncher().then(close, (error: unknown) => setNotice(errMsg(error, 'Couldn’t open your library')));
   const searching = query.trim().length > 0;
   const searchPlaceholder = view === 'clipboard'
     ? 'Try “links from Safari today”'
@@ -448,6 +455,7 @@ function ClipboardPanel() {
       input.current?.focus();
     }}>
       <header className="ev-clip-top" data-tauri-drag-region>
+        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-clip-back" title="Back to your library" onClick={toLibrary}>Library</Button>
         <Search size={16} strokeWidth={1.75} aria-hidden className="ev-clip-search-icon" />
         <input
           ref={input}
@@ -460,6 +468,7 @@ function ClipboardPanel() {
           autoComplete="off"
         />
         <Segmented value={view} onChange={(next) => { setView(next); input.current?.focus(); }} options={VIEWS} size="sm" label="View" />
+        <IconButton label="Close" title="Close (esc)" icon={X} onClick={close} />
       </header>
 
       <div className="ev-clip-body" ref={body}>

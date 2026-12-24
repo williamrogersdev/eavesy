@@ -115,6 +115,9 @@ struct SyncState {
     /// The device each pulled capture came from.
     #[serde(default)]
     origins: BTreeMap<String, String>,
+    /// The agent that wrote each pulled note, by the name of its connection.
+    #[serde(default)]
+    saved_by: BTreeMap<String, String>,
     /// Where the last pull stopped reading the cloud list.
     #[serde(default)]
     scan_offset: usize,
@@ -203,6 +206,9 @@ struct CloudCapture {
     created_at: i64,
     #[serde(default)]
     device_name: Option<String>,
+    /// Set on a note an agent saved: the name of its connection.
+    #[serde(default)]
+    saved_by: Option<String>,
 }
 
 impl CloudCapture {
@@ -264,6 +270,11 @@ pub fn origins<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
     load_state(app).map(|state| state.origins).unwrap_or_default()
 }
 
+/// The agent that wrote each note brought in from the cloud, when one did.
+pub fn saved_by<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
+    load_state(app).map(|state| state.saved_by).unwrap_or_default()
+}
+
 /// Notes whose latest edit here the server refused for good (deleted elsewhere,
 /// too large, not a note): the text stays on this Mac only, and the library says so.
 pub fn unsent_edits<R: Runtime>(app: &AppHandle<R>) -> BTreeSet<String> {
@@ -319,6 +330,7 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<bool, String>
     update_state(app, |state| {
         state.pulled.remove(id);
         state.origins.remove(id);
+        state.saved_by.remove(id);
         state.edited.remove(id);
         // unsent_edits is kept: undismiss restores the note, and a deleted note is not listed.
         state.dismissed.insert(id.to_string());
@@ -1196,6 +1208,8 @@ async fn pull<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root: &Pat
     let now = now_ms();
     let mut walk = ListWalk::new(state.scan_offset, deep_walk_due(state.walked_at, now), PAGE, MAX_PAGES);
     let mut wanted = Vec::new();
+    // Notes brought in before the server named the agent that wrote them.
+    let mut unnamed = Vec::new();
     while let Some(offset) = walk.next() {
         let response = api
             .client
@@ -1217,6 +1231,11 @@ async fn pull<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root: &Pat
         let mut any_new = false;
         for capture in listed.items {
             let id = capture.local_id();
+            if let Some(agent) = &capture.saved_by {
+                if state.pulled.contains(&id) && state.saved_by.get(&id) != Some(agent) {
+                    unnamed.push((id.clone(), agent.clone()));
+                }
+            }
             if present.contains(&id)
                 || state.dismissed.contains(&id)
                 || extension(&capture.content_type).is_none()
@@ -1228,6 +1247,19 @@ async fn pull<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, root: &Pat
             wanted.push(capture);
         }
         walk.record(len, any_new, wanted.len() >= PER_PASS);
+    }
+    if !unnamed.is_empty() {
+        let app = app.clone();
+        crate::sync::blocking(move || {
+            update_state(&app, |state| {
+                // One deleted here meanwhile is no longer pulled, and gets no name.
+                unnamed.retain(|(id, _)| state.pulled.contains(id));
+                state.saved_by.extend(unnamed);
+            })?;
+            announce(&app);
+            Ok::<_, String>(())
+        })
+        .await?;
     }
 
     let mut arrived = 0;
@@ -1350,6 +1382,9 @@ fn save<R: Runtime>(app: &AppHandle<R>, root: &Path, capture: &CloudCapture, bod
                 if let Some(device) = &capture.device_name {
                     state.origins.insert(id.clone(), device.clone());
                 }
+                if let Some(agent) = &capture.saved_by {
+                    state.saved_by.insert(id.clone(), agent.clone());
+                }
                 true
             })
         });
@@ -1358,6 +1393,7 @@ fn save<R: Runtime>(app: &AppHandle<R>, root: &Path, capture: &CloudCapture, bod
             if let Err(error) = update_state(app, |state| {
                 state.pulled.remove(&id);
                 state.origins.remove(&id);
+                state.saved_by.remove(&id);
             }) {
                 tracing::warn!(%id, "capture sync: could not unmark after a failed save: {error}");
             }
@@ -1974,6 +2010,40 @@ mod tests {
         assert_eq!(std::fs::read_to_string(folder.join("note.md")).unwrap(), "# Groceries\n\n- oat milk");
         assert_eq!(origins(handle).get(&theirs).map(String::as_str), Some("MacBook Air"));
         assert_eq!(run(handle, &api, "token", &root).await.unwrap(), 0, "already here, and not sent back");
+    }
+
+    #[tokio::test]
+    async fn a_note_an_agent_saved_keeps_the_agents_name() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/devices/captures"))
+            .respond_with(listing(serde_json::json!([
+                { "id": "cap_agent", "kind": "note", "title": "Handoff", "contentType": "text/markdown", "bytes": 4, "createdAt": 1_700_000_100_000_i64, "deviceName": null, "savedBy": "Claude Code" }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/devices/captures/cap_agent"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"Done".to_vec()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+        let name = || saved_by(handle).get("cap_agent").cloned();
+
+        assert_eq!(pull(handle, &api, "token", &root).await.unwrap(), 1);
+        assert_eq!(name().as_deref(), Some("Claude Code"));
+
+        // One brought in by a build that did not keep the name gets it on the next pass.
+        update_state(handle, |state| state.saved_by.clear()).unwrap();
+        assert_eq!(pull(handle, &api, "token", &root).await.unwrap(), 0, "already here");
+        assert_eq!(name().as_deref(), Some("Claude Code"));
+
+        assert!(dismiss(handle, "cap_agent").unwrap());
+        assert_eq!(name(), None);
     }
 
     #[tokio::test]

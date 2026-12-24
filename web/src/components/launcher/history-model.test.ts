@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Recording } from '@/lib/launcher/types';
-import { askLabel, briefCounts, hitOnlyInTranscript, matchesEveryWord, meetingBrief, meetingTitle, noteTitle, clock, countByFilter, dayLabel, filterOf, groupByDay, highlightParts, historyView, kindLabel, plainTranscript, reuseRows, sameRecording, searchFocusOpens, timeOfDay, visibleRecordings } from './history-model';
+import { askLabel, briefCounts, hitOnlyInTranscript, matchesEveryWord, meetingBrief, meetingTitle, noteTitle, clock, countByFilter, dayLabel, filterOf, filterShowing, groupByDay, highlightParts, historyView, kindLabel, plainTranscript, reuseRows, sameRecording, searchFocusOpens, timeOfDay, visibleRecordings } from './history-model';
 
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
 const at = (daysAgo: number, hour = 10) => new Date(2026, 9, 17 - daysAgo, hour).getTime();
@@ -9,6 +9,14 @@ const rec = (id: string, source: Recording['source'], startedAt: number, transcr
 });
 
 describe('history model', () => {
+  test('a capture just made is shown under the filter in use only when that filter holds it', () => {
+    expect(filterShowing('notes', 'notes')).toBe('notes');
+    expect(filterShowing('meetings', 'notes')).toBe('all');
+    expect(filterShowing('favorites', 'notes')).toBe('all');
+    // What was made isn't known (a file picked from disk), so nothing may hide it.
+    expect(filterShowing('voice', null)).toBe('all');
+  });
+
   const list = [
     rec('a', 'dictation', at(0), 'Remind Sam the deck goes out Thursday'),
     rec('b', 'both', at(0, 9), 'Weekly sync about the invoice'),

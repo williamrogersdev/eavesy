@@ -54,7 +54,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--ev-ink-2);
-  font: 600 12px/1 var(--ev-font-round);
+  font: 600 12.5px/1 var(--ev-font-round);
   white-space: nowrap;
   transition: background var(--ev-d-state) var(--ev-ease-out), color var(--ev-d-state) var(--ev-ease-out);
 }
@@ -80,8 +80,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -90,6 +90,12 @@
 }
 .ev-tb-close:hover { background: var(--ev-well); color: var(--ev-ink-2); }
 .ev-tb-close:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+/* The name of a way out matters more than the app's own, which the Ask tab says too.
+   Only a third button (Update, Sign in) leaves no room for it. */
+@media (max-width: 520px) {
+  .ev-tb-start:has(~ .ev-tb-nav) .ev-tb-word { display: none; }
+  .ev-tb-end:has(> :nth-child(3)) .ev-tb-agents-label { display: none; }
+}
 .ev-tb-word { font: 700 13.5px/1 var(--ev-font-round); letter-spacing: 0.005em; }
 
 /* ---------- toolbar + search & filter bar ---------- */
@@ -100,13 +106,14 @@
 .ev-toolbar { container: ev-toolbar / inline-size; }
 @container ev-toolbar (max-width: 600px) {
   .ev-toolbar-row { min-height: 80px; flex-wrap: wrap; row-gap: 4px; }
-  .ev-toolbar .ev-toolbar-row .ev-toolbar-dest { order: -1; flex: 1 0 100%; justify-content: flex-end; }
+  .ev-toolbar .ev-toolbar-row .ev-toolbar-dest { order: -1; flex: 1 0 100%; }
   .ev-toolbar .ev-toolbar-row .ev-shelf { display: grid; flex: 1 0 100%; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; }
   .ev-toolbar .ev-toolbar-row .ev-seg { position: relative; flex-direction: column; justify-content: center; gap: 3px; width: auto; min-width: 0; height: 52px; padding: 4px 2px; }
-  .ev-toolbar .ev-toolbar-row .ev-seg-label { max-width: 100%; font-size: 11.5px; }
+  .ev-toolbar .ev-toolbar-row .ev-seg-label { max-width: 100%; font-size: 12px; }
   .ev-toolbar .ev-toolbar-row .ev-seg-kbd { position: absolute; top: 4px; right: 5px; }
 }
-.ev-toolbar-dest { display: inline-flex; flex: none; align-items: center; gap: 4px; min-width: 0; color: var(--ev-ink-3); font: 500 11.5px/1 var(--ev-font-round); white-space: nowrap; }
+.ev-toolbar-dest { display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; color: var(--ev-ink-2); font: 500 12px/1 var(--ev-font-round); white-space: nowrap; }
+.ev-search-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 
 .ev-search-wrap {
   display: flex;
@@ -126,6 +133,8 @@
 .ev-toolbar .ev-toolbar-dest { margin-left: auto; }
 .ev-search-bar {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   height: 34px;
@@ -174,20 +183,20 @@
 .ev-filters {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .ev-filters::-webkit-scrollbar { display: none; }
 .ev-filters .ev-chip {
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   box-shadow: none;
   color: var(--ev-ink-2);
-  font: 600 11.5px/1 var(--ev-font-round);
+  font: 600 12.5px/1 var(--ev-font-round);
 }
 .ev-filters .ev-chip:hover {
   background: var(--ev-hover);
@@ -198,28 +207,32 @@
   color: var(--ev-ink);
 }
 /* Screenshots, Clipboard and Downloads live in their own window; the library
-   links to them from the end of this row. Names give way to icons when the
-   panel is narrow. */
+   links to them beside its search, apart from the filters. With no room for
+   their names they share one named menu. */
 .ev-search-wrap { container: ev-search / inline-size; }
-/* Pinned to the end of the row: the kinds scroll under them when there is no room. */
-.ev-places { position: sticky; right: 0; display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: auto; padding-left: 10px; background: linear-gradient(to right, transparent, var(--ev-paper) 10px); }
+.ev-places { display: inline-flex; flex: none; align-items: center; gap: 2px; }
 .ev-place {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 24px;
+  min-width: 30px;
+  height: 30px;
   padding: 0 7px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--ev-ink-2);
-  font: 600 11.5px/1 var(--ev-font-round);
+  font: 600 12.5px/1 var(--ev-font-round);
   white-space: nowrap;
 }
 .ev-place:hover { background: var(--ev-hover); color: var(--ev-ink); }
 .ev-place:focus-visible { outline: none; box-shadow: var(--ev-focus); }
+@container ev-search (min-width: 640.02px) {
+  .ev-places-menu { display: none; }
+}
 @container ev-search (max-width: 640px) {
-  .ev-place-label { display: none; }
+  .ev-places { display: none; }
 }
 
 .ev-history { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; }
@@ -249,7 +262,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: 8px 12px 0;
+  margin: 8px 12px 6px;
   padding: 7px 8px 7px 12px;
   border-radius: var(--ev-r-ctl);
   background: var(--ev-warn-soft);
@@ -278,6 +291,8 @@
 /* A row is a line in a list, not a card: no box of its own, a hairline under
    it, and a wash only under the pointer or the keyboard's selection. */
 .ev-row {
+  /* The hover wash made solid, for what sits over the row's own line. */
+  --ev-row-wash: color-mix(in srgb, var(--ev-ink) 5%, var(--ev-paper));
   position: relative;
   padding: 10px 8px 11px;
   border-radius: 8px;
@@ -303,14 +318,14 @@
   box-shadow: inset 2px 0 var(--ev-ink-2);
 }
 /* Going with the next question: a manila highlight, like a tab stuck to the page. */
-.ev-row[data-attached] { background: var(--ev-manila-soft); }
+.ev-row[data-attached] { --ev-row-wash: var(--ev-manila-soft); background: var(--ev-manila-soft); }
 .ev-rh {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 22px;
   color: var(--ev-ink-3);
-  font: 500 11.5px/1 var(--ev-font-round);
+  font: 500 12px/1.3 var(--ev-font-round);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -333,11 +348,11 @@
   background: var(--ev-kind-soft);
   color: var(--ev-kind);
 }
-.ev-rh-kind { color: var(--ev-ink-2); font: 600 11.5px/1 var(--ev-font-round); overflow: hidden; text-overflow: ellipsis; }
+.ev-rh-kind { color: var(--ev-ink-2); font: 600 12px/1.3 var(--ev-font-round); overflow: hidden; text-overflow: ellipsis; }
 .ev-rh-device { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ev-rh-unsynced { white-space: nowrap; font-weight: 600; }
 .ev-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.ev-rh-end { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
+.ev-rh-end { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .ev-rh-time { flex: none; }
 .ev-body { margin-top: 4px; color: var(--ev-ink); font: var(--ev-t-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev-body[data-muted='true'] { color: var(--ev-ink-2); }
@@ -439,20 +454,27 @@
 .ev-item-flag-actions { display: flex; gap: 4px; margin-top: 4px; }
 
 .ev-actions-inline {
+  /* Laid over the line, so the time and the menu stay in one column down the
+     list and a hidden button never takes room from the words beside it. */
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 2px);
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding-left: 14px;
+  background: linear-gradient(to right, transparent, var(--ev-row-wash) 12px);
+  transform: translateY(-50%);
   /* Out of the way until the row is under the pointer, selected or focused. */
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--ev-d-state) var(--ev-ease-out);
 }
 .ev-row:hover .ev-actions-inline,
 .ev-row:focus-within .ev-actions-inline,
 .ev-row[data-selected='true'] .ev-actions-inline,
-.ev-row[data-menu='true'] .ev-actions-inline { opacity: 1; }
-@media (hover: none) {
-  .ev-actions-inline { opacity: 1; }
-}
+.ev-row[data-menu='true'] .ev-actions-inline { opacity: 1; pointer-events: auto; }
+.ev-rh-more { color: var(--ev-ink-3); }
 .ev-rewrite-btn { height: 22px; padding: 0 7px; font-size: 11px; }
 
 .ev-row-media {
@@ -713,6 +735,7 @@
 .ev-banner .ev-link { flex: none; white-space: nowrap; }
 .ev-clear-ask { flex-wrap: wrap; }
 .ev-clear-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ev-banner-actions { display: flex; flex: none; gap: 4px; }
 
 /* ---------- onboarding (DESIGN.md §7) ---------- */
 .ev-onb { display: flex; flex: 1; min-height: 0; flex-direction: column; }
@@ -938,6 +961,13 @@
 .ev-eavesy { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .ev-eavesy-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 6px 12px 4px 8px; border-bottom: 1px solid var(--ev-line); }
 .ev-eavesy-spacer { flex: 1; }
+/* The screen context being prepared for an agent, in place of the library. */
+.ev-context:not([hidden]) { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.ev-context-title { flex: 1; margin: 0; color: var(--ev-ink-2); font: var(--ev-t-ui); }
+/* What to do with it stays in view, however long the capture above is. */
+.ev-context-foot { display: flex; flex: none; justify-content: flex-end; padding: 10px 12px; border-top: 1px solid var(--ev-line); }
+.ev-context-warn { background: var(--ev-warn-soft); color: var(--ev-warn-ink); }
+.ev-context-error { margin: 0; color: var(--ev-warn-ink); }
 .ev-eavesy-back { padding-left: 4px; }
 .ev-mode {
   display: inline-flex;

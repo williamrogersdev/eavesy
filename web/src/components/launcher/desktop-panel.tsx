@@ -29,6 +29,7 @@ import {
   setPanelPinned,
   setupStepShown,
   setSetupLayout,
+  toggleOverview,
   type ImportResult,
   type PrivacyPane,
   type ScreenContextDraft,
@@ -49,7 +50,7 @@ import { ResizeHandles } from './resize-handles';
 import { SetupView } from './setup-view';
 import { TitleBar } from './title-bar';
 import { ProjectChip } from './project-chip';
-import { Composer, IconButton, type ComposerHandle } from './ui';
+import { Button, Composer, IconButton, type ComposerHandle } from './ui';
 import { useAccount } from './use-account';
 import { useCaptureSession } from './use-capture-session';
 import { useEavesy } from './use-eavesy';
@@ -87,12 +88,22 @@ export function DesktopPanel() {
   // Bumped each time the panel opens, so prompts edited elsewhere show up and search starts fresh.
   const [opened, setOpened] = useState(0);
   const [searchRequest, setSearchRequest] = useState<{ query: string; nonce: number } | null>(null);
-  const [captureRequest, setCaptureRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const [captureRequest, setCaptureRequest] = useState<{ id: string; nonce: number; open: boolean; kind: 'notes' | null } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
   const [dictationHotkey, setDictationHotkey] = useState('');
+  const [overviewHotkey, setOverviewHotkey] = useState('');
   const [contextDraft, setContextDraft] = useState<ScreenContextDraft | null>(null);
+  // Whether that draft is on screen. Going elsewhere keeps it, and the list offers it back.
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextShown = contextDraft !== null && contextOpen;
+  const showContext = useCallback((draft: ScreenContextDraft) => {
+    setView((v) => (v === 'setup' ? v : 'list'));
+    setConversation(false);
+    setContextDraft(draft);
+    setContextOpen(true);
+  }, []);
   const noteRef = useRef<ComposerHandle>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -133,10 +144,13 @@ export function DesktopPanel() {
   const eavesy = useEavesy(flash);
   const openConversation = useCallback((focusBar = true) => {
     setView((v) => (v === 'setup' ? v : 'list'));
+    setContextOpen(false);
     setConversation(true);
     if (focusBar) requestAnimationFrame(() => composerRef.current?.focus());
   }, []);
-  const closeConversation = useCallback(() => {
+  /** To the library, from the conversation or a screen context. */
+  const goLibrary = useCallback(() => {
+    setContextOpen(false);
     setConversation(false);
     requestAnimationFrame(() => noteRef.current?.focus());
   }, []);
@@ -294,14 +308,21 @@ export function DesktopPanel() {
         ? { text: 'fn can’t start dictation: Input Monitoring is off for Eavesy.', pane: 'input_monitoring' }
         : null;
 
+  /** Brings a capture just made into view and selects it, past any search or filter that would hide it. */
+  const reveal = useCallback((id: string, kind: 'notes' | null = null) => {
+    setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, open: false, kind }));
+  }, []);
+
   /** Something landed in the history from the composer: show it and say so quietly. */
   const landed = useCallback((result?: ImportResult | null) => {
     if (result && result.skipped.length) flash(result.skipped.join(' '), 5000, 'warn');
     if (!result || result.ids.length) {
-      historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      const id = conversationRef.current ? undefined : result?.ids.find(Boolean);
+      if (id) reveal(id);
+      else historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       (conversationRef.current ? composerRef : noteRef).current?.confirm();
     }
-  }, [flash]);
+  }, [flash, reveal]);
 
   /** ⌘V outside a text field: files and images save at once, text becomes a draft. */
   const pasteFromClipboard = useCallback(() => {
@@ -328,7 +349,7 @@ export function DesktopPanel() {
     };
   }, [contextDraft?.id]);
 
-  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextDraft !== null;
+  const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextShown;
   useEffect(() => {
     runTask(() => setPanelPinned(keepPinned), 'Couldn’t keep the panel open');
   }, [keepPinned, runTask]);
@@ -337,27 +358,18 @@ export function DesktopPanel() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     runTask(async () => {
-      const stop = await onScreenContextCaptured((draft) => {
-        setView((v) => (v === 'setup' ? v : 'list'));
-        setConversation(false);
-        setContextDraft(draft);
-      });
+      const stop = await onScreenContextCaptured(showContext);
       if (disposed) stop(); else unlisten = stop;
     }, 'Couldn’t watch screen context captures');
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, [runTask]);
+  }, [runTask, showContext]);
 
   const triggerScreenContext = useCallback(() => {
-    runTask(async () => {
-      const draft = await captureScreenContext();
-      setView((v) => (v === 'setup' ? v : 'list'));
-      setConversation(false);
-      setContextDraft(draft);
-    }, 'Couldn’t capture screen context');
-  }, [runTask]);
+    runTask(async () => showContext(await captureScreenContext()), 'Couldn’t capture screen context');
+  }, [runTask, showContext]);
 
   // The tray's "Recordings" and "Set up" items.
   useEffect(() => {
@@ -365,17 +377,18 @@ export function DesktopPanel() {
     const unlisteners: (() => void)[] = [];
     runTask(async () => {
       const listeners = await Promise.all([
-        onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); historyRef.current?.scrollTo({ top: 0 }); }),
+        onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); setContextOpen(false); historyRef.current?.scrollTo({ top: 0 }); }),
         onLauncherSearch((query) => {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
+          setContextOpen(false);
           setSearchRequest((prev) => ({ query, nonce: (prev?.nonce ?? 0) + 1 }));
         }),
         onLauncherCapture((id) => {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
-          setContextDraft(null);
-          setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+          setContextOpen(false);
+          setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, open: true, kind: null }));
         }),
         onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
       ]);
@@ -389,6 +402,7 @@ export function DesktopPanel() {
       const settings = await getSettings();
       if (settings?.toggle_hotkey) setToggleHotkey(prettyAccel(settings.toggle_hotkey));
       if (settings?.dictation_hotkey) setDictationHotkey(prettyAccel(settings.dictation_hotkey));
+      if (settings?.overview_hotkey) setOverviewHotkey(prettyAccel(settings.overview_hotkey));
     }, 'Couldn’t load desktop settings');
     runTask(() => refreshSetup(true), 'Couldn’t load setup status');
   }, [refreshSetup, runTask]);
@@ -423,6 +437,7 @@ export function DesktopPanel() {
       else {
         setDragging(false);
         setView('list');
+        setContextOpen(false);
         onDrop.current(event.paths);
       }
     })
@@ -466,18 +481,11 @@ export function DesktopPanel() {
   // Document-level keys for the list view, so they work wherever focus is
   // (the panel div only gets keys while it has focus): ⌘V pastes, / searches,
   // N goes to the ask bar, ⌘J opens or leaves the conversation, Esc steps back
-  // out of the conversation and then closes.
+  // out of the conversation and then closes. A screen context takes its own Esc.
   useEffect(() => {
     if (view !== 'list') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
-      if (contextDraft) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setContextDraft(null);
-        }
-        return;
-      }
       const target = e.target as HTMLElement | null;
       // A menu handles its own keys, even when focus has left it for the body.
       const inMenu = !!target?.closest('[role="menu"]') || !!document.querySelector('[role="menu"][data-state="open"]');
@@ -488,16 +496,17 @@ export function DesktopPanel() {
         e.preventDefault();
         const key = e.key.toLowerCase();
         if (key === '1') {
-          if (conversation) closeConversation();
+          if (conversation || contextShown) goLibrary();
         } else if (key === '2') {
           if (!conversation) openConversation();
         } else if (conversation) {
-          closeConversation();
+          goLibrary();
         } else {
           openConversation();
         }
         return;
       }
+      if (contextShown) return;
       if (isTyping(target)) {
         if (e.key === 'Escape' && target === searchRef.current && !searchRef.current?.value) {
           e.preventDefault();
@@ -518,16 +527,16 @@ export function DesktopPanel() {
         requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
       } else if (!meta && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
-        closeConversation();
+        goLibrary();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        if (conversation) closeConversation();
+        if (conversation) goLibrary();
         else runTask(hidePanel, 'Couldn’t close the panel');
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [view, conversation, contextDraft, openConversation, closeConversation, pasteFromClipboard, goSettings, runTask]);
+  }, [view, conversation, contextShown, openConversation, goLibrary, pasteFromClipboard, goSettings, runTask]);
 
   // Keys while focus is in the panel itself: ⌘, opens Settings, and Esc closes setup.
   const onPanelKeyDown = useCallback((e: ReactKeyboardEvent) => {
@@ -597,11 +606,13 @@ export function DesktopPanel() {
           connect={connect}
           disconnect={disconnect}
           runTask={runTask}
-          activeTab={conversation ? 'ask' : 'captures'}
-          onTabChange={(tab) => (tab === 'ask' ? openConversation() : closeConversation())}
+          activeTab={contextShown ? undefined : conversation ? 'ask' : 'captures'}
+          onTabChange={(tab) => (tab === 'ask' ? openConversation() : goLibrary())}
+          onOpenSessions={() => runTask(toggleOverview, 'Couldn’t open your agent sessions')}
+          sessionsHotkey={overviewHotkey}
           waitingCount={eavesy.state?.cards.length ?? 0}
         />
-        {view === 'list' && (!conversation || live) && !contextDraft && (
+        {view === 'list' && (!conversation || live) && !contextShown && (
           <CaptureToolbar
             live={live}
             busy={capture.starting || capture.shooting}
@@ -634,6 +645,15 @@ export function DesktopPanel() {
             <button type="button" className="ev-link" onClick={() => openPrivacy(permissionNudge.pane)}>Open Settings</button>
           </div>
         )}
+        {view === 'list' && contextDraft && !contextShown && (
+          <div role="status" className="ev-banner" data-tone="quiet">
+            <span>The screen context from {contextDraft.app_name || 'your last window'} isn’t saved yet.</span>
+            <span className="ev-banner-actions">
+              <Button variant="outline" size="sm" onClick={() => showContext(contextDraft)}>Continue</Button>
+              <Button variant="quiet" size="sm" onClick={() => setContextDraft(null)}>Discard</Button>
+            </span>
+          </div>
+        )}
         {!setupKnown ? (
           <div className="min-h-0 flex-1" aria-busy="true" />
         ) : view === 'setup' ? (
@@ -661,22 +681,25 @@ export function DesktopPanel() {
               flash(!dictationHotkey ? 'You’re set. Give Talk a shortcut in Settings to dictate anywhere.' : usesFnKey(dictationHotkey) ? 'You’re set. Tap fn anywhere to talk.' : `You’re set. Press ${dictationHotkey} anywhere to talk.`, 5000);
             }, 'Couldn’t finish setup')}
           />
-        ) : contextDraft ? (
-          <ScreenContextView
+        ) : (
+          <>
+          {contextDraft && <ScreenContextView
             key={contextDraft.id}
+            shown={contextShown}
             draft={contextDraft}
             signedIn={account === undefined ? undefined : account !== null}
-            onSaved={(_saved, mode) => {
+            onSaved={(saved, mode) => {
               setContextDraft(null);
-              historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              reveal(saved.id);
               if (mode === 'copied') flash('Copied context & updated ~/Eavesy/Captures/latest.md');
               else if (mode === 'saved') flash('Saved to ~/Eavesy/Captures/latest.md');
             }}
-            onCancel={() => setContextDraft(null)}
-          />
-        ) : (
-          <div className="ev-history" data-bar-top={conversation && !!askBarTop || undefined}>
-            {conversation && <EavesyConversation eavesy={eavesy} flash={flash} onBack={closeConversation} />}
+            onBack={goLibrary}
+            onDiscard={() => setContextDraft(null)}
+          />}
+          {/* Kept mounted under a screen context, so a half-written note is still there after it. */}
+          <div className="ev-history" hidden={contextShown} data-bar-top={conversation && !!askBarTop || undefined}>
+            {conversation && <EavesyConversation eavesy={eavesy} flash={flash} onBack={goLibrary} />}
             {/* Kept mounted under the conversation, so search, filter and scroll are where you left them. */}
             <div className="ev-history-captures" hidden={conversation}>
             <CaptureHistory
@@ -704,11 +727,11 @@ export function DesktopPanel() {
             />
             <Composer
               ref={noteRef}
-              active={!conversation}
+              active={!conversation && !contextShown}
               dragActive={dragging}
               placeholder="Write a note"
               onSaveNote={async (text) => {
-                await saveNote(text);
+                reveal(await saveNote(text), 'notes');
                 flash('Note saved');
               }}
               onSaveError={(error) => flash(errMsg(error, 'Couldn’t save that note'), 5000, 'warn')}
@@ -745,19 +768,20 @@ export function DesktopPanel() {
               onSaveError={(error) => flash(errMsg(error, 'Couldn’t save that note'), 5000, 'warn')}
               onSaveNote={async (text) => {
                 await saveNote(text);
-                historyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                flash('Note saved to your library');
               }}
               onFiles={pasteFromClipboard}
               onPick={() => runTask(async () => landed(await pickAndImportFiles()), 'Couldn’t add those files')}
               onEscapeEmpty={() => {
                 // Step back one thing at a time: the attached captures, the conversation, then the panel.
                 if (attachedRef.current.length) { setAttached([]); requestAnimationFrame(() => composerRef.current?.focus()); }
-                else if (conversation) closeConversation();
+                else if (conversation) goLibrary();
                 else runTask(hidePanel);
               }}
             />
             </div>
           </div>
+          </>
         )}
         <LauncherToast toast={toast} />
       </div>

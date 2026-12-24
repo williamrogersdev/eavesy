@@ -100,3 +100,10 @@ test('a note whose edit the server refused is marked unsynced, and only that one
   expect(page.items.map((row) => [row.id, row.unsynced])).toEqual([['kept', true], ['fine', undefined]]);
   expect('unsynced' in page.items[1]).toBe(false);
 });
+
+test('a note an agent saved names it, and a screen context keeps its kind', async () => {
+  const row = { ...native, transcript_truncated: false };
+  install(async () => ({ items: [{ ...row, source: 'note', saved_by: 'Claude Code' }, { ...row, id: 'b', source: 'context_snapshot' }], next_offset: null, counts: { all: 2, voice: 0, meetings: 0, screens: 1, notes: 1 } }));
+  const { items } = await loadRecordingPage();
+  expect(items.map((item) => [item.source, item.savedBy])).toEqual([['note', 'Claude Code'], ['context_snapshot', undefined]]);
+});

@@ -28,6 +28,24 @@ export const FILTERS: { value: HistoryFilter; label: string }[] = [
   { value: 'notes', label: 'Notes' },
 ];
 
+/** What the search field looks through, said in the field: the filter in use, or everything. */
+export const SEARCH_SCOPE: Record<HistoryFilter | 'favorites', string> = {
+  all: 'Search all captures',
+  voice: 'Search voice notes',
+  meetings: 'Search meetings',
+  screens: 'Search screens',
+  notes: 'Search notes',
+  favorites: 'Search favorites',
+};
+
+/**
+ * The filter that shows a capture just made: the one in use when it already
+ * shows that kind, else everything.
+ */
+export function filterShowing(current: HistoryFilter | 'favorites', made: Exclude<HistoryFilter, 'all'> | null): HistoryFilter {
+  return made !== null && current === made ? made : 'all';
+}
+
 /** How each source reads in the panel, and which filter shows it. The one table for both. */
 const SOURCE_KIND: Record<Recording['source'], { label: string; filter: Exclude<HistoryFilter, 'all'> }> = {
   mic: { label: 'Voice note', filter: 'voice' },
@@ -36,7 +54,7 @@ const SOURCE_KIND: Record<Recording['source'], { label: string; filter: Exclude<
   system: { label: 'Meeting', filter: 'meetings' },
   screen: { label: 'Video', filter: 'screens' },
   screenshot: { label: 'Screenshot', filter: 'screens' },
-  context_snapshot: { label: 'Screen Context', filter: 'screens' },
+  context_snapshot: { label: 'Screen context', filter: 'screens' },
   image: { label: 'Image', filter: 'screens' },
   note: { label: 'Note', filter: 'notes' },
   upload: { label: 'Upload', filter: 'voice' },

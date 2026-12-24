@@ -352,23 +352,19 @@ robot glyph to stand for Eavesy itself.
 
 ```
 ┌──────────────────────────────────────────────┐
-│ ×  Eavesy                                 ⚙  │ 44  title bar, drag region
+│ ×     (Library) Ask Eavesy       ⧉ Agents  ⚙ │ 46  title bar, drag region
 ├──────────────────────────────────────────────┤
-│ New capture            Saves to (▭ eavesy ▾) │ 26  section label, project chip
-│ ┌──────┐ ┌───────┐ ┌──────────┐ ┌───────┐    │
-│ │ Talk │ │Meeting│ │Screenshot│ │ Video │    │ 58  four raised capture tiles
-│ └──────┘ └───────┘ └──────────┘ └───────┘    │
-│ ──────────────────────────────────────────── │
-│ (All) Voice  Meetings  Screens  Notes     ⌕  │ 34  list bar: type pills, search
+│ Record to (▭ eavesy auto ▾)                  │ 26  where recordings go
+│  Talk   Meeting   Screenshot  Context  Video │ 52  capture buttons, icon over name
+│ ┌ ⌕ Search all captures           / ┐ More ▾ │ 34  search, then the other places
+│ ☆ (All 6) Voice  Meetings  Screens  Notes    │ 28  filters
 │ Today                                         │
-│ ▏🎙 Voice note · 0:42          9:41  [⧉][⋯]  │ hover actions appear
-│ ▏  "Remind Sam the deck goes out…"           │ clamp 4 lines + fade + "More"
-│ ▏📷 Screenshot                  9:12          │
-│ ▏  [ thumbnail 16:10, r8, e-2 ]              │
+│ ▏🎙 Voice note · 0:42             9:41 AM  ⋯ │ time and menu always in one column
+│ ▏  "Remind Sam the deck goes out…"           │ clamp 3 lines + "More"
+│ ▏▭ Note · Saved by Claude Code    9:12 AM  ⋯ │ a note an agent wrote names it
 │ Yesterday …                                   │
-│ ┌ask bar (well, r12)────────────────────────┐│
-│ │ Eavesy  Two servers outlived… [1 waiting]›││ 24  peek: opens the conversation
-│ │ +  Ask Eavesy, or jot a note…          🎙 ││ 40  ask bar, pinned (replaces footer)
+│ ┌───────────────────────────────────────────┐│
+│ │ +  Write a note                [Save note]││ 40  composer, pinned
 │ └───────────────────────────────────────────┘│
 └──────────────────────────────────────────────┘
 ```
@@ -380,7 +376,7 @@ filter and scroll are kept):
 ```
 │ ×              [m] Eavesy                 ⚙  │ 44  title bar
 ├──────────────────────────────────────────────┤
-│ ‹ Captures          (Ask) ◌ Off the record  Clear │ 34  head: way back, mode, record, clear
+│ ‹ Library           (Ask) ◌ Off the record  Clear │ 34  head: way back, mode, record, clear
 │                       What did I promise Priya? │ your turn, right
 │                         📎 Voice note · 9:41 AM │ captures that went with it
 │ Eavesy                                        │
@@ -392,9 +388,10 @@ filter and scroll are kept):
 
 **Title bar (44):** three columns. Left: close (18px circle, `--ev-ink-3`,
 hover `--ev-well`, not red) and "Eavesy" in round 13.5/700, with no mascot.
-Centre: the Library / Ask Eavesy switch. Right: the Update pill when one is ready,
+Centre: the Library / Ask Eavesy switch. Right: **Agents** (opens the Agent
+sessions window), the Update pill when one is ready,
 "Sign in" when signed out, and the gear, a `Menu` holding the account
-(name/email and a leaf "Syncing to eavesy.com" dot), Settings ⌘,, Open
+(name/email and a leaf "Syncing to eavesy.com" dot), Settings ⌘,, Agent sessions, Open
 eavesy.com, **Open ~/Eavesy folder** and Sign out. The side columns share
 the slack, so the name stays centred until the right side outgrows its half.
 While recording, the mascot carries the capture's state; nothing else changes.
@@ -403,7 +400,7 @@ While recording, the mascot carries the capture's state; nothing else changes.
 reached from the ask bar at the bottom, which is always there: type and press
 Return, press the mic, click the peek line, or press `⌘J`. The conversation
 then takes the space between the title bar and the ask bar. Its head row (34,
-hairline below) has a ghost "‹ Captures" button on the left (Esc does the
+hairline below) has a ghost "‹ Library" button on the left (Esc does the
 same), then the permission mode chip, Off the record and Clear on the right.
 Leaving it never clears it: the peek line in the ask bar shows what Eavesy
 said last and, in a manila pill, how many cards wait for a click, so a card
@@ -424,20 +421,41 @@ turn can't carry them), while Eavesy is answering, and while a Clear waits. Esc 
 field takes the attachments off first. Off the record, nothing can be
 attached (Eavesy reads nothing of yours there), and Clear ends that.
 
-**Capture toolbar:** a "New capture" section label (the day-group style)
-with "Saves to" and the project chip (next recording's project, `auto` when
-it follows the app in front) on its right, then **four equal raised tiles**:
-`grid-template-columns: repeat(4, 1fr)`, 6px apart, 58px high, r12, raised
-surface with a 1px line. Each is an 18px icon (ink-2, coat on hover) over its
-label (round 12/600, ink). Talk's `fn` keycap sits in its top-right corner;
-add one only where a shortcut exists. Tiles are named by purpose, never by
-audio routing:
+**A way back from everywhere.** Whatever takes the library's place has a ghost
+"‹ Library" button at its top left, in those words: the conversation, a screen
+context, and the Screenshots, Clipboard and Downloads window (which also has a
+close button). The Library and Ask Eavesy tabs, `⌘1` and `⌘2` work from all of
+the panel's views. Leaving never throws work away: a screen context waits in a
+banner on the library with Continue and Discard, and a half-written note stays
+in its field. Esc drops a screen context only when nothing was written on it.
+
+**Usable from a picture of it.** People skim, and agents work this panel from
+screenshots with a pointer and keys, so what matters is on screen:
+- Nothing is reachable only by hovering. Hover may bring a shortcut nearer; the
+  same action is in a menu that is always in view.
+- Ways to other places and filters are named in words. When names don't fit,
+  they go behind one named button, never down to bare icons.
+- Targets are at least 24px and stay put: hovering, selecting or saving never
+  moves what is beside them.
+- What a press did can be seen: the pressed tab or filter, the selected row, the
+  search field naming what it covers.
+- Every control has a name of its own ("Actions: Weekly design sync"), so two
+  rows' menus can be told apart without looking.
+`web/test/launcher` checks this by pointing and typing at the panel.
+
+**Capture toolbar:** "Record to" and the project chip (the next recording's
+project, `auto` when it follows the app in front), then the capture buttons.
+The chip is a destination, never a filter: it sits with the buttons it applies
+to, and its menu says it doesn't filter the library. Notes and screenshots
+don't use it. In a panel over 600px it moves to the end of the buttons' row.
+Buttons are named by purpose, never by audio routing:
 
 | segment | what it does | hint / tooltip |
 |---|---|---|
 | **Talk** `fn` | Dictation. Mic only, types at your cursor. Runs in the HUD. | "Tap fn and talk. Tap it again to paste where your cursor is." |
 | **Meeting** | Records you and the other side of a call (mic + computer audio). Runs in the HUD until stopped, and saves a Meeting row with a summary. | "Records both sides of a call" |
 | **Screenshot** | Area capture, saved to history. | (user's shortcut if set) |
+| **Context** | The window in front (app, page, selected text, picture) made ready for an agent: add a note, choose what goes in, then copy, paste or save it. | "Capture app, text, and window for AI agents" |
 | **Video** | Screen recording with mic. | (user's shortcut if set) |
 
 Every tile is visually equal: no lead button and no colour fill. Hover
@@ -452,32 +470,30 @@ in, and when it ends.
 Meeting means mic + computer audio, and Talk means mic only.
 
 **History:**
-- List bar: one row of chrome between the toolbar and the list, under a
-  hairline. On the left, the type pills (All, Voice, Meetings, Screens, Notes):
-  24px, borderless, ink-2; the chosen one on coat-soft in ink, with its count
-  while searching or filtering. Clicking the chosen pill again goes back to
-  All. On the right, search as a 28px icon. Clicking it or pressing `/` opens a
-  well field (r9) that takes the row; only the chosen pill stays beside it
-  (none for All). Opening the panel focuses search quietly, so typing searches
-  at once, but the field stays an icon until something is typed, and it closes
-  on blur when it holds no query. Matches are highlighted with
-  `--ev-manila-soft` and `--ev-manila-ink`.
+- Search and filters: search has its own row, always open, and its placeholder
+  names what it covers ("Search all captures", "Search notes"). Under it a
+  star for favorites and the kinds (All, Voice, Meetings, Screens, Notes): 28px,
+  12.5px type, all in view at 420px; the chosen one filled, with its count.
+  Clicking the chosen one again goes back to All. `/` focuses search, and so
+  does opening the panel. Matches are highlighted with `--ev-manila-soft` and
+  `--ev-manila-ink`.
 - Day groups: "Today", "Yesterday", weekday, then "Mar 4". A sticky header
   over 92% paper.
 - Rows: no cards, no thread, no discs. A row has no box of its own: a
   hairline under it, and a 5% ink wash only under the pointer or the
   keyboard's selection. The words are the row: they start at the row's left
   edge, full width. Above them a quiet meta line in ink-3: the kind's icon
-  in its ink with no tile behind it, kind label (round 11.5/600), duration
-  (tabular), time on the right. The row's actions (ask, copy, Rewrite, More)
-  stay out of the way until the row is under the pointer, selected or
-  focused.
+  in its ink with no tile behind it, kind label (round 12/600), duration
+  (tabular), the other device or "Saved by" and the agent's name, and on the
+  right the time and a ⋯ menu, always in view and in one column down the list.
+  The menu holds every action. Ask, Open, copy and Rewrite also show over the
+  line, left of the time, while the row is under the pointer, selected or
+  focused; they take no room when they don't.
 - The capture buttons and the kind filters are plain rows too: no tile or
   pill outline at rest, a wash on hover, a soft fill on the chosen filter.
 - Places: Screenshots, Clipboard and Downloads open in their own window. The
-  library links to all three from the end of the filter row (names when
-  there is room, icons when the panel is narrow), pinned there while the
-  kinds scroll under them.
+  library links to all three beside search: by name when there is room, else in
+  one "More" menu.
 - Long text: clamp at 3 lines with a fade to paper. "More" toggles, in
   round 11.5 coat.
 - Thumbnails: take the image's own width (no letterbox), max-height 148, r8,
@@ -528,10 +544,13 @@ This is the one obvious place to put things in, and to ask Eavesy.
   clipboard (⌘V routed in, or pasted into the field) save as a note on
   Return, and ⌘Return asks: the clipboard can hold anything, so it never goes
   to the model on Return alone. In the conversation Return always asks, since
-  you're replying. Shift+Return adds a line. Esc clears the draft; on an empty
+  you're replying. Shift+Return adds a line. Esc with words in the field steps out
+  of it and keeps them; on an empty
   field it takes attached captures off, then leaves the conversation, then
-  closes the panel. After a note saves, the field empties, the new row
-  changes in at the top of Today, and a quiet "Saved" appears in the
+  closes the panel. A long paste shows its first three lines and its size, with
+  Edit, so what will be saved can be read first. After a note saves, the field
+  empties, any search or filter that would hide it is cleared, the new row is
+  scrolled to and selected, and a quiet "Saved" appears in the
   placeholder for 1.2s. Asking empties the field at once and opens the
   conversation; if Eavesy can't take it (still answering), the words and the
   attached captures come back.

@@ -139,6 +139,8 @@ export async function listForDevice(
       transcript: sql<string | null>`CASE WHEN ${captures.kind} = 'note' THEN NULL ELSE ${captures.transcript} END`,
       createdAt: captures.createdAt,
       deviceName: devices.name,
+      // The connection that wrote a note over MCP, as the web library names it.
+      savedBy: sql<string | null>`CASE WHEN ${captures.kind} = 'note' AND ${captures.source} = 'web' THEN ${captures.appName} END`,
     })
     .from(captures)
     .leftJoin(devices, eq(devices.id, captures.deviceId))

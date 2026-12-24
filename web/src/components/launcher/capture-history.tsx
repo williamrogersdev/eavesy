@@ -8,8 +8,10 @@ import { CorrectionEditor } from '@/components/dictionary/correction-editor';
 
 import {
   ArrowUpRight,
+  BookOpen,
   AudioLines,
   Camera,
+  ChevronDown,
   Clapperboard,
   ClipboardList,
   Copy,
@@ -24,6 +26,7 @@ import {
   MousePointerClick,
   Pause, Pin, Star,
   Pencil,
+  PenLine,
   Play,
   ScanText,
   Search,
@@ -68,6 +71,7 @@ import {
   clock,
   FILTERS,
   filterOf,
+  filterShowing,
   groupByDay,
   highlightParts,
   historyView,
@@ -78,6 +82,7 @@ import {
   meetingTitle,
   noteTitle,
   plainTranscript,
+  SEARCH_SCOPE,
   searchFocusOpens,
   timeOfDay,
   type HistoryFilter,
@@ -588,62 +593,81 @@ const CaptureRow = memo(function CaptureRow({
   else if (spoken) body = <div className="ev-body" data-muted="true">Didn’t hear any words in this one. The audio is still saved.</div>;
   else body = <div className="ev-body" data-muted="true">Saved on this Mac.</div>;
 
-  const actionControls = (
+  const mediaTitle = rec.title && rec.title.trim() && rec.title.trim() !== kind.label ? rec.title.trim() : null;
+  // What this row's controls are about, so each one is told apart by name and not only by where it sits.
+  const subject = (image ? mediaTitle : track.title === kind.label ? null : track.title) ?? timeOfDay(rec.startedAt);
+  const read = () => { onSelect?.(rec.id); toggleSelf(true); };
+  const askAbout = () => onAskAbout?.(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }));
+  const askable = !!onAskAbout && !!text;
+  const askAction = attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this';
+  const copyOff = translation.busy || rewrite.busy || (!image && !video && !text);
+
+  // Shortcuts to the menu's first actions, shown over the row's line while it is in use.
+  const quickActions = (
     <div className="ev-actions-inline">
       {changed && <IconButton size={24} label="Paste this version at cursor" icon={ClipboardPaste} disabled={translation.busy || rewrite.busy} onClick={() => runTask(() => pasteToFrontmost(shownText, false), 'Couldn’t paste that')} />}
-      {onAskAbout && text && (
-        <IconButton
-          size={24}
-          label={attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this'}
-          icon={MessageCircleQuestion}
-          pressed={attached}
-          onClick={() => onAskAbout(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }))}
-        />
-      )}
-      {canOpen && <IconButton size={24} label="Open meeting" icon={ArrowUpRight} onClick={open} />}
-      <IconButton size={24} label={copyLabel} icon={Copy} disabled={translation.busy || rewrite.busy || (!image && !video && !text)} onClick={copy} />
-      {rewritable && <Button size="sm" variant="ghost" className="ev-rewrite-btn" aria-pressed={trayOpen} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
-      <Menu
-        align="end"
-        open={menuOpen}
-        onOpenChange={setMenuOpen}
-        trigger={<IconButton ref={moreButton} size={24} label="More" icon={MoreHorizontal} />}
-        items={[
-          { label: rec.favorite ? 'Remove from favorites' : 'Add to favorites', icon: Star,
-            onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
-          { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
-            onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
-          ...(text && !changed && editable
-            ? [{ label: written ? 'Edit note' : 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
-            : []),
-          ...(playable
-            ? [{
-                label: playing ? 'Pause' : 'Play audio',
-                icon: playing ? Pause : Play,
-                onSelect: () => void player.toggle(track),
-              }]
-            : []),
-          ...(brief && current.summary
-            ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
-                await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
-                flash('Copied');
-              }, 'Couldn’t copy that') }]
-            : []),
-          { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
-          'separator',
-          {
-            label: 'Move to Trash',
-            icon: Trash2,
-            tone: 'warn',
-            onSelect: () => runTask(async () => {
-              await deleteCapture(rec.id);
-              if (player.snapshot()?.id === rec.id) player.close();
-              flash('Moved to Trash');
-            }, 'Couldn’t delete that'),
-          },
-        ]}
-      />
+      {askable && <IconButton size={24} aria-label={`${askAction}: ${subject}`} label={askAction} icon={MessageCircleQuestion} pressed={attached} onClick={askAbout} />}
+      {readable && <IconButton size={24} aria-label={`Open: ${subject}`} label="Open" icon={BookOpen} onClick={read} />}
+      {canOpen && <IconButton size={24} aria-label={`Open meeting: ${subject}`} label="Open meeting" icon={ArrowUpRight} onClick={open} />}
+      <IconButton size={24} aria-label={`${copyLabel}: ${subject}`} label={copyLabel} icon={Copy} disabled={copyOff} onClick={copy} />
+      {rewritable && <Button size="sm" variant="ghost" className="ev-rewrite-btn" aria-pressed={trayOpen} aria-label={`Rewrite: ${subject}`} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
     </div>
+  );
+  // Always in view, with every action in it: nothing here is only for a pointer that happens to hover.
+  const moreMenu = (
+    <Menu
+      align="end"
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      trigger={<IconButton ref={moreButton} size={24} className="ev-rh-more" aria-label={`Actions: ${subject}`} label="Actions" icon={MoreHorizontal} />}
+      items={[
+        ...(readable ? [{ label: 'Open', icon: BookOpen, onSelect: read }] : []),
+        ...(canOpen ? [{ label: 'Open meeting', icon: ArrowUpRight, onSelect: open }] : []),
+        { label: copyLabel, icon: Copy, disabled: copyOff, onSelect: copy },
+        ...(askable ? [{ label: askAction, icon: MessageCircleQuestion, onSelect: askAbout }] : []),
+        ...(rewritable ? [{ label: trayOpen ? 'Close rewrite' : 'Rewrite', icon: PenLine, onSelect: toggleTray }] : []),
+        'separator',
+        { label: rec.favorite ? 'Remove from favorites' : 'Add to favorites', icon: Star,
+          onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
+        { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
+          onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
+        ...(text && !changed && editable
+          ? [{ label: written ? 'Edit note' : 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
+          : []),
+        ...(playable
+          ? [{
+              label: playing ? 'Pause' : 'Play audio',
+              icon: playing ? Pause : Play,
+              onSelect: () => void player.toggle(track),
+            }]
+          : []),
+        ...(brief && current.summary
+          ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
+              await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
+              flash('Copied');
+            }, 'Couldn’t copy that') }]
+          : []),
+        { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
+        'separator',
+        {
+          label: 'Move to Trash',
+          icon: Trash2,
+          tone: 'warn',
+          onSelect: () => runTask(async () => {
+            await deleteCapture(rec.id);
+            if (player.snapshot()?.id === rec.id) player.close();
+            flash('Moved to Trash');
+          }, 'Couldn’t delete that'),
+        },
+      ]}
+    />
+  );
+  const rowEnd = (
+    <span className="ev-rh-end">
+      {quickActions}
+      <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
+      {moreMenu}
+    </span>
   );
 
   const onCardClick = (e: React.MouseEvent<HTMLElement>) => {
@@ -661,8 +685,6 @@ const CaptureRow = memo(function CaptureRow({
     }
   };
 
-  const mediaTitle = rec.title && rec.title.trim() && rec.title.trim() !== kind.label ? rec.title.trim() : null;
-
   return (
     <article
       className="ev-row"
@@ -672,7 +694,8 @@ const CaptureRow = memo(function CaptureRow({
       data-selected={selected || undefined}
       data-media={image ? 'image' : undefined}
       data-kind={filterOf(rec)}
-      aria-label={`${kind.label}, ${timeOfDay(rec.startedAt)}`}
+      aria-label={[kind.label, subject === timeOfDay(rec.startedAt) ? null : subject, timeOfDay(rec.startedAt)].filter(Boolean).join(', ')}
+      aria-current={selected || undefined}
       onClick={onCardClick}
     >
       {image ? (
@@ -685,10 +708,7 @@ const CaptureRow = memo(function CaptureRow({
               {rec.pinned && <Pin size={12} aria-label="Pinned" />}
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
               {rec.device && <span className="ev-rh-device" title={`Captured on ${rec.device}`}>· {rec.device}</span>}
-              <span className="ev-rh-end">
-                <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
-                {actionControls}
-              </span>
+              {rowEnd}
             </header>
             <div className="ev-row-media-title" dir="auto">{mediaTitle ?? 'Screen capture'}</div>
           </div>
@@ -702,16 +722,14 @@ const CaptureRow = memo(function CaptureRow({
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
             {timed && <span>· {clock(rec.durationSec)}</span>}
             {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
+            {rec.savedBy && <span className="ev-rh-device" title={`Saved by ${rec.savedBy}`}>· Saved by {rec.savedBy}</span>}
             {rec.unsynced && <span className="ev-rh-unsynced" title={UNSYNCED_HINT}>· Not synced<span className="ev-visually-hidden">. {UNSYNCED_HINT}</span></span>}
-            <span className="ev-rh-end">
-              <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
-              {actionControls}
-            </span>
+            {rowEnd}
           </header>
           {title && (
             <h3 className="ev-row-title" dir="auto">
-              {canOpen
-                ? <button type="button" title="Open this meeting" onClick={open}><Highlighted text={title} query={query} /></button>
+              {canOpen || readable
+                ? <button type="button" title={canOpen ? 'Open this meeting' : 'Open to read'} onClick={canOpen ? open : read}><Highlighted text={title} query={query} /></button>
                 : <Highlighted text={title} query={query} />}
             </h3>
           )}
@@ -789,7 +807,6 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
         <span className="ev-rh-kind">{prompt.name}</span>
         <span>· /{prompt.slug}</span>
         <span className="ev-rh-end">
-          {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
           <div className="ev-actions-inline">
             <IconButton size={24} label="Paste at cursor" icon={ClipboardPaste} onClick={onPaste} />
             <IconButton size={24} label="Copy text" icon={Copy} onClick={() => runTask(async () => {
@@ -797,6 +814,7 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
               flash('Copied');
             }, 'Couldn’t copy that')} />
           </div>
+          {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
         </span>
       </header>
       <Body text={fillPrompt(prompt.body)} query={promptsOnly(query) ? query.trim().slice(1) : query} />
@@ -868,8 +886,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   openKey: number;
   /** An explicit search query routed from the floating command bar. */
   searchRequest?: { query: string; nonce: number } | null;
-  /** A finished capture to show: "Open" on its result. */
-  captureRequest?: { id: string; nonce: number } | null;
+  /** A capture to show: "Open" on its result opens it; one just saved here (`kind`, when known) is only selected. */
+  captureRequest?: { id: string; nonce: number; open: boolean; kind: 'notes' | null } | null;
   /** It is on screen, or the user moved on: asking again takes a new request. */
   onCaptureShown: () => void;
   /** Files or images were pasted into the search: they are saved at once. */
@@ -940,7 +958,7 @@ export const CaptureHistory = memo(function CaptureHistory({
   useEffect(() => {
     if (!captureRequest) return;
     setQuery('');
-    setFilter('all');
+    setFilter((current) => filterShowing(current, captureRequest.kind));
   }, [captureRequest]);
 
   // A search starting with "/" looks only for saved prompts, and only then does Return paste
@@ -978,6 +996,8 @@ export const CaptureHistory = memo(function CaptureHistory({
     return [{ label: 'Pinned', items: pinned }, ...groupByDay(visible.filter(row => !row.pinned), now)];
   }, [visible, now, filter, query]);
 
+  const openPlace = (place: (typeof PLACES)[number]) => runTask(() => showClipboard(place.view), `Couldn’t open ${place.label.toLowerCase()}`);
+
   const view = historyView(history.page, history.error, hasLive);
   const typed = query.trim() !== '';
   const searching = typed || filter !== 'all';
@@ -989,10 +1009,10 @@ export const CaptureHistory = memo(function CaptureHistory({
   }, [openKey]);
   // The capture "Open" asked for, once its row is here: it can land a moment after the panel.
   useEffect(() => {
-    if (!captureRequest || query || filter !== 'all') return;
+    if (!captureRequest || query || filter !== filterShowing(filter, captureRequest.kind)) return;
     if (!visible.some((rec) => rec.id === captureRequest.id)) return;
     setSelectedId(captureRequest.id);
-    setExpandedIds(new Set([captureRequest.id]));
+    if (captureRequest.open) setExpandedIds(new Set([captureRequest.id]));
     requestAnimationFrame(() => {
       scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(captureRequest.id)}"]`)?.scrollIntoView({ block: 'nearest' });
     });
@@ -1039,6 +1059,7 @@ export const CaptureHistory = memo(function CaptureHistory({
       )}
       {view !== 'empty' && (
         <div className="ev-search-wrap">
+          <div className="ev-search-row">
           <label
             className="ev-search-bar"
             data-active={typed}
@@ -1047,15 +1068,15 @@ export const CaptureHistory = memo(function CaptureHistory({
                 setSelectedId((prev) => prev ?? visible[0]?.id ?? null);
               }
             }}
-            title={prompts?.length ? 'Search captures (/), or start with / for prompts' : 'Search captures (/)'}
+            title={prompts?.length ? `${SEARCH_SCOPE[filter]} (/), or start with / for prompts` : `${SEARCH_SCOPE[filter]} (/)`}
           >
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
               ref={searchRef}
               type="search"
               value={query}
-              placeholder="Search your library"
-              aria-label="Search captures"
+              placeholder={SEARCH_SCOPE[filter]}
+              aria-label={SEARCH_SCOPE[filter]}
               onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
               onPaste={(e) => {
                 const text = e.clipboardData.getData('text/plain');
@@ -1098,8 +1119,26 @@ export const CaptureHistory = memo(function CaptureHistory({
               <Kbd keys="/" className="ev-search-hint" />
             )}
           </label>
+          {/* The other places things are kept: each opens in its own window. Named in full with
+              room for it, and behind one named button without: never as bare icons. */}
+          <span className="ev-places" role="group" aria-label="Other places on this computer">
+            {PLACES.map((place) => (
+              <button key={place.view} type="button" className="ev-place" title={place.title} onClick={() => openPlace(place)}>
+                <place.icon size={15} strokeWidth={1.75} aria-hidden />
+                {place.label}
+              </button>
+            ))}
+          </span>
+          <span className="ev-places-menu">
+            <Menu
+              align="end"
+              trigger={<button type="button" className="ev-place" title="Screenshots, clipboard and downloads">More <ChevronDown size={13} strokeWidth={2} aria-hidden /></button>}
+              items={PLACES.map((place) => ({ label: place.label, icon: place.icon, onSelect: () => openPlace(place) }))}
+            />
+          </span>
+          </div>
           <div className="ev-filters" role="group" aria-label="Show">
-            <IconButton label="Favorites" size={24} icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
+            <IconButton label="Favorites" icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
               onClick={() => { setFilter(filter === 'favorites' ? 'all' : 'favorites'); onCaptureShown(); }} />
             {FILTERS.map((f) => (
               <Chip
@@ -1114,16 +1153,6 @@ export const CaptureHistory = memo(function CaptureHistory({
                 {f.label}
               </Chip>
             ))}
-            {/* The other places things are kept: each opens in its own window. */}
-            <span className="ev-places" role="group" aria-label="Open">
-              {PLACES.map((place) => (
-                <button key={place.view} type="button" className="ev-place" title={place.title} aria-label={place.label}
-                  onClick={() => runTask(() => showClipboard(place.view), `Couldn’t open ${place.label.toLowerCase()}`)}>
-                  <place.icon size={13} strokeWidth={1.75} aria-hidden />
-                  <span className="ev-place-label">{place.label}</span>
-                </button>
-              ))}
-            </span>
           </div>
         </div>
       )}
@@ -1147,7 +1176,7 @@ export const CaptureHistory = memo(function CaptureHistory({
             if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
             if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
-            else if (e.key === 'Enter' && selectedId) { e.preventDefault(); activateSelected(); }
+            else if (e.key === 'Enter' && selectedId && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); activateSelected(); }
           }}
         >
           {promptHits.length > 0 && (

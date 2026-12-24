@@ -1,0 +1,160 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+/**
+ * The panel as someone sees it: every step aims at a point on the screen and
+ * types, the way a person or an agent working from screenshots does. A target
+ * that is hidden, covered or off the edge fails the test instead of being
+ * scrolled to or clicked through.
+ */
+async function press(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeVisible();
+  const box = (await target.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(box.x, 'on screen').toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, 'on screen').toBeLessThanOrEqual(view.width);
+  expect(box.y + box.height, 'on screen').toBeLessThanOrEqual(view.height);
+  expect(Math.min(box.width, box.height), 'big enough to hit').toBeGreaterThanOrEqual(24);
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  expect(await target.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point), 'not covered').toBe(true);
+  await page.mouse.click(point.x, point.y);
+}
+
+/** Puts words on the clipboard event a paste sends. */
+async function paste(page: Page, text: string): Promise<void> {
+  await page.evaluate((words) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', words);
+    document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+const tab = (page: Page, name: string) => page.getByRole('group', { name: 'Panel view' }).getByRole('button', { name });
+const filter = (page: Page, name: string) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name });
+const note = (page: Page) => page.getByRole('textbox', { name: 'New note, or paste or drop a file' });
+const row = (page: Page, name: string | RegExp) => page.getByRole('article', { name });
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/?mock');
+  await expect(row(page, /^Voice note, Remind me/)).toBeVisible();
+});
+
+test('every filter can be reached at the size the panel opens at, and says what search covers', async ({ page }) => {
+  const filters: [string, string][] = [
+    ['Voice', 'Search voice notes'], ['Meetings', 'Search meetings'], ['Screens', 'Search screens'],
+    ['Notes', 'Search notes'], ['Favorites', 'Search favorites'], ['All', 'Search all captures'],
+  ];
+  for (const [name, scope] of filters) {
+    await press(page, filter(page, name));
+    await expect(filter(page, name)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByPlaceholder(scope)).toBeVisible();
+  }
+});
+
+test('the recording project is named as a destination, not a filter', async ({ page }) => {
+  await expect(page.getByText('Record to')).toBeVisible();
+  await press(page, page.getByRole('button', { name: /^Record to: / }));
+  await expect(page.getByText('Doesn’t filter the library', { exact: false })).toBeVisible();
+});
+
+test('a saved note shows itself past a filter that would hide it', async ({ page }) => {
+  await press(page, filter(page, 'Meetings'));
+  await expect(row(page, /^Voice note/)).toHaveCount(0);
+  await press(page, note(page));
+  await page.keyboard.type('Order more labels');
+  await press(page, page.getByRole('button', { name: 'Save note' }));
+  await expect(row(page, /^Note, Order more labels/)).toBeInViewport();
+  await expect(row(page, /^Note, Order more labels/)).toHaveAttribute('aria-current', 'true');
+  await expect(filter(page, 'All')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the Notes filter stays on when a note is saved under it', async ({ page }) => {
+  await press(page, filter(page, 'Notes'));
+  await press(page, note(page));
+  await page.keyboard.type('Order more labels');
+  await page.keyboard.press('Enter');
+  await expect(row(page, /^Note, Order more labels/)).toBeInViewport();
+  await expect(filter(page, 'Notes')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a long paste shows its words before it is saved, and Esc keeps it', async ({ page }) => {
+  await press(page, note(page));
+  await paste(page, Array.from({ length: 20 }, (_, i) => `Step ${i + 1} of the plan`).join('\n'));
+  await expect(page.getByText('Step 1 of the plan')).toBeVisible();
+  await expect(page.getByText('20 lines', { exact: false })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Step 1 of the plan')).toBeVisible();
+  await press(page, page.getByRole('button', { name: /^Edit the pasted text/ }));
+  await expect(note(page)).toHaveValue(/^Step 1 of the plan\n/);
+});
+
+test('a screen context never traps the panel, and waits with what was written on it', async ({ page }) => {
+  await press(page, page.getByRole('button', { name: /^Context/ }));
+  const context = page.getByRole('region', { name: 'Screen context' });
+  await expect(context).toBeVisible();
+  await page.keyboard.type('Compare the plans');
+  await expect(context.getByRole('button', { name: 'Copy for agent' })).toBeInViewport({ ratio: 1 });
+  await press(page, tab(page, 'Ask Eavesy'));
+  await expect(context).toBeHidden();
+  await expect(tab(page, 'Ask Eavesy')).toHaveAttribute('aria-pressed', 'true');
+  await press(page, tab(page, 'Library'));
+  await press(page, page.getByRole('button', { name: 'Continue' }));
+  await expect(context.getByRole('textbox')).toHaveValue('Compare the plans');
+  // With words on it Esc only steps back.
+  await page.keyboard.press('Escape');
+  await expect(context).toBeHidden();
+  await press(page, page.getByRole('button', { name: 'Discard' }));
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+});
+
+test('Esc drops a screen context nothing was written on', async ({ page }) => {
+  await press(page, page.getByRole('button', { name: /^Context/ }));
+  await expect(page.getByRole('region', { name: 'Screen context' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tab(page, 'Library')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
+});
+
+test('a capture’s actions are in view without hovering, and its times line up', async ({ page }) => {
+  const times = await page.locator('.ev-row .ev-rh-time').evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().right)));
+  expect(times.length).toBeGreaterThan(3);
+  expect(new Set(times).size).toBe(1);
+  await press(page, filter(page, 'Notes'));
+  await expect(page.getByText('Saved by Claude Code')).toBeVisible();
+  await press(page, page.getByRole('button', { name: 'Actions: Handoff: onboarding email' }));
+  await press(page, page.getByRole('menuitem', { name: 'Open' }));
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('no two controls in the library share a name', async ({ page }) => {
+  const names = await page.getByRole('button').evaluateAll((nodes) => nodes
+    .filter((node) => node.checkVisibility())
+    .map((node) => (node.getAttribute('aria-label') ?? node.textContent ?? '').trim()));
+  expect(names.filter((name) => !name)).toEqual([]);
+  expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([]);
+});
+
+test('agent sessions open from the title bar', async ({ page }) => {
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    core.invoke = (name, args) => { if (name === 'toggle_overview') document.title = 'sessions opened'; return invoke(name, args); };
+  });
+  await expect(page.getByText('Agents', { exact: true })).toBeVisible();
+  await press(page, page.getByRole('button', { name: 'Agent sessions' }));
+  await expect(page).toHaveTitle('sessions opened');
+});
+
+test('the clipboard, screenshots and downloads window leads back to the library', async ({ page }) => {
+  await page.goto('/clipboard.html?mock&view=screenshots');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    const calls: string[] = [];
+    core.invoke = (name, args) => { if (name === 'show_launcher' || name === 'hide_clipboard') { calls.push(name); document.title = calls.join(','); } return invoke(name, args); };
+  });
+  await press(page, page.getByRole('button', { name: 'Library' }));
+  await expect(page).toHaveTitle('show_launcher,hide_clipboard');
+});

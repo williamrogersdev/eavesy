@@ -63,12 +63,21 @@ export function enterGoes({ pastedIn, askAlways }: { pastedIn: boolean; askAlway
 }
 
 const LINE = 20;
-/** Pasted text longer than this is shown as a collapsed block instead of raw lines. */
+/** Pasted text longer than this is shown by its first lines instead of filling the field. */
 const COLLAPSE_CHARS = 280;
 const COLLAPSE_LINES = 6;
 
 export function shouldCollapse(text: string): boolean {
   return text.length > COLLAPSE_CHARS || text.split('\n').length > COLLAPSE_LINES;
+}
+
+/** Enough of a paste to fill the lines the bar shows of it. */
+const PASTE_PREVIEW_CHARS = 400;
+
+/** How much was pasted: "24 lines · 1,302 characters". */
+export function pasteSize(text: string): string {
+  const lines = text.split('\n').length;
+  return `${lines} ${lines === 1 ? 'line' : 'lines'} · ${text.length.toLocaleString()} ${text.length === 1 ? 'character' : 'characters'}`;
 }
 
 export function noteText(draft: string, pasted: string | null): string {
@@ -219,10 +228,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       void save();
     } else if (e.key === 'Escape') {
       if (draft || pasted) {
+        // Steps out of the field and keeps the words: nothing written is lost to a key.
         e.preventDefault();
         e.stopPropagation();
-        setDraft('');
-        setPasted(null);
+        fieldRef.current?.blur();
       } else {
         fieldRef.current?.blur();
         onEscapeEmpty?.();
@@ -247,7 +256,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   };
 
-  const lineCount = pasted ? pasted.split('\n').length : 0;
+  const pastedSize = pasted ? pasteSize(pasted) : '';
 
   const addButton = saved ? (
     <span className="ev-ib" aria-hidden><Mascot state="happy" size={20} /></span>
@@ -285,13 +294,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             type="button"
             className="ev-composer-pasted-open"
             title="Edit the pasted text"
+            aria-label={`Edit the pasted text, ${pastedSize}`}
             onClick={() => {
               setDraft((d) => noteText(d, pasted));
               setPasted(null);
               requestAnimationFrame(() => fieldRef.current?.focus());
             }}
           >
-            Pasted text · {lineCount} {lineCount === 1 ? 'line' : 'lines'} · {pasted.length.toLocaleString()} characters
+            <span className="ev-composer-pasted-words" dir="auto">{pasted.trim().slice(0, PASTE_PREVIEW_CHARS)}</span>
+            <span className="ev-composer-pasted-size">{pastedSize} · <span className="ev-composer-pasted-edit">Edit</span></span>
           </button>
           <IconButton size={24} label="Remove pasted text" icon={X} onClick={() => setPasted(null)} />
         </div>

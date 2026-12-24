@@ -55,6 +55,7 @@ export function TitleBar({
   onTabChange,
   waitingCount = 0,
   onOpenSessions,
+  sessionsHotkey = '',
 }: {
   /** First-run setup is showing: no update pill or sign-in button. */
   setup: boolean;
@@ -69,7 +70,10 @@ export function TitleBar({
   activeTab?: 'captures' | 'ask';
   onTabChange?: (tab: 'captures' | 'ask') => void;
   waitingCount?: number;
+  /** Opens the Agent sessions window. */
   onOpenSessions?: () => void;
+  /** Its shortcut as shown, for the tooltip. */
+  sessionsHotkey?: string;
 }) {
   const folderItem: MenuItem = {
     label: 'Open ~/Eavesy folder',
@@ -77,6 +81,9 @@ export function TitleBar({
     onSelect: () => runTask(openRecordingsFolder, 'Couldn’t open your Eavesy folder'),
   };
   const settingsItem: MenuItem = { label: 'Settings', icon: Settings, kbd: '⌘,', onSelect: goSettings };
+  const sessionsItem: MenuItem[] = !setup && onOpenSessions
+    ? [{ label: 'Agent sessions', icon: Layers, kbd: sessionsHotkey || undefined, onSelect: onOpenSessions }]
+    : [];
   const machineItem: MenuItem = {
     label: 'Clean up this Mac',
     icon: Laptop,
@@ -125,12 +132,17 @@ export function TitleBar({
       )}
       <div data-tauri-drag-region className="ev-tb-end">
         {!setup && onOpenSessions && (
-          <IconButton
-            label="Sessions and activity"
+          <Button
+            size="sm"
+            variant="quiet"
             icon={Layers}
-            title="Sessions & activity (⌥⇧O)"
+            className="ev-tb-agents"
+            aria-label="Agent sessions"
+            title={`Agent sessions${sessionsHotkey ? ` (${sessionsHotkey})` : ''}`}
             onClick={onOpenSessions}
-          />
+          >
+            <span className="ev-tb-agents-label">Agents</span>
+          </Button>
         )}
         {!setup && <UpdateButton runTask={runTask} />}
         {!setup && account === null && (
@@ -156,12 +168,13 @@ export function TitleBar({
           ) : undefined}
           items={account ? [
             settingsItem,
+            ...sessionsItem,
             machineItem,
             { label: 'Open eavesy.com', icon: Globe, onSelect: () => runTask(openWebApp, 'Couldn’t open the web app') },
             folderItem,
             'separator',
             { label: 'Sign out', icon: LogOut, tone: 'warn', onSelect: disconnect },
-          ] : [settingsItem, machineItem, folderItem]}
+          ] : [settingsItem, ...sessionsItem, machineItem, folderItem]}
         />
       </div>
     </div>

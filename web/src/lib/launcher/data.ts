@@ -22,12 +22,13 @@ function normalize(value: unknown): Recording | null {
     hasAudio: booleanValue(value.has_audio) ?? booleanValue(value.hasAudio) ?? false,
     hasVideo: booleanValue(value.has_video) ?? booleanValue(value.hasVideo) ?? false,
     device: optionalString(value.device),
+    savedBy: optionalString(value.saved_by),
     ...(value.unsynced === true ? { unsynced: true } : {}),
   };
 }
 
 function normalizeSource(value: unknown): Recording['source'] {
-  if (value === 'system' || value === 'mic' || value === 'both' || value === 'dictation' || value === 'upload' || value === 'screen' || value === 'screenshot' || value === 'note' || value === 'image') return value;
+  if (value === 'system' || value === 'mic' || value === 'both' || value === 'dictation' || value === 'upload' || value === 'screen' || value === 'screenshot' || value === 'context_snapshot' || value === 'note' || value === 'image') return value;
   if (value === 'import') return 'upload';
   if (value === 'mixed') return 'both';
   if (value === 'desktop') return 'both';

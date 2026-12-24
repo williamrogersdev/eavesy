@@ -49,6 +49,7 @@ run_web() {
   step "web lint" in_dir web bun run lint
   step "web unit tests" in_dir web bun test src
   step "worker tests (Miniflare)" in_dir web bun run test:workers
+  step "panel tests (Chrome)" in_dir web bun run test:launcher
   step "two-track bench" in_dir web bun bench/score.ts --check
   step "processing worker" in_dir workers/processing sh -c "bun run typecheck && bunx wrangler deploy --dry-run --outdir '$TMP/p'"
   step "mcp worker" in_dir workers/mcp sh -c "bun run typecheck && bunx wrangler deploy --dry-run --outdir '$TMP/m'"

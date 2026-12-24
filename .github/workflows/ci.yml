@@ -53,6 +53,8 @@ jobs:
             [[ "$f" != */* && "$f" == *.md ]] && continue
             case "$f" in
               .github/workflows/ci.yml) web=true; desktop=true; mobile=true ;;
+              # The panel's page, which the web job's panel tests run.
+              desktop/launcher-ui/*) web=true; desktop=true ;;
               desktop/*) desktop=true ;;
               mobile/*) mobile=true ;;
               docs/*|packaging/*|plugins/*|LICENSE|NOTICE) ;;
@@ -81,6 +83,7 @@ jobs:
           (cd workers/mcp && bun install --frozen-lockfile)
           (cd workers/meeting-bot && bun install --frozen-lockfile)
           (cd cli && bun install --frozen-lockfile)
+          (cd desktop/launcher-ui && bun install --frozen-lockfile)
       - name: Verify offline cloud computer and cold restore
         run: |
           bash web/computer/test.sh
@@ -130,6 +133,10 @@ jobs:
       - name: Worker tests
         working-directory: web
         run: bun run test:workers
+      # Points and types at the desktop panel in the runner's own Chrome.
+      - name: Panel tests
+        working-directory: web
+        run: bun run test:launcher
       - name: CLI
         working-directory: cli
         run: |
