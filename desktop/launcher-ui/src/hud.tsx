@@ -21,6 +21,7 @@ import { changeOutcome, needsRewrite, PLAIN, toneRow, type TonePick, type Writte
 import { findLanguages, loadRecentLanguages, rememberLanguage, saveRecentLanguages } from './hud-language';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 type Phase = 'idle' | 'saved' | 'recording' | 'transcribing' | 'done' | 'failed' | 'prompt';
 
@@ -1541,12 +1542,12 @@ function Hud() {
   const languageFinder = (
     <div className="ctl-finder">
       <input
+        {...AS_TYPED}
         autoFocus
         className="ctl-find"
         type="search"
         aria-label="Search languages"
         placeholder="Search languages"
-        spellCheck={false}
         value={languageQuery}
         role="combobox"
         aria-expanded

@@ -51,6 +51,9 @@ describe('history model', () => {
       { text: 'Invoice', hit: true },
       { text: ' today', hit: false },
     ]);
+    // Search finds words that stand apart, so each is marked; together they are one.
+    expect(highlightParts('Notes on the pump', 'pump note').filter((part) => part.hit).map((part) => part.text)).toEqual(['Note', 'pump']);
+    expect(highlightParts('The pump note', 'pump note').filter((part) => part.hit).map((part) => part.text)).toEqual(['pump note']);
     expect(highlightParts('a+b', '+')).toEqual([{ text: 'a', hit: false }, { text: '+', hit: true }, { text: 'b', hit: false }]);
   });
 

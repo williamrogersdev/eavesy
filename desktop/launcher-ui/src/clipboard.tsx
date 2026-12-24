@@ -50,6 +50,7 @@ import {
 } from './clipboard-model';
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 if (import.meta.env.DEV) {
   const { installDevMock } = await import('./dev-mock');
@@ -463,13 +464,13 @@ function ClipboardPanel() {
         <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-clip-back" title={`Back to your library (${ON_LINUX ? 'Ctrl+1' : '⌘1'})`} onClick={toLibrary}>Library</Button>
         <Search size={16} strokeWidth={1.75} aria-hidden className="ev-clip-search-icon" />
         <input
+          {...AS_TYPED}
           ref={input}
           className="ev-clip-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={searchPlaceholder}
           aria-label={searchLabel}
-          spellCheck={false}
           autoComplete="off"
         />
         <Segmented value={view} onChange={(next) => { setView(next); input.current?.focus(); }} options={VIEWS} size="sm" label="View" />

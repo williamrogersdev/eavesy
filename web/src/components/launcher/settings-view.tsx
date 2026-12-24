@@ -66,6 +66,7 @@ import { ConnectionsSettings } from './connections-settings';
 import { MachineSettings } from './machine-settings';
 import { PromptsSettings } from './prompts-settings';
 import { useSavedPrompts } from './use-saved-prompts';
+import { AS_TYPED } from '@/lib/as-typed';
 
 export type AccountState = AccountInfo | null | undefined;
 
@@ -686,6 +687,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
           <label className="ev-settings-search">
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
+              {...AS_TYPED}
               ref={searchRef}
               type="search"
               placeholder="Search settings"
@@ -863,7 +865,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
               hint="What you copy is kept on this Mac for 90 days, so you can paste it again. It never leaves this Mac, and passwords copied from a password manager are skipped."
             />
             {settings && <Row label="Skip copies while these apps are active" hint="Enter app names separated by commas. Unknown or changing focus can skip copies. Rapid switches can still be missed. Turn history off for sensitive work.">
-              <label className="ev-kb-search"><input aria-label="Excluded clipboard apps" placeholder="Mail, Messages"
+              <label className="ev-kb-search"><input {...AS_TYPED} aria-label="Excluded clipboard apps" placeholder="Mail, Messages"
                 value={excluded ?? settings.clipboard_exclusions?.join(', ') ?? ''} onChange={event => setExcluded(event.target.value)} disabled={clipsBusy} /></label>
               <Button size="sm" disabled={excluded === null || clipsBusy} onClick={() => {
                 setClipsBusy(true);

@@ -346,7 +346,13 @@ fixed: voice `AudioLines`, meeting `Users`, screenshot `Camera`, video
 `Clapperboard`, note `StickyNote`, image `Image`. Never use a microphone or
 robot glyph to stand for Eavesy itself.
 
-## 5. Layouts (panel 420 × 620, gutter 14)
+## 5. Layouts (panel 420 × 700, gutter 14)
+
+The panel opens at 420 × 700, tall enough for about three captures, shortened to
+clear the edges of a small screen. A size the person drags it to is kept.
+It goes no smaller than 420 × 440, where every filter is still readable and one
+capture is whole.
+`⌘K` shows the picked capture's actions.
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -886,7 +892,7 @@ Keys:
 | Enter | Run the selected result; ⌘Enter pastes it where it applies |
 | Tab | Open the selected result's actions (same as ⌘K) |
 | Tab or ⇧Tab in actions, Esc | Back to the search box |
-| Esc | Clear the text, then leave note mode, then close |
+| Esc | Clear the search, then close. A quick note with words on it closes and keeps them for the next one; an empty one goes back to the search |
 | ⌘, | Settings |
 
 Focus stays in the search box; results are a listbox it points to

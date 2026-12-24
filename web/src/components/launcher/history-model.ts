@@ -127,11 +127,15 @@ export function groupByDay(recordings: Recording[], now: number): DayGroup[] {
 export function highlightParts(text: string, query: string): { text: string; hit: boolean }[] {
   const q = query.trim();
   if (!q) return [{ text, hit: false }];
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The words as typed, or each of them where they don't stand together: search finds those too.
+  const words = text.toLowerCase().includes(q.toLowerCase()) ? [q] : q.split(/\s+/);
+  const wanted = new Set(words.map((word) => word.toLowerCase()));
+  // Longest first, so "note" never cuts "notes" short.
+  const escaped = [...wanted].sort((a, b) => b.length - a.length).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return text
-    .split(new RegExp(`(${escaped})`, 'gi'))
+    .split(new RegExp(`(${escaped.join('|')})`, 'gi'))
     .filter((part) => part !== '')
-    .map((part) => ({ text: part, hit: part.toLowerCase() === q.toLowerCase() }));
+    .map((part) => ({ text: part, hit: wanted.has(part.toLowerCase()) }));
 }
 
 export function clock(sec: number): string {

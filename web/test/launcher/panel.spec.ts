@@ -8,14 +8,18 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  */
 async function press(page: Page, target: Locator): Promise<void> {
   await expect(target).toBeVisible();
-  const box = (await target.boundingBox())!;
   const view = page.viewportSize()!;
-  expect(box.x, 'on screen').toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width, 'on screen').toBeLessThanOrEqual(view.width);
-  expect(box.y + box.height, 'on screen').toBeLessThanOrEqual(view.height);
-  expect(Math.min(box.width, box.height), 'big enough to hit').toBeGreaterThanOrEqual(24);
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  expect(await target.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point), 'not covered').toBe(true);
+  let point = { x: 0, y: 0 };
+  // Measured until it holds still: a scroll lands a frame or two after the wheel.
+  await expect(async () => {
+    const box = (await target.boundingBox())!;
+    expect(box.x, 'on screen').toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, 'on screen').toBeLessThanOrEqual(view.width);
+    expect(box.y + box.height, 'on screen').toBeLessThanOrEqual(view.height);
+    expect(Math.min(box.width, box.height), 'big enough to hit').toBeGreaterThanOrEqual(24);
+    point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    expect(await target.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point), 'not covered').toBe(true);
+  }).toPass({ timeout: 2_000 });
   await page.mouse.click(point.x, point.y);
 }
 
@@ -135,7 +139,7 @@ test('a capture’s actions are in view without hovering, and its times line up'
   expect(new Set(times).size).toBe(1);
   await press(page, filter(page, 'Notes'));
   await expect(page.getByText('Saved by Claude Code')).toBeVisible();
-  // At the opening height a second capture starts under the note bar: scrolled to, as anyone would.
+  // In a short panel a second capture starts under the note bar: scrolled to, as anyone would.
   await page.locator('.ev-scroll').hover();
   await page.mouse.wheel(0, 400);
   await press(page, page.getByRole('button', { name: 'Actions: Handoff: onboarding email' }));
@@ -237,6 +241,16 @@ test('↓ and Enter pressed before the results are here wait for them, and never
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('↓ then ↑ before the results are here picks the first one, as it does on a loaded list', async ({ page }) => {
+  await slowLists(page, 500);
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByText('Searching for “onboarding”…')).toBeVisible();
+  await expect(page.locator('.ev-row').first()).toHaveAttribute('aria-current', 'true');
+});
+
 test('a pick the filter hides is let go, and the line never offers to open nothing', async ({ page }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('onboarding');
@@ -247,6 +261,65 @@ test('a pick the filter hides is let go, and the line never offers to open nothi
   await press(page, filter(page, 'Notes'));
   await expect(status).toContainText('2 results');
   await expect(status).toContainText('to pick one');
+});
+
+test('the panel opens with several captures in view', async ({ page }, info) => {
+  test.skip(info.project.name !== 'opening size', 'only at the size it opens at');
+  for (const kept of await page.locator('.ev-row').all().then((rows) => rows.slice(0, 3))) await expect(kept).toBeInViewport({ ratio: 1 });
+  const third = (await page.locator('.ev-row').nth(2).boundingBox())!;
+  expect(third.y + third.height).toBeLessThanOrEqual((await note(page).boundingBox())!.y);
+});
+
+test('the picked capture’s actions open from the keyboard', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('handoff');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Handoff: onboarding email' })).toBeVisible();
+});
+
+test('moving through results keeps the line above them whole', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  const status = page.getByRole('status').filter({ hasText: 'onboarding' });
+  await expect(status).toContainText('3 results');
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect(status).toContainText('to open');
+    await expect(status).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('a capture opened from a search opens at its first match, and says when only the title has it', async ({ page }) => {
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: { query?: string }) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    core.invoke = async (name, args) => {
+      const answer = await invoke(name, args);
+      const items = (answer as { items?: { source?: string; title?: string; transcript?: string }[] } | null)?.items;
+      if (name === 'list_recordings' && items) for (const item of items) {
+        if (item.title === 'Handoff: onboarding email') item.transcript = [...Array.from({ length: 80 }, (_, i) => `Line ${i + 1}.`), 'The onboarding deck.', ...Array.from({ length: 80 }, (_, i) => `Line ${i + 90}.`)].join('\n\n');
+      }
+      return answer;
+    };
+  });
+  const reader = page.getByRole('dialog');
+  await page.keyboard.press('/');
+  await page.keyboard.type('handoff');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(reader.getByRole('button', { name: 'Only in the title' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reader).toHaveCount(0);
+  await page.keyboard.type(' onboarding');
+  await expect(page.getByRole('status').filter({ hasText: 'handoff onboarding' })).toContainText('1 result');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(reader.getByRole('button', { name: '1 / 1' })).toBeVisible();
+  await expect(reader.locator('.ev-reader-text mark')).toBeInViewport({ ratio: 1 });
 });
 
 test('a search that fails claims no results', async ({ page }) => {
@@ -268,7 +341,8 @@ test('a second screen context keeps the first one and what was written on it', a
   await page.keyboard.type('Compare the plans');
   await page.keyboard.press('Escape');
   await press(page, page.getByRole('button', { name: /^Context/ }));
-  await expect(context.getByRole('textbox')).toHaveValue('');
+  // Named by its own label, with the first one still in the page behind it.
+  await expect(context.getByRole('textbox', { name: 'Note or instruction for AI agent' })).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(note(page)).toBeFocused();
   // Nothing was written on the second, so only the first still waits.

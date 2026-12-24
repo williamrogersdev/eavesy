@@ -36,7 +36,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   captureMediaUrl, markRecording, saveNoteEdit,
@@ -94,6 +94,7 @@ import { wordsOverFiles } from './pasted-note';
 import { FN } from './shortcut-keys';
 import type { Flash, RunTask } from './types';
 import { Bubble, Button, Chip, IconButton, Kbd, Mascot, Menu } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 /** Attach a capture to the next question (or take it off): `load` reads its whole text. */
 export type AskAbout = (id: string, load: () => Promise<AskCapture>) => void;
@@ -438,6 +439,7 @@ const CaptureRow = memo(function CaptureRow({
   onAskAbout,
   flags = NO_FLAGS,
   onResolveFlags,
+  menuRequest = 0,
 }: {
   rec: Recording;
   player: Playback;
@@ -457,8 +459,11 @@ const CaptureRow = memo(function CaptureRow({
   /** What agents flagged in it over MCP and the user hasn't dealt with. */
   flags?: readonly AgentFeedback[];
   onResolveFlags?: ResolveFlags;
+  /** Changes each time ⌘K asks for this row's actions; 0 until then. */
+  menuRequest?: number;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { if (menuRequest) setMenuOpen(true); }, [menuRequest]);
   const [editing, setEditing] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
@@ -621,7 +626,7 @@ const CaptureRow = memo(function CaptureRow({
       align="end"
       open={menuOpen}
       onOpenChange={setMenuOpen}
-      trigger={<IconButton ref={moreButton} size={24} className="ev-rh-more" aria-label={`Actions: ${subject}`} label="Actions" icon={MoreHorizontal} />}
+      trigger={<IconButton ref={moreButton} size={24} className="ev-rh-more" aria-label={`Actions: ${subject}`} label="Actions (⌘K on the picked capture)" icon={MoreHorizontal} />}
       items={[
         ...(readable ? [{ label: 'Open', icon: BookOpen, onSelect: read }] : []),
         ...(canOpen ? [{ label: 'Open meeting', icon: ArrowUpRight, onSelect: open }] : []),
@@ -824,6 +829,9 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
   );
 }
 
+/** The row an arrow lands on: from none (-1), the first going down and the last going up. */
+const stepRow = (at: number, delta: 1 | -1, count: number) =>
+  at === -1 ? (delta > 0 ? 0 : count - 1) : Math.max(0, Math.min(count - 1, at + delta));
 const NO_ROWS: Recording[] = [];
 /** Kept outside the library, one click away from it. */
 const PLACES: { view: 'screenshots' | 'clipboard' | 'downloads'; label: string; title: string; icon: LucideIcon }[] = [
@@ -1026,9 +1034,7 @@ export const CaptureHistory = memo(function CaptureHistory({
   const picked = pickedRow?.id ?? null;
   const moveSelection = useCallback((delta: 1 | -1) => {
     if (!visible.length) return;
-    const currentIdx = picked ? visible.findIndex((r) => r.id === picked) : -1;
-    const nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : visible.length - 1) : Math.max(0, Math.min(visible.length - 1, currentIdx + delta));
-    const nextRec = visible[nextIdx];
+    const nextRec = visible[stepRow(picked ? visible.findIndex((r) => r.id === picked) : -1, delta, visible.length)];
     if (nextRec) pick(nextRec.id);
   }, [visible, picked, pick]);
   const activate = useCallback((id: string) => {
@@ -1044,23 +1050,31 @@ export const CaptureHistory = memo(function CaptureHistory({
 
   // Arrows and Return act on the rows that answer the search and filter in use. Pressed before
   // those rows are here, they wait for them, so they never land on a row from the list before.
-  const queued = useRef({ steps: 0, open: false });
-  const forget = useCallback(() => { queued.current = { steps: 0, open: false }; }, []);
+  const queued = useRef<{ arrows: (1 | -1)[]; open: boolean }>({ arrows: [], open: false });
+  const forget = useCallback(() => { queued.current = { arrows: [], open: false }; }, []);
   useEffect(forget, [query, filter, openKey, forget]);
+  const [menuFor, setMenuFor] = useState({ id: '', nonce: 0 });
+  /** ⌘K: the picked capture's actions, without tabbing to its ⋯ button. */
+  const onActionsKey = useCallback((e: ReactKeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k' || !picked) return;
+    e.preventDefault();
+    setMenuFor((last) => ({ id: picked, nonce: last.nonce + 1 }));
+  }, [picked]);
   const searchNow = history.searchNow;
   const onArrow = useCallback((delta: 1 | -1) => {
     if (history.settled) { moveSelection(delta); return; }
-    queued.current.steps += delta;
+    queued.current.arrows.push(delta);
     searchNow();
   }, [history.settled, moveSelection, searchNow]);
   const onReturn = useCallback(() => {
     if (picked) activate(picked);
     else if (!history.settled) {
-      if (queued.current.steps !== 0) queued.current.open = true;
+      if (queued.current.arrows.length) queued.current.open = true;
       searchNow();
     }
   }, [picked, activate, history.settled, searchNow]);
-  useEffect(() => {
+  // Before the rows are painted, so a Return right after them already finds the pick made.
+  useLayoutEffect(() => {
     if (history.failed) { forget(); return; }
     if (!history.settled) return;
     // A pick or an open capture that is not in these rows is let go, or it would come back by itself.
@@ -1069,10 +1083,10 @@ export const CaptureHistory = memo(function CaptureHistory({
       const kept = [...ids].filter((id) => visible.some((rec) => rec.id === id));
       return kept.length === ids.size ? ids : new Set(kept);
     });
-    const { steps, open } = queued.current;
-    if (steps === 0) return;
+    const { arrows, open } = queued.current;
+    if (!arrows.length) return;
     forget();
-    const rec = visible[Math.max(0, Math.min(visible.length - 1, steps > 0 ? steps - 1 : visible.length + steps))];
+    const rec = visible[arrows.reduce<number>((at, delta) => stepRow(at, delta, visible.length), -1)];
     if (!rec) return;
     pick(rec.id);
     if (open) activate(rec.id);
@@ -1096,6 +1110,7 @@ export const CaptureHistory = memo(function CaptureHistory({
           >
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
+              {...AS_TYPED}
               ref={searchRef}
               type="search"
               value={query}
@@ -1110,6 +1125,7 @@ export const CaptureHistory = memo(function CaptureHistory({
                 }
               }}
               onKeyDown={(e) => {
+                onActionsKey(e);
                 if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) pastePrompt(promptHits[0]);
@@ -1193,6 +1209,14 @@ export const CaptureHistory = memo(function CaptureHistory({
           </div>
         </div>
       )}
+      {/* Above the list, not in it, so moving through the results never scrolls it away. */}
+      {typed && !onlyPrompts && !history.failed && (
+        <p className="ev-search-status" role="status">
+          <span>{searchStatus({ query, searching: !history.settled, count: visible.length, more: history.page?.nextOffset != null })}</span>
+          {history.settled && visible.length > 0 && !picked && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
+          {pickedRow && <span className="ev-search-how"><Kbd keys="↩" /> to open<span className="sr-only"> {pickedRow.title || kindLabel(pickedRow)}</span></span>}
+        </p>
+      )}
       <MiniPlayer player={player} />
       {view === 'empty' ? (
         <div className="ev-empty">
@@ -1211,19 +1235,13 @@ export const CaptureHistory = memo(function CaptureHistory({
           aria-busy={view === 'loading' || history.loading || undefined}
           data-searching={(typed && !onlyPrompts && !history.settled) || undefined}
           onKeyDown={(e) => {
-            if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
+            if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
+            onActionsKey(e);
             if (e.key === 'ArrowDown') { e.preventDefault(); onArrow(1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); onArrow(-1); }
             else if (e.key === 'Enter' && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); onReturn(); }
           }}
         >
-          {typed && !onlyPrompts && !history.failed && (
-            <p className="ev-search-status" role="status">
-              <span>{searchStatus({ query, searching: !history.settled, count: visible.length, more: history.page?.nextOffset != null })}</span>
-              {history.settled && visible.length > 0 && !picked && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
-              {pickedRow && <span className="ev-search-how"><Kbd keys="↩" /> to open<span className="sr-only"> {pickedRow.title || kindLabel(pickedRow)}</span></span>}
-            </p>
-          )}
           {promptHits.length > 0 && (
             <section className="ev-group" aria-label="Prompts">
               <h2 className="ev-gh">Prompts</h2>
@@ -1253,6 +1271,7 @@ export const CaptureHistory = memo(function CaptureHistory({
                     onAskAbout={onAskAbout}
                     flags={flagsById.get(rec.id)}
                     onResolveFlags={resolveFlags}
+                    menuRequest={menuFor.id === rec.id ? menuFor.nonce : 0}
                   />
                 </div>
               ))}

@@ -16,9 +16,9 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    // DEFAULT_SIZE in desktop/src-tauri/src/panel.rs, and the panel pulled taller.
-    { name: 'opening size', use: { viewport: { width: 420, height: 440 } } },
-    { name: 'taller', use: { viewport: { width: 420, height: 620 } } },
+    // DEFAULT_SIZE in desktop/src-tauri/src/panel.rs, and the panel made short.
+    { name: 'opening size', use: { viewport: { width: 420, height: 700 } } },
+    { name: 'short', use: { viewport: { width: 420, height: 440 } } },
   ],
   webServer: {
     command: 'bunx vite --host 127.0.0.1 --port 1421 --strictPort',

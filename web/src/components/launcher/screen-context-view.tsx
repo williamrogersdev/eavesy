@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronLeft, ClipboardPaste, Copy, Globe, Monitor, Save, ShieldAlert } from 'lucide-react';
 import {
   copyText,
@@ -33,6 +33,7 @@ export function ScreenContextView({
   /** Whether there are words on it that leaving must keep. */
   onWrote: (wrote: boolean) => void;
 }) {
+  const noteId = useId();
   const [note, setNote] = useState(draft.voice_note ?? '');
   const [included, setIncluded] = useState<number[]>([]);
   const references = draft.references ?? [];
@@ -193,11 +194,11 @@ export function ScreenContextView({
       )}
 
       <div>
-        <label htmlFor="ev-screen-context-note" className="sr-only">
+        <label htmlFor={noteId} className="sr-only">
           Note or instruction for AI agent
         </label>
         <textarea
-          id="ev-screen-context-note"
+          id={noteId}
           ref={noteRef}
           rows={draft.voice_note ? 5 : 2}
           value={note}

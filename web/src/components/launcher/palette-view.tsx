@@ -18,6 +18,7 @@ import { type Action, type BeginRecording, type Flash, type Item, type RunTask }
 import { downloadMarkdown } from './format';
 import { Preview, RecordButton, Row, SectionLabel, ToolbarBtn } from './palette-parts';
 import { ActionsMenu } from './actions-menu';
+import { AS_TYPED } from '@/lib/as-typed';
 
 export function PaletteView({
   desktop,
@@ -94,6 +95,7 @@ export function PaletteView({
     <div className="flex items-center gap-3 border-b border-border px-4">
       <Search className="h-5 w-5 shrink-0 text-muted-foreground" />
       <input
+        {...AS_TYPED}
         ref={searchRef}
         value={query}
         onChange={(e) => {
@@ -101,7 +103,6 @@ export function PaletteView({
           setSelected(0);
         }}
         placeholder="Search recordings, transcripts, commands…"
-        spellCheck={false}
         autoComplete="off"
         className="h-14 w-full bg-transparent text-[17px] text-foreground caret-[var(--lr-brand)] outline-none placeholder:text-muted-foreground"
       />

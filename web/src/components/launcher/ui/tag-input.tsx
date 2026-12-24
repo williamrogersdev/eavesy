@@ -4,6 +4,7 @@ import { useChipField } from '@/components/ui/use-chip-field';
 import { copyText } from '@/lib/desktop/bridge';
 import { MAX_TERM_LENGTH } from '@/lib/transcription/vocabulary';
 import { cn } from '@/lib/utils';
+import { AS_TYPED } from '@/lib/as-typed';
 
 /**
  * Words as chips: Enter, comma or Tab adds what is typed, Backspace on an
@@ -40,13 +41,13 @@ export function TagInput({ value, onChange, placeholder, max = Infinity, label, 
 
   const box = (
     <input
+      {...AS_TYPED}
       ref={input}
       aria-label={label}
       value={field.draft}
       disabled={disabled || (field.full && !field.long)}
       maxLength={MAX_TERM_LENGTH}
       autoComplete="off"
-      spellCheck={false}
       placeholder={
         field.long
           ? field.full ? `Search ${value.length} words` : `Add a word, or search ${value.length}`

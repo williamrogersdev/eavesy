@@ -7,6 +7,7 @@ import { clock, highlightParts, plainTranscript, timeOfDay } from './history-mod
 import { passages, timedPhrases } from './note-model';
 import type { Playback, Track } from './playback';
 import { Button, Chip, IconButton, Select } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const speeds = ['0.75', '1', '1.25', '1.5', '2'].map(value => ({ value, label: value + '×' }));
 
@@ -108,7 +109,18 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
   }, [raw, changed, local, source, shown, rec.durationSec]);
   const parts = useMemo(() => lines.map(line => highlightParts(line.text, find)), [lines, find]);
   const hits = useMemo(() => parts.flatMap((line, i) => line.filter(p => p.hit).map(() => i)), [parts]);
+  const titleParts = useMemo(() => highlightParts(track.title, find), [track.title, find]);
+  const inTitle = titleParts.some(p => p.hit);
   const [hit, setHit] = useState(-1);
+  // Opened from a search: at its first match, once the whole note is here. It only shows it; no audio starts.
+  const landed = useRef(!query);
+  useEffect(() => {
+    if (landed.current || !hits.length) return;
+    landed.current = true;
+    if (find !== query) return;
+    setHit(0);
+    body.current?.querySelector('mark')?.scrollIntoView({ block: 'center' });
+  }, [hits, find, query]);
   // The transport updates continuously. Render the transcript only on phrase changes.
   const active = useSyncExternalStore(player.subscribe, () => {
     const current = player.snapshot();
@@ -160,7 +172,7 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
       }}>Copy text</Button>
     </header>
     <div className="ev-reader-info">
-      <h2 dir="auto">{track.title}</h2>
+      <h2 dir="auto">{titleParts.map((part, i) => part.hit ? <mark key={i} className="ev-hl">{part.text}</mark> : part.text)}</h2>
       <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}</div>
       {recovery?.id === rec.id && <div>
         Recovery draft · Saved on this device
@@ -170,11 +182,11 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
       </div>}
       {rec.hasAudio && <Transport player={player} track={track} />}
       <div className="ev-find">
-        <input type="search" aria-label="Find in note" placeholder="Find in note" value={find}
+        <input {...AS_TYPED} type="search" aria-label="Find in note" placeholder="Find in note" value={find}
           onChange={e => { setFind(e.target.value); setHit(-1); }}
           onKeyDown={e => { if (e.key === 'Enter' && hits.length) jump((hit + 1) % hits.length); }} />
         {find && <Button size="sm" variant="quiet" disabled={!hits.length} onClick={() => jump((hit + 1) % hits.length)}>
-          {hits.length ? (hit < 0 ? hits.length + ' matches' : (hit + 1) + ' / ' + hits.length) + ' ›' : 'No matches'}
+          {hits.length ? (hit < 0 ? hits.length + (hits.length === 1 ? ' match' : ' matches') : (hit + 1) + ' / ' + hits.length) + ' ›' : inTitle ? 'Only in the title' : 'No matches'}
         </Button>}
         {rec.hasAudio && <Chip selected={raw} disabled={reading || !!loading} onClick={() => void compare()}>{raw ? 'Show current' : 'Original'}</Chip>}
       </div>
