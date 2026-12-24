@@ -303,6 +303,26 @@ test('a menu opened with ⌘K stays closed once closed, whatever brings its capt
   }
 });
 
+test('a new search starts at the top of its results', async ({ page }) => {
+  const list = page.locator('.ev-scroll');
+  await list.hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(50);
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await expect(page.getByRole('status').filter({ hasText: 'onboarding' })).toContainText('3 results');
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(0);
+});
+
+test('every filter shows its whole focus ring', async ({ page }) => {
+  await page.keyboard.press('/');
+  const star = page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Favorites' });
+  for (let i = 0; i < 5 && !(await star.evaluate((node) => node === document.activeElement)); i++) await page.keyboard.press('Tab');
+  await expect(star).toBeFocused();
+  // The row of filters scrolls sideways and cuts off what is drawn outside them.
+  expect(await star.evaluate((node) => getComputedStyle(node).boxShadow)).toContain('inset');
+});
+
 test('moving through results keeps the line above them whole', async ({ page }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('onboarding');

@@ -128,6 +128,7 @@
 .ev-toolbar .ev-shelf { flex: 0 1 auto; gap: 2px; }
 .ev-toolbar .ev-seg { flex: 0 0 auto; height: 28px; padding: 0 8px; border-radius: 7px; background: transparent; box-shadow: none; color: var(--ev-ink-2); }
 .ev-toolbar .ev-seg:focus-visible,
+.ev-filters .ev-ib:focus-visible,
 .ev-filters .ev-chip:focus-visible { box-shadow: inset 0 0 0 2px var(--ev-coat); }
 .ev-toolbar .ev-seg:hover:not(:disabled) { background: var(--ev-hover); box-shadow: none; color: var(--ev-ink); }
 .ev-toolbar .ev-seg-icon,

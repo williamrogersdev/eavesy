@@ -466,6 +466,9 @@ export function DesktopPanel() {
     let unlisten: (() => void) | undefined;
     runTask(async () => {
       const stopListening = await onLauncherOpened(() => {
+        // Let go in a step of its own: the Mac's web view otherwise goes on drawing the focus ring
+        // of the button that had the keys when the panel closed.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         setupForced.current = false;
         setView((v) => (v === 'setup' ? v : 'list'));
         historyRef.current?.scrollTo({ top: 0 });

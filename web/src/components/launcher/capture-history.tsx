@@ -1059,6 +1059,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   const queued = useRef<{ arrows: (1 | -1)[]; open: boolean }>({ arrows: [], open: false });
   const forget = useCallback(() => { queued.current = { arrows: [], open: false }; }, []);
   useEffect(forget, [query, filter, openKey, forget]);
+  // Another search or filter is another list: it starts at its top.
+  useLayoutEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [query, filter, scrollRef]);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const menuShown = useCallback(() => setMenuFor(null), []);
   /** ⌘K: the picked capture's actions, without tabbing to its ⋯ button. */
