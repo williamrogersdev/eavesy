@@ -14,8 +14,9 @@ What the user asked for, if anything: $ARGUMENTS
    repository or folder as `workspace`, and the agent name you worked under.
 2. One match: read `constraints` and `decisions` first, then `next_steps`. If
    `entries_since` is above 0, read `recent` too: the plan is older than the
-   log. Open a linked note when the work depends on it, always when it has
-   `changed_since`. Check what the log claims against the files.
+   log. Open a linked note when the work depends on it. One with `changed_at` was
+   edited after it was linked: `latest` is what it says now, or its end after
+   a "…". Check what the log claims against the files.
 3. Several matches: pick by the conversation or your folder. If neither
    settles it, ask the user.
 4. Do what `how_to_continue` says before you change anything.

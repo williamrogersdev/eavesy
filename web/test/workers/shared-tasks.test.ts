@@ -26,6 +26,7 @@ interface Task {
   holder: string | null;
   claimable: boolean;
   claim_expires_at?: string;
+  next_steps?: { steps: string[] } | null;
   claim_id?: string;
   cursor: number;
   brief: string;
@@ -501,7 +502,7 @@ interface Card extends Omit<Task, 'log'> {
   constraints: Fact[];
   next_steps: { steps: string[]; by: string; at: string; seq: number; entries_since: number } | null;
   recent: { seq: number; kind: string; by: string; text: string; at: string }[];
-  refs: { id: string; title: string | null; linked_by: string; linked_at: string; changed_since?: string }[];
+  refs: { id: string; title: string | null; linked_by: string; linked_at: string; changed_at?: string }[];
   how_to_continue: string;
 }
 interface Resumed {
@@ -553,7 +554,7 @@ describe('an agent whose context was reset', () => {
     expect(card.next_steps).toMatchObject({ steps: ['Move the writer in refunds.ts', 'Run the billing tests'], by: 'Claude Code', seq: 2, entries_since: 0 });
     expect(card.recent.map((entry) => entry.text)).toEqual(['Found both writers and moved the first.']);
     expect(card.refs).toMatchObject([{ id: note.id, title: 'Invoice findings', linked_by: 'Claude Code' }]);
-    expect(card.refs[0].changed_since).toBeUndefined();
+    expect(card.refs[0].changed_at).toBeUndefined();
     expect(JSON.stringify(found)).not.toMatch(/icon|teal/i);
     // The claim's secret is not something a reader gets.
     expect(JSON.stringify(found)).not.toContain(task.claim_id);
@@ -636,7 +637,7 @@ describe('an agent whose context was reset', () => {
     const { task: card, as_of } = await resume(reset(planner));
     expect(card.next_steps?.entries_since).toBe(1);
     expect(card.recent.at(-1)).toMatchObject({ kind: 'note', by: 'Codex', text: 'refunds.ts was deleted this morning.' });
-    expect(card.refs[0]).toMatchObject({ changed_since: expect.any(String), latest: 'Written in two places.' });
+    expect(card.refs[0]).toMatchObject({ changed_at: expect.any(String), latest: 'Written in two places.' });
     expect(Date.parse(as_of)).toBeGreaterThanOrEqual(Date.parse(card.updated_at));
   });
 
@@ -645,6 +646,14 @@ describe('an agent whose context was reset', () => {
     await planner.update(task.id, 'done', 'All moved.', { claim_id: task.claim_id });
     const found = await resume(reset(planner));
     expect(found).toMatchObject({ match: 'one', task: { id: task.id, status: 'done' } });
+    // Its plan is over. Steps left for later when it was finished are not.
+    expect(found.task.next_steps).toBeNull();
+    const read = await planner.read(task.id);
+    expect(read.next_steps).toBeNull();
+    expect(read.log.some((entry) => 'next_steps' in entry)).toBe(false);
+    const other = await planner.create({ claim: true, next_steps: ['Move it'] });
+    await planner.update(other.id, 'done', 'Moved.', { claim_id: other.claim_id, next_steps: ['Drop the old table in a week'] });
+    expect((await planner.read(other.id)).next_steps).toMatchObject({ steps: ['Drop the old table in a week'] });
     expect(found.task.how_to_continue).toMatch(/nothing to carry on/i);
   });
 

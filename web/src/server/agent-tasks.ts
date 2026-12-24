@@ -134,7 +134,7 @@ async function libraryItems(db: Db, userId: string, ids: string[]): Promise<Libr
   for (let i = 0; i < ids.length; i += IDS_PER_QUERY) {
     const some = ids.slice(i, i + IDS_PER_QUERY);
     const [c, m, d] = await Promise.all([
-      db.select({ id: captures.id, title: captures.title, kind: captures.kind, updatedAt: captures.updatedAt, latest: sql<string | null>`CASE WHEN ${captures.kind} = 'note' THEN substr(${captures.transcript}, -${sql.raw(String(LATEST_CHARS))}) END` }).from(captures).where(and(eq(captures.userId, userId), isNull(captures.deletedAt), inArray(captures.id, some))),
+      db.select({ id: captures.id, title: captures.title, kind: captures.kind, updatedAt: captures.updatedAt, latest: sql<string | null>`CASE WHEN ${captures.kind} = 'note' THEN CASE WHEN length(${captures.transcript}) > ${sql.raw(String(LATEST_CHARS))} THEN '…' ELSE '' END || substr(${captures.transcript}, -${sql.raw(String(LATEST_CHARS))}) END` }).from(captures).where(and(eq(captures.userId, userId), isNull(captures.deletedAt), inArray(captures.id, some))),
       db.select({ id: meetings.id, title: meetings.title }).from(meetings).where(and(eq(meetings.userId, userId), isNull(meetings.deletedAt), inArray(meetings.id, some))),
       db.select({ id: dictations.id, title: dictations.title }).from(dictations).where(and(eq(dictations.userId, userId), isNull(dictations.deletedAt), inArray(dictations.id, some))),
     ]);
@@ -246,16 +246,16 @@ export interface TaskRef {
   /** Null once the item was deleted. */
   title: string | null;
   kind: string | null;
-  /** The item was edited after it was linked, so the entry may describe an older version of it. */
-  changed_since?: string;
-  /** With changed_since: the end of the note as it is now. */
+  /** When the item was last edited, given only if that was after it was linked: the entry may describe an older version of it. */
+  changed_at?: string;
+  /** With changed_at: the note as it is now, or its end after a … when it is longer. */
   latest?: string;
 }
 
 /** Entries as shown, each ref with its item's title, so a reader can tell which are worth opening. `facts` is every fact the task's log holds. */
-async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: FactRow[] = []) {
+async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: FactRow[] = [], finished = false) {
   const live = new Set(currentFacts(facts).map((fact) => fact.id));
-  const planSeq = currentPlan(facts)?.seq;
+  const planSeq = currentPlan(facts, finished)?.seq;
   const ids = [...new Set(rows.flatMap((row) => parseRefs(row.refsJson)))];
   const items = new Map((await libraryItems(db, userId, ids)).map((item) => [item.id, item]));
   return rows.map((row) => shownEntry(row, parseRefs(row.refsJson).map((id) => shownRef(id, items.get(id), row.createdAt)), shownFacts(row, live, planSeq)));
@@ -263,7 +263,7 @@ async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: Fac
 
 function shownRef(id: string, item: LibraryItem | undefined, linkedAt: number): TaskRef {
   if (!item) return { id, title: null, kind: null };
-  return { id, title: item.title, kind: item.kind, ...(item.editedAt && item.editedAt > linkedAt ? { changed_since: iso(item.editedAt), ...(item.latest ? { latest: item.latest } : {}) } : {}) };
+  return { id, title: item.title, kind: item.kind, ...(item.editedAt && item.editedAt > linkedAt ? { changed_at: iso(item.editedAt), ...(item.latest ? { latest: item.latest } : {}) } : {}) };
 }
 
 /** What an entry recorded, with whatever later entries put aside named as such: a reader of old history must not follow it. */
@@ -317,12 +317,12 @@ async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
   return row;
 }
 
-type FactRow = Pick<EntryRow, 'seq' | 'agent' | 'connection' | 'createdAt' | 'factsJson'>;
+type FactRow = Pick<EntryRow, 'seq' | 'kind' | 'agent' | 'connection' | 'createdAt' | 'factsJson'>;
 
 /** Every entry of a task that says something to keep, oldest first. */
 function factRows(db: Db, taskId: string): Promise<FactRow[]> {
   return db
-    .select({ seq: e.seq, agent: e.agent, connection: e.connection, createdAt: e.createdAt, factsJson: e.factsJson })
+    .select({ seq: e.seq, kind: e.kind, agent: e.agent, connection: e.connection, createdAt: e.createdAt, factsJson: e.factsJson })
     .from(e)
     .where(and(eq(e.taskId, taskId), isNotNull(e.factsJson)))
     .orderBy(asc(e.seq));
@@ -348,14 +348,17 @@ function currentFacts(rows: FactRow[]) {
   return [...live.values()];
 }
 
-/** Next steps are a plan, so the newest list replaces the one before. */
-const currentPlan = (rows: FactRow[]) => rows.filter((row) => parseFacts(row.factsJson)?.next_steps.length).at(-1);
+/** Next steps are a plan, so the newest list replaces the one before. Finishing the task ends its plan, except for steps left for later in that very entry. */
+function currentPlan(rows: FactRow[], finished: boolean) {
+  const newest = rows.filter((row) => parseFacts(row.factsJson)?.next_steps.length).at(-1);
+  return newest && finished && newest.kind !== 'done' && newest.kind !== 'cancelled' ? undefined : newest;
+}
 
 /** What a task's log adds up to now: what was decided, what limits the work, and what comes next, each with who said so and when. */
-function standing(rows: FactRow[]) {
+function standing(rows: FactRow[], finished: boolean) {
   const facts = currentFacts(rows);
   const of = (kind: 'decision' | 'constraint') => facts.filter((fact) => fact.kind === kind).map(({ kind: _kind, ...fact }) => fact);
-  const planned = currentPlan(rows);
+  const planned = currentPlan(rows, finished);
   return {
     decisions: of('decision'),
     constraints: of('constraint'),
@@ -460,8 +463,8 @@ export async function getTask(db: Db, userId: string, id: string, options: ReadO
   return {
     ...task,
     brief: row.brief,
-    ...(following ? {} : standing(facts)),
-    log: await shownEntries(db, userId, kept, facts),
+    ...(following ? {} : standing(facts, FINISHED.includes(row.status))),
+    log: await shownEntries(db, userId, kept, facts, FINISHED.includes(row.status)),
     // Where to go on from: pass it as `after` to read, or wait for, what comes next.
     cursor,
     ...(following && cursor < row.seq ? { more_after: true } : {}),
@@ -618,7 +621,7 @@ async function resumeCard(db: Db, userId: string, row: TaskRow, connectionId: st
     db.select().from(e).where(and(eq(e.taskId, row.id), ne(e.refsJson, '[]'))).orderBy(desc(e.seq)).limit(REFS_MAX),
     db.select().from(t).where(and(eq(t.userId, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX),
   ]);
-  const { next_steps, ...rest } = standing(facts);
+  const { next_steps, ...rest } = standing(facts, FINISHED.includes(row.status));
   const planSeq = next_steps?.seq ?? 0;
   const [later] = await db.select({ n: sql<number>`count(*)` }).from(e).where(and(eq(e.taskId, row.id), gt(e.seq, planSeq), notInArray(e.kind, ['created', 'claimed'])));
   const refs = new Map<string, TaskRef & { linked_by: string; linked_at: string }>();

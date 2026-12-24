@@ -35,7 +35,7 @@ What it returns comes from what agents recorded:
   `retire` takes an id out; the log then shows it under `superseded`.
 - `next_steps`, the newest list only, with `entries_since`: how far the log has
   moved on since it was written.
-- The last few log entries, and linked items with `changed_since` and the note's
+- The last few log entries, and linked items with `changed_at` and the note's
   `latest` lines when they were edited after being linked.
 - `how_to_continue`: claim it, take back your own claim, wait, or leave it.
 
