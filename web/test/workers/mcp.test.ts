@@ -880,6 +880,20 @@ describe('MCP write tools', () => {
     expect(history).not.toMatch(/Friday|Tulip|password/);
   });
 
+  // D1 refuses a LIKE pattern over 50 bytes, which an ordinary sentence passes.
+  it('take a question of any allowed length', async () => {
+    const writer = await mint(['write']);
+    expect((await mode(writer.id, 'remember')).status).toBe(200);
+    const saved = await call(writer.token, 'remember', { topic: 'Navigation', category: 'decision', text: 'Keep 100% of the filters visible' });
+    for (const query of ['Eavesy usability, navigation and note capture problems', 'navigation '.repeat(18).trim(), 'ナビゲーションと使いやすさの改善 NAVIGATION']) {
+      expect((await call(writer.token, 'agent_context', { query })).memories).toMatchObject([{ id: saved.id }]);
+    }
+    // The words are matched as written: % and _ are not wildcards.
+    expect((await call(writer.token, 'agent_context', { query: '100% of' })).memories).toMatchObject([{ id: saved.id }]);
+    expect((await call(writer.token, 'agent_context', { query: '1_0%' })).memories).toEqual([]);
+    expect(await call(writer.token, 'search_dictations', { query: 'a sentence nobody ever dictated, which is well past fifty bytes' })).toEqual([]);
+  });
+
   it('are hidden from and refused to a read-only connection', async () => {
     const { token } = await mint();
     for (const name of ['save_note', 'update_note', 'update_action_item', 'set_project', 'rename']) {

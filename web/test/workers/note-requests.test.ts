@@ -1,6 +1,7 @@
 // A note write retried after a lost reply must not land twice: save_note and
 // update_note take a request_id, and the same call sent again is answered from
-// the first one. Synthetic users and tokens only.
+// the first one. An agent also keeps one running note per topic by its title, with
+// no id to remember. Synthetic users and tokens only.
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
@@ -85,6 +86,7 @@ beforeEach(async () => {
   await testEnv.DB.batch([
     testEnv.DB.prepare('DELETE FROM note_requests'),
     testEnv.DB.prepare('DELETE FROM captures WHERE user_id = ?').bind(USER),
+    testEnv.DB.prepare('DELETE FROM folders WHERE user_id = ?').bind(USER),
     testEnv.DB.prepare('DELETE FROM rate_limits'),
     testEnv.DB.prepare('DELETE FROM mcp_tokens'),
     testEnv.DB.prepare('DELETE FROM users WHERE id = ?').bind(USER),
@@ -218,5 +220,105 @@ describe('note writes with a request_id', () => {
     expect((await call(token, 'get', { id: saved.id })).text).toBe('from REST\n\nadded\n');
     const clash = await rest(token, 'POST', '/notes', { text: 'different', request_id: 'rest-0001-post' });
     expect(clash.status).toBe(409);
+  });
+});
+
+describe('an agent taking notes as it works', () => {
+  const notes = () => count(`SELECT count(*) n FROM captures WHERE user_id = ? AND kind = 'note' AND deleted_at IS NULL`, USER);
+  const jot = (title: string, text: string, more: Record<string, unknown> = {}) => ({ title, text, add_to_existing: true, ...more });
+
+  it('keeps one titled note through a task and a later session, knowing only its title', async () => {
+    const { token } = await mint();
+    const first = await call(token, 'save_note', jot('Checkout audit', 'Started with the cart page.'));
+    expect(first).toMatchObject({ title: 'Checkout audit', added_to_existing: false, saved_by_this_connection: true });
+    const second = await call(token, 'save_note', jot('Checkout audit', 'Coupon field rejects spaces.'));
+    expect(second).toMatchObject({ id: first.id, url: first.url, title: 'Checkout audit', added_to_existing: true, updated_at: expect.any(String) });
+    // Written a little differently the next day.
+    expect(await call(token, 'save_note', jot(' checkout  AUDIT', '## Decision\n\nTrim it on save.'))).toMatchObject({ id: first.id, title: 'Checkout audit' });
+    expect(await notes()).toBe(1);
+
+    // Found again by what it is about, by time, and read in the order it was written.
+    expect((await call(token, 'search', { query: 'coupon', kinds: ['note'] })).items.map((item: { id: string }) => item.id)).toEqual([first.id]);
+    expect((await call(token, 'recent', { kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: first.id, title: 'Checkout audit', saved_by_this_connection: true })]);
+    expect((await call(token, 'get', { id: first.id })).text).toBe('Started with the cart page.\n\nCoupon field rejects spaces.\n\n## Decision\n\nTrim it on save.\n');
+
+    // Another topic is another note, and a plain save still makes a new one.
+    expect((await call(token, 'save_note', jot('Freight research', 'Two carriers.'))).id).not.toBe(first.id);
+    expect((await call(token, 'save_note', { title: 'Checkout audit', text: 'A separate note.' })).id).not.toBe(first.id);
+    expect(await notes()).toBe(3);
+  });
+
+  it('several calls at once make one note and lose nothing', async () => {
+    const { token } = await mint();
+    const lines = Array.from({ length: 6 }, (_, i) => `finding ${i}`);
+    const saved = await Promise.all(lines.map((line) => call(token, 'save_note', jot('Parallel findings', line))));
+    expect(new Set(saved.map((note) => note.id)).size).toBe(1);
+    expect(saved.filter((note) => note.added_to_existing === false)).toHaveLength(1);
+    expect(await notes()).toBe(1);
+    const read = await call(token, 'get', { id: saved[0].id });
+    expect((read.text as string).trim().split('\n\n').sort()).toEqual(lines);
+    // No event is left for a note that was taken back out.
+    expect(await count(`SELECT count(*) n FROM webhook_outbox WHERE user_id = ? AND json_extract(data_json, '$.id') NOT IN (SELECT id FROM captures)`, USER)).toBe(0);
+    // Appends by id at the same time all land too.
+    await Promise.all(['a', 'b', 'c'].map((text) => call(token, 'update_note', { id: read.id, text: `later ${text}` })));
+    const after = (await call(token, 'get', { id: read.id })).text as string;
+    for (const text of ['later a', 'later b', 'later c']) expect(after).toContain(text);
+  });
+
+  it('a retry with the same request_id adds once', async () => {
+    const { token } = await mint();
+    const first = await call(token, 'save_note', jot('Log', 'one', { request_id: 'jot-0001-x' }));
+    expect(await call(token, 'save_note', jot('Log', 'one', { request_id: 'jot-0001-x' }))).toEqual({ ...first, replayed: true });
+    const added = await call(token, 'save_note', jot('Log', 'two', { request_id: 'jot-0002-x' }));
+    expect(await call(token, 'save_note', jot('Log', 'two', { request_id: 'jot-0002-x' }))).toEqual({ ...added, replayed: true });
+    expect((await call(token, 'get', { id: first.id })).text).toBe('one\n\ntwo\n');
+  });
+
+  it('never adds to a note that is not its own: another connection’s, the user’s, a memory or a deleted one', async () => {
+    const a = await mint();
+    const b = await mint();
+    const theirs = await call(a.token, 'save_note', jot('Shared title', 'from a'));
+    const own = await call(b.token, 'save_note', jot('Shared title', 'from b'));
+    expect(own).toMatchObject({ added_to_existing: false });
+    expect(own.id).not.toBe(theirs.id);
+
+    await testEnv.DB.prepare(`UPDATE captures SET saved_by_connection_id = NULL, note_author = 'person' WHERE id = ?`).bind(theirs.id).run();
+    expect(await call(a.token, 'save_note', jot('Shared title', 'again'))).toMatchObject({ added_to_existing: false });
+    await testEnv.DB.prepare(`UPDATE captures SET deleted_at = ? WHERE id = ?`).bind(Date.now(), own.id).run();
+    expect(await call(b.token, 'save_note', jot('Shared title', 'after delete'))).toMatchObject({ added_to_existing: false });
+
+    await testEnv.DB.prepare(`INSERT INTO agent_memories (capture_id, category) VALUES (?, 'decision')`).bind(theirs.id).run();
+    await testEnv.DB.prepare(`UPDATE captures SET saved_by_connection_id = ?, title = 'A memory' WHERE id = ?`).bind(a.id, theirs.id).run();
+    expect(await call(a.token, 'save_note', jot('A memory', 'x'))).toMatchObject({ added_to_existing: false });
+    expect((await call(a.token, 'get', { id: theirs.id })).text).toBe('from a');
+  });
+
+  it('keeps projects apart, follows a note the user files, and asks when a title is in two places', async () => {
+    const { token } = await mint();
+    await testEnv.DB.batch(['Alpha', 'Beta'].map((name) =>
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, match_json, created_at, updated_at) VALUES (?, ?, ?, '[]', 1, 1)`).bind(`f_${name}`, USER, name)));
+    const alpha = await call(token, 'save_note', jot('Log', 'a1', { project: 'Alpha' }));
+    // No project named, and only one note has the title.
+    expect(await call(token, 'save_note', jot('Log', 'a2'))).toMatchObject({ id: alpha.id, project: 'Alpha', added_to_existing: true });
+    const beta = await call(token, 'save_note', jot('Log', 'b1', { project: 'Beta' }));
+    expect(beta).toMatchObject({ project: 'Beta', added_to_existing: false });
+    expect(await call(token, 'save_note', jot('Log', 'a3', { context: 'working in alpha' }))).toMatchObject({ id: alpha.id, added_to_existing: true });
+    const refused = await error(token, 'save_note', jot('Log', 'where?', { request_id: 'where-0001' }));
+    expect(refused).toContain('more than one place');
+    expect(refused).toContain(alpha.id);
+    expect(refused).toContain('(Beta)');
+    // Refused before writing, so the same id works once the project is named.
+    expect(await count('SELECT count(*) n FROM note_requests')).toBe(0);
+    expect((await call(token, 'get', { id: alpha.id })).text).toBe('a1\n\na2\n\na3\n');
+  });
+
+  it('needs a title and a true or false, and works through the REST API', async () => {
+    const { token } = await mint();
+    expect(await error(token, 'save_note', { text: 'x', add_to_existing: true })).toContain('needs a title');
+    expect(await error(token, 'save_note', { text: 'x', title: 'T', add_to_existing: 'yes' })).toBe('add_to_existing must be true or false');
+    expect(await notes()).toBe(0);
+    const post = async (text: string) => (await rest(token, 'POST', '/notes', jot('REST log', text))).json<{ id: string }>();
+    const first = await post('one');
+    expect(await post('two')).toMatchObject({ id: first.id, added_to_existing: true });
   });
 });

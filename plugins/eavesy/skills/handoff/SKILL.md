@@ -24,7 +24,9 @@ What the user asked for: $ARGUMENTS
      work belongs to one of theirs (`list_projects`).
      If the user wants it added to a note you saved earlier (`search` or
      `recent` with `kinds: ["note"]`; yours have `saved_by_this_connection`
-     true), use `update_note` on that note. Otherwise save a new one.
+     true), use `update_note` on that note. For a running handoff log, use
+     `save_note` with the same `title` and `add_to_existing: true` each time.
+     Otherwise save a new one.
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
    - If no destination was requested, leave the draft in chat and ask where it should go.
