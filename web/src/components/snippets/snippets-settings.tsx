@@ -4,6 +4,7 @@ import './snippets.css';
 import { Check, Pencil, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, IconButton, Select } from '@/components/launcher/ui';
+import { AS_TYPED } from '@/lib/as-typed';
 import { isDesktop, snippetsRequest } from '@/lib/desktop/bridge';
 import { MAX_SNIPPET_TEXT, MAX_TRIGGER, SNIPPET_FIELDS, fieldLabel, snippetProblem } from '@/lib/snippets';
 
@@ -30,6 +31,7 @@ function SnippetForm({ draft, onChange, onSubmit, onCancel, busy, submitLabel, a
       onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.stopPropagation(); onCancel(); } }}
     >
       <input
+        {...AS_TYPED}
         autoFocus={autoFocus}
         aria-label="When you say"
         placeholder="When you say, like “my email”"
@@ -40,6 +42,7 @@ function SnippetForm({ draft, onChange, onSubmit, onCancel, busy, submitLabel, a
         onChange={(e) => onChange({ ...draft, trigger: e.target.value })}
       />
       <textarea
+        {...AS_TYPED}
         aria-label="Type this"
         placeholder="Type this, like “you@example.com”"
         className="ev-field-input"
