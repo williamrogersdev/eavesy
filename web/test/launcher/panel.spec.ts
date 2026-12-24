@@ -47,7 +47,22 @@ test('every filter can be reached at the size the panel opens at, and says what 
     await press(page, filter(page, name));
     await expect(filter(page, name)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByPlaceholder(scope)).toBeVisible();
+    // Only captures of the kind that was asked for stay in the list.
+    if (name !== 'All' && name !== 'Favorites') {
+      await expect(page.locator(`.ev-row[data-kind="${name.toLowerCase()}"]`).first()).toBeVisible();
+      await expect(page.locator(`.ev-row:not([data-kind="${name.toLowerCase()}"])`)).toHaveCount(0);
+    }
   }
+});
+
+test('Enter on a control inside a picked capture works that control, and opens nothing', async ({ page }) => {
+  await press(page, filter(page, 'Notes'));
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Actions: Handoff: onboarding email' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('the recording project is named as a destination, not a filter', async ({ page }) => {
@@ -127,7 +142,7 @@ test('a capture’s actions are in view without hovering, and its times line up'
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('no two controls in the library share a name', async ({ page }) => {
+test('no two buttons in the library share a name', async ({ page }) => {
   const names = await page.getByRole('button').evaluateAll((nodes) => nodes
     .filter((node) => node.checkVisibility())
     .map((node) => (node.getAttribute('aria-label') ?? node.textContent ?? '').trim()));
@@ -158,3 +173,64 @@ test('the clipboard, screenshots and downloads window leads back to the library'
   await press(page, page.getByRole('button', { name: 'Library' }));
   await expect(page).toHaveTitle('show_launcher,hide_clipboard');
 });
+
+test('search waits for a pick before Enter opens anything, and says what it is doing', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await page.keyboard.press('Enter');
+  const status = page.getByRole('status').filter({ hasText: 'onboarding' });
+  await expect(status).toContainText('3 results for “onboarding”');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(status).toContainText('to pick one');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(1);
+  await expect(status).toContainText('to open');
+  // Typing again lets go of the pick, so Enter searches once more.
+  await page.keyboard.type(' email');
+  await expect(status).toContainText('2 results for “onboarding email”');
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(0);
+});
+
+test('a slow search says it is looking, dims the old rows, and Enter asks at once', async ({ page }) => {
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: { query?: string }) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    core.invoke = async (name, args) => {
+      if (name === 'list_recordings' && args?.query) await new Promise((done) => setTimeout(done, 700));
+      return invoke(name, args);
+    };
+  });
+  await page.keyboard.press('/');
+  await page.keyboard.type('deck');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Searching for “deck”…')).toBeVisible();
+  await expect(page.locator('.ev-scroll')).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByText('1 result for “deck”')).toBeVisible();
+  await expect(page.locator('.ev-scroll')).not.toHaveAttribute('aria-busy', 'true');
+});
+
+test('a menu can open the library straight on notes', async ({ page }) => {
+  await press(page, tab(page, 'Ask Eavesy'));
+  await page.evaluate(() => (window as unknown as { __evMock: { show: (filter: string) => void } }).__evMock.show('notes'));
+  await expect(filter(page, 'Notes')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByPlaceholder('Search notes')).toBeFocused();
+  await expect(row(page, /^Voice note/)).toHaveCount(0);
+  await expect(page.getByText(/^Updated /)).toBeVisible();
+});
+
+for (const bar of [false, true]) {
+  test(`the ${bar ? 'bar the pill opens into' : 'pill at rest'} leads to the library in one click`, async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 160 });
+    await page.goto('/hud.html');
+    if (bar) await press(page, page.getByRole('button', { name: 'Open the Eavesy bar' }));
+    // The page previews itself without the app; from here its calls are heard.
+    await page.evaluate(() => {
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke: async (name: string) => { if (name === 'show_launcher') document.title = 'library opened'; return null; } } };
+    });
+    const library = page.getByRole('button', { name: 'Open Library' });
+    await expect(library).toHaveText('Library');
+    await press(page, library);
+    await expect(page).toHaveTitle('library opened');
+  });
+}

@@ -797,14 +797,24 @@ pub fn show_capture(app: AppHandle, id: String) {
     hotkeys::show_launcher_and_emit_payload(&app, "launcher:capture", serde_json::json!({ "id": id }));
 }
 
+/// Opens the library on one kind of capture ("notes") or everything ("all"), with
+/// no search left over: what the menus' Library and Notes mean, wherever the panel was left.
+pub fn show_library(app: &AppHandle, filter: &'static str) {
+    open_library(app, "", filter);
+}
+
 #[tauri::command]
 pub fn show_launcher_search(app: AppHandle, query: String) {
+    open_library(&app, &query, "all");
+}
+
+fn open_library(app: &AppHandle, query: &str, filter: &str) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         crate::hud::close_idle_drawers_on_main(&handle);
         crate::hud::release_preview_editor_on_main(&handle);
     });
-    hotkeys::show_launcher_and_emit_payload(&app, "launcher:search", serde_json::json!({ "query": query }));
+    hotkeys::show_launcher_and_emit_payload(app, "launcher:search", serde_json::json!({ "query": query, "filter": filter }));
 }
 
 #[tauri::command]
@@ -1096,10 +1106,12 @@ pub fn list_recordings(app: AppHandle, offset: Option<usize>, limit: Option<usiz
     let mut origins = crate::cloud_pull::origins(&app);
     origins.extend(crate::capture_sync::origins(&app));
     let saved_by = crate::capture_sync::saved_by(&app);
+    let updated = crate::capture_sync::note_updates(&app);
     let unsent = crate::capture_sync::unsent_edits(&app);
     for item in &mut page.items {
         item.device = origins.get(&item.id).cloned();
         item.saved_by = saved_by.get(&item.id).cloned();
+        item.updated_at_ms = updated.get(&item.id).copied();
         item.unsynced = unsent.contains(&item.id);
     }
     Ok(page)

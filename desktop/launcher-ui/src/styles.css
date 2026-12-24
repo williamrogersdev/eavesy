@@ -1354,6 +1354,17 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 }
 .ctl-mini-btn:hover,
 .ctl-mini-x:hover { background: rgb(var(--ctl-fg) / 0.12); color: rgb(var(--ctl-fg)); }
+.ctl-mini-lib {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 13px;
+  background: rgb(var(--ctl-fg) / 0.1);
+  color: rgb(var(--ctl-fg) / 0.92);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ctl-mini-lib:hover { background: rgb(var(--ctl-fg) / 0.18); color: rgb(var(--ctl-fg)); }
 .ctl-mini-go {
   flex: none;
   height: 24px;
@@ -1372,7 +1383,7 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   align-items: center;
   justify-content: center;
   gap: 3px;
-  width: 22px;
+  width: 26px;
   height: 26px;
   border-radius: 12px;
 }
@@ -1408,6 +1419,7 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   padding: 0;
   border-radius: 999px;
 }
+.eavesy-control[data-command] .ctl-home[data-named] { width: auto; padding: 0 10px 0 8px; gap: 5px; }
 .eavesy-control[data-command] .ctl-home::after {
   display: none;
 }

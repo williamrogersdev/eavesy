@@ -678,6 +678,11 @@
 .ev-keep:hover { background: var(--ev-well); color: var(--ev-ink); }
 .ev-keep:focus-visible { outline: none; box-shadow: var(--ev-focus); }
 .ev-keep-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-search-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; padding: 8px 12px 0; color: var(--ev-ink-2); font: var(--ev-t-ui); }
+.ev-search-status > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-search-how { flex: none; }
+/* Rows from the last search, until this one's are here. */
+.ev-scroll[data-searching] .ev-group { opacity: 0.5; }
 .ev-empty-search { padding: 28px 16px; color: var(--ev-ink-2); font: var(--ev-t-ui); text-align: center; }
 
 /* ---------- toast ---------- */

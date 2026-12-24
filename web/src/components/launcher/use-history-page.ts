@@ -6,7 +6,7 @@ import { reuseRows, type HistoryFilter } from './history-model';
 /** Many native events can land at once (a sync, a cloud refine): they share one reload. */
 export const REFRESH_DEBOUNCE_MS = 250;
 /** Typing in search waits a beat before asking the native history. */
-export const SEARCH_DEBOUNCE_MS = 150;
+export const SEARCH_DEBOUNCE_MS = 60;
 
 /** Why the history is reloading, which decides how long it waits first. */
 export type ReloadCause = 'initial' | 'selection' | 'refresh' | 'wake';
@@ -53,6 +53,8 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
   // Bumped to reload now: Try again, or catching up after the panel was hidden.
   const [wake, setWake] = useState(0);
   const inFlight = useRef(false);
+  // A new search or filter whose rows are not on show yet.
+  const unsettled = useRef(false);
   const hasPage = useRef(false);
   const generation = useRef(0);
   const loadedPages = useRef(1);
@@ -87,7 +89,9 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
     }
     const pages = loadedPages.current;
     let disposed = false;
-    setLoading(!hasPage.current || changed);
+    if (changed) unsettled.current = true;
+    const fresh = unsettled.current;
+    setLoading(!hasPage.current || fresh);
     setBusy(true);
     inFlight.current = true;
     const timer = window.setTimeout(() => {
@@ -95,7 +99,8 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
         if (disposed || generation.current !== request) return;
         hasPage.current = true;
         // A new search shows its own rows; a refresh keeps the rows that didn't change.
-        setPage((current) => (changed ? next : mergePage(current, next)));
+        setPage((current) => (fresh ? next : mergePage(current, next)));
+        unsettled.current = false;
         setError(null);
       }).catch((reason: unknown) => {
         if (!disposed && generation.current === request) setError(errMsg(reason, 'Couldn’t load captures'));
@@ -121,6 +126,8 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
   }, [openKey]);
 
   const retry = useCallback(() => setWake((n) => n + 1), []);
+  /** Return in search: run it now rather than after the typing pause. Nothing to do once its rows are here. */
+  const searchNow = useCallback(() => { if (unsettled.current) setWake((n) => n + 1); }, []);
 
   const loadMore = useCallback(async () => {
     if (!page || page.nextOffset === null || busy || inFlight.current) return;
@@ -148,5 +155,5 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
       if (request === generation.current) { setLoading(false); setBusy(false); inFlight.current = false; }
     }
   }, [page, query, filter, busy, searchClient]);
-  return { page, error, loading, busy, loadMore, retry };
+  return { page, error, loading, busy, loadMore, retry, searchNow };
 }

@@ -907,7 +907,7 @@ describe('MCP write tools', () => {
   it('save a note that search, get and the user’s Macs can read', async () => {
     const { token } = await mint(['write']);
     const saved = await call(token, 'save_note', { text: '## Launch plan\n\n- Ship Friday', project: 'eavesy' });
-    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String), saved_by_this_connection: true });
+    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), updated_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String), saved_by_this_connection: true });
     expect(await row('SELECT app_name FROM captures WHERE id = ?', saved.id)).toEqual({ app_name: saved.saved_by });
     expect(await row('SELECT kind, source, title, transcript, folder_id, device_id, client_capture_id, r2_key FROM captures WHERE id = ?', saved.id)).toEqual({
       kind: 'note',

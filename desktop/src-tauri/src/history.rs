@@ -52,6 +52,9 @@ pub struct RecordingPreview {
     /// The agent that saved it, for a note written over MCP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_by: Option<String>,
+    /// When a note last changed through the cloud, by an agent or another device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
     /// A note edit the server refused for good: it is on this Mac only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unsynced: bool,
@@ -570,6 +573,7 @@ impl History {
                     summary: r.get::<_, Option<String>>(11)?.filter(|summary| !summary.trim().is_empty()),
                     device: None,
                     saved_by: None,
+                    updated_at_ms: None,
                     unsynced: false,
                 })
             })

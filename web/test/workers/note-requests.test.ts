@@ -248,6 +248,42 @@ describe('an agent taking notes as it works', () => {
     expect(await notes()).toBe(3);
   });
 
+  it('a fresh agent finds the work, its latest state and how recent it is, without unrelated notes', async () => {
+    const before = await mint('Claude Code');
+    const saved = await call(before.token, 'save_note', jot('Checkout audit', `Started with the cart page. ${'Read the old flow. '.repeat(60)}`));
+    await call(before.token, 'save_note', jot('Checkout audit', 'Status: coupon fix is written. Constraint: no schema change. Next: test on Safari.'));
+    await call(before.token, 'save_note', { title: 'Garden plan', text: 'Order tomato seeds and audit the shed.' });
+    const remember = (topic: string, text: string) =>
+      testEnv.DB.batch([
+        testEnv.DB.prepare(`INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, app_name, created_at, updated_at)
+          VALUES (?, ?, 'note', 'note', 'web', ?, 'x', 'text/markdown', 1, ?, 'complete', 'Claude Code', 1, 1)`).bind(`cap_${topic}`, USER, topic, text),
+        testEnv.DB.prepare(`INSERT INTO agent_memories (capture_id, category) VALUES (?, 'decision')`).bind(`cap_${topic}`),
+      ]);
+    await remember('trim', 'Trim coupon codes at checkout on save.');
+    await remember('browser', 'Safari is the browser for reading the news.');
+
+    // After a reset, on another connection: only a few words about the task are known.
+    const fresh = await mint('Codex');
+    const context = await call(fresh.token, 'agent_context', { query: 'checkout coupon audit safari' });
+    expect(context.memories.map((memory: { id: string }) => memory.id)).toEqual(['cap_trim']);
+    const note = context.items.find((item: { id: string }) => item.id === saved.id);
+    expect(note).toMatchObject({ title: 'Checkout audit', saved_by: 'Claude Code', saved_by_this_connection: false, updated_at: expect.any(String), url: saved.url });
+    expect(note.latest).toMatch(/^….*Constraint: no schema change\. Next: test on Safari\.\s*$/s);
+    expect(note.latest.length).toBeLessThanOrEqual(601);
+    const whole = await call(fresh.token, 'get', { id: saved.id });
+    expect(whole.updated_at).toBe(note.updated_at);
+    expect(whole.text).toContain('Started with the cart page.');
+  });
+
+  it('answers with the updated_at that get gives, so a later change can be noticed', async () => {
+    const { token } = await mint();
+    const saved = await call(token, 'save_note', jot('Log', 'one'));
+    expect((await call(token, 'get', { id: saved.id })).updated_at).toBe(saved.updated_at);
+    const added = await call(token, 'save_note', jot('Log', 'two'));
+    expect(added.updated_at > saved.updated_at).toBe(true);
+    expect((await call(token, 'get', { id: saved.id })).updated_at).toBe(added.updated_at);
+  });
+
   it('several calls at once make one note and lose nothing', async () => {
     const { token } = await mint();
     const lines = Array.from({ length: 6 }, (_, i) => `finding ${i}`);

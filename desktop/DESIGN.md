@@ -475,7 +475,11 @@ Meeting means mic + computer audio, and Talk means mic only.
   star for favorites and the kinds (All, Voice, Meetings, Screens, Notes): 28px,
   12.5px type, all in view at 420px; the chosen one filled, with its count.
   Clicking the chosen one again goes back to All. `/` focuses search, and so
-  does opening the panel. Matches are highlighted with `--ev-manila-soft` and
+  does opening the panel. Typing searches after a 60ms pause; a line above the
+  results says "Searching for …" (the last rows dim), then how many it found.
+  Return runs the search at once and never opens a result you did not pick:
+  ↓ and ↑ pick, Return then opens, and typing again lets go of the pick.
+  Matches are highlighted with `--ev-manila-soft` and
   `--ev-manila-ink`.
 - Day groups: "Today", "Yesterday", weekday, then "Mar 4". A sticky header
   over 92% paper.
@@ -485,7 +489,7 @@ Meeting means mic + computer audio, and Talk means mic only.
   edge, full width. Above them a quiet meta line in ink-3: the kind's icon
   in its ink with no tile behind it, kind label (round 12/600), duration
   (tabular), the other device or "Saved by" and the agent's name, and on the
-  right the time and a ⋯ menu, always in view and in one column down the list.
+  right the time ("Updated 8:31 PM" on a note added to since it was made) and a ⋯ menu, always in view and in one column down the list.
   The menu holds every action. Ask, Open, copy and Rewrite also show over the
   line, left of the time, while the row is under the pointer, selected or
   focused; they take no room when they don't.
@@ -639,7 +643,7 @@ words arrive.
 
 | Size | Px | Used for |
 |---|---|---|
-| mini | 360 × 36 | idle with nothing to say: the inbox line. A pencil, a field that reads "Note, drop, or ask", a mic and three dots. No mascot and no name. You type straight into it: Enter saves a note, ⌘Enter asks Eavesy, Esc clears it and hands the keyboard back. Text or a file dropped on it is saved; the mic starts Talk; the dots open the bar; a drag on its bare edge moves it. Nothing opens on hover. **When an agent is waiting for you** (a Claude Code session that stopped to ask, or `ask_human` / `send_to_human` from another agent) the same pill becomes its line: a dot, the agent's name and what it says, a **Reply** field and ×. What you type there goes back to that agent (`agents_send`, or `agents_answer` for a remote one); × dismisses it; then the pill is the note field again. It answers with one word in the field ("Saved", "Sent") and never changes size. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp or an error keeps it open |
+| mini | 360 × 36 | idle with nothing to say: the inbox line. A pencil, a field that reads "Note, drop, or ask", a mic, **Library** in words, and three dots. Library is always one click away; it steps aside only while you type or an agent is waiting. No mascot and no name. You type straight into it: Enter saves a note, ⌘Enter asks Eavesy, Esc clears it and hands the keyboard back. Text or a file dropped on it is saved; the mic starts Talk; the dots open the bar; a drag on its bare edge moves it. Nothing opens on hover. **When an agent is waiting for you** (a Claude Code session that stopped to ask, or `ask_human` / `send_to_human` from another agent) the same pill becomes its line: a dot, the agent's name and what it says, a **Reply** field and ×. What you type there goes back to that agent (`agents_send`, or `agents_answer` for a remote one); × dismisses it; then the pill is the note field again. It answers with one word in the field ("Saved", "Sent") and never changes size. The bar folds back about half a second after the pointer leaves; a menu open on the bar, a file being dragged in, a stamp or an error keeps it open |
 | pill | 360 × 36 (300 × 36 for the compact bar the dots open) | saved, a video being written, a plain "Saved", and a failure short enough for one line ("No speech was heard" in warn, and ×). A longer failure takes `wide` |
 | video | 400 × 36 | a screen recording, one row. Before it starts: the count (3, 2, 1, never red), what will be recorded, **Start now** and ×. Live: the light, the time, the mic, **Highlight** (manila while the highlighter is out, when it reads **Done**), the number of highlights, Cancel and Stop. An error takes Highlight's place for a few seconds |
 | clip | 380 × 36 | a saved screen recording: **Saved · preparing**, then **Ready** with its length and highlights (or **Partly ready**), Open, Copy, collapse and ×. It stays until it is ready; Copy pressed early copies when it is |
@@ -655,15 +659,15 @@ wide while it records, writes and shows the receipt, so nothing jumps sideways
 when Talk starts or ends; only what opens under its row (live words, a result,
 a meeting's transcript) makes it larger. **The command bar** (548 × 46, or the
 300 × 36 compact pill, whichever Settings → Pill chose) is only what the dots
-open at rest: Open Eavesy at the left, the capture menu, search, and
+open at rest: **Library** (a house and its name) at the left, the capture menu, search, and
 Screenshots, Clipboard and Downloads at the right. A capture never happens in
 it. Only the
 middle changes between phases, and only it fades. Open on a result shows that
 capture in the panel, not wherever the panel was left.
 
-**The compact pill** at rest reads, left to right: **Open Eavesy** (a house, then a
+**The compact pill** at rest reads, left to right: **Open Library** (a house, then a
 hairline), **Talk** with its shortcut, Meeting, Screenshot, Video, Clipboard, bare room, and
-**×**. Open Eavesy is the sure way into the panel; a click on the bare room
+**×**. Open Library is the sure way into the panel; a click on the bare room
 opens it too, and a drag there moves the control. It leads the pill so a
 near miss never lands on ×. The other states at this size (Saved, a video
 being written) show their status and × only. The pill is one width whatever

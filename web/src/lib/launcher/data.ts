@@ -23,6 +23,7 @@ function normalize(value: unknown): Recording | null {
     hasVideo: booleanValue(value.has_video) ?? booleanValue(value.hasVideo) ?? false,
     device: optionalString(value.device),
     savedBy: optionalString(value.saved_by),
+    updatedAt: numberValue(value.updated_at_ms),
     ...(value.unsynced === true ? { unsynced: true } : {}),
   };
 }

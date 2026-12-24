@@ -106,7 +106,7 @@ export function createStatement(db: AppDb, args: CreateCaptureArgs) {
     createdAt: args.createdAt ?? now,
     updatedAt: now,
   });
-  return { id, insert };
+  return { id, insert, updatedAt: now };
 }
 
 /** A desktop upload already received under this Mac-side id, deleted or not. */

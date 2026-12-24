@@ -118,6 +118,9 @@ struct SyncState {
     /// The agent that wrote each pulled note, by the name of its connection.
     #[serde(default)]
     saved_by: BTreeMap<String, String>,
+    /// When each note last changed in the cloud, so the library can say an old note is in use.
+    #[serde(default)]
+    note_updates: BTreeMap<String, i64>,
     /// Where the last pull stopped reading the cloud list.
     #[serde(default)]
     scan_offset: usize,
@@ -275,6 +278,11 @@ pub fn saved_by<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
     load_state(app).map(|state| state.saved_by).unwrap_or_default()
 }
 
+/// When each note last changed in the cloud, by an agent or another device.
+pub fn note_updates<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, i64> {
+    load_state(app).map(|state| state.note_updates).unwrap_or_default()
+}
+
 /// Notes whose latest edit here the server refused for good (deleted elsewhere,
 /// too large, not a note): the text stays on this Mac only, and the library says so.
 pub fn unsent_edits<R: Runtime>(app: &AppHandle<R>) -> BTreeSet<String> {
@@ -331,6 +339,7 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<bool, String>
         state.pulled.remove(id);
         state.origins.remove(id);
         state.saved_by.remove(id);
+        state.note_updates.remove(id);
         state.edited.remove(id);
         // unsent_edits is kept: undismiss restores the note, and a deleted note is not listed.
         state.dismissed.insert(id.to_string());
@@ -792,12 +801,17 @@ async fn apply_edit<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, chan
     let text = String::from_utf8_lossy(&body).into_owned();
     let hash = text_hash(&text);
     let app = app.clone();
+    let updated_at = change.updated_at;
     crate::sync::blocking(move || -> Result<bool, String> {
         if hash == local_hash {
-            update_state(&app, |state| state.note_hashes.insert(id.clone(), hash))?;
+            update_state(&app, |state| {
+                state.note_hashes.insert(id.clone(), hash);
+                state.note_updates.extend(updated_at.map(|at| (id.clone(), at)));
+            })?;
             return Ok(false);
         }
         take_server_text(&app, &id, &text, &hash)?;
+        update_state(&app, |state| state.note_updates.extend(updated_at.map(|at| (id.clone(), at))))?;
         Ok(true)
     })
     .await
@@ -1592,6 +1606,7 @@ mod tests {
         let state = load_state(handle).unwrap();
         assert_eq!(state.note_changes_since, Some(1_700_000_500_000));
         assert_eq!(state.note_changes_after.as_deref(), Some("cap_1"));
+        assert_eq!(note_updates(handle).get(&id), Some(&1_700_000_500_000), "the library can say when");
         assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "not sent back");
         assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0, "already here");
     }

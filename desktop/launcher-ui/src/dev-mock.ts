@@ -40,7 +40,7 @@ function sampleRecordings(now: number) {
     { id: 'r2', title: 'Screenshot', started_at_ms: now - 0.9 * HOUR, duration_sec: 0, source: 'screenshot', status: 'complete', has_audio: false },
     { id: 'r3', title: 'Weekly design sync', started_at_ms: now - 2.5 * HOUR, duration_sec: 1840, source: 'both', status: 'complete', has_audio: true, summary: '# Summary\n\nThe capture panel ships first and the HUD restyle follows. The empty state keeps the mascot but loses its second paragraph.\n\n## Decisions\n\n- The capture panel ships before the HUD restyle\n- The screenshot folder watcher is on by default\n\n## Action items\n\n- Sam checks drag and drop on a real Mac\n\n## Open questions\n\n- Should imported audio be transcribed automatically or only on request?\n', transcript: 'We agreed the capture panel ships first and the HUD restyle follows. Sam will check the drag and drop on a real Mac. The empty state keeps the mascot but loses the second paragraph. Open question: whether imported audio should be transcribed automatically or only on request. We also talked through the tray icon, which now swaps to the recording glyph while the mic is live, and the screenshot folder watcher, which is now on by default.' },
     { id: 'r4', title: 'Note', started_at_ms: now - day - 3 * HOUR, duration_sec: 0, source: 'note', status: 'complete', has_audio: false, transcript: 'Ideas for the onboarding email:\n- lead with the mascot\n- one screenshot, not three', unsynced: true },
-    { id: 'r6', title: 'Handoff: onboarding email', started_at_ms: now - day - 4 * HOUR, duration_sec: 0, source: 'note', status: 'complete', has_audio: false, saved_by: 'Claude Code', transcript: 'The draft is in the repo under docs/email. Two open points: the subject line, and which screenshot leads.' },
+    { id: 'r6', title: 'Handoff: onboarding email', started_at_ms: now - day - 4 * HOUR, duration_sec: 0, source: 'note', status: 'complete', has_audio: false, saved_by: 'Claude Code', updated_at_ms: now - 0.1 * HOUR, transcript: 'The draft is in the repo under docs/email. Two open points: the subject line, and which screenshot leads.' },
     { id: 'r5', title: 'Talk', started_at_ms: now - day - 5 * HOUR, duration_sec: 42, source: 'mic', status: 'processing', has_audio: true },
   ];
 }
@@ -282,7 +282,7 @@ export function installDevMock(): void {
   const listeners = new Map<string, Handler[]>();
   const emit = (event: string, payload: unknown = null) => listeners.get(event)?.forEach((handler) => handler({ payload }));
   const hotkeys = mockHotkeys(settings, params.get('fn') === 'ready');
-  (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), get copiedText() { return copiedText; } };
+  (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), show: (filter: string) => emit('launcher:search', { query: '', filter }), get copiedText() { return copiedText; } };
   window.__TAURI__ = {
     core: {
       convertFileSrc: () => SHOT,

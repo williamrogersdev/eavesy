@@ -10,14 +10,20 @@ export function plainTranscript(text: string): string {
 
 export type HistoryFilter = 'all' | 'voice' | 'meetings' | 'screens' | 'notes';
 
-/**
- * Whether focus arriving in the search field opens it from an icon into a
- * field. Asked for ("/") or moved there from another control (Tab, a closing
- * filter menu) opens it; the panel's quiet focus on open and the window
- * getting focus back (nothing to come from) leave it an icon until you type.
- */
-export function searchFocusOpens({ asked, quiet, fromElement }: { asked: boolean; quiet: boolean; fromElement: boolean }): boolean {
-  return asked || (!quiet && fromElement);
+/** The line above a search's results: that it is still looking, or how many it found and how to open one. */
+export function searchStatus({ query, searching, count, more = false }: { query: string; searching: boolean; count: number; more?: boolean }): string {
+  const words = `“${query.trim()}”`;
+  if (searching) return `Searching for ${words}…`;
+  if (count === 0) return `No results for ${words}`;
+  // Further pages are not counted, only known to exist.
+  return `${count}${more ? '+' : ''} ${count === 1 && !more ? 'result' : 'results'} for ${words}`;
+}
+
+/** When a note was last added to, for one changed well after it was made; null otherwise. */
+export function updatedLabel(rec: Pick<Recording, 'startedAt' | 'updatedAt'>, now: number): string | null {
+  if (!rec.updatedAt || rec.updatedAt - rec.startedAt < 60_000) return null;
+  const day = dayLabel(rec.updatedAt, now);
+  return `Updated ${day === 'Today' ? timeOfDay(rec.updatedAt) : day.toLowerCase() === 'yesterday' ? 'yesterday' : day}`;
 }
 
 export const FILTERS: { value: HistoryFilter; label: string }[] = [

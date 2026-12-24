@@ -1,5 +1,6 @@
 'use client';
 
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Mic, Square, X } from 'lucide-react';
 import {
@@ -38,7 +39,8 @@ import { assistantModelInfo, chosenAssistantModel } from '@/lib/ai/model-choice'
 import { learnedLabel } from '@/lib/desktop/learning';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { connectedProvidersOf, useAccountPrefs } from './account-settings';
-import { CaptureHistory, focusSearch, focusSearchQuietly, type AskAbout } from './capture-history';
+import { FILTERS, type HistoryFilter } from './history-model';
+import { CaptureHistory, focusSearch, type AskAbout } from './capture-history';
 import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
 import { EffortPicker, ModelPicker } from './model-picker';
@@ -87,7 +89,7 @@ export function DesktopPanel() {
   const [setupPaired, setSetupPaired] = useState(false);
   // Bumped each time the panel opens, so prompts edited elsewhere show up and search starts fresh.
   const [opened, setOpened] = useState(0);
-  const [searchRequest, setSearchRequest] = useState<{ query: string; nonce: number } | null>(null);
+  const [searchRequest, setSearchRequest] = useState<{ query: string; filter: HistoryFilter; nonce: number } | null>(null);
   const [captureRequest, setCaptureRequest] = useState<{ id: string; nonce: number; open: boolean; kind: 'notes' | null } | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -112,7 +114,7 @@ export function DesktopPanel() {
   const historyRef = useRef<HTMLDivElement>(null);
   // Before the history has loaded there is no search yet, so the panel itself takes focus.
   const focusPanel = useCallback(() => {
-    if (searchRef.current) focusSearchQuietly(searchRef.current);
+    if (searchRef.current) focusSearch(searchRef.current);
     else panelRef.current?.focus({ preventScroll: true });
     searchRef.current?.select();
   }, []);
@@ -378,11 +380,11 @@ export function DesktopPanel() {
     runTask(async () => {
       const listeners = await Promise.all([
         onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); setContextOpen(false); historyRef.current?.scrollTo({ top: 0 }); }),
-        onLauncherSearch((query) => {
+        onLauncherSearch(({ query, filter }) => {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
           setContextOpen(false);
-          setSearchRequest((prev) => ({ query, nonce: (prev?.nonce ?? 0) + 1 }));
+          setSearchRequest((prev) => ({ query, filter: FILTERS.some((f) => f.value === filter) ? filter as HistoryFilter : 'all', nonce: (prev?.nonce ?? 0) + 1 }));
         }),
         onLauncherCapture((id) => {
           setView((v) => (v === 'setup' ? v : 'list'));
@@ -522,9 +524,10 @@ export function DesktopPanel() {
         pasteFromClipboard();
       } else if (!meta && !e.altKey && e.key === '/') {
         e.preventDefault();
-        // Search is on the captures, so it brings them back first.
-        setConversation(false);
-        requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
+        // Search is on the captures, so it brings them back first. All of it before the next key,
+        // so words typed straight after "/" keep their first letter.
+        flushSync(() => setConversation(false));
+        if (searchRef.current) focusSearch(searchRef.current);
       } else if (!meta && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
         goLibrary();

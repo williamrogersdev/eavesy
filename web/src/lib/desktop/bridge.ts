@@ -1318,10 +1318,11 @@ export async function onLauncherRecordings(cb: () => void): Promise<UnlistenFn> 
   if (!t) return () => {};
   return t.event.listen<unknown>('launcher:recordings', () => cb());
 }
-export async function onLauncherSearch(cb: (query: string) => void): Promise<UnlistenFn> {
+/** The library asked for with a search, one kind of capture, or neither (everything). */
+export async function onLauncherSearch(cb: (request: { query: string; filter: string }) => void): Promise<UnlistenFn> {
   const t = tauri();
   if (!t) return () => {};
-  return t.event.listen<{ query?: string }>('launcher:search', (event) => cb(event.payload?.query ?? ''));
+  return t.event.listen<{ query?: string; filter?: string }>('launcher:search', (event) => cb({ query: event.payload?.query ?? '', filter: event.payload?.filter ?? 'all' }));
 }
 /** Open on a finished capture: the panel should show that one. */
 export async function onLauncherCapture(cb: (id: string) => void): Promise<UnlistenFn> {

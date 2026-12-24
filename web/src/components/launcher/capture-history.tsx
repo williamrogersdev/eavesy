@@ -69,6 +69,7 @@ import {
   askLabel,
   briefCounts,
   clock,
+  dayLabel,
   FILTERS,
   filterOf,
   filterShowing,
@@ -83,7 +84,8 @@ import {
   noteTitle,
   plainTranscript,
   SEARCH_SCOPE,
-  searchFocusOpens,
+  searchStatus,
+  updatedLabel,
   timeOfDay,
   type HistoryFilter,
   type MeetingBrief,
@@ -665,7 +667,7 @@ const CaptureRow = memo(function CaptureRow({
   const rowEnd = (
     <span className="ev-rh-end">
       {quickActions}
-      <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
+      <span className="ev-rh-time" title={rec.updatedAt ? `Made ${dayLabel(rec.startedAt, Date.now())} ${timeOfDay(rec.startedAt)}` : undefined}>{updatedLabel(rec, Date.now()) ?? timeOfDay(rec.startedAt)}</span>
       {moreMenu}
     </span>
   );
@@ -829,23 +831,9 @@ const PLACES: { view: 'screenshots' | 'clipboard' | 'downloads'; label: string; 
   { view: 'clipboard', label: 'Clipboard', title: 'Clipboard history', icon: ClipboardList },
   { view: 'downloads', label: 'Downloads', title: 'Recent downloads', icon: FolderDown },
 ];
-const quietFocus = new WeakSet<EventTarget>();
-const askedFocus = new WeakSet<EventTarget>();
-function focusMarked(input: HTMLInputElement, marks: WeakSet<EventTarget>) {
-  marks.add(input);
-  try {
-    input.focus({ preventScroll: true });
-  } finally {
-    marks.delete(input);
-  }
-}
-/** Focuses search so typing lands there, without opening the field until something is typed. */
-export function focusSearchQuietly(input: HTMLInputElement) {
-  focusMarked(input, quietFocus);
-}
-/** Opens search and focuses it ("/"). */
+/** Focuses search so typing lands there. It never picks a capture: only the arrows do. */
 export function focusSearch(input: HTMLInputElement) {
-  focusMarked(input, askedFocus);
+  input.focus({ preventScroll: true });
 }
 const NO_COUNTS: Record<HistoryFilter, number> = { all: 0, voice: 0, meetings: 0, screens: 0, notes: 0 };
 
@@ -884,8 +872,8 @@ export const CaptureHistory = memo(function CaptureHistory({
   refreshRevision: number;
   /** Bumped each time the panel opens: search and filter start fresh. */
   openKey: number;
-  /** An explicit search query routed from the floating command bar. */
-  searchRequest?: { query: string; nonce: number } | null;
+  /** What a menu or another window asked the library to show: a search, a kind, or everything. */
+  searchRequest?: { query: string; filter: HistoryFilter; nonce: number } | null;
   /** A capture to show: "Open" on its result opens it; one just saved here (`kind`, when known) is only selected. */
   captureRequest?: { id: string; nonce: number; open: boolean; kind: 'notes' | null } | null;
   /** It is on screen, or the user moved on: asking again takes a new request. */
@@ -914,6 +902,7 @@ export const CaptureHistory = memo(function CaptureHistory({
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [player] = useState(() => new Playback(captureMediaUrl));
   useEffect(() => player.close, [player]);
   const [filter, setFilter] = useState<HistoryFilter | 'favorites'>('all');
@@ -947,11 +936,12 @@ export const CaptureHistory = memo(function CaptureHistory({
     setQuery('');
     setFilter('all');
   }, [openKey]);
-  // Explicit search routed from the floating command bar overrides the fresh-open clear.
+  // Asked for by a menu or another window, so it overrides the fresh-open clear.
   useEffect(() => {
     if (!searchRequest) return;
     setQuery(searchRequest.query);
-    setFilter('all');
+    setFilter(searchRequest.filter);
+    setSelectedId(null);
     requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
   }, [searchRequest, searchRef]);
 
@@ -1001,7 +991,6 @@ export const CaptureHistory = memo(function CaptureHistory({
   const view = historyView(history.page, history.error, hasLive);
   const typed = query.trim() !== '';
   const searching = typed || filter !== 'all';
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     setSelectedId(null);
@@ -1063,11 +1052,6 @@ export const CaptureHistory = memo(function CaptureHistory({
           <label
             className="ev-search-bar"
             data-active={typed}
-            onFocus={(e) => {
-              if (searchFocusOpens({ asked: askedFocus.has(e.target), quiet: quietFocus.has(e.target), fromElement: e.relatedTarget !== null })) {
-                setSelectedId((prev) => prev ?? visible[0]?.id ?? null);
-              }
-            }}
             title={prompts?.length ? `${SEARCH_SCOPE[filter]} (/), or start with / for prompts` : `${SEARCH_SCOPE[filter]} (/)`}
           >
             <Search size={14} strokeWidth={1.75} aria-hidden />
@@ -1077,7 +1061,7 @@ export const CaptureHistory = memo(function CaptureHistory({
               value={query}
               placeholder={SEARCH_SCOPE[filter]}
               aria-label={SEARCH_SCOPE[filter]}
-              onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
+              onChange={(e) => { setQuery(e.target.value); setSelectedId(null); onCaptureShown(); }}
               onPaste={(e) => {
                 const text = e.clipboardData.getData('text/plain');
                 if (!wordsOverFiles(text, e.clipboardData.files) && onPasteFiles && e.clipboardData.files.length) {
@@ -1095,9 +1079,11 @@ export const CaptureHistory = memo(function CaptureHistory({
                 } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && visible.length) {
                   e.preventDefault();
                   moveSelection(-1);
-                } else if (e.key === 'Enter' && !onlyPrompts && selectedId && !e.nativeEvent.isComposing) {
+                } else if (e.key === 'Enter' && !onlyPrompts && !e.nativeEvent.isComposing) {
+                  // Opens only what the arrows picked. Otherwise Return means "search", and says so.
                   e.preventDefault();
-                  activateSelected();
+                  if (selectedId) activateSelected();
+                  else history.searchNow();
                 } else if (e.key === 'Escape' && query) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1137,7 +1123,18 @@ export const CaptureHistory = memo(function CaptureHistory({
             />
           </span>
           </div>
-          <div className="ev-filters" role="group" aria-label="Show">
+          <div
+            className="ev-filters"
+            role="group"
+            aria-label="Show"
+            // Down goes from the filter just chosen into what it shows, so Enter then opens a capture.
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' || !visible.length) return;
+              e.preventDefault();
+              scrollRef.current?.focus({ preventScroll: true });
+              moveSelection(1);
+            }}
+          >
             <IconButton label="Favorites" icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
               onClick={() => { setFilter(filter === 'favorites' ? 'all' : 'favorites'); onCaptureShown(); }} />
             {FILTERS.map((f) => (
@@ -1146,7 +1143,8 @@ export const CaptureHistory = memo(function CaptureHistory({
                 data-all={f.value === 'all' || undefined}
                 data-kind={f.value === 'all' ? undefined : f.value}
                 selected={filter === f.value}
-                count={!onlyPrompts && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
+                // How many there are of each kind, not how many match, so not while searching.
+                count={!typed && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
                 onClick={() => { setFilter(filter === f.value ? 'all' : f.value); onCaptureShown(); }}
               >
                 {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
@@ -1171,7 +1169,8 @@ export const CaptureHistory = memo(function CaptureHistory({
           data-capture-history
           className="ev-scroll"
           tabIndex={-1}
-          aria-busy={view === 'loading' || undefined}
+          aria-busy={view === 'loading' || history.loading || undefined}
+          data-searching={(typed && !onlyPrompts && history.loading) || undefined}
           onKeyDown={(e) => {
             if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
             if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
@@ -1179,6 +1178,13 @@ export const CaptureHistory = memo(function CaptureHistory({
             else if (e.key === 'Enter' && selectedId && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); activateSelected(); }
           }}
         >
+          {typed && !onlyPrompts && (
+            <p className="ev-search-status" role="status">
+              <span>{searchStatus({ query, searching: history.loading, count: visible.length, more: history.page?.nextOffset != null })}</span>
+              {!history.loading && visible.length > 0 && !selectedId && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
+              {!history.loading && selectedId && <span className="ev-search-how"><Kbd keys="↩" /> to open</span>}
+            </p>
+          )}
           {promptHits.length > 0 && (
             <section className="ev-group" aria-label="Prompts">
               <h2 className="ev-gh">Prompts</h2>
@@ -1233,7 +1239,7 @@ export const CaptureHistory = memo(function CaptureHistory({
           )}
           {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && !history.loading && (
             <p className="ev-empty-search">
-              {query.trim() ? `No captures match “${query.trim()}”.` : filter === 'favorites' ? 'Choose Add to favorites from a recording’s More menu.' : 'Nothing here yet.'}
+              {query.trim() ? 'Try fewer or different words.' : filter === 'favorites' ? 'Choose Add to favorites from a recording’s More menu.' : 'Nothing here yet.'}
             </p>
           )}
         </div>

@@ -22,7 +22,7 @@ export default defineConfig({
     cwd: '../desktop/launcher-ui',
     env: { PORT: '1421' },
     url: `${baseURL}/?mock`,
-    reuseExistingServer: true,
+    reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
 });
