@@ -17,10 +17,10 @@ Change modes in Integrations and restart the agent session to refresh its tools.
 | Task | Tools and limits |
 | --- | --- |
 | Pick up past work | `agent_context` returns up to four matching memories, related library results and up to five open actions. Use short topic keywords and optionally an exact project. |
-| Continue or share work | `resume_work` finds the task an agent was on, with its decisions, limits and next steps. Shared tasks let agents claim, hand off and track work ([how they work](shared-tasks.md)). See them under **Agent work** in the web app. |
 | Check the source | `search`, `recent`, `get`, `search_transcripts`, `get_action_items` and `list_projects` cover synced library items. `ask_library` uses chat quota. Unsynced files need a separate local connection. |
 | Capture work | `remember` saves a short memory note. Use `save_note`, `update_note`, `rename`, `set_project` and `update_action_item` for requested changes subject to normal ownership checks. |
 | Involve a person | Use `ask_human`, `send_to_human` or `send_to_my_devices` when requested and available. |
+| Continue or share work | `resume_work` finds the task an agent was on, with its decisions, limits and next steps. Shared tasks let agents claim, hand off and track work ([how they work](shared-tasks.md)). See them under **Agent work** in the web app. |
 | Use a computer | Prefer direct tools, then the [background browser](browser-workspaces.md) or an available virtual Mac. [Cloud browser](cloud-browser.md) and [cloud computer](cloud-computer.md) jobs have their own approvals. A workspace-only connection has no library access. |
 
 ## Manage local setup

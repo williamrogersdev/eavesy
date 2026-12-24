@@ -84,10 +84,12 @@ function AgentsPage() {
     return () => window.removeEventListener('hashchange', follow);
   }, []);
   useEffect(() => {
+    // Again on the way back from a task, which may have been changed there.
+    if (selected) return;
     void refresh();
     const timer = setInterval(() => document.visibilityState === 'visible' && void refresh(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, selected]);
 
   const open = (id: string) => {
     window.location.hash = id;
@@ -230,7 +232,7 @@ function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
   async function act(action: 'note' | 'release' | 'cancel' | 'reopen' | 'delete', text?: string) {
     setBusy(true);
     try {
-      await api('/api/agent-tasks', { action, id, ...(text ? { text } : {}) });
+      await api('/api/agent-tasks', { action, id, ...(text ? { text } : {}), ...(action === 'release' && task?.holder ? { holder: task.holder } : {}) });
       if (action === 'delete') return onBack();
       if (text) setComment('');
       setConfirming(null);
@@ -294,7 +296,7 @@ function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                 {/* An agent picks its own name; the connection is the one the person approved. */}
                 {'person' in entry ? ' (you)' : entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
               </p>
-              {entry.kind === 'created' || entry.text === 'Claimed.' ? null : <div className="break-words text-ev-ink"><NoteMarkdown text={entry.text} /></div>}
+              {entry.kind === 'created' || (entry.kind === 'claimed' && entry.text === 'Claimed.') ? null : <div className="break-words text-ev-ink"><NoteMarkdown text={entry.text} /></div>}
               {entry.refs?.length ? (
                 <ul aria-label="Linked items" className="flex flex-wrap gap-2">
                   {entry.refs.map((ref) => <li key={ref.id}><LinkedItem item={ref} /></li>)}

@@ -43,4 +43,5 @@ CREATE TABLE `agent_tasks` (
 );
 --> statement-breakpoint
 CREATE INDEX `agent_tasks_user_status_idx` ON `agent_tasks` (`user_id`,`status`,`updated_at`);--> statement-breakpoint
-CREATE INDEX `agent_tasks_parent_idx` ON `agent_tasks` (`parent_id`);
+CREATE INDEX `agent_tasks_parent_idx` ON `agent_tasks` (`parent_id`);--> statement-breakpoint
+CREATE INDEX `agent_tasks_folder_idx` ON `agent_tasks` (`folder_id`);

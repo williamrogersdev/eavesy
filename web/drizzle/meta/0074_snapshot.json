@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d3ea1310-aa32-4d33-b73b-91b37a49308e",
+  "id": "2cee70a3-4769-44ee-bd71-b9fec5260041",
   "prevId": "a402447e-63ed-43ee-9ba0-ce940aab835d",
   "tables": {
     "activity_log": {
@@ -786,6 +786,13 @@
           "name": "agent_tasks_parent_idx",
           "columns": [
             "parent_id"
+          ],
+          "isUnique": false
+        },
+        "agent_tasks_folder_idx": {
+          "name": "agent_tasks_folder_idx",
+          "columns": [
+            "folder_id"
           ],
           "isUnique": false
         }

@@ -1268,7 +1268,7 @@ export const agentTasks = sqliteTable(
     /** The agent it is meant for, by name. A hint: any agent may claim it. */
     forAgent: text('for_agent'),
     createdBy: text('created_by').notNull(),
-    /** Who has it now. The claim is a secret only its holder was given; it lapses at `leaseUntil`. */
+    /** Who has it now. The claim id tells its session from others and is shown to nobody else; it guards against mix-ups, and is no credential. It lapses at `leaseUntil`. */
     holder: text('holder'),
     holderConnectionId: text('holder_connection_id'),
     claimId: text('claim_id'),
@@ -1279,7 +1279,7 @@ export const agentTasks = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (t) => [index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId)],
+  (t) => [index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
 );
 
 /** A shared task's log, oldest first by `seq`. Entries are never edited. */

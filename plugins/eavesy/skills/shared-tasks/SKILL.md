@@ -28,6 +28,8 @@ What the user asked for, if anything: $ARGUMENTS
   claim lapses. Put what must not be lost in `decisions`, `constraints` and
   `next_steps`: a reset agent gets those, not your conversation. Say when the
   user decided. `retire` what no longer holds.
+- Read `news` in each reply before you go on: another agent or the user wrote
+  it since your last entry.
 - Long findings go in a note, linked with `refs`.
 - Finish with `done` and the result, or `handoff` with what is left and what
   to watch for. If you are refused because your claim ended, stop and read the

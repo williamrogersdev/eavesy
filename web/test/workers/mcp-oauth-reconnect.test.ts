@@ -115,6 +115,42 @@ describe('OAuth reconnect and note ownership', () => {
     expect(r).toMatchObject({ ok: true });
   });
 
+  it('re-authorizing keeps the shared work it holds, so a reset agent can still pick it up', async () => {
+    const id = await client();
+    const first = await authorize(id);
+    const create = { agent: 'Claude Code', title: 'Move billing', brief: 'All of it.', claim: true, request_id: 'create-billing-1' };
+    const task = await rpc(first.access_token, 'create_shared_task', create);
+    const taskId = task.ok ? task.value.id : '';
+    const second = await authorize(id);
+    expect(await rpc(second.access_token, 'resume_work', {})).toMatchObject({ ok: true, value: { match: 'one', task: { id: taskId } } });
+    // A lost reply is still answered, not repeated.
+    expect(await rpc(second.access_token, 'create_shared_task', create)).toMatchObject({ ok: true, value: { id: taskId, replayed: true } });
+    expect(await rpc(second.access_token, 'claim_shared_task', { agent: 'Claude Code', id: taskId, resume: true })).toMatchObject({ ok: true });
+    // Another client is still another client.
+    const other = await authorize(await client());
+    expect(await rpc(other.access_token, 'claim_shared_task', { agent: 'Claude Code', id: taskId, resume: true })).toMatchObject({ ok: false });
+  });
+
+  it('replacing two connections that used one request id keeps both entries', async () => {
+    const id = await client();
+    const first = await authorize(id);
+    const made = async (token: string, title: string) => {
+      const task = await rpc(token, 'create_shared_task', { agent: 'A', title, brief: 'B', request_id: 'same-id-twice' });
+      return task.ok ? task.value.id : '';
+    };
+    const tasks = [await made(first.access_token, 'One')];
+    const second = await authorize(id);
+    // Two live connections of one client, as two sign-ins at the same moment can leave.
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET revoked_at = NULL WHERE user_id = ?').bind(actor.userId).run();
+    const [old] = (await testEnv.DB.prepare('SELECT id FROM mcp_tokens WHERE user_id = ? ORDER BY created_at').bind(actor.userId).all<{ id: string }>()).results;
+    await testEnv.DB.prepare('UPDATE agent_task_entries SET connection_id = ? WHERE task_id = ?').bind(old.id, tasks[0]).run();
+    tasks.push(await made(second.access_token, 'Two'));
+    await authorize(id);
+    const entries = (await testEnv.DB.prepare('SELECT connection_id, request_id FROM agent_task_entries WHERE task_id IN (?, ?) ORDER BY id').bind(...tasks).all<{ connection_id: string; request_id: string | null }>()).results;
+    expect(entries.map((entry) => entry.request_id)).toEqual([null, 'same-id-twice']);
+    expect(new Set(entries.map((entry) => entry.connection_id)).size).toBe(1);
+  });
+
   it('a different OAuth client with the same display name never gains the first client’s notes, even after it reconnects', async () => {
     const a = await authorize(await client('Claude'));
     const bClient = await client('Claude');

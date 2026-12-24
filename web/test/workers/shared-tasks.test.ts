@@ -10,7 +10,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import * as schema from '../../src/db/schema';
 import * as mcpRepo from '../../src/db/repo/mcp';
-import { claimTask, LEASE_MS, OPEN_TASKS_MAX, updateTask, waitForTask } from '../../src/server/agent-tasks';
+import { claimTask, ENTRIES_HARD_MAX, ENTRIES_MAX, LEASE_MS, OPEN_TASKS_MAX, updateTask, waitForTask } from '../../src/server/agent-tasks';
 
 const testEnv = env as unknown as { DB: D1Database; AUDIO_BUCKET: R2Bucket; TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
 const db = drizzle(testEnv.DB, { schema });
@@ -25,6 +25,7 @@ interface Task {
   status: string;
   holder: string | null;
   claimable: boolean;
+  claim_expires_at?: string;
   claim_id?: string;
   cursor: number;
   brief: string;
@@ -213,20 +214,90 @@ describe('claims', () => {
     expect((await planner.claim(task.id)).holder).toBe('Claude Code');
   });
 
-  it('can be taken over early with a reason, by one agent only', async () => {
+  it('can be taken over early with a reason, by the first of two agents who heard the holder is gone', async () => {
     const task = await planner.create();
-    await builder.claim(task.id);
-    await expect(planner.claim(task.id, { take_over: true })).rejects.toThrow('needs a reason');
+    const held = await builder.claim(task.id);
+    const seen = { take_over: true, reason: 'The user closed that session.', claim_expires_at: held.claim_expires_at };
+    await expect(planner.claim(task.id, { ...seen, reason: undefined })).rejects.toThrow('needs a reason');
+    await expect(planner.claim(task.id, { ...seen, claim_expires_at: undefined })).rejects.toThrow('needs claim_expires_at');
     const third = await Client.connect('Cursor');
-    const results = await Promise.allSettled([planner, third].map((agent) => agent.claim(task.id, { take_over: true, reason: 'The user closed that session.' })));
-    // Both may land one after the other; never both from the same claim.
+    const won = await planner.claim(task.id, seen);
+    // One after the other: the second is acting on the same old news.
+    await expect(third.claim(task.id, seen)).rejects.toThrow('Claude Code has been active on this task, or taken it, since you looked');
     const log = (await planner.read(task.id)).log.filter((entry) => entry.kind === 'claimed');
-    expect(log).toHaveLength(1 + results.filter((result) => result.status === 'fulfilled').length);
-    expect(log[1].text).toBe('Took over from Codex: The user closed that session.');
+    expect(log.map((entry) => entry.text)).toEqual(['Claimed.', 'Took over from Codex: The user closed that session.']);
+    // At the same moment.
+    const results = await Promise.allSettled([builder, third].map((agent) => agent.claim(task.id, { ...seen, claim_expires_at: won.claim_expires_at })));
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  });
+
+  it('are not taken over from a holder that was heard from since', async () => {
+    const task = await planner.create();
+    const held = await builder.claim(task.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await builder.update(task.id, 'progress', 'Alive.', { claim_id: held.claim_id });
+    await expect(planner.claim(task.id, { take_over: true, reason: 'Seems gone.', claim_expires_at: held.claim_expires_at })).rejects.toThrow('since you looked');
+  });
+
+  it('keep the plan with the holder: a comment cannot change it, nor can a holder that was replaced', async () => {
+    const task = await planner.create();
+    const old = await builder.claim(task.id);
+    await goQuiet(task.id);
+    const mine = await planner.claim(task.id);
+    await planner.update(task.id, 'progress', 'Planned.', { claim_id: mine.claim_id, next_steps: ['The plan'], constraints: ['Do not touch production'] });
+    for (const change of [{ next_steps: ['Old plan'] }, { retire: ['4.c1'] }]) {
+      await expect(builder.update(task.id, 'note', 'Late.', { claim_id: old.claim_id, ...change })).rejects.toThrow('not yours to change');
+    }
+    // What it knows is still welcome.
+    await builder.update(task.id, 'note', 'Late.', { decisions: ['Table B is moved too'] });
+    expect(await planner.read(task.id)).toMatchObject({ next_steps: { steps: ['The plan'] }, constraints: [{ id: '4.c1' }], decisions: [{ id: '5.d1', by: 'Codex' }] });
+  });
+});
+
+describe('news for whoever is writing', () => {
+  it('comes with the reply, so that going on from its cursor misses nothing', async () => {
+    const task = await planner.create();
+    const mine = await builder.claim(task.id);
+    await planner.update(task.id, 'note', 'STOP: amounts are in USD.');
+    const reply = await builder.update(task.id, 'progress', 'Moved a table.', { claim_id: mine.claim_id });
+    expect(reply).toMatchObject({ cursor: 4, news: [{ seq: 3, text: 'STOP: amounts are in USD.' }] });
+    const next = await builder.update(task.id, 'progress', 'And another.', { claim_id: mine.claim_id });
+    expect(next.cursor).toBe(5);
+    expect(next).not.toHaveProperty('news');
+  });
+
+  it('stops the cursor where it had to be cut, and gives none to a writer it knows nothing about', async () => {
+    const task = await planner.create();
+    const mine = await builder.claim(task.id);
+    for (let i = 0; i < 5; i++) await planner.update(task.id, 'note', `${i} ${'x'.repeat(7_000)}`);
+    const reply = await builder.update(task.id, 'progress', 'Done with that.', { claim_id: mine.claim_id });
+    expect(reply.cursor).toBeLessThan(7);
+    expect((await builder.read(task.id, { after: reply.cursor })).log[0].seq).toBe(reply.cursor + 1);
+    const visitor = await Client.connect('Cursor');
+    expect(await visitor.update(task.id, 'note', 'Hello.')).not.toHaveProperty('cursor');
+  });
+
+  it('is not thrown off by its own subtasks, which write to the same log', async () => {
+    const parent = await planner.create({ claim: true });
+    const part = await planner.create({ parent_id: parent.id, claim: true });
+    await builder.update(parent.id, 'note', 'Look at this first.');
+    await planner.update(part.id, 'done', 'Part done.', { claim_id: part.claim_id });
+    const reply = await planner.update(parent.id, 'progress', 'Going on.', { claim_id: parent.claim_id }) as Task & { news: { text: string }[] };
+    expect(reply.news.map((entry) => entry.text)).toEqual(['Look at this first.', expect.stringContaining('Part done.')]);
   });
 });
 
 describe('lost replies', () => {
+  it('can be asked for again at the hourly limit, which refused calls do not use up', async () => {
+    const limit = () => testEnv.DB.prepare("SELECT count FROM rate_limits WHERE key LIKE '%mcp-task:%'").first<{ count: number }>();
+    await expect(planner.create({ title: '' })).rejects.toThrow('title is required');
+    expect(await limit()).toBeNull();
+    const first = await planner.create({ request_id: 'last-one-allowed' });
+    await testEnv.DB.prepare("UPDATE rate_limits SET count = 60 WHERE key LIKE '%mcp-task:%'").run();
+    await expect(planner.create()).rejects.toThrow('too many shared tasks');
+    expect(await planner.create({ request_id: 'last-one-allowed' })).toMatchObject({ id: first.id, replayed: true });
+  });
+
   it('are answered again instead of repeating the change', async () => {
     const id = crypto.randomUUID();
     const first = await planner.create({ request_id: `create-${id}`, claim: true });
@@ -264,6 +335,31 @@ describe('lost replies', () => {
 });
 
 describe('the log', () => {
+  /** As if the task had this many entries. */
+  const fill = (id: string, seq: number) => testEnv.DB.prepare('UPDATE agent_tasks SET seq = ? WHERE id = ?').bind(seq, id).run();
+
+  it('stops a looping agent, never the end of the work', async () => {
+    const task = await planner.create();
+    const mine = await builder.claim(task.id);
+    await fill(task.id, ENTRIES_MAX);
+    for (const action of ['note', 'progress', 'blocked']) await expect(builder.update(task.id, action, 'More.', { claim_id: mine.claim_id })).rejects.toThrow('log is full');
+    await updateTask(db, USER, { kind: 'person', name: 'Will' }, task.id, { action: 'note', text: 'Please finish.' });
+    await fill(task.id, ENTRIES_HARD_MAX);
+    await expect(builder.update(task.id, 'handoff', 'You.', { claim_id: mine.claim_id })).rejects.toThrow('only be finished or cancelled');
+    await expect(planner.claim(task.id)).rejects.toThrow('only be finished or cancelled');
+    expect((await builder.update(task.id, 'done', 'Finished.', { claim_id: mine.claim_id })).status).toBe('done');
+  });
+
+  it('stays readable however much is recorded', async () => {
+    const task = await planner.create({ claim: true });
+    const lots = (n: string) => Array.from({ length: 10 }, (_, i) => `${n}${i} ${'y'.repeat(390)}`);
+    for (const n of ['a', 'b']) await planner.update(task.id, 'progress', 'Noted.', { claim_id: task.claim_id, decisions: lots(n), constraints: lots(`${n}c`) });
+    await expect(planner.update(task.id, 'progress', 'One more.', { claim_id: task.claim_id, decisions: ['z'] })).rejects.toThrow('retire those');
+    await planner.update(task.id, 'progress', 'Swapped.', { claim_id: task.claim_id, decisions: ['z'], retire: ['2.d1'] });
+    for (let i = 0; i < 8; i++) await planner.update(task.id, 'progress', 'Plan.', { claim_id: task.claim_id, next_steps: lots(`p${i}`) });
+    expect(JSON.stringify(await planner.read(task.id)).length).toBeLessThan(70_000);
+  });
+
   it('keeps every entry, numbered without gaps, when many agents write at once', async () => {
     const task = await planner.create();
     await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? planner : builder).update(task.id, 'note', `Note ${i}`)));
@@ -346,6 +442,21 @@ describe('limits on what a connection can do', () => {
 });
 
 describe('the person', () => {
+  it('frees a task only from the agent they saw on it', async () => {
+    const task = await planner.create();
+    await builder.claim(task.id);
+    await goQuiet(task.id);
+    await planner.claim(task.id);
+    const person = { kind: 'person' as const, name: 'Will' };
+    await expect(updateTask(db, USER, person, task.id, { action: 'release', holder: 'Codex' })).rejects.toThrow('Claude Code has this task now, not Codex');
+    expect((await updateTask(db, USER, person, task.id, { action: 'release', holder: 'Claude Code' })).status).toBe('open');
+  });
+
+  it('finds a task by a name or word that is not plain ASCII', async () => {
+    const task = await planner.create({ title: 'Über Änderung', for_agent: 'Élan' });
+    for (const filter of [{ for_agent: 'Élan' }, { query: 'Über' }]) expect((await planner.call<{ tasks: Task[] }>('list_shared_tasks', filter)).tasks.map((found) => found.id)).toEqual([task.id]);
+  });
+
   it('can release, cancel and reopen without a claim, and the agent finds out', async () => {
     const person = { kind: 'person' as const, name: 'Will' };
     const task = await planner.create();
@@ -454,7 +565,9 @@ describe('an agent whose context was reset', () => {
     expect((await resume(fresh)).task.how_to_continue).toMatch(/resume true/);
     // Without saying so it is an ordinary claim on held work.
     await expect(fresh.claim(task.id)).rejects.toThrow();
+    await builder.update(task.id, 'note', 'Logged between looking and claiming.');
     const back = await fresh.claim(task.id, { resume: true });
+    expect(back).toMatchObject({ news: [{ text: 'Logged between looking and claiming.' }] });
     expect(back.claim_id).toBeTruthy();
     // It was just told the rest by resume_work.
     expect(back.log).toBeUndefined();
@@ -523,7 +636,7 @@ describe('an agent whose context was reset', () => {
     const { task: card, as_of } = await resume(reset(planner));
     expect(card.next_steps?.entries_since).toBe(1);
     expect(card.recent.at(-1)).toMatchObject({ kind: 'note', by: 'Codex', text: 'refunds.ts was deleted this morning.' });
-    expect(card.refs[0].changed_since).toBeTruthy();
+    expect(card.refs[0]).toMatchObject({ changed_since: expect.any(String), latest: 'Written in two places.' });
     expect(Date.parse(as_of)).toBeGreaterThanOrEqual(Date.parse(card.updated_at));
   });
 

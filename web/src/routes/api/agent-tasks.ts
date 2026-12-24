@@ -8,7 +8,7 @@ import { resolveActor } from '@/server/auth';
 const id = z.string().min(1).max(64);
 const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), title: z.string(), brief: z.string(), forAgent: z.string().optional() }),
-  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen']), id, text: z.string().optional() }),
+  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen']), id, text: z.string().optional(), holder: z.string().optional() }),
   z.object({ action: z.literal('delete'), id }),
 ]);
 
@@ -27,7 +27,8 @@ export const Route = createFileRoute('/api/agent-tasks')({
         if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
         const query = new URL(request.url).searchParams;
         const task = query.get('id');
-        const before = Number(query.get('before')) || undefined;
+        const before = query.has('before') ? Number(query.get('before')) : undefined;
+        if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return Response.json({ error: 'invalid_request' }, { status: 400 });
         try {
           const body = task
             ? await getTask(getDb(), actor.userId, task, { before })

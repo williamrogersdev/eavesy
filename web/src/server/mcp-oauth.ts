@@ -12,8 +12,9 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import { and, eq, exists, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { type McpScope, MCP_SCOPES, parseMcpScopes } from './mcp-scopes';
@@ -502,7 +503,12 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   );
   // The notes that connection saved stay its own: the same client, reconnected by the same user, can
   // still change them. Matched by connection id only, never by name, so no other client gains any.
-  // One batch, so a connection is never revoked with its notes left behind.
+  // The same goes for the shared tasks it holds and what it logged on them, or an agent whose context
+  // was reset could not pick its own work up after a reconnect.
+  // One batch, so a connection is never revoked with its work left behind.
+  const replaced = db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier);
+  const entry = schema.agentTaskEntries;
+  const newer = alias(entry, 'newer');
   await db.batch([
     db
       .update(schema.captures)
@@ -510,9 +516,27 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
       .where(
         and(
           eq(schema.captures.userId, row.userId),
-          inArray(schema.captures.savedByConnectionId, db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier)),
+          inArray(schema.captures.savedByConnectionId, replaced),
         ),
       ),
+    db
+      .update(schema.agentTasks)
+      .set({ holderConnectionId: id })
+      .where(and(eq(schema.agentTasks.userId, row.userId), inArray(schema.agentTasks.holderConnectionId, replaced))),
+    // A request id is unique in a connection. Should two replaced ones share one, the newest entry keeps it.
+    db
+      .update(entry)
+      .set({ requestId: null })
+      .where(
+        and(
+          eq(entry.userId, row.userId),
+          inArray(entry.connectionId, replaced),
+          exists(
+            db.select({ id: newer.id }).from(newer).where(and(eq(newer.userId, row.userId), eq(newer.requestId, entry.requestId), inArray(newer.connectionId, replaced), gt(newer.id, entry.id))),
+          ),
+        ),
+      ),
+    db.update(entry).set({ connectionId: id }).where(and(eq(entry.userId, row.userId), inArray(entry.connectionId, replaced))),
     db.update(schema.mcpTokens).set({ revokedAt: now }).where(earlier),
   ]);
   return tokenResponse(tokens, scopes);

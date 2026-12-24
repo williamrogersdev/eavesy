@@ -16,8 +16,9 @@
  * information, never permission. Relative imports only: the MCP Worker uses
  * this module directly.
  */
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notExists, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { sha256Hex } from '../lib/sha256';
@@ -31,6 +32,7 @@ type EntryKind = EntryRow['kind'];
 
 const t = schema.agentTasks;
 const e = schema.agentTaskEntries;
+const other = alias(t, 'other');
 
 export const TITLE_MAX = 160;
 export const BRIEF_MAX = 20_000;
@@ -45,6 +47,10 @@ export const LIST_MAX = 50;
 /** Unfinished tasks an account can have, and log entries a task can: a looping agent stops here. */
 export const OPEN_TASKS_MAX = 200;
 export const ENTRIES_MAX = 500;
+/** Where claims, handoffs and the person's comments stop too. Finishing a task always works. */
+export const ENTRIES_HARD_MAX = 600;
+/** Decisions and constraints in force at once: what a resuming agent is sent has to stay readable. */
+export const STANDING_MAX = 40;
 /** A claim lasts this long after its holder's last sign of life. */
 export const LEASE_MS = 30 * 60 * 1000;
 /** Log text returned at once, about 6,000 tokens. */
@@ -107,6 +113,8 @@ function requestId(value: string | undefined): string | null {
   return value;
 }
 
+/** As much of a changed note's end as agent_context shows. */
+const LATEST_CHARS = 600;
 /** Ids D1 takes in one statement's bound values, with room for the others. */
 const IDS_PER_QUERY = 50;
 
@@ -114,8 +122,9 @@ interface LibraryItem {
   id: string;
   title: string;
   kind: string;
-  /** For what an agent or the person can rewrite: a note. */
+  /** For what an agent or the person can rewrite: a note, with the end of it, where additions go. */
   editedAt?: number;
+  latest?: string | null;
 }
 
 /** The user's own items among `ids`, deleted ones left out. */
@@ -125,12 +134,12 @@ async function libraryItems(db: Db, userId: string, ids: string[]): Promise<Libr
   for (let i = 0; i < ids.length; i += IDS_PER_QUERY) {
     const some = ids.slice(i, i + IDS_PER_QUERY);
     const [c, m, d] = await Promise.all([
-      db.select({ id: captures.id, title: captures.title, kind: captures.kind, updatedAt: captures.updatedAt }).from(captures).where(and(eq(captures.userId, userId), isNull(captures.deletedAt), inArray(captures.id, some))),
+      db.select({ id: captures.id, title: captures.title, kind: captures.kind, updatedAt: captures.updatedAt, latest: sql<string | null>`CASE WHEN ${captures.kind} = 'note' THEN substr(${captures.transcript}, -${sql.raw(String(LATEST_CHARS))}) END` }).from(captures).where(and(eq(captures.userId, userId), isNull(captures.deletedAt), inArray(captures.id, some))),
       db.select({ id: meetings.id, title: meetings.title }).from(meetings).where(and(eq(meetings.userId, userId), isNull(meetings.deletedAt), inArray(meetings.id, some))),
       db.select({ id: dictations.id, title: dictations.title }).from(dictations).where(and(eq(dictations.userId, userId), isNull(dictations.deletedAt), inArray(dictations.id, some))),
     ]);
     found.push(
-      ...c.map((row) => ({ id: row.id, title: row.title, kind: row.kind, ...(row.kind === 'note' ? { editedAt: row.updatedAt } : {}) })),
+      ...c.map((row) => ({ id: row.id, title: row.title, kind: row.kind, ...(row.kind === 'note' ? { editedAt: row.updatedAt, latest: row.latest } : {}) })),
       ...m.map((row) => ({ id: row.id, title: row.title, kind: 'meeting' })),
       ...d.map((row) => ({ id: row.id, title: row.title ?? 'Dictation', kind: 'dictation' })),
     );
@@ -239,6 +248,8 @@ export interface TaskRef {
   kind: string | null;
   /** The item was edited after it was linked, so the entry may describe an older version of it. */
   changed_since?: string;
+  /** With changed_since: the end of the note as it is now. */
+  latest?: string;
 }
 
 /** Entries as shown, each ref with its item's title, so a reader can tell which are worth opening. `facts` is every fact the task's log holds. */
@@ -252,7 +263,7 @@ async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: Fac
 
 function shownRef(id: string, item: LibraryItem | undefined, linkedAt: number): TaskRef {
   if (!item) return { id, title: null, kind: null };
-  return { id, title: item.title, kind: item.kind, ...(item.editedAt && item.editedAt > linkedAt ? { changed_since: iso(item.editedAt) } : {}) };
+  return { id, title: item.title, kind: item.kind, ...(item.editedAt && item.editedAt > linkedAt ? { changed_since: iso(item.editedAt), ...(item.latest ? { latest: item.latest } : {}) } : {}) };
 }
 
 /** What an entry recorded, with whatever later entries put aside named as such: a reader of old history must not follow it. */
@@ -352,9 +363,12 @@ function standing(rows: FactRow[]) {
   };
 }
 
+/** As SQLite's lower(), which leaves everything but A to Z alone: both sides of a comparison have to agree. */
+const sqlLower = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 /** The words of a question worth looking for in a task. */
 function searchWords(query: string): string[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  const words = sqlLower(query).match(/[\p{L}\p{N}]{3,}/gu) ?? [];
   return [...new Set(words)].filter((word) => !/^(the|how|that|what|and|from|with|our|did|for|who|this|are|about|was|can|have|has|does|all|you|will|task|tasks)$/.test(word)).slice(0, 8);
 }
 
@@ -373,7 +387,7 @@ export interface ListFilter {
 export async function listTasks(db: Db, userId: string, filter: ListFilter, now = Date.now()) {
   const status = filter.status ?? 'unfinished';
   const limit = Math.max(1, Math.min(Math.trunc(Number(filter.limit)) || 20, LIST_MAX));
-  const forAgent = line(filter.forAgent, 'for_agent', AGENT_MAX).toLowerCase();
+  const forAgent = sqlLower(line(filter.forAgent, 'for_agent', AGENT_MAX));
   const words = searchWords(line(filter.query, 'query', 200));
   let state: SQL | undefined;
   if (status === 'unfinished') state = inArray(t.status, ['open', 'working', 'blocked']);
@@ -417,7 +431,7 @@ function page(rows: EntryRow[]): EntryRow[] {
   let chars = 0;
   const kept: EntryRow[] = [];
   for (const row of rows) {
-    chars += row.text.length;
+    chars += row.text.length + (row.factsJson?.length ?? 0);
     if (kept.length && chars > LOG_PAGE_CHARS) break;
     kept.push(row);
   }
@@ -532,7 +546,7 @@ export async function resumeWork(db: Db, userId: string, input: ResumeInput, now
       updatedAt: t.updatedAt,
       hits: sql<number>`${hits}`,
       wroteHere: wrote(sql`x.connection_id = ${input.connectionId}`),
-      wroteAsAgent: agent ? wrote(sql`x.connection_id IS NOT NULL AND lower(x.agent) = ${agent}`) : sql<number>`0`,
+      wroteAsAgent: agent ? wrote(sql`x.connection_id IS NOT NULL AND lower(x.agent) = ${sqlLower(line(input.agent, 'agent', AGENT_MAX))}`) : sql<number>`0`,
     })
     .from(t)
     .where(
@@ -717,6 +731,8 @@ export interface NewTask extends FactInput {
   refs?: unknown;
   /** Start on it straight away, so no other agent does. */
   claim?: boolean;
+  /** Runs once the call is known to be valid and new, before anything is written: where a caller counts it. */
+  admit?: () => Promise<void>;
 }
 
 export async function createTask(db: Db, userId: string, actor: Actor, input: NewTask, request: Request = {}, now = Date.now()) {
@@ -743,6 +759,7 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
     if (parent && FINISHED.includes(parent.status)) throw new AgentTaskError('The parent task is finished. Reopen it first, or create this one without parent_id.', 409);
     const [open] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked'])));
     if ((open?.n ?? 0) >= OPEN_TASKS_MAX) throw new AgentTaskError(`There are already ${OPEN_TASKS_MAX} unfinished shared tasks. Finish or cancel some first.`, 409);
+    await input.admit?.();
     const id = pid('tsk', now);
     const entryId = pid('tse', now);
     await db.batch([
@@ -768,10 +785,15 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
         updatedAt: now,
       }),
       logStatement(db, id, { id: entryId, kind: 'created', text: claim ? 'Created and claimed.' : 'Created.', refs, facts, request: key, argsHash, ...byline(actor) }, now),
+      // The parent may have been deleted since it was read.
+      ...(parentId ? [db.update(t).set({ parentId: null }).where(and(eq(t.id, id), notExists(db.select({ id: other.id }).from(other).where(eq(other.id, parentId)))))] : []),
     ]);
     return answer(id, entryId);
   }, (entry) => answer(entry.taskId, entry.id));
 }
+
+const CLAIM_ATTEMPTS = 5;
+const FULL = `This task's log is full (${ENTRIES_HARD_MAX} entries). It can only be finished or cancelled: create a new task for what is left.`;
 
 /** Takes a free task. Exactly one of several agents claiming at once gets it. */
 export async function claimTask(
@@ -779,78 +801,90 @@ export async function claimTask(
   userId: string,
   actor: Extract<Actor, { kind: 'agent' }>,
   id: string,
-  options: { takeOver?: boolean; resume?: boolean; reason?: unknown; workspace?: unknown } & Request = {},
+  options: { takeOver?: boolean; resume?: boolean; reason?: unknown; workspace?: unknown; claimExpiresAt?: unknown } & Request = {},
   now = Date.now(),
 ) {
   const reason = text(options.reason, 'reason', 500);
   if (options.takeOver && !reason) throw new AgentTaskError('take_over needs a reason, which the log keeps: say how you know the holder has stopped.');
+  const seenLease = options.takeOver ? Date.parse(line(options.claimExpiresAt, 'claim_expires_at', 40)) : null;
+  // Which claim it means: without it, the second of two agents told that a holder is dead would evict the first.
+  if (Number.isNaN(seenLease)) throw new AgentTaskError('take_over needs claim_expires_at as you last saw it on the task, so it can only end the claim you mean.');
   if (options.takeOver && options.resume) throw new AgentTaskError('Use resume for a claim of your own that you lost, or take_over for another agent’s, not both.');
   const workspace = line(options.workspace, 'workspace', WORKSPACE_MAX) || null;
   const key = requestId(options.id);
   const answer = async (entryId: string) => {
-    const row = await readTask(db, userId, id);
+    const [row, unseen] = await Promise.all([readTask(db, userId, id), news(db, userId, id, entryId)]);
     if (row.claimId !== entryId) throw new AgentTaskError(`Your earlier claim on this task has ended${row.holder ? `, and ${row.holder} has it now` : ''}. Read it with get_shared_task.`, 409);
-    const { log, brief, subtasks, ...task } = await getTask(db, userId, id, {}, now);
+    const { log, brief, subtasks, cursor, ...task } = await getTask(db, userId, id, {}, now);
     // resume_work has just told a resuming agent the rest, and its context is what it is short of.
-    return { ...task, ...(options.resume ? { read_more: 'get_shared_task has the brief and the whole log.' } : { brief, log, subtasks }), claim_id: entryId };
+    return { ...task, ...(options.resume ? { ...unseen, read_more: 'get_shared_task has the brief and the whole log.' } : { brief, log, subtasks, cursor }), claim_id: entryId };
   };
-  return once(db, userId, actor, key, ['claim', actor.name, id, options.takeOver === true, options.resume === true, workspace, reason], async (argsHash) => {
-    const before = await readTask(db, userId, id);
-    const entryId = pid('tse', now);
-    const lapsed = before.claimId ? before.holder : null;
-    // An agent whose context was reset has lost its claim id with it. The same name on the same connection may
-    // pick its own claim up again; the old id stops working, so if the first session is in fact alive it is told.
-    const own = options.resume === true && before.holderConnectionId === actor.connectionId && before.holder?.toLowerCase() === actor.name.toLowerCase();
-    if (options.resume && before.claimId && !own) {
-      throw new AgentTaskError(`This claim is not yours to resume: ${before.holder ?? 'another agent'} has it${before.holderConnectionId === actor.connectionId ? ', on this same connection. If that was you, use that name as agent' : ''}.`, 409);
+  return once(db, userId, actor, key, ['claim', actor.name, id, options.takeOver === true, options.resume === true, workspace, reason, seenLease], async (argsHash) => {
+    for (let attempt = 1; ; attempt += 1) {
+      const before = await readTask(db, userId, id);
+      if (before.seq >= ENTRIES_HARD_MAX) throw new AgentTaskError(FULL, 409);
+      const entryId = pid('tse', now);
+      const lapsed = before.claimId ? before.holder : null;
+      // An agent whose context was reset has lost its claim id with it. The same name on the same connection may
+      // pick its own claim up again; the old id stops working, so if the first session is in fact alive it is told.
+      const own = options.resume === true && before.holderConnectionId === actor.connectionId && before.holder?.toLowerCase() === actor.name.toLowerCase();
+      if (options.resume && before.claimId && !own) {
+        throw new AgentTaskError(`This claim is not yours to resume: ${before.holder ?? 'another agent'} has it${before.holderConnectionId === actor.connectionId ? ', on this same connection. If that was you, use that name as agent' : ''}.`, 409);
+      }
+      const held = before.claimId ? eq(t.claimId, before.claimId) : isNull(t.claimId);
+      const [changed] = await db.batch([
+        db
+          .update(t)
+          .set({
+            status: own ? before.status : 'working',
+            ...(before.workspace ? {} : { workspace }),
+            holder: actor.name,
+            holderConnectionId: actor.connectionId,
+            claimId: entryId,
+            leaseUntil: now + LEASE_MS,
+            seq: sql`${t.seq} + 1`,
+            lastEntryId: entryId,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(t.id, id),
+              eq(t.userId, userId),
+              inArray(t.status, ['open', 'working', 'blocked']),
+              // Only the claim just read, so the log is right about whose it was.
+              held,
+              own ? undefined : or(isNull(t.claimId), lt(t.leaseUntil, now + 1), seenLease === null ? undefined : eq(t.leaseUntil, seenLease)),
+            ),
+          )
+          .returning({ id: t.id }),
+        logStatement(db, id, {
+          id: entryId,
+          kind: 'claimed',
+          text: own ? 'Resumed its own work after losing its context.' : lapsed ? `Took over from ${lapsed}${reason ? `: ${reason}` : ', whose claim had lapsed.'}` : 'Claimed.',
+          refs: [],
+          request: key,
+          argsHash,
+          ...byline(actor),
+        }, now),
+      ]);
+      if (!changed.length) {
+        const row = await readTask(db, userId, id);
+        // Let go of, or taken and dropped, between the read and the write: it is still there to be had.
+        if (attempt < CLAIM_ATTEMPTS && row.claimId !== before.claimId && claimable(row, now)) continue;
+        if (options.takeOver && row.claimId && !FINISHED.includes(row.status)) {
+          throw new AgentTaskError(`${row.holder ?? 'Another agent'} has been active on this task, or taken it, since you looked: its claim now runs until ${iso(row.leaseUntil ?? now)}. Nothing was changed. Read the log with get_shared_task before you decide again.`, 409);
+        }
+        if (FINISHED.includes(row.status)) throw new AgentTaskError(`This task is ${row.status}. Reopen it with update_shared_task if there is more to do.`, 409);
+        throw new AgentTaskError(
+          `${row.holder ?? 'Another agent'} has this task until ${row.leaseUntil ? iso(row.leaseUntil) : 'it lets go'}, so leave the work to it. ` +
+            'Pick another task, or add a note to this one. ' +
+            (row.holderConnectionId === actor.connectionId ? `If ${row.holder ?? 'that'} was you before your context was reset, claim it with that name and resume true. ` : '') +
+            'A claim lapses by itself when its holder goes quiet.',
+          409,
+        );
+      }
+      return answer(entryId);
     }
-    const held = before.claimId ? eq(t.claimId, before.claimId) : isNull(t.claimId);
-    const [changed] = await db.batch([
-      db
-        .update(t)
-        .set({
-          status: own ? before.status : 'working',
-          ...(before.workspace ? {} : { workspace }),
-          holder: actor.name,
-          holderConnectionId: actor.connectionId,
-          claimId: entryId,
-          leaseUntil: now + LEASE_MS,
-          seq: sql`${t.seq} + 1`,
-          lastEntryId: entryId,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(t.id, id),
-            eq(t.userId, userId),
-            inArray(t.status, ['open', 'working', 'blocked']),
-            // Only the claim just read is taken over, so two takeovers can't both land.
-            options.takeOver || own ? held : or(isNull(t.claimId), lt(t.leaseUntil, now + 1)),
-          ),
-        )
-        .returning({ id: t.id }),
-      logStatement(db, id, {
-        id: entryId,
-        kind: 'claimed',
-        text: own ? 'Resumed its own work after losing its context.' : lapsed ? `Took over from ${lapsed}${reason ? `: ${reason}` : ', whose claim had lapsed.'}` : 'Claimed.',
-        refs: [],
-        request: key,
-        argsHash,
-        ...byline(actor),
-      }, now),
-    ]);
-    if (!changed.length) {
-      const row = await readTask(db, userId, id);
-      if (FINISHED.includes(row.status)) throw new AgentTaskError(`This task is ${row.status}. Reopen it with update_shared_task if there is more to do.`, 409);
-      throw new AgentTaskError(
-        `${row.holder ?? 'Another agent'} has this task until ${row.leaseUntil ? iso(row.leaseUntil) : 'it lets go'}, so leave the work to it. ` +
-          'Pick another task, or add a note to this one. ' +
-          (row.holderConnectionId === actor.connectionId ? `If ${row.holder ?? 'that'} was you before your context was reset, claim it with that name and resume true. ` : '') +
-          'A claim lapses by itself when its holder goes quiet.',
-        409,
-      );
-    }
-    return answer(entryId);
   }, (entry) => answer(entry.id));
 }
 
@@ -877,6 +911,8 @@ export interface TaskUpdate extends FactInput {
   action: unknown;
   text?: unknown;
   claimId?: unknown;
+  /** With release: who the person saw holding it, so nobody else is let go. */
+  holder?: unknown;
   forAgent?: unknown;
   refs?: unknown;
 }
@@ -897,19 +933,26 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
   const forAgent = line(input.forAgent, 'for_agent', AGENT_MAX) || null;
   if (forAgent && action !== 'handoff' && action !== 'reopen') throw new AgentTaskError('for_agent goes with handoff or reopen');
   const claimId = line(input.claimId, 'claim_id', 64) || null;
+  const seenHolder = release ? line(input.holder, 'holder', AGENT_MAX) : '';
   const facts = factsArg(input);
+  // The plan and what no longer holds are the holder's to say: a comment, or a holder that was replaced, must not change them.
+  const steers = action === 'note' && actor.kind === 'agent' && Boolean(facts?.next_steps.length || facts?.retire.length);
   const key = requestId(request.id);
 
   return once(db, userId, actor, key, ['update', actor.name, id, input.action, words, claimId, forAgent, input.refs ?? null, facts], async (argsHash) => {
     const refs = await refsArg(db, userId, input.refs);
     const row = await readTask(db, userId, id);
-    if (row.seq >= ENTRIES_MAX && (action === 'note' || action === 'progress')) {
+    if (row.seq >= ENTRIES_HARD_MAX && action !== 'done' && action !== 'cancel') throw new AgentTaskError(FULL, 409);
+    if (row.seq >= ENTRIES_MAX && actor.kind === 'agent' && (action === 'note' || action === 'progress' || action === 'blocked')) {
       throw new AgentTaskError(`This task's log is full (${ENTRIES_MAX} entries). Finish it or hand it on, and create a new task for the rest.`, 409);
     }
-    if (facts?.retire.length) {
+    if (facts && facts.retire.length + facts.decisions.length + facts.constraints.length) {
       const live = new Set(currentFacts(await factRows(db, id)).map((fact) => fact.id));
       const unknown = facts.retire.filter((fact) => !live.has(fact));
       if (unknown.length) throw new AgentTaskError(`Nothing in force on this task has the id ${unknown.join(', ')}. retire takes the ids resume_work and get_shared_task show beside decisions and constraints, such as "4.d1".`);
+      if (live.size - facts.retire.length + facts.decisions.length + facts.constraints.length > STANDING_MAX) {
+        throw new AgentTaskError(`A task keeps up to ${STANDING_MAX} decisions and constraints in force. retire those that no longer matter, or put the detail in a note and link it with refs.`, 409);
+      }
     }
     const entryId = pid('tse', now);
     const finished = inArray(t.status, FINISHED);
@@ -922,6 +965,8 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
           ? or(isNull(t.claimId), lt(t.leaseUntil, now + 1))
           : eq(t.claimId, claimId ?? '')
         : undefined,
+      steers ? or(isNull(t.claimId), lt(t.leaseUntil, now + 1), eq(t.claimId, claimId ?? '')) : undefined,
+      seenHolder ? eq(t.holder, seenHolder) : undefined,
     ];
     // Any word from the holder shows it is alive.
     const renews = !rule.endsClaim && claimId !== null;
@@ -951,15 +996,15 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
           .update(t)
           .set({ seq: sql`${t.seq} + 1`, lastEntryId: parentEntry, updatedAt: now })
           // Only if the change above landed.
-          .where(and(eq(t.id, row.parentId), eq(t.userId, userId), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
+          .where(and(eq(t.id, row.parentId), eq(t.userId, userId), lt(t.seq, ENTRIES_HARD_MAX), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
         logStatement(db, row.parentId, { ...entry, facts: null, id: parentEntry, kind: 'subtask', text: `${actor.name} ${told} "${row.title}" (${row.id}): ${excerpt}`, request: null, argsHash: null }, now),
       ]);
     } else {
       [changed] = await db.batch([change, log]);
     }
-    if (!changed.length) await refuse(db, userId, id, action, claimId);
-    return changeAnswer(db, userId, id, now);
-  }, () => changeAnswer(db, userId, id, now));
+    if (!changed.length) await refuse(db, userId, id, action, claimId, seenHolder);
+    return changeAnswer(db, userId, id, entryId, now);
+  }, (entry) => changeAnswer(db, userId, id, entry.id, now));
 }
 
 /** Removes a task and its log for good. The person's alone to do; its subtasks stay, on their own. */
@@ -972,16 +1017,41 @@ export async function deleteTask(db: Db, userId: string, id: string): Promise<vo
   ]);
 }
 
-/** Short on purpose: the holder already knows the brief and the log. */
-async function changeAnswer(db: Db, userId: string, id: string, now: number) {
-  const row = await readTask(db, userId, id);
-  const [task] = await summaries(db, [row], now);
-  const [left] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), eq(t.parentId, id), ne(t.status, 'done'), ne(t.status, 'cancelled')));
-  return { ...task, cursor: row.seq, ...(left?.n ? { unfinished_subtasks: left.n } : {}) };
+/**
+ * What others logged between a writer's last entry and the one it just made. Its next read starts
+ * from the cursor it is given here, so anything it was not shown would be missed for good. A writer
+ * with no earlier entry gets no cursor: only it knows how far it has read.
+ */
+async function news(db: Db, userId: string, taskId: string, entryId: string): Promise<{ cursor?: number; news?: TaskEntry[] }> {
+  const [own] = await db.select().from(e).where(and(eq(e.id, entryId), eq(e.taskId, taskId))).limit(1);
+  if (!own?.connectionId) return {};
+  const [last] = await db
+    .select({ seq: e.seq })
+    .from(e)
+    // A subtask's news is on this log under its writer's name, but says nothing about what that writer read here.
+    .where(and(eq(e.taskId, taskId), lt(e.seq, own.seq), ne(e.kind, 'subtask'), eq(e.connectionId, own.connectionId), eq(e.agent, own.agent)))
+    .orderBy(desc(e.seq))
+    .limit(1);
+  if (!last) return {};
+  if (last.seq === own.seq - 1) return { cursor: own.seq };
+  const between = await db.select().from(e).where(and(eq(e.taskId, taskId), gt(e.seq, last.seq), lt(e.seq, own.seq))).orderBy(asc(e.seq)).limit(LIST_MAX);
+  const shown = page(between);
+  const newest = shown[shown.length - 1].seq;
+  return { cursor: newest === own.seq - 1 ? own.seq : newest, news: await shownEntries(db, userId, shown, await factRows(db, taskId)) };
 }
 
-async function refuse(db: Db, userId: string, id: string, action: TaskAction | undefined, claimId: string | null): Promise<never> {
+/** Short on purpose: the holder already knows the brief and what it has seen of the log. */
+async function changeAnswer(db: Db, userId: string, id: string, entryId: string, now: number) {
+  const [row, unseen] = await Promise.all([readTask(db, userId, id), news(db, userId, id, entryId)]);
+  const [task] = await summaries(db, [row], now);
+  const [left] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), eq(t.parentId, id), ne(t.status, 'done'), ne(t.status, 'cancelled')));
+  return { ...task, ...unseen, ...(left?.n ? { unfinished_subtasks: left.n } : {}) };
+}
+
+async function refuse(db: Db, userId: string, id: string, action: TaskAction | undefined, claimId: string | null, seenHolder: string): Promise<never> {
   const row = await readTask(db, userId, id);
+  if (seenHolder && !FINISHED.includes(row.status)) throw new AgentTaskError(row.holder ? `${row.holder} has this task now, not ${seenHolder}. Nothing was changed.` : 'Nobody has this task any more, so there is nothing to free.', 409);
+  if (action === 'note') throw new AgentTaskError(`${row.holder ?? 'Another agent'} has this task, so its next_steps and retire are not yours to change. Say it in the text of your note instead.`, 409);
   if (action === 'reopen') throw new AgentTaskError('This task is not finished, so there is nothing to reopen.', 409);
   if (FINISHED.includes(row.status)) throw new AgentTaskError(`This task is already ${row.status}. Read its log with get_shared_task before doing more; reopen it if work is left.`, 409);
   if (!claimId && !row.claimId) throw new AgentTaskError('Claim the task first with claim_shared_task, then pass the claim_id it gives you. To comment without taking it, use action note.', 409);
