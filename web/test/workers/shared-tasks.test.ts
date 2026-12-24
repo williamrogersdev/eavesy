@@ -670,6 +670,7 @@ describe('an agent whose context was reset', () => {
     expect((await planner.rpc('initialize')).instructions).toContain('resume_work');
     await testEnv.DB.prepare("UPDATE mcp_tokens SET agent_mode = 'manual' WHERE name = 'Claude Code' AND user_id = ?").bind(USER).run();
     expect(await named(planner)).not.toContain('resume_work');
+    await expect(planner.call('resume_work', {})).rejects.toThrow('off for this connection');
     expect((await planner.rpc('initialize')).instructions).not.toContain('call resume_work first');
   });
 });
