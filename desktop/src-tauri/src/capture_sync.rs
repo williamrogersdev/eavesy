@@ -802,11 +802,16 @@ async fn apply_edit<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str, chan
     let hash = text_hash(&text);
     let app = app.clone();
     let updated_at = change.updated_at;
+    let from_server = change.client_capture_id.is_none();
     crate::sync::blocking(move || -> Result<bool, String> {
         if hash == local_hash {
             update_state(&app, |state| {
                 state.note_hashes.insert(id.clone(), hash);
-                state.note_updates.extend(updated_at.map(|at| (id.clone(), at)));
+                // The server's time for a note sent from a Mac starts as when it was uploaded, not
+                // changed. A note made on the server, or one known to have changed, has a real one.
+                if from_server || state.note_updates.contains_key(&id) {
+                    state.note_updates.extend(updated_at.map(|at| (id.clone(), at)));
+                }
             })?;
             return Ok(false);
         }
@@ -1609,6 +1614,25 @@ mod tests {
         assert_eq!(note_updates(handle).get(&id), Some(&1_700_000_500_000), "the library can say when");
         assert_eq!(send_edits(handle, &api, "token", &root).await.unwrap(), 0, "not sent back");
         assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0, "already here");
+    }
+
+    #[tokio::test]
+    async fn a_note_only_uploaded_is_not_called_updated() {
+        let (app, scratch) = app();
+        let handle = app.handle();
+        let root = scratch.0.join("Recordings");
+        let server = MockServer::start().await;
+        let id = uploaded_note(handle, &root, &server, "first").await;
+        Mock::given(method("GET")).and(path("/api/devices/captures")).respond_with(change(&id, 1_700_000_500_000)).mount(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/api/devices/captures/cap_1"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"first".to_vec()))
+            .mount(&server)
+            .await;
+        let api = Api::new(server.uri()).unwrap();
+
+        assert_eq!(pull_edits(handle, &api, "token").await.unwrap(), 0);
+        assert_eq!(note_updates(handle).get(&id), None, "the server's time is when it was uploaded");
     }
 
     #[tokio::test]

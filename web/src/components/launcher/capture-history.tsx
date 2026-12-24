@@ -1016,19 +1016,23 @@ export const CaptureHistory = memo(function CaptureHistory({
       return copy;
     });
   }, []);
+  const pick = useCallback((id: string) => {
+    setSelectedId(id);
+    const rowEl = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(id)}"]`);
+    if (rowEl instanceof HTMLElement) rowEl.scrollIntoView({ block: 'nearest' });
+  }, [scrollRef]);
+  /** The row the arrows picked, while it is one of the rows that answer the search in use. */
+  const pickedRow = history.settled && selectedId ? visible.find((rec) => rec.id === selectedId) : undefined;
+  const picked = pickedRow?.id ?? null;
   const moveSelection = useCallback((delta: 1 | -1) => {
     if (!visible.length) return;
-    const currentIdx = selectedId ? visible.findIndex((r) => r.id === selectedId) : -1;
+    const currentIdx = picked ? visible.findIndex((r) => r.id === picked) : -1;
     const nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : visible.length - 1) : Math.max(0, Math.min(visible.length - 1, currentIdx + delta));
     const nextRec = visible[nextIdx];
-    if (!nextRec) return;
-    setSelectedId(nextRec.id);
-    const rowEl = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(nextRec.id)}"]`);
-    if (rowEl instanceof HTMLElement) rowEl.scrollIntoView({ block: 'nearest' });
-  }, [visible, selectedId, scrollRef]);
-  const activateSelected = useCallback(() => {
-    if (!selectedId) return;
-    const rec = visible.find((r) => r.id === selectedId);
+    if (nextRec) pick(nextRec.id);
+  }, [visible, picked, pick]);
+  const activate = useCallback((id: string) => {
+    const rec = visible.find((r) => r.id === id);
     if (!rec) return;
     if (rec.source === 'screenshot' || rec.source === 'image') {
       const thumb = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(rec.id)}"] .ev-thumb[data-kind="image"]`);
@@ -1036,7 +1040,43 @@ export const CaptureHistory = memo(function CaptureHistory({
       return;
     }
     toggleExpandRow(rec.id, !expandedIds.has(rec.id));
-  }, [selectedId, visible, scrollRef, expandedIds, toggleExpandRow]);
+  }, [visible, scrollRef, expandedIds, toggleExpandRow]);
+
+  // Arrows and Return act on the rows that answer the search and filter in use. Pressed before
+  // those rows are here, they wait for them, so they never land on a row from the list before.
+  const queued = useRef({ steps: 0, open: false });
+  const forget = useCallback(() => { queued.current = { steps: 0, open: false }; }, []);
+  useEffect(forget, [query, filter, openKey, forget]);
+  const searchNow = history.searchNow;
+  const onArrow = useCallback((delta: 1 | -1) => {
+    if (history.settled) { moveSelection(delta); return; }
+    queued.current.steps += delta;
+    searchNow();
+  }, [history.settled, moveSelection, searchNow]);
+  const onReturn = useCallback(() => {
+    if (picked) activate(picked);
+    else if (!history.settled) {
+      if (queued.current.steps !== 0) queued.current.open = true;
+      searchNow();
+    }
+  }, [picked, activate, history.settled, searchNow]);
+  useEffect(() => {
+    if (history.failed) { forget(); return; }
+    if (!history.settled) return;
+    // A pick or an open capture that is not in these rows is let go, or it would come back by itself.
+    setSelectedId((id) => (id && !visible.some((rec) => rec.id === id) ? null : id));
+    setExpandedIds((ids) => {
+      const kept = [...ids].filter((id) => visible.some((rec) => rec.id === id));
+      return kept.length === ids.size ? ids : new Set(kept);
+    });
+    const { steps, open } = queued.current;
+    if (steps === 0) return;
+    forget();
+    const rec = visible[Math.max(0, Math.min(visible.length - 1, steps > 0 ? steps - 1 : visible.length + steps))];
+    if (!rec) return;
+    pick(rec.id);
+    if (open) activate(rec.id);
+  }, [history.settled, history.failed, visible, activate, pick, forget]);
 
   return (
     <>
@@ -1073,17 +1113,16 @@ export const CaptureHistory = memo(function CaptureHistory({
                 if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) pastePrompt(promptHits[0]);
-                } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && visible.length) {
+                } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && !onlyPrompts) {
                   e.preventDefault();
-                  moveSelection(1);
-                } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && visible.length) {
+                  onArrow(1);
+                } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && !onlyPrompts) {
                   e.preventDefault();
-                  moveSelection(-1);
+                  onArrow(-1);
                 } else if (e.key === 'Enter' && !onlyPrompts && !e.nativeEvent.isComposing) {
                   // Opens only what the arrows picked. Otherwise Return means "search", and says so.
                   e.preventDefault();
-                  if (selectedId) activateSelected();
-                  else history.searchNow();
+                  onReturn();
                 } else if (e.key === 'Escape' && query) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1129,10 +1168,10 @@ export const CaptureHistory = memo(function CaptureHistory({
             aria-label="Show"
             // Down goes from the filter just chosen into what it shows, so Enter then opens a capture.
             onKeyDown={(e) => {
-              if (e.key !== 'ArrowDown' || !visible.length) return;
+              if (e.key !== 'ArrowDown' || onlyPrompts) return;
               e.preventDefault();
               scrollRef.current?.focus({ preventScroll: true });
-              moveSelection(1);
+              onArrow(1);
             }}
           >
             <IconButton label="Favorites" icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
@@ -1170,19 +1209,19 @@ export const CaptureHistory = memo(function CaptureHistory({
           className="ev-scroll"
           tabIndex={-1}
           aria-busy={view === 'loading' || history.loading || undefined}
-          data-searching={(typed && !onlyPrompts && history.loading) || undefined}
+          data-searching={(typed && !onlyPrompts && !history.settled) || undefined}
           onKeyDown={(e) => {
             if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
-            if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
-            else if (e.key === 'Enter' && selectedId && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); activateSelected(); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); onArrow(1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); onArrow(-1); }
+            else if (e.key === 'Enter' && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); onReturn(); }
           }}
         >
-          {typed && !onlyPrompts && (
+          {typed && !onlyPrompts && !history.failed && (
             <p className="ev-search-status" role="status">
-              <span>{searchStatus({ query, searching: history.loading, count: visible.length, more: history.page?.nextOffset != null })}</span>
-              {!history.loading && visible.length > 0 && !selectedId && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
-              {!history.loading && selectedId && <span className="ev-search-how"><Kbd keys="↩" /> to open</span>}
+              <span>{searchStatus({ query, searching: !history.settled, count: visible.length, more: history.page?.nextOffset != null })}</span>
+              {history.settled && visible.length > 0 && !picked && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
+              {pickedRow && <span className="ev-search-how"><Kbd keys="↩" /> to open<span className="sr-only"> {pickedRow.title || kindLabel(pickedRow)}</span></span>}
             </p>
           )}
           {promptHits.length > 0 && (
@@ -1207,7 +1246,7 @@ export const CaptureHistory = memo(function CaptureHistory({
                     flash={flash}
                     runTask={runTask}
                     attached={attachedIds.has(rec.id)}
-                    selected={selectedId === rec.id}
+                    selected={picked === rec.id}
                     onSelect={selectRow}
                     expanded={expandedIds.has(rec.id)}
                     onToggleExpand={toggleExpandRow}
@@ -1237,9 +1276,9 @@ export const CaptureHistory = memo(function CaptureHistory({
               </p>
             )
           )}
-          {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && !history.loading && (
+          {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && history.settled && (
             <p className="ev-empty-search">
-              {query.trim() ? 'Try fewer or different words.' : filter === 'favorites' ? 'Choose Add to favorites from a recording’s More menu.' : 'Nothing here yet.'}
+              {query.trim() ? 'Try fewer or different words.' : filter === 'favorites' ? 'Choose Add to favorites from a capture’s ⋯ menu.' : 'Nothing here yet.'}
             </p>
           )}
         </div>

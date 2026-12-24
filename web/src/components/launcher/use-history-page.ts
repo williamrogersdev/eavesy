@@ -47,6 +47,8 @@ function hidden(): boolean {
 export function useHistoryPage(refresh: number, query: string, filter: HistoryFilter | 'favorites', openKey: unknown = null) {
   const [searchClient] = useState(() => crypto.randomUUID());
   const [page, setPage] = useState<RecordingPage | null>(null);
+  // The search and filter the rows on show belong to.
+  const [shown, setShown] = useState<{ query: string; filter: HistoryFilter | 'favorites' } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,6 +102,7 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
         hasPage.current = true;
         // A new search shows its own rows; a refresh keeps the rows that didn't change.
         setPage((current) => (fresh ? next : mergePage(current, next)));
+        setShown((current) => (current?.query === query && current.filter === filter ? current : { query, filter }));
         unsettled.current = false;
         setError(null);
       }).catch((reason: unknown) => {
@@ -155,5 +158,9 @@ export function useHistoryPage(refresh: number, query: string, filter: HistoryFi
       if (request === generation.current) { setLoading(false); setBusy(false); inFlight.current = false; }
     }
   }, [page, query, filter, busy, searchClient]);
-  return { page, error, loading, busy, loadMore, retry, searchNow };
+  /** Whether the rows on show answer the search and filter in use, or are still the ones before. */
+  const settled = shown !== null && shown.query === query && shown.filter === filter;
+  /** The search in use could not be run: the rows on show are not its answer, and none is coming. */
+  const failed = !settled && !busy && error !== null;
+  return { page, error, loading, busy, settled, failed, loadMore, retry, searchNow };
 }

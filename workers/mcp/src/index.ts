@@ -1387,7 +1387,9 @@ const REQUEST_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 /** A write still unanswered after this long never will be: its outcome is unknown. */
 const REQUEST_STALLED_MS = 2 * 60 * 1000;
 /** How often an append reads the note again when other writes keep landing first. */
-const APPEND_ATTEMPTS = 8;
+const APPEND_ATTEMPTS = 12;
+/** The longest an append waits before trying again. */
+const APPEND_WAIT_MAX_MS = 1000;
 /** How much of the end of a note agent_context gives. */
 const LATEST_CHARS = 600;
 
@@ -1616,7 +1618,13 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       const moved = attempt < attempts
         ? (await db.select().from(schema.captures).where(and(eq(schema.captures.id, note.id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt))).limit(1))[0]
         : undefined;
-      if (!moved) throw new UserFacingError('The note changed while it was being updated. Read it again with get and retry.', 409);
+      if (!moved) {
+        throw new UserFacingError(attempts > 1
+          ? 'Other writes to this note kept landing first, so nothing was added. Send the same call again.'
+          : 'The note changed while it was being updated. Read it again with get and retry.', 409);
+      }
+      // Writers that collided would collide again: each waits a different moment, longer every time.
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(APPEND_WAIT_MAX_MS, 40 * 2 ** attempt)));
       note = moved;
     }
   }
@@ -1681,10 +1689,15 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           ? { note: 'No project matches the context, so the note was saved without one.' }
           : {};
     const saveArgs = { text, title: args.title ?? null, project: args.project ?? null, context: args.context ?? null, ...(adding ? { add_to_existing: true } : {}) };
+    // A project the context points to says where a first note goes, and which of several is meant.
+    // It never makes a second note of a topic already kept elsewhere, as the user may have moved it.
+    const namedProjectId = fromContext ? undefined : project?.id;
+    const findRunning = async () =>
+      (fromContext ? await runningNote(title, project?.id) : undefined) ?? (await runningNote(title, namedProjectId));
     const addTo = (note: NoteRow, claim: Claim) =>
       appendToNote(note, text, { ...claim, commit: (result) => claim.commit({ ...result, added_to_existing: true }) }).then((updated) => ({ ...updated, added_to_existing: true }));
     return onceByRequestId<Record<string, unknown> & { id: string }>(db, { userId, connectionId: token.id, tool: 'save_note' }, args.request_id, saveArgs, (claim) => withQuota(env, userId, 'capture', async () => {
-      const running = adding ? await runningNote(title, project?.id) : undefined;
+      const running = adding ? await findRunning() : undefined;
       if (running) return addTo(running, claim);
       const id = pid('cap');
       const r2Key = captureKey({ userId, captureId: id, ext: 'md' });
@@ -1721,7 +1734,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           // Two first calls at once: the batch is one transaction, so the later one finds the earlier
           // note, takes its own back out and adds to that one instead.
           const other = alias(schema.captures, 'other');
-          const first = db.select({ id: other.id }).from(other).where(and(ne(other.id, id), titledNotes(other as unknown as typeof schema.captures, title, project?.id)));
+          const first = db.select({ id: other.id }).from(other).where(and(ne(other.id, id), titledNotes(other as unknown as typeof schema.captures, title, namedProjectId)));
           const [, , dropped] = await db.batch([
             note.insert,
             created.insert,
@@ -1731,7 +1744,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           if (dropped.length > 0) {
             claim.notWritten();
             await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
-            const earlier = await runningNote(title, project?.id);
+            const earlier = await findRunning();
             if (!earlier) throw new UserFacingError('The note was removed while this was being added. Send the call again.', 409);
             return await addTo(earlier, claim);
           }
@@ -1765,7 +1778,10 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       // The whole question, at least half of its words, or a memory whose topic the question names: one
       // word somewhere in the text is not the same topic. A topic is what `remember` put between the dots.
       const topic = sql`substr(${c.title}, 10, length(${c.title}) - length(${memory.category}) - 12)`;
-      const named = sql`(${c.title} like 'Memory · %' and length(${topic}) > 2 and instr(lower(${query}), lower(${topic})) > 0)`;
+      // Whole words only, so "capital" does not name a topic called "API".
+      const spaced = (text: SQL) => ['-', '_', '/', '.', ',', ':', "'"].reduce((inner, mark) => sql`replace(${inner}, ${sql.raw(`'${mark === "'" ? "''" : mark}'`)}, ' ')`, text);
+      const asked = ` ${query.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()} `;
+      const named = sql`(${c.title} like 'Memory · %' and length(${topic}) > 2 and instr(${asked}, ' ' || trim(lower(${spaced(topic)})) || ' ') > 0)`;
       const has = (text: string) => or(contains(c.title, text), contains(c.transcript, text))!;
       const found = words.length ? sql<number>`(${sql.join(words.map(word => sql`(${has(word)})`), sql` + `)})` : sql<number>`(0 + 0)`;
       const matching = words.length ? or(has(query), named, sql`${found} >= ${Math.ceil(words.length / 2)}`) : or(has(query), named);

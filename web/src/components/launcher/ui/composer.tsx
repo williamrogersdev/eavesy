@@ -304,7 +304,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <span className="ev-composer-pasted-words" dir="auto">{pasted.trim().slice(0, PASTE_PREVIEW_CHARS)}</span>
             <span className="ev-composer-pasted-size">{pastedSize} · <span className="ev-composer-pasted-edit">Edit</span></span>
           </button>
-          <IconButton size={24} label="Remove pasted text" icon={X} onClick={() => setPasted(null)} />
+          <IconButton size={24} label="Remove pasted text" icon={X} onClick={() => { setPasted(null); fieldRef.current?.focus({ preventScroll: true }); }} />
         </div>
       )}
       <textarea

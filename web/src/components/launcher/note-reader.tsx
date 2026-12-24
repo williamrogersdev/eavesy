@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ChevronsDown, Copy, Pause, Pencil, Play, RotateCcw, X } from 'lucide-react';
 import { copyText, dictationDraft, originalTranscript, noteOffsets } from '@/lib/desktop/bridge';
 import type { Recording } from '@/lib/launcher/types';
@@ -69,7 +69,9 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     return current?.id === rec.id ? current.status : null;
   }, () => null);
   const minimized = useRef(false);
-  useEffect(() => {
+  // Before paint and before the dialog leaves the page: closing it then hands the keys back to
+  // whatever had them, so the arrows go on from the capture that was open.
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => {

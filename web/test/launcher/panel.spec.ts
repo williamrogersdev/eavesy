@@ -135,6 +135,9 @@ test('a capture’s actions are in view without hovering, and its times line up'
   expect(new Set(times).size).toBe(1);
   await press(page, filter(page, 'Notes'));
   await expect(page.getByText('Saved by Claude Code')).toBeVisible();
+  // At the opening height a second capture starts under the note bar: scrolled to, as anyone would.
+  await page.locator('.ev-scroll').hover();
+  await page.mouse.wheel(0, 400);
   await press(page, page.getByRole('button', { name: 'Actions: Handoff: onboarding email' }));
   await press(page, page.getByRole('menuitem', { name: 'Open' }));
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -172,6 +175,9 @@ test('the clipboard, screenshots and downloads window leads back to the library'
   });
   await press(page, page.getByRole('button', { name: 'Library' }));
   await expect(page).toHaveTitle('show_launcher,hide_clipboard');
+  // Tab moves between the views here, so the library has a key too.
+  await page.keyboard.press('ControlOrMeta+1');
+  await expect(page).toHaveTitle('show_launcher,hide_clipboard,show_launcher,hide_clipboard');
 });
 
 test('search waits for a pick before Enter opens anything, and says what it is doing', async ({ page }) => {
@@ -190,6 +196,102 @@ test('search waits for a pick before Enter opens anything, and says what it is d
   await page.keyboard.type(' email');
   await expect(status).toContainText('2 results for “onboarding email”');
   await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(0);
+});
+
+/** Every list the panel asks for arrives this much later. */
+async function slowLists(page: Page, ms: number): Promise<void> {
+  await page.evaluate((delay) => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    core.invoke = async (name, args) => {
+      if (name === 'list_recordings') await new Promise((done) => setTimeout(done, delay));
+      return invoke(name, args);
+    };
+  }, ms);
+}
+
+test('↓ and Enter pressed before the results are here wait for them, and never touch the old list', async ({ page }) => {
+  await slowLists(page, 500);
+  await page.evaluate(() => {
+    const opened: string[] = [];
+    (window as unknown as { opened: string[] }).opened = opened;
+    new MutationObserver(() => {
+      const label = document.querySelector('[role="dialog"] h2')?.textContent;
+      if (label && opened.at(-1) !== label) opened.push(label);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press('/');
+  await page.keyboard.type('handoff');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Searching for “handoff”…')).toBeVisible();
+  await expect(page.locator('.ev-row[aria-current="true"]')).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Handoff: onboarding email' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(['Handoff: onboarding email']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The keys are back where they were, and nothing opens by itself once the search is cleared.
+  await expect(page.getByPlaceholder('Search all captures')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(row(page, /^Voice note, Remind me/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a pick the filter hides is let go, and the line never offers to open nothing', async ({ page }) => {
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  const status = page.getByRole('status').filter({ hasText: 'onboarding' });
+  await expect(status).toContainText('3 results');
+  await page.keyboard.press('ArrowDown');
+  await expect(status).toContainText('to open');
+  await press(page, filter(page, 'Notes'));
+  await expect(status).toContainText('2 results');
+  await expect(status).toContainText('to pick one');
+});
+
+test('a search that fails claims no results', async ({ page }) => {
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: { query?: string }) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    core.invoke = (name, args) => (name === 'list_recordings' && args?.query ? Promise.reject(new Error('disk is busy')) : invoke(name, args));
+  });
+  await page.keyboard.press('/');
+  await page.keyboard.type('deck');
+  await expect(page.getByRole('alert')).toContainText('disk is busy');
+  await expect(page.getByText(/results? for/)).toHaveCount(0);
+});
+
+test('a second screen context keeps the first one and what was written on it', async ({ page }) => {
+  const context = page.getByRole('region', { name: 'Screen context' });
+  await press(page, page.getByRole('button', { name: /^Context/ }));
+  await expect(context).toBeVisible();
+  await page.keyboard.type('Compare the plans');
+  await page.keyboard.press('Escape');
+  await press(page, page.getByRole('button', { name: /^Context/ }));
+  await expect(context.getByRole('textbox')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(note(page)).toBeFocused();
+  // Nothing was written on the second, so only the first still waits.
+  await expect(page.getByRole('button', { name: /^Continue/ })).toHaveCount(1);
+  await press(page, page.getByRole('button', { name: /^Continue/ }));
+  await expect(context.getByRole('textbox')).toHaveValue('Compare the plans');
+  await press(page, page.getByRole('button', { name: 'Discard' }));
+  await expect(note(page)).toBeFocused();
+});
+
+test('keyboard focus shows on the filters and the capture buttons', async ({ page }) => {
+  for (const target of [filter(page, 'Meetings'), page.getByRole('button', { name: /^Meeting/ }).first()]) {
+    const plain = await target.evaluate((node) => getComputedStyle(node).boxShadow);
+    await page.keyboard.press('Tab');
+    await target.focus();
+    await expect(target).not.toHaveCSS('box-shadow', plain);
+  }
+});
+
+test('words typed straight after N keep their first letters', async ({ page }) => {
+  await page.locator('.ev-scroll').focus();
+  await page.keyboard.type('nBuy new notebooks');
+  await expect(note(page)).toHaveValue('Buy new notebooks');
 });
 
 test('a slow search says it is looking, dims the old rows, and Enter asks at once', async ({ page }) => {

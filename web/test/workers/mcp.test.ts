@@ -891,6 +891,10 @@ describe('MCP write tools', () => {
     // The words are matched as written: % and _ are not wildcards.
     expect((await call(writer.token, 'agent_context', { query: '100% of' })).memories).toMatchObject([{ id: saved.id }]);
     expect((await call(writer.token, 'agent_context', { query: '1_0%' })).memories).toEqual([]);
+    // A topic is named by whole words: the letters of "API" are in "capital", the topic is not.
+    const api = await call(writer.token, 'remember', { topic: 'API', category: 'decision', text: 'Version it in the path' });
+    expect((await call(writer.token, 'agent_context', { query: 'capital raise' })).memories).toEqual([]);
+    expect((await call(writer.token, 'agent_context', { query: 'our API, and who calls it' })).memories).toMatchObject([{ id: api.id }]);
     expect(await call(writer.token, 'search_dictations', { query: 'a sentence nobody ever dictated, which is well past fifty bytes' })).toEqual([]);
   });
 

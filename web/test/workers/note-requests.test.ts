@@ -348,6 +348,28 @@ describe('an agent taking notes as it works', () => {
     expect((await call(token, 'get', { id: alpha.id })).text).toBe('a1\n\na2\n\na3\n');
   });
 
+  it('a project guessed from context never splits a note already kept elsewhere', async () => {
+    const { token } = await mint();
+    await testEnv.DB.batch(['Alpha', 'Beta'].map((name) =>
+      testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, match_json, created_at, updated_at) VALUES (?, ?, ?, '[]', 1, 1)`).bind(`f_${name}`, USER, name)));
+    const first = await call(token, 'save_note', jot('Log', 'one'));
+    expect(await call(token, 'save_note', jot('Log', 'two', { context: 'working in alpha' }))).toMatchObject({ id: first.id, added_to_existing: true });
+    // One the user moved to another project is still the note for that topic.
+    const filed = await call(token, 'save_note', jot('Plan', 'one', { context: 'working in alpha' }));
+    expect(filed).toMatchObject({ project: 'Alpha', added_to_existing: false });
+    await call(token, 'set_project', { id: filed.id, project: 'Beta' });
+    expect(await call(token, 'save_note', jot('Plan', 'two', { context: 'working in alpha' }))).toMatchObject({ id: filed.id, project: 'Beta', added_to_existing: true });
+  });
+
+  it('a dozen calls at once all land', async () => {
+    const { token } = await mint();
+    const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`);
+    await Promise.all(lines.map((line) => call(token, 'save_note', jot('Busy', line))));
+    const rows = (await testEnv.DB.prepare(`SELECT transcript FROM captures WHERE title = 'Busy' AND deleted_at IS NULL`).all()).results as { transcript: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].transcript.trim().split('\n\n').sort()).toEqual([...lines].sort());
+  }, 30_000);
+
   it('needs a title and a true or false, and works through the REST API', async () => {
     const { token } = await mint();
     expect(await error(token, 'save_note', { text: 'x', add_to_existing: true })).toContain('needs a title');

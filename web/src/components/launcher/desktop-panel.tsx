@@ -39,7 +39,7 @@ import { assistantModelInfo, chosenAssistantModel } from '@/lib/ai/model-choice'
 import { learnedLabel } from '@/lib/desktop/learning';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { connectedProvidersOf, useAccountPrefs } from './account-settings';
-import { FILTERS, type HistoryFilter } from './history-model';
+import { FILTERS, timeOfDay, type HistoryFilter } from './history-model';
 import { CaptureHistory, focusSearch, type AskAbout } from './capture-history';
 import { CaptureToolbar } from './capture-toolbar';
 import { EavesyConversation } from './eavesy-conversation';
@@ -96,16 +96,22 @@ export function DesktopPanel() {
   const [toggleHotkey, setToggleHotkey] = useState('⌘⇧Space');
   const [dictationHotkey, setDictationHotkey] = useState('');
   const [overviewHotkey, setOverviewHotkey] = useState('');
-  const [contextDraft, setContextDraft] = useState<ScreenContextDraft | null>(null);
-  // Whether that draft is on screen. Going elsewhere keeps it, and the list offers it back.
-  const [contextOpen, setContextOpen] = useState(false);
-  const contextShown = contextDraft !== null && contextOpen;
-  const showContext = useCallback((draft: ScreenContextDraft) => {
+  // Screen contexts not saved yet. Going elsewhere keeps them, and the list offers each one back.
+  const [contextDrafts, setContextDrafts] = useState<ScreenContextDraft[]>([]);
+  const [contextOpenId, setContextOpenId] = useState<string | null>(null);
+  const contextShown = view === 'list' && contextDrafts.some((draft) => draft.id === contextOpenId);
+  // The ones with something written on them, which another capture never replaces.
+  const contextWritten = useRef(new Set<string>());
+  const openContext = useCallback((id: string) => {
     setView((v) => (v === 'setup' ? v : 'list'));
     setConversation(false);
-    setContextDraft(draft);
-    setContextOpen(true);
+    setContextOpenId(id);
   }, []);
+  const showContext = useCallback((draft: ScreenContextDraft) => {
+    const written = new Set(contextWritten.current);
+    setContextDrafts((current) => [...current.filter((d) => d.id !== draft.id && (written.has(d.id) || !!d.voice_note?.trim())), draft]);
+    openContext(draft.id);
+  }, [openContext]);
   const noteRef = useRef<ComposerHandle>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -146,16 +152,22 @@ export function DesktopPanel() {
   const eavesy = useEavesy(flash);
   const openConversation = useCallback((focusBar = true) => {
     setView((v) => (v === 'setup' ? v : 'list'));
-    setContextOpen(false);
+    setContextOpenId(null);
     setConversation(true);
     if (focusBar) requestAnimationFrame(() => composerRef.current?.focus());
   }, []);
   /** To the library, from the conversation or a screen context. */
   const goLibrary = useCallback(() => {
-    setContextOpen(false);
+    setContextOpenId(null);
     setConversation(false);
     requestAnimationFrame(() => noteRef.current?.focus());
   }, []);
+  /** Saved or thrown away: back to the library, with the keys where leaving any other way puts them. */
+  const closeContext = useCallback((id: string) => {
+    contextWritten.current.delete(id);
+    setContextDrafts((current) => current.filter((draft) => draft.id !== id));
+    goLibrary();
+  }, [goLibrary]);
   // A talk turn left a card, or Open on the pill: show the conversation.
   useEffect(() => {
     const off = onAssistantShow(() => openConversation());
@@ -339,17 +351,17 @@ export function DesktopPanel() {
   const captureShown = useCallback(() => setCaptureRequest(null), []);
 
   // Defer cleanup so a Strict Mode remount can reclaim the same preview.
-  const activeDraft = useRef<string | undefined>(undefined);
+  const activeDrafts = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    const id = contextDraft?.id;
-    activeDraft.current = id;
+    const ids = contextDrafts.map((draft) => draft.id);
+    activeDrafts.current = new Set(ids);
     return () => {
-      activeDraft.current = undefined;
-      if (id) queueMicrotask(() => {
-        if (activeDraft.current !== id) void discardScreenContext(id).catch(() => {});
+      activeDrafts.current = new Set();
+      queueMicrotask(() => {
+        for (const id of ids) if (!activeDrafts.current.has(id)) void discardScreenContext(id).catch(() => {});
       });
     };
-  }, [contextDraft?.id]);
+  }, [contextDrafts]);
 
   const keepPinned = view === 'setup' || checkingSetupPermissions !== null || capture.preflighting || contextShown;
   useEffect(() => {
@@ -379,17 +391,17 @@ export function DesktopPanel() {
     const unlisteners: (() => void)[] = [];
     runTask(async () => {
       const listeners = await Promise.all([
-        onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); setContextOpen(false); historyRef.current?.scrollTo({ top: 0 }); }),
+        onLauncherRecordings(() => { setView((v) => (v === 'setup' ? v : 'list')); setConversation(false); setContextOpenId(null); historyRef.current?.scrollTo({ top: 0 }); }),
         onLauncherSearch(({ query, filter }) => {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
-          setContextOpen(false);
+          setContextOpenId(null);
           setSearchRequest((prev) => ({ query, filter: FILTERS.some((f) => f.value === filter) ? filter as HistoryFilter : 'all', nonce: (prev?.nonce ?? 0) + 1 }));
         }),
         onLauncherCapture((id) => {
           setView((v) => (v === 'setup' ? v : 'list'));
           setConversation(false);
-          setContextOpen(false);
+          setContextOpenId(null);
           setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, open: true, kind: null }));
         }),
         onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
@@ -439,7 +451,7 @@ export function DesktopPanel() {
       else {
         setDragging(false);
         setView('list');
-        setContextOpen(false);
+        setContextOpenId(null);
         onDrop.current(event.paths);
       }
     })
@@ -525,12 +537,13 @@ export function DesktopPanel() {
       } else if (!meta && !e.altKey && e.key === '/') {
         e.preventDefault();
         // Search is on the captures, so it brings them back first. All of it before the next key,
-        // so words typed straight after "/" keep their first letter.
+        // so words typed straight after "/" or N keep their first letter.
         flushSync(() => setConversation(false));
         if (searchRef.current) focusSearch(searchRef.current);
       } else if (!meta && !e.altKey && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
-        goLibrary();
+        flushSync(() => setConversation(false));
+        noteRef.current?.focus();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (conversation) goLibrary();
@@ -648,15 +661,36 @@ export function DesktopPanel() {
             <button type="button" className="ev-link" onClick={() => openPrivacy(permissionNudge.pane)}>Open Settings</button>
           </div>
         )}
-        {view === 'list' && contextDraft && !contextShown && (
-          <div role="status" className="ev-banner" data-tone="quiet">
-            <span>The screen context from {contextDraft.app_name || 'your last window'} isn’t saved yet.</span>
-            <span className="ev-banner-actions">
-              <Button variant="outline" size="sm" onClick={() => showContext(contextDraft)}>Continue</Button>
-              <Button variant="quiet" size="sm" onClick={() => setContextDraft(null)}>Discard</Button>
-            </span>
-          </div>
-        )}
+        {view === 'list' && !contextShown && contextDrafts.map((draft) => {
+          const which = `${draft.app_name || 'your last window'}, ${timeOfDay(draft.captured_at_ms)}`;
+          return (
+            <div key={draft.id} role="status" className="ev-banner" data-tone="quiet">
+              <span>The screen context from {which}, isn’t saved yet.</span>
+              <span className="ev-banner-actions">
+                <Button variant="outline" size="sm" aria-label={`Continue: ${which}`} onClick={() => openContext(draft.id)}>Continue</Button>
+                <Button variant="quiet" size="sm" aria-label={`Discard: ${which}`} onClick={() => closeContext(draft.id)}>Discard</Button>
+              </span>
+            </div>
+          );
+        })}
+        {/* Kept mounted wherever the person goes, setup included, so what they wrote waits for them. */}
+        {contextDrafts.map((draft) => (
+          <ScreenContextView
+            key={draft.id}
+            shown={contextShown && draft.id === contextOpenId}
+            draft={draft}
+            signedIn={account === undefined ? undefined : account !== null}
+            onWrote={(wrote) => { if (wrote) contextWritten.current.add(draft.id); else contextWritten.current.delete(draft.id); }}
+            onSaved={(saved, mode) => {
+              closeContext(draft.id);
+              reveal(saved.id);
+              if (mode === 'copied') flash('Copied context & updated ~/Eavesy/Captures/latest.md');
+              else if (mode === 'saved') flash('Saved to ~/Eavesy/Captures/latest.md');
+            }}
+            onBack={goLibrary}
+            onDiscard={() => closeContext(draft.id)}
+          />
+        ))}
         {!setupKnown ? (
           <div className="min-h-0 flex-1" aria-busy="true" />
         ) : view === 'setup' ? (
@@ -686,20 +720,6 @@ export function DesktopPanel() {
           />
         ) : (
           <>
-          {contextDraft && <ScreenContextView
-            key={contextDraft.id}
-            shown={contextShown}
-            draft={contextDraft}
-            signedIn={account === undefined ? undefined : account !== null}
-            onSaved={(saved, mode) => {
-              setContextDraft(null);
-              reveal(saved.id);
-              if (mode === 'copied') flash('Copied context & updated ~/Eavesy/Captures/latest.md');
-              else if (mode === 'saved') flash('Saved to ~/Eavesy/Captures/latest.md');
-            }}
-            onBack={goLibrary}
-            onDiscard={() => setContextDraft(null)}
-          />}
           {/* Kept mounted under a screen context, so a half-written note is still there after it. */}
           <div className="ev-history" hidden={contextShown} data-bar-top={conversation && !!askBarTop || undefined}>
             {conversation && <EavesyConversation eavesy={eavesy} flash={flash} onBack={goLibrary} />}

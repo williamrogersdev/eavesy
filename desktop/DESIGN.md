@@ -292,13 +292,11 @@ another, and the name opens the meeting on eavesy.com.
 - Keycaps don't decorate idle controls: shortcuts live in tooltips, and a
   keycap shows only where it teaches something (onboarding, the empty state,
   a row's Return-to-paste).
-- Search is an icon until used: no well, no keycap, "Search" placeholder; it
-  becomes a field in the well once opened or typed into.
 - Each kind of control has one look, so nothing reads as something else:
   raised tiles start something, borderless pills narrow the list, and the
-  ask bar at the bottom is where you write. There are no peer tabs: the
-  captures are home, and the conversation with Eavesy opens in their place
-  with a "‹ Captures" way back.
+  bar at the bottom is where you write. The title bar names the two places,
+  Library and Ask Eavesy; the library is home, and the conversation opens in
+  its place with a "‹ Library" way back.
 
 **Type.** `--ev-font-round: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif`
 for the voice of the Mac app: headings, date groups, buttons, chips, mascot

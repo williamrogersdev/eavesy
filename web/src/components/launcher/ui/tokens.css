@@ -15,7 +15,7 @@
   /* ink: deep navy, never #000 */
   --ev-ink: #16213f;
   --ev-ink-2: #505a75;
-  --ev-ink-3: #666d85;
+  --ev-ink-3: #5f667e;
   /* brand: marigold fills (buttons, switches, the mascot). Too light for text or
      hairlines on paper, so links, focus rings and selected text use the coat. */
   --ev-brand: #f2b233;
@@ -130,7 +130,7 @@
     --ev-line-strong: rgb(255 255 255 / 0.14);
     --ev-ink: #f3f4f6;
     --ev-ink-2: #9fa4b2;
-    --ev-ink-3: #6c7180;
+    --ev-ink-3: #8a8f9e;
     --ev-brand: #f5c04e;
     --ev-brand-hover: #ffd06a;
     --ev-brand-soft: rgb(245 192 78 / 0.14);

@@ -136,7 +136,7 @@ export function installDevMock(): void {
       return { ...settings.writing };
     },
     capture_screen_context: () => ({
-      id: 'ctx-1', captured_at_ms: Date.now(), app_name: 'Safari', bundle_id: 'com.apple.Safari', window_title: 'Pricing | Example', url: 'https://example.com/pricing',
+      id: crypto.randomUUID(), captured_at_ms: Date.now(), app_name: 'Safari', bundle_id: 'com.apple.Safari', window_title: 'Pricing | Example', url: 'https://example.com/pricing',
       selected_text: 'Every plan includes unlimited notes.', ax_text: 'Pricing Free Pro Team', screenshot_path: '/mock/context.jpg', screenshot_data_url: SHOT, width: 480, height: 300,
       redacted: false, permissions: { screen: true, accessibility: true },
     }),

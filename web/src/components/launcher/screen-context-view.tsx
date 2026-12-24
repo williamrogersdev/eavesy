@@ -19,6 +19,7 @@ export function ScreenContextView({
   shown,
   onBack,
   onDiscard,
+  onWrote,
 }: {
   draft: ScreenContextDraft;
   signedIn: boolean | undefined;
@@ -29,6 +30,8 @@ export function ScreenContextView({
   onBack: () => void;
   /** Throws the draft away. */
   onDiscard: () => void;
+  /** Whether there are words on it that leaving must keep. */
+  onWrote: (wrote: boolean) => void;
 }) {
   const [note, setNote] = useState(draft.voice_note ?? '');
   const [included, setIncluded] = useState<number[]>([]);
@@ -49,6 +52,9 @@ export function ScreenContextView({
 
   // Esc drops a capture nothing was written on. With words on it, it only steps back: they wait.
   const wrote = note !== (draft.voice_note ?? '');
+  const tellWrote = useRef(onWrote);
+  tellWrote.current = onWrote;
+  useEffect(() => { tellWrote.current(wrote); }, [wrote]);
   const leave = useRef(onBack);
   leave.current = wrote ? onBack : onDiscard;
   useEffect(() => {

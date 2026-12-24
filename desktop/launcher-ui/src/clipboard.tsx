@@ -364,6 +364,10 @@ function ClipboardPanel() {
     window.addEventListener('blur', cleanup);
   }, []);
 
+  const close = useCallback(() => void invoke('hide_clipboard'), []);
+  // The library first: closed after it, this window hands the keyboard to the library, not to the last app.
+  const toLibrary = useCallback(() => void showLauncher().then(close, (error: unknown) => setNotice(errMsg(error, 'Couldn’t open your library'))), [close]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
@@ -379,6 +383,10 @@ function ClipboardPanel() {
       } else if (view === 'clipboard' && picked.length && event.key === 'Escape') {
         event.preventDefault();
         setPicked([]);
+      } else if (event.key === '1' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
+        // The library's own key in the panel. Tab moves between the views here, so the button needs one.
+        event.preventDefault();
+        toLibrary();
       } else if (event.key === 'Tab') {
         event.preventDefault();
         setView((current) => nextView(current, event.shiftKey));
@@ -422,7 +430,7 @@ function ClipboardPanel() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, query, use, remove, picked, removed, undo]);
+  }, [view, query, use, remove, picked, removed, undo, toLibrary]);
 
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
@@ -432,9 +440,6 @@ function ClipboardPanel() {
       ? downloadDetail.image
       : tauri()?.core?.convertFileSrc?.(downloadDetail.image) ?? null
     : null;
-  const close = () => void invoke('hide_clipboard');
-  // The library first: closed after it, this window hands the keyboard to the library, not to the last app.
-  const toLibrary = () => void showLauncher().then(close, (error: unknown) => setNotice(errMsg(error, 'Couldn’t open your library')));
   const searching = query.trim().length > 0;
   const searchPlaceholder = view === 'clipboard'
     ? 'Try “links from Safari today”'
@@ -455,7 +460,7 @@ function ClipboardPanel() {
       input.current?.focus();
     }}>
       <header className="ev-clip-top" data-tauri-drag-region>
-        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-clip-back" title="Back to your library" onClick={toLibrary}>Library</Button>
+        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-clip-back" title={`Back to your library (${ON_LINUX ? 'Ctrl+1' : '⌘1'})`} onClick={toLibrary}>Library</Button>
         <Search size={16} strokeWidth={1.75} aria-hidden className="ev-clip-search-icon" />
         <input
           ref={input}

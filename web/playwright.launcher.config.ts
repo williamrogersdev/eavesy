@@ -13,10 +13,13 @@ export default defineConfig({
     baseURL,
     // CHROMIUM_PATH names a browser already on the machine; without it Chrome is used.
     ...(process.env.CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.CHROMIUM_PATH } } : { channel: 'chrome' }),
-    // The size the panel opens at.
-    viewport: { width: 420, height: 620 },
     screenshot: 'only-on-failure',
   },
+  projects: [
+    // DEFAULT_SIZE in desktop/src-tauri/src/panel.rs, and the panel pulled taller.
+    { name: 'opening size', use: { viewport: { width: 420, height: 440 } } },
+    { name: 'taller', use: { viewport: { width: 420, height: 620 } } },
+  ],
   webServer: {
     command: 'bunx vite --host 127.0.0.1 --port 1421 --strictPort',
     cwd: '../desktop/launcher-ui',
