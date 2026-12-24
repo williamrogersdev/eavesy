@@ -241,6 +241,9 @@ jobs:
         env:
           EAVESY_POSTHOG_KEY: ${{ vars.DESKTOP_POSTHOG_KEY }}
           EAVESY_POSTHOG_HOST: ${{ vars.DESKTOP_POSTHOG_HOST }}
+          # All of the runner's cores: the script's default of 2 is for a Mac
+          # someone is using.
+          CARGO_BUILD_JOBS: 3
         run: desktop/scripts/build-macos-release.sh
 
       # The hardened runtime only applies to a signed build, so this is where a

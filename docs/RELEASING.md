@@ -44,9 +44,9 @@ as a fallback (see [desktop/BUILD.md](../desktop/BUILD.md)).
    web, Worker and Rust checks at the same time, in jobs with no secrets. A
    build can finish while a check fails: don't hand out its artifact unless
    both are green.
-3. **github-release** waits for the build and both checks, then creates a **draft** release `desktop-vX.Y.Z` with
-   `Eavesy_X.Y.Z_aarch64.dmg`, `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig`
-   and `SHA256SUMS`. Download the DMG from the draft and acceptance-test it
+3. **github-release** waits for the build and both checks, then creates a
+   **draft** release `desktop-vX.Y.Z` with `Eavesy_X.Y.Z_aarch64.dmg`,
+   `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig` and `SHA256SUMS`. Download the DMG from the draft and acceptance-test it
    before you approve the next job.
 4. **publish** (environment `macos-release`, required reviewer) runs
    `release-macos.sh --publish`. The DMG is already stapled, so the script
