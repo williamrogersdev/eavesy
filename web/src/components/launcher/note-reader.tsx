@@ -162,7 +162,15 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
   const loading = !changed && rec.transcriptTruncated && full === null;
   let match = 0;
   return <dialog ref={dialog} role="dialog" data-state="open" aria-label={heading} className="ev-reader"
-    onCancel={onBack} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    onCancel={onBack} onClick={e => e.stopPropagation()} onKeyDown={e => {
+      e.stopPropagation();
+      // The menu this was opened from can still hold Esc for a moment, and then the browser's own
+      // closing never comes. Esc in the find field clears it first, and a list open over this one is its own.
+      const inFind = e.target instanceof HTMLInputElement && e.target.type === 'search' && e.target.value !== '';
+      if (e.key !== 'Escape' || e.nativeEvent.isComposing || inFind || !e.currentTarget.contains(e.target as Node)) return;
+      e.preventDefault();
+      onBack();
+    }}>
     <header>
       <IconButton label="Back" icon={ArrowLeft} onClick={onBack} />
       <strong>{heading}</strong>
@@ -173,7 +181,7 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     </header>
     <div className="ev-reader-info">
       <h2 dir="auto">{titleParts.map((part, i) => part.hit ? <mark key={i} className="ev-hl">{part.text}</mark> : part.text)}</h2>
-      <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}</div>
+      <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}{rec.savedBy && <> · Saved by {rec.savedBy}</>}</div>
       {recovery?.id === rec.id && <div>
         Recovery draft · Saved on this device
         <Button variant="quiet" size="sm" icon={Copy} onClick={() => {

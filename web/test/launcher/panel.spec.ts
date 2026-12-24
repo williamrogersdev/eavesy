@@ -144,7 +144,7 @@ test('a capture’s actions are in view without hovering, and its times line up'
   await page.mouse.wheel(0, 400);
   await press(page, page.getByRole('button', { name: 'Actions: Handoff: onboarding email' }));
   await press(page, page.getByRole('menuitem', { name: 'Open' }));
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText('Saved by Claude Code');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
