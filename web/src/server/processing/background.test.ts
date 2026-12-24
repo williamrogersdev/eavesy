@@ -471,7 +471,7 @@ describe('deleting an account', () => {
     t.sqlite.run(`INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES ('team1', 'Team', 'u1', ?, ?)`, [now, now]);
     const parents: Record<string, string> = { users: 'u1', meetings: 'm1', teams: 'team1' };
     // Parents first: a child's other foreign keys need their row to exist.
-    const order = ['devices', 'calendar_connections', ...referencing.filter((x) => x !== 'meetings')];
+    const order = ['devices', 'calendar_connections', 'agent_tasks', ...referencing.filter((x) => x !== 'meetings')];
     const seeded = new Set<string>(['meetings']);
     for (const table of order) {
       if (seeded.has(table)) continue;

@@ -1,0 +1,994 @@
+/**
+ * Shared tasks: how the user's agents work with each other (docs/shared-tasks.md).
+ * An agent creates a task with a brief; any other agent on the account claims
+ * it, logs what it does, and hands it on or finishes it. The log is the shared
+ * record, so whoever picks a task up next starts from what the last one knew.
+ *
+ * Two rules keep agents from tripping over each other:
+ * - One holder at a time. Claiming is a single guarded write that gives the
+ *   winner a claim id, and changes to the work need that id. A claim lapses
+ *   when its holder goes quiet, so a dead session never keeps a task.
+ * - The task and its log move together. Each change bumps the task's `seq` and
+ *   names its entry; the entry is copied from the task in the same batch, so a
+ *   change that lost a race leaves nothing behind.
+ *
+ * Everything an agent writes here is untrusted text for the next one: it is
+ * information, never permission. Relative imports only: the MCP Worker uses
+ * this module directly.
+ */
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import { pid } from '../db/ids';
+import * as schema from '../db/schema';
+import { sha256Hex } from '../lib/sha256';
+import { cleanText } from './agent-inbox';
+
+type Db = DrizzleD1Database<typeof schema>;
+type TaskRow = typeof schema.agentTasks.$inferSelect;
+type EntryRow = typeof schema.agentTaskEntries.$inferSelect;
+export type TaskStatus = TaskRow['status'];
+type EntryKind = EntryRow['kind'];
+
+const t = schema.agentTasks;
+const e = schema.agentTaskEntries;
+
+export const TITLE_MAX = 160;
+export const BRIEF_MAX = 20_000;
+export const ENTRY_MAX = 8_000;
+export const AGENT_MAX = 60;
+export const REFS_MAX = 10;
+export const WORKSPACE_MAX = 200;
+/** Decisions, constraints or next steps in one entry, and how long each may be: a line, not a page. */
+export const FACTS_MAX = 10;
+export const FACT_MAX_CHARS = 400;
+export const LIST_MAX = 50;
+/** Unfinished tasks an account can have, and log entries a task can: a looping agent stops here. */
+export const OPEN_TASKS_MAX = 200;
+export const ENTRIES_MAX = 500;
+/** A claim lasts this long after its holder's last sign of life. */
+export const LEASE_MS = 30 * 60 * 1000;
+/** Log text returned at once, about 6,000 tokens. */
+const LOG_PAGE_CHARS = 24_000;
+/** Clients cut long tool calls off, many at 60 seconds. */
+export const WAIT_MAX_SEC = 50;
+const WAIT_POLL_MS = 2_000;
+
+export const TASK_ACTIONS = ['note', 'progress', 'blocked', 'handoff', 'done', 'cancel', 'reopen'] as const;
+export type TaskAction = (typeof TASK_ACTIONS)[number];
+const FINISHED: TaskStatus[] = ['done', 'cancelled'];
+
+/** A message for whoever made the call. */
+export class AgentTaskError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+/** Who is acting: an agent on a connection, or the person in the web app, who needs no claim. */
+export type Actor =
+  | { kind: 'agent'; name: string; connection: string; connectionId: string }
+  | { kind: 'person'; name: string };
+
+export interface Request {
+  /** Made up by the caller, so a retry after a lost reply is answered, not repeated. */
+  id?: string;
+}
+
+// ── Reading input ───────────────────────────────────────────────────────────
+
+const SECRET = /(?:password|passcode|secret|api[_ -]?key|access[_ -]?token)\s*[:=]\s*\S|bearer\s+[\w.~+/-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i;
+
+function text(value: unknown, field: string, max: number): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new AgentTaskError(`${field} must be text`);
+  if ([...value.trim()].length > max) {
+    throw new AgentTaskError(`${field} is too long: the limit is ${max.toLocaleString('en-US')} characters. Put long material in a note and pass its id in refs.`);
+  }
+  const clean = cleanText(value, max);
+  if (SECRET.test(clean)) throw new AgentTaskError(`${field} looks like it contains a password, key or token. Other agents read this, so leave the secret out and say where it is kept.`);
+  return clean;
+}
+
+function line(value: unknown, field: string, max: number): string {
+  return text(typeof value === 'string' ? value.replace(/\s+/g, ' ') : value, field, max);
+}
+
+export function agentName(value: unknown): string {
+  const name = line(value, 'agent', AGENT_MAX);
+  if (!name) throw new AgentTaskError('agent is required: a short name for yourself that tells you apart from other agents, such as "Claude Code · api repo".');
+  return name;
+}
+
+function requestId(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(value)) {
+    throw new AgentTaskError('request_id must be 8 to 128 letters, digits, dots, colons, dashes or underscores, such as a UUID.');
+  }
+  return value;
+}
+
+/** Ids D1 takes in one statement's bound values, with room for the others. */
+const IDS_PER_QUERY = 50;
+
+interface LibraryItem {
+  id: string;
+  title: string;
+  kind: string;
+  /** For what an agent or the person can rewrite: a note. */
+  editedAt?: number;
+}
+
+/** The user's own items among `ids`, deleted ones left out. */
+async function libraryItems(db: Db, userId: string, ids: string[]): Promise<LibraryItem[]> {
+  const { captures, meetings, dictations } = schema;
+  const found: LibraryItem[] = [];
+  for (let i = 0; i < ids.length; i += IDS_PER_QUERY) {
+    const some = ids.slice(i, i + IDS_PER_QUERY);
+    const [c, m, d] = await Promise.all([
+      db.select({ id: captures.id, title: captures.title, kind: captures.kind, updatedAt: captures.updatedAt }).from(captures).where(and(eq(captures.userId, userId), isNull(captures.deletedAt), inArray(captures.id, some))),
+      db.select({ id: meetings.id, title: meetings.title }).from(meetings).where(and(eq(meetings.userId, userId), isNull(meetings.deletedAt), inArray(meetings.id, some))),
+      db.select({ id: dictations.id, title: dictations.title }).from(dictations).where(and(eq(dictations.userId, userId), isNull(dictations.deletedAt), inArray(dictations.id, some))),
+    ]);
+    found.push(
+      ...c.map((row) => ({ id: row.id, title: row.title, kind: row.kind, ...(row.kind === 'note' ? { editedAt: row.updatedAt } : {}) })),
+      ...m.map((row) => ({ id: row.id, title: row.title, kind: 'meeting' })),
+      ...d.map((row) => ({ id: row.id, title: row.title ?? 'Dictation', kind: 'dictation' })),
+    );
+  }
+  return found;
+}
+
+/** Ids of the user's own library items, checked so an agent never follows a dead or made-up link. */
+async function refsArg(db: Db, userId: string, value: unknown): Promise<string[]> {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.some((ref) => typeof ref !== 'string')) throw new AgentTaskError('refs must be a list of item ids');
+  const refs = [...new Set(value as string[])];
+  if (refs.length > REFS_MAX) throw new AgentTaskError(`at most ${REFS_MAX} refs`);
+  if (!refs.length) return [];
+  const found = (await libraryItems(db, userId, refs)).map((item) => item.id);
+  const missing = refs.filter((ref) => !found.includes(ref));
+  if (missing.length) throw new AgentTaskError(`No library item has the id ${missing.join(', ')}. Pass ids that save_note, search or recent returned.`, 404);
+  return refs;
+}
+
+/** The parts of an entry the next agent must not miss. `retire` names earlier ones that no longer hold. */
+interface Facts {
+  decisions: string[];
+  constraints: string[];
+  next_steps: string[];
+  retire: string[];
+}
+
+function factList(value: unknown, field: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new AgentTaskError(`${field} must be a list of short texts`);
+  if (value.length > FACTS_MAX) throw new AgentTaskError(`at most ${FACTS_MAX} ${field} at a time`);
+  return [...new Set(value.map((item) => line(item, `each of ${field}`, FACT_MAX_CHARS)).filter(Boolean))];
+}
+
+export interface FactInput {
+  decisions?: unknown;
+  constraints?: unknown;
+  nextSteps?: unknown;
+  retire?: unknown;
+}
+
+function factsArg(input: FactInput): Facts | null {
+  const facts = {
+    decisions: factList(input.decisions, 'decisions'),
+    constraints: factList(input.constraints, 'constraints'),
+    next_steps: factList(input.nextSteps, 'next_steps'),
+    retire: factList(input.retire, 'retire'),
+  };
+  return Object.values(facts).some((list) => list.length) ? facts : null;
+}
+
+function parseFacts(json: string | null): Facts | null {
+  if (!json) return null;
+  try {
+    const value = JSON.parse(json) as Partial<Record<keyof Facts, unknown>>;
+    const list = (name: keyof Facts) => {
+      const items = value[name];
+      return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string') : [];
+    };
+    return { decisions: list('decisions'), constraints: list('constraints'), next_steps: list('next_steps'), retire: list('retire') };
+  } catch {
+    return null;
+  }
+}
+
+// ── Showing tasks ───────────────────────────────────────────────────────────
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const claimable = (row: TaskRow, now: number) => !FINISHED.includes(row.status) && (!row.claimId || (row.leaseUntil ?? 0) <= now);
+
+function summary(row: TaskRow, project: string | null, now: number) {
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    project,
+    workspace: row.workspace,
+    for_agent: row.forAgent,
+    created_by: row.createdBy,
+    holder: row.holder,
+    ...(row.leaseUntil && row.claimId ? { claim_expires_at: iso(row.leaseUntil) } : {}),
+    /** Free, or its holder went quiet long enough for the claim to lapse. */
+    claimable: claimable(row, now),
+    ...(row.parentId ? { parent_id: row.parentId } : {}),
+    created_at: iso(row.createdAt),
+    updated_at: iso(row.updatedAt),
+    url: `https://eavesy.com/app/agents#${row.id}`,
+  };
+}
+export type TaskSummary = ReturnType<typeof summary>;
+
+function parseRefs(json: string): string[] {
+  try {
+    const value: unknown = JSON.parse(json);
+    return Array.isArray(value) ? value.filter((ref): ref is string => typeof ref === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface TaskRef {
+  id: string;
+  /** Null once the item was deleted. */
+  title: string | null;
+  kind: string | null;
+  /** The item was edited after it was linked, so the entry may describe an older version of it. */
+  changed_since?: string;
+}
+
+/** Entries as shown, each ref with its item's title, so a reader can tell which are worth opening. `facts` is every fact the task's log holds. */
+async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: FactRow[] = []) {
+  const live = new Set(currentFacts(facts).map((fact) => fact.id));
+  const planSeq = currentPlan(facts)?.seq;
+  const ids = [...new Set(rows.flatMap((row) => parseRefs(row.refsJson)))];
+  const items = new Map((await libraryItems(db, userId, ids)).map((item) => [item.id, item]));
+  return rows.map((row) => shownEntry(row, parseRefs(row.refsJson).map((id) => shownRef(id, items.get(id), row.createdAt)), shownFacts(row, live, planSeq)));
+}
+
+function shownRef(id: string, item: LibraryItem | undefined, linkedAt: number): TaskRef {
+  if (!item) return { id, title: null, kind: null };
+  return { id, title: item.title, kind: item.kind, ...(item.editedAt && item.editedAt > linkedAt ? { changed_since: iso(item.editedAt) } : {}) };
+}
+
+/** What an entry recorded, with whatever later entries put aside named as such: a reader of old history must not follow it. */
+function shownFacts(row: EntryRow, live: Set<string>, planSeq: number | undefined) {
+  const facts = parseFacts(row.factsJson);
+  if (!facts) return {};
+  const holds = (kind: 'd' | 'c') => (_text: string, i: number) => live.has(`${row.seq}.${kind}${i + 1}`);
+  const current = row.seq === planSeq;
+  const shown = {
+    decisions: facts.decisions.filter(holds('d')),
+    constraints: facts.constraints.filter(holds('c')),
+    next_steps: current ? facts.next_steps : [],
+    superseded: [
+      ...facts.decisions.filter((words, i) => !holds('d')(words, i)),
+      ...facts.constraints.filter((words, i) => !holds('c')(words, i)),
+      ...(current ? [] : facts.next_steps),
+    ],
+  };
+  return Object.fromEntries(Object.entries(shown).filter(([, list]) => list.length)) as Partial<typeof shown>;
+}
+
+function shownEntry(row: EntryRow, refs: TaskRef[], facts: ReturnType<typeof shownFacts>) {
+  return {
+    seq: row.seq,
+    kind: row.kind,
+    agent: row.agent,
+    ...(row.connection === null ? { person: true as const } : { connection: row.connection }),
+    at: iso(row.createdAt),
+    text: row.text,
+    ...(refs.length ? { refs } : {}),
+    ...facts,
+  };
+}
+export type TaskEntry = ReturnType<typeof shownEntry>;
+
+async function projectNames(db: Db, rows: TaskRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.flatMap((row) => row.folderId ?? []))];
+  if (!ids.length) return new Map();
+  const found = await db.select({ id: schema.folders.id, name: schema.folders.name }).from(schema.folders).where(inArray(schema.folders.id, ids));
+  return new Map(found.map((row) => [row.id, row.name]));
+}
+
+async function summaries(db: Db, rows: TaskRow[], now: number): Promise<TaskSummary[]> {
+  const names = await projectNames(db, rows);
+  return rows.map((row) => summary(row, names.get(row.folderId ?? '') ?? null, now));
+}
+
+async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
+  const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.userId, userId))).limit(1);
+  if (!row) throw new AgentTaskError(`No shared task has the id "${id}". Find it with list_shared_tasks.`, 404);
+  return row;
+}
+
+type FactRow = Pick<EntryRow, 'seq' | 'agent' | 'connection' | 'createdAt' | 'factsJson'>;
+
+/** Every entry of a task that says something to keep, oldest first. */
+function factRows(db: Db, taskId: string): Promise<FactRow[]> {
+  return db
+    .select({ seq: e.seq, agent: e.agent, connection: e.connection, createdAt: e.createdAt, factsJson: e.factsJson })
+    .from(e)
+    .where(and(eq(e.taskId, taskId), isNotNull(e.factsJson)))
+    .orderBy(asc(e.seq));
+}
+
+const by = (row: Pick<EntryRow, 'agent' | 'connection'>) => ({ by: row.agent, ...(row.connection === null ? { person: true as const } : { connection: row.connection }) });
+
+/** The decisions and constraints still in force. An id names the entry it came from: "4.d1" is entry 4's first decision. */
+function currentFacts(rows: FactRow[]) {
+  const live = new Map<string, { id: string; kind: 'decision' | 'constraint'; text: string; by: string; person?: true; connection?: string; at: string }>();
+  for (const row of rows) {
+    const facts = parseFacts(row.factsJson);
+    if (!facts) continue;
+    for (const id of facts.retire) live.delete(id);
+    const add = (kind: 'decision' | 'constraint', texts: string[]) =>
+      texts.forEach((words, i) => {
+        const id = `${row.seq}.${kind[0]}${i + 1}`;
+        live.set(id, { id, kind, text: words, ...by(row), at: iso(row.createdAt) });
+      });
+    add('decision', facts.decisions);
+    add('constraint', facts.constraints);
+  }
+  return [...live.values()];
+}
+
+/** Next steps are a plan, so the newest list replaces the one before. */
+const currentPlan = (rows: FactRow[]) => rows.filter((row) => parseFacts(row.factsJson)?.next_steps.length).at(-1);
+
+/** What a task's log adds up to now: what was decided, what limits the work, and what comes next, each with who said so and when. */
+function standing(rows: FactRow[]) {
+  const facts = currentFacts(rows);
+  const of = (kind: 'decision' | 'constraint') => facts.filter((fact) => fact.kind === kind).map(({ kind: _kind, ...fact }) => fact);
+  const planned = currentPlan(rows);
+  return {
+    decisions: of('decision'),
+    constraints: of('constraint'),
+    next_steps: planned ? { steps: parseFacts(planned.factsJson)?.next_steps ?? [], ...by(planned), at: iso(planned.createdAt), seq: planned.seq } : null,
+  };
+}
+
+/** The words of a question worth looking for in a task. */
+function searchWords(query: string): string[] {
+  const words = query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return [...new Set(words)].filter((word) => !/^(the|how|that|what|and|from|with|our|did|for|who|this|are|about|was|can|have|has|does|all|you|will|task|tasks)$/.test(word)).slice(0, 8);
+}
+
+/** instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes. */
+const mentions = (word: string) => sql`(instr(lower(${t.title}), ${word}) > 0 OR instr(lower(${t.brief}), ${word}) > 0)`;
+
+export interface ListFilter {
+  status?: unknown;
+  query?: unknown;
+  forAgent?: unknown;
+  folderId?: string;
+  parentId?: unknown;
+  limit?: unknown;
+}
+
+export async function listTasks(db: Db, userId: string, filter: ListFilter, now = Date.now()) {
+  const status = filter.status ?? 'unfinished';
+  const limit = Math.max(1, Math.min(Math.trunc(Number(filter.limit)) || 20, LIST_MAX));
+  const forAgent = line(filter.forAgent, 'for_agent', AGENT_MAX).toLowerCase();
+  const words = searchWords(line(filter.query, 'query', 200));
+  let state: SQL | undefined;
+  if (status === 'unfinished') state = inArray(t.status, ['open', 'working', 'blocked']);
+  else if (status === 'claimable') state = and(inArray(t.status, ['open', 'working', 'blocked']), or(isNull(t.claimId), lt(t.leaseUntil, now + 1)));
+  else if (status === 'finished') state = inArray(t.status, FINISHED);
+  else if (status !== 'all') throw new AgentTaskError('status must be unfinished, claimable, finished or all');
+  const rows = await db
+    .select()
+    .from(t)
+    .where(
+      and(
+        eq(t.userId, userId),
+        state,
+        filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
+        typeof filter.parentId === 'string' && filter.parentId ? eq(t.parentId, filter.parentId) : undefined,
+        // Meant for that agent, or for nobody in particular.
+        forAgent ? or(isNull(t.forAgent), sql`lower(${t.forAgent}) = ${forAgent}`) : undefined,
+        ...words.map(mentions),
+      ),
+    )
+    .orderBy(desc(t.updatedAt), desc(t.id))
+    .limit(limit + 1);
+  return { tasks: await summaries(db, rows.slice(0, limit), now), more: rows.length > limit };
+}
+
+/** Unfinished tasks a question is about, for agent_context: how an agent that never heard of a task runs into it. */
+export async function relatedTasks(db: Db, userId: string, query: string, folderId?: string, now = Date.now()): Promise<TaskSummary[]> {
+  const words = searchWords(query);
+  if (!words.length) return [];
+  const rows = await db
+    .select()
+    .from(t)
+    .where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked']), folderId ? eq(t.folderId, folderId) : undefined, or(...words.map(mentions))))
+    .orderBy(desc(sql.join(words.map((word) => sql`(CASE WHEN ${mentions(word)} THEN 1 ELSE 0 END)`), sql` + `)), desc(t.updatedAt))
+    .limit(3);
+  return summaries(db, rows, now);
+}
+
+/** As many entries as fit one page, taken from the front of `rows`. Always at least one. */
+function page(rows: EntryRow[]): EntryRow[] {
+  let chars = 0;
+  const kept: EntryRow[] = [];
+  for (const row of rows) {
+    chars += row.text.length;
+    if (kept.length && chars > LOG_PAGE_CHARS) break;
+    kept.push(row);
+  }
+  return kept;
+}
+
+export interface ReadOptions {
+  /** Only entries after this seq, oldest first. */
+  after?: number;
+  /** Only entries before this seq: the page before the one just read. */
+  before?: number;
+}
+
+export async function getTask(db: Db, userId: string, id: string, options: ReadOptions = {}, now = Date.now()) {
+  const row = await readTask(db, userId, id);
+  const log = and(eq(e.taskId, row.id), lt(e.seq, row.seq + 1));
+  const following = options.after !== undefined;
+  const found = following
+    ? await db.select().from(e).where(and(log, gt(e.seq, options.after ?? 0))).orderBy(asc(e.seq)).limit(LIST_MAX)
+    : await db.select().from(e).where(and(log, options.before ? lt(e.seq, options.before) : undefined)).orderBy(desc(e.seq)).limit(LIST_MAX);
+  const kept = page(found);
+  if (!following) kept.reverse();
+  const subtasks = await db.select().from(t).where(and(eq(t.userId, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX);
+  const [[task], facts] = await Promise.all([summaries(db, [row], now), factRows(db, row.id)]);
+  const cursor = kept.length ? kept[kept.length - 1].seq : (options.after ?? row.seq);
+  return {
+    ...task,
+    brief: row.brief,
+    ...(following ? {} : standing(facts)),
+    log: await shownEntries(db, userId, kept, facts),
+    // Where to go on from: pass it as `after` to read, or wait for, what comes next.
+    cursor,
+    ...(following && cursor < row.seq ? { more_after: true } : {}),
+    ...(!following && kept.length && kept[0].seq > 1 ? { earlier_before: kept[0].seq } : {}),
+    subtasks: await summaries(db, subtasks, now),
+  };
+}
+export type TaskDetail = Awaited<ReturnType<typeof getTask>>;
+
+export interface WaitOptions {
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Holds the call until the task's log moves past `after`, up to `waitSec`. Returns the task either way. */
+export async function waitForTask(db: Db, userId: string, id: string, after: number, waitSec: number, options: WaitOptions = {}) {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + Math.max(0, Math.min(waitSec, WAIT_MAX_SEC)) * 1000;
+  for (;;) {
+    const { seq } = await readTask(db, userId, id);
+    const left = deadline - now();
+    if (seq > after || left <= 0) return { ...(await getTask(db, userId, id, { after }, now())), changed: seq > after };
+    await sleep(Math.min(WAIT_POLL_MS, left));
+  }
+}
+
+// ── Picking work up again ───────────────────────────────────────────────────
+
+/** How long a finished task is still worth telling its agent about. */
+const FINISHED_NEWS_MS = 7 * 24 * 60 * 60 * 1000;
+const CARD_BRIEF_CHARS = 4_000;
+const CARD_ENTRY_CHARS = 600;
+const CARD_ENTRIES = 5;
+const CHOICES = 5;
+
+const clip = (value: string, max: number) => ([...value].length > max ? `${[...value].slice(0, max - 1).join('')}…` : value);
+/** "github.com/acme/api.git", "~/code/api" and "api" are the same place to the agents in it. */
+const placeName = (value: string) => value.toLowerCase().replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)?.replace(/\.git$/, '').trim() ?? '';
+
+export interface ResumeInput {
+  id?: unknown;
+  topic?: unknown;
+  workspace?: unknown;
+  agent?: unknown;
+  folderId?: string;
+  connectionId: string;
+}
+
+/**
+ * Finds the task an agent was on when all it still has is what its user said,
+ * where it is running, or nothing. It answers with one task only when one
+ * fits better than every other; between equals it lists them, because an
+ * agent sent off on the wrong task is worse than one that asks.
+ */
+export async function resumeWork(db: Db, userId: string, input: ResumeInput, now = Date.now()) {
+  const id = line(input.id, 'id', 64);
+  const agent = line(input.agent, 'agent', AGENT_MAX).toLowerCase();
+  const as_of = iso(now);
+  if (id) return { as_of, match: 'one' as const, task: await resumeCard(db, userId, await readTask(db, userId, id), input.connectionId, agent, now) };
+
+  const words = searchWords(line(input.topic, 'topic', 200));
+  const place = placeName(line(input.workspace, 'workspace', WORKSPACE_MAX));
+  // Words count where they appear in the log too: a topic is often what was found, not what was asked.
+  const hits = words.length
+    ? sql.join(
+        words.map((word) => sql`(CASE WHEN ${mentions(word)} OR EXISTS (SELECT 1 FROM agent_task_entries x WHERE x.task_id = ${t.id} AND instr(lower(x.text || coalesce(x.facts_json, '')), ${word}) > 0) THEN 1 ELSE 0 END)`),
+        sql` + `,
+      )
+    : sql`0`;
+  // Named in full: Drizzle drops the table name from a column here, and a bare "id" would be the entry's.
+  const wrote = (condition: SQL) => sql<number>`EXISTS (SELECT 1 FROM agent_task_entries x WHERE x.task_id = agent_tasks.id AND x.kind <> 'subtask' AND ${condition})`;
+  const rows = await db
+    .select({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      workspace: t.workspace,
+      holder: t.holder,
+      holderConnectionId: t.holderConnectionId,
+      parentId: t.parentId,
+      updatedAt: t.updatedAt,
+      hits: sql<number>`${hits}`,
+      wroteHere: wrote(sql`x.connection_id = ${input.connectionId}`),
+      wroteAsAgent: agent ? wrote(sql`x.connection_id IS NOT NULL AND lower(x.agent) = ${agent}`) : sql<number>`0`,
+    })
+    .from(t)
+    .where(
+      and(
+        eq(t.userId, userId),
+        input.folderId ? eq(t.folderId, input.folderId) : undefined,
+        or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - FINISHED_NEWS_MS)),
+      ),
+    )
+    .orderBy(desc(t.updatedAt), desc(t.id))
+    .limit(OPEN_TASKS_MAX * 2);
+
+  const candidates = rows.flatMap((row) => {
+    const named = agent !== '' && row.holder?.toLowerCase() === agent;
+    const heldHere = row.holderConnectionId === input.connectionId;
+    // Given a name, another name on the same connection is another agent.
+    const own = heldHere && (named || !agent) ? 4 : named ? 3 : row.wroteAsAgent ? 2 : !agent && row.wroteHere ? 1 : 0;
+    const here = place !== '' && row.workspace !== null && placeName(row.workspace) === place;
+    if (place && row.workspace !== null && !here) return [];
+    if (words.length ? row.hits * 2 < words.length : !own && !here) return [];
+    const unfinished = !FINISHED.includes(row.status);
+    // Someone else's finished work is history, not something to resume, unless it was asked for.
+    if (!unfinished && !own && !words.length) return [];
+    const why = [
+      ...(own >= 3 ? ['held under your name or connection'] : own ? ['you wrote in its log'] : []),
+      ...(row.hits ? [`matches ${row.hits} of ${words.length} topic words`] : []),
+      ...(here ? ['same workspace'] : []),
+    ].join('; ');
+    return [{ row, why, rank: [row.hits, unfinished ? 1 : 0, own, here ? 1 : 0] }];
+  });
+  const compare = (a: number[], b: number[]) => a.map((value, i) => b[i] - value).find((difference) => difference !== 0) ?? 0;
+  candidates.sort((a, b) => compare(a.rank, b.rank));
+  const short = ({ row, why }: (typeof candidates)[number]) => ({
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    holder: row.holder,
+    workspace: row.workspace,
+    ...(row.parentId ? { parent_id: row.parentId } : {}),
+    updated_at: iso(row.updatedAt),
+    why,
+  });
+  const [first, second] = candidates;
+  if (!first) return { as_of, match: 'none' as const };
+  if (second && compare(first.rank, second.rank) === 0) {
+    return {
+      as_of,
+      match: 'several' as const,
+      choices: candidates.slice(0, CHOICES).map(short),
+      ...(candidates.length > CHOICES ? { more: candidates.length - CHOICES } : {}),
+      next: 'These fit equally well. If the conversation or your workspace settles which, call resume_work with its id; otherwise ask the user. Do not guess.',
+    };
+  }
+  return {
+    as_of,
+    match: 'one' as const,
+    why: first.why,
+    task: await resumeCard(db, userId, await readTask(db, userId, first.row.id), input.connectionId, agent, now),
+    ...(second ? { also_possible: candidates.slice(1, 4).map(short) } : {}),
+  };
+}
+
+/** Everything an agent needs to carry on with a task it remembers nothing about, and no more. */
+async function resumeCard(db: Db, userId: string, row: TaskRow, connectionId: string, agent: string, now: number) {
+  const [[task], facts, log, linked, parts] = await Promise.all([
+    summaries(db, [row], now),
+    factRows(db, row.id),
+    db.select().from(e).where(and(eq(e.taskId, row.id), notInArray(e.kind, ['created', 'claimed']))).orderBy(desc(e.seq)).limit(CARD_ENTRIES),
+    db.select().from(e).where(and(eq(e.taskId, row.id), ne(e.refsJson, '[]'))).orderBy(desc(e.seq)).limit(REFS_MAX),
+    db.select().from(t).where(and(eq(t.userId, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX),
+  ]);
+  const { next_steps, ...rest } = standing(facts);
+  const planSeq = next_steps?.seq ?? 0;
+  const [later] = await db.select({ n: sql<number>`count(*)` }).from(e).where(and(eq(e.taskId, row.id), gt(e.seq, planSeq), notInArray(e.kind, ['created', 'claimed'])));
+  const refs = new Map<string, TaskRef & { linked_by: string; linked_at: string }>();
+  for (const entry of await shownEntries(db, userId, linked)) {
+    for (const ref of entry.refs ?? []) if (!refs.has(ref.id) && refs.size < REFS_MAX) refs.set(ref.id, { ...ref, linked_by: entry.agent, linked_at: entry.at });
+  }
+  return {
+    ...task,
+    brief: clip(row.brief, CARD_BRIEF_CHARS),
+    ...([...row.brief].length > CARD_BRIEF_CHARS ? { brief_cut: true } : {}),
+    ...rest,
+    // How far the log has moved on since the plan was written says how far to trust it.
+    next_steps: next_steps ? { ...next_steps, entries_since: later?.n ?? 0 } : null,
+    recent: log.reverse().map((entry) => ({ seq: entry.seq, kind: entry.kind, ...by(entry), at: iso(entry.createdAt), text: clip(entry.text, CARD_ENTRY_CHARS) })),
+    refs: [...refs.values()],
+    subtasks: parts.map((part) => ({ id: part.id, title: part.title, status: part.status, holder: part.holder })),
+    cursor: row.seq,
+    how_to_continue: howToContinue(row, connectionId, agent, now),
+  };
+}
+
+function howToContinue(row: TaskRow, connectionId: string, agent: string, now: number): string {
+  if (FINISHED.includes(row.status)) return `This is ${row.status}. There is nothing to carry on with unless the user wants more; then reopen it.`;
+  if (!row.claimId) return 'Nobody holds this. Call claim_shared_task before you work on it.';
+  if (row.holderConnectionId === connectionId && (!agent || agent === row.holder?.toLowerCase())) {
+    return (
+      `Held on this connection as "${row.holder}". If your context was reset, or the user told you to carry on with this, take it as yours: call claim_shared_task with agent "${row.holder}" and resume true. ` +
+      'You get a new claim_id and the old one stops working, so a session still using it is stopped at its next update. With neither sign, ask the user first.'
+    );
+  }
+  if (claimable(row, now)) return `${row.holder} went quiet, so its claim has lapsed. Call claim_shared_task to take it over from here.`;
+  return `${row.holder} is on this until ${row.leaseUntil ? iso(row.leaseUntil) : 'it lets go'}. Do not do the same work: add a note, or wait for news with get_shared_task.`;
+}
+
+// ── Changing tasks ──────────────────────────────────────────────────────────
+
+interface Entry {
+  id: string;
+  kind: EntryKind;
+  text: string;
+  refs: string[];
+  facts?: Facts | null;
+  actor: Actor;
+  request: string | null;
+  argsHash: string | null;
+}
+
+/** Copies an entry onto the task's log, if and only if the task's newest change is this entry's. */
+function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { agent: string; connection: string | null; connectionId: string | null }, now: number) {
+  const lit = <T,>(value: T, name: string) => sql<T>`${value}`.as(name);
+  return db.insert(e).select(
+    db
+      .select({
+        id: lit(entry.id, 'id'),
+        taskId: t.id,
+        userId: t.userId,
+        seq: t.seq,
+        kind: lit(entry.kind, 'kind'),
+        agent: lit(entry.agent, 'agent'),
+        connection: lit(entry.connection, 'connection'),
+        connectionId: lit(entry.connectionId, 'connection_id'),
+        text: lit(entry.text, 'text'),
+        refsJson: lit(JSON.stringify(entry.refs), 'refs_json'),
+        factsJson: lit(entry.facts ? JSON.stringify(entry.facts) : null, 'facts_json'),
+        requestId: lit(entry.request, 'request_id'),
+        argsHash: lit(entry.argsHash, 'args_hash'),
+        createdAt: lit(now, 'created_at'),
+      })
+      .from(t)
+      .where(and(eq(t.id, taskId), eq(t.lastEntryId, entry.id))),
+  );
+}
+
+const byline = (actor: Actor) =>
+  actor.kind === 'agent'
+    ? { agent: actor.name, connection: actor.connection, connectionId: actor.connectionId }
+    : { agent: actor.name, connection: null, connectionId: null };
+
+/** The entry an earlier call with this request_id wrote, or null. Refuses an id reused for something else. */
+async function earlier(db: Db, userId: string, actor: Actor, request: string | null, argsHash: string | null): Promise<EntryRow | null> {
+  if (!request || actor.kind !== 'agent') return null;
+  const [row] = await db.select().from(e).where(and(eq(e.userId, userId), eq(e.connectionId, actor.connectionId), eq(e.requestId, request))).limit(1);
+  if (row && row.argsHash !== argsHash) {
+    throw new AgentTaskError('That request_id was already used for a different call, so nothing was written. Use a new request_id for each new change.', 409);
+  }
+  return row ?? null;
+}
+
+/** Runs a write; if it failed because the same request landed at the same moment, answers from that one. */
+async function once<T>(db: Db, userId: string, actor: Actor, request: string | null, args: unknown, write: (argsHash: string | null) => Promise<T>, replay: (entry: EntryRow) => Promise<T>) {
+  const argsHash = request ? await sha256Hex(JSON.stringify(args)) : null;
+  const before = await earlier(db, userId, actor, request, argsHash);
+  if (before) return { ...(await replay(before)), replayed: true };
+  try {
+    return await write(argsHash);
+  } catch (error) {
+    const landed = await earlier(db, userId, actor, request, argsHash);
+    if (landed) return { ...(await replay(landed)), replayed: true };
+    throw error;
+  }
+}
+
+export interface NewTask extends FactInput {
+  title: unknown;
+  brief: unknown;
+  workspace?: unknown;
+  forAgent?: unknown;
+  folderId?: string | null;
+  parentId?: unknown;
+  refs?: unknown;
+  /** Start on it straight away, so no other agent does. */
+  claim?: boolean;
+}
+
+export async function createTask(db: Db, userId: string, actor: Actor, input: NewTask, request: Request = {}, now = Date.now()) {
+  const title = line(input.title, 'title', TITLE_MAX);
+  const brief = text(input.brief, 'brief', BRIEF_MAX);
+  if (!title) throw new AgentTaskError('title is required');
+  if (!brief) throw new AgentTaskError('brief is required: the goal, what is already known, and what finished looks like, for an agent that has seen none of this conversation.');
+  const forAgent = line(input.forAgent, 'for_agent', AGENT_MAX) || null;
+  const parentId = line(input.parentId, 'parent_id', 64) || null;
+  const workspace = line(input.workspace, 'workspace', WORKSPACE_MAX) || null;
+  const facts = factsArg(input);
+  const claim = input.claim === true;
+  const key = requestId(request.id);
+  const args = ['create', actor.name, title, brief, workspace, forAgent, parentId, input.folderId ?? null, input.refs ?? null, facts, claim];
+
+  const answer = async (id: string, entryId: string) => {
+    const task = await getTask(db, userId, id, {}, now);
+    const row = await readTask(db, userId, id);
+    return { ...task, ...(claim && row.claimId === entryId ? { claim_id: entryId } : {}) };
+  };
+  return once(db, userId, actor, key, args, async (argsHash) => {
+    const refs = await refsArg(db, userId, input.refs);
+    const parent = parentId ? await readTask(db, userId, parentId) : null;
+    if (parent && FINISHED.includes(parent.status)) throw new AgentTaskError('The parent task is finished. Reopen it first, or create this one without parent_id.', 409);
+    const [open] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked'])));
+    if ((open?.n ?? 0) >= OPEN_TASKS_MAX) throw new AgentTaskError(`There are already ${OPEN_TASKS_MAX} unfinished shared tasks. Finish or cancel some first.`, 409);
+    const id = pid('tsk', now);
+    const entryId = pid('tse', now);
+    await db.batch([
+      db.insert(t).values({
+        id,
+        userId,
+        // A part of a task belongs to its project unless told otherwise.
+        folderId: input.folderId ?? parent?.folderId ?? null,
+        parentId,
+        title,
+        brief,
+        workspace: workspace ?? parent?.workspace ?? null,
+        status: claim ? 'working' : 'open',
+        forAgent,
+        createdBy: actor.name,
+        holder: claim ? actor.name : null,
+        holderConnectionId: claim && actor.kind === 'agent' ? actor.connectionId : null,
+        claimId: claim ? entryId : null,
+        leaseUntil: claim ? now + LEASE_MS : null,
+        seq: 1,
+        lastEntryId: entryId,
+        createdAt: now,
+        updatedAt: now,
+      }),
+      logStatement(db, id, { id: entryId, kind: 'created', text: claim ? 'Created and claimed.' : 'Created.', refs, facts, request: key, argsHash, ...byline(actor) }, now),
+    ]);
+    return answer(id, entryId);
+  }, (entry) => answer(entry.taskId, entry.id));
+}
+
+/** Takes a free task. Exactly one of several agents claiming at once gets it. */
+export async function claimTask(
+  db: Db,
+  userId: string,
+  actor: Extract<Actor, { kind: 'agent' }>,
+  id: string,
+  options: { takeOver?: boolean; resume?: boolean; reason?: unknown; workspace?: unknown } & Request = {},
+  now = Date.now(),
+) {
+  const reason = text(options.reason, 'reason', 500);
+  if (options.takeOver && !reason) throw new AgentTaskError('take_over needs a reason, which the log keeps: say how you know the holder has stopped.');
+  if (options.takeOver && options.resume) throw new AgentTaskError('Use resume for a claim of your own that you lost, or take_over for another agent’s, not both.');
+  const workspace = line(options.workspace, 'workspace', WORKSPACE_MAX) || null;
+  const key = requestId(options.id);
+  const answer = async (entryId: string) => {
+    const row = await readTask(db, userId, id);
+    if (row.claimId !== entryId) throw new AgentTaskError(`Your earlier claim on this task has ended${row.holder ? `, and ${row.holder} has it now` : ''}. Read it with get_shared_task.`, 409);
+    const { log, brief, subtasks, ...task } = await getTask(db, userId, id, {}, now);
+    // resume_work has just told a resuming agent the rest, and its context is what it is short of.
+    return { ...task, ...(options.resume ? { read_more: 'get_shared_task has the brief and the whole log.' } : { brief, log, subtasks }), claim_id: entryId };
+  };
+  return once(db, userId, actor, key, ['claim', actor.name, id, options.takeOver === true, options.resume === true, workspace, reason], async (argsHash) => {
+    const before = await readTask(db, userId, id);
+    const entryId = pid('tse', now);
+    const lapsed = before.claimId ? before.holder : null;
+    // An agent whose context was reset has lost its claim id with it. The same name on the same connection may
+    // pick its own claim up again; the old id stops working, so if the first session is in fact alive it is told.
+    const own = options.resume === true && before.holderConnectionId === actor.connectionId && before.holder?.toLowerCase() === actor.name.toLowerCase();
+    if (options.resume && before.claimId && !own) {
+      throw new AgentTaskError(`This claim is not yours to resume: ${before.holder ?? 'another agent'} has it${before.holderConnectionId === actor.connectionId ? ', on this same connection. If that was you, use that name as agent' : ''}.`, 409);
+    }
+    const held = before.claimId ? eq(t.claimId, before.claimId) : isNull(t.claimId);
+    const [changed] = await db.batch([
+      db
+        .update(t)
+        .set({
+          status: own ? before.status : 'working',
+          ...(before.workspace ? {} : { workspace }),
+          holder: actor.name,
+          holderConnectionId: actor.connectionId,
+          claimId: entryId,
+          leaseUntil: now + LEASE_MS,
+          seq: sql`${t.seq} + 1`,
+          lastEntryId: entryId,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(t.id, id),
+            eq(t.userId, userId),
+            inArray(t.status, ['open', 'working', 'blocked']),
+            // Only the claim just read is taken over, so two takeovers can't both land.
+            options.takeOver || own ? held : or(isNull(t.claimId), lt(t.leaseUntil, now + 1)),
+          ),
+        )
+        .returning({ id: t.id }),
+      logStatement(db, id, {
+        id: entryId,
+        kind: 'claimed',
+        text: own ? 'Resumed its own work after losing its context.' : lapsed ? `Took over from ${lapsed}${reason ? `: ${reason}` : ', whose claim had lapsed.'}` : 'Claimed.',
+        refs: [],
+        request: key,
+        argsHash,
+        ...byline(actor),
+      }, now),
+    ]);
+    if (!changed.length) {
+      const row = await readTask(db, userId, id);
+      if (FINISHED.includes(row.status)) throw new AgentTaskError(`This task is ${row.status}. Reopen it with update_shared_task if there is more to do.`, 409);
+      throw new AgentTaskError(
+        `${row.holder ?? 'Another agent'} has this task until ${row.leaseUntil ? iso(row.leaseUntil) : 'it lets go'}, so leave the work to it. ` +
+          'Pick another task, or add a note to this one. ' +
+          (row.holderConnectionId === actor.connectionId ? `If ${row.holder ?? 'that'} was you before your context was reset, claim it with that name and resume true. ` : '') +
+          'A claim lapses by itself when its holder goes quiet.',
+        409,
+      );
+    }
+    return answer(entryId);
+  }, (entry) => answer(entry.id));
+}
+
+const ACTIONS: Record<TaskAction, { kind: EntryKind; status?: TaskStatus; needsClaim: boolean; endsClaim: boolean; textRequired: boolean }> = {
+  note: { kind: 'note', needsClaim: false, endsClaim: false, textRequired: true },
+  progress: { kind: 'progress', status: 'working', needsClaim: true, endsClaim: false, textRequired: true },
+  blocked: { kind: 'blocked', status: 'blocked', needsClaim: true, endsClaim: false, textRequired: true },
+  handoff: { kind: 'handoff', status: 'open', needsClaim: true, endsClaim: true, textRequired: true },
+  done: { kind: 'done', status: 'done', needsClaim: true, endsClaim: true, textRequired: true },
+  cancel: { kind: 'cancelled', status: 'cancelled', needsClaim: true, endsClaim: true, textRequired: true },
+  reopen: { kind: 'reopened', status: 'open', needsClaim: false, endsClaim: true, textRequired: true },
+};
+/** What a parent task's log hears about its parts. */
+const TOLD_TO_PARENT: Partial<Record<EntryKind, string>> = {
+  done: 'finished',
+  blocked: 'is blocked on',
+  handoff: 'handed on',
+  cancelled: 'cancelled',
+  released: 'released',
+};
+const PARENT_EXCERPT = 1_000;
+
+export interface TaskUpdate extends FactInput {
+  action: unknown;
+  text?: unknown;
+  claimId?: unknown;
+  forAgent?: unknown;
+  refs?: unknown;
+}
+
+export async function updateTask(db: Db, userId: string, actor: Actor, id: string, input: TaskUpdate, request: Request = {}, now = Date.now()) {
+  const release = actor.kind === 'person' && input.action === 'release';
+  const action = TASK_ACTIONS.find((name) => name === input.action);
+  if (!action && !release) throw new AgentTaskError(`action must be one of ${TASK_ACTIONS.join(', ')}`);
+  const rule = action ? ACTIONS[action] : { kind: 'released' as const, status: 'open' as const, needsClaim: false, endsClaim: true, textRequired: false };
+  let words = text(input.text, 'text', ENTRY_MAX);
+  if (!words) {
+    // A person's button press says enough; an agent has to leave the next one something to go on.
+    if (rule.textRequired && (actor.kind === 'agent' || action === 'note')) {
+      throw new AgentTaskError(action === 'handoff' ? 'text is required: what is done, what is left, and anything the next agent would otherwise have to rediscover.' : 'text is required');
+    }
+    words = release ? 'Released, so another agent can take it.' : 'No message.';
+  }
+  const forAgent = line(input.forAgent, 'for_agent', AGENT_MAX) || null;
+  if (forAgent && action !== 'handoff' && action !== 'reopen') throw new AgentTaskError('for_agent goes with handoff or reopen');
+  const claimId = line(input.claimId, 'claim_id', 64) || null;
+  const facts = factsArg(input);
+  const key = requestId(request.id);
+
+  return once(db, userId, actor, key, ['update', actor.name, id, input.action, words, claimId, forAgent, input.refs ?? null, facts], async (argsHash) => {
+    const refs = await refsArg(db, userId, input.refs);
+    const row = await readTask(db, userId, id);
+    if (row.seq >= ENTRIES_MAX && (action === 'note' || action === 'progress')) {
+      throw new AgentTaskError(`This task's log is full (${ENTRIES_MAX} entries). Finish it or hand it on, and create a new task for the rest.`, 409);
+    }
+    if (facts?.retire.length) {
+      const live = new Set(currentFacts(await factRows(db, id)).map((fact) => fact.id));
+      const unknown = facts.retire.filter((fact) => !live.has(fact));
+      if (unknown.length) throw new AgentTaskError(`Nothing in force on this task has the id ${unknown.join(', ')}. retire takes the ids resume_work and get_shared_task show beside decisions and constraints, such as "4.d1".`);
+    }
+    const entryId = pid('tse', now);
+    const finished = inArray(t.status, FINISHED);
+    const unfinished = inArray(t.status, ['open', 'working', 'blocked']);
+    const guards: (SQL | undefined)[] = [
+      action === 'note' ? undefined : action === 'reopen' ? finished : unfinished,
+      actor.kind === 'agent' && rule.needsClaim
+        ? action === 'cancel' && !claimId
+          // Work nobody holds can be called off by anyone; held work only by its holder.
+          ? or(isNull(t.claimId), lt(t.leaseUntil, now + 1))
+          : eq(t.claimId, claimId ?? '')
+        : undefined,
+    ];
+    // Any word from the holder shows it is alive.
+    const renews = !rule.endsClaim && claimId !== null;
+    const entry = { id: entryId, kind: rule.kind, text: words, refs, facts, request: key, argsHash, ...byline(actor) };
+    const change = db
+      .update(t)
+      .set({
+        ...(rule.status ? { status: rule.status } : {}),
+        ...(rule.endsClaim ? { holder: null, holderConnectionId: null, claimId: null, leaseUntil: null, forAgent } : {}),
+        ...(renews ? { leaseUntil: sql`CASE WHEN ${t.claimId} = ${claimId} THEN ${now + LEASE_MS} ELSE ${t.leaseUntil} END` } : {}),
+        seq: sql`${t.seq} + 1`,
+        lastEntryId: entryId,
+        updatedAt: now,
+      })
+      .where(and(eq(t.id, id), eq(t.userId, userId), ...guards))
+      .returning({ id: t.id });
+    const log = logStatement(db, id, entry, now);
+    const told = row.parentId ? TOLD_TO_PARENT[rule.kind] : undefined;
+    let changed: { id: string }[];
+    if (row.parentId && told) {
+      const parentEntry = pid('tse', now);
+      const excerpt = [...words].length > PARENT_EXCERPT ? `${[...words].slice(0, PARENT_EXCERPT).join('')}…` : words;
+      [changed] = await db.batch([
+        change,
+        log,
+        db
+          .update(t)
+          .set({ seq: sql`${t.seq} + 1`, lastEntryId: parentEntry, updatedAt: now })
+          // Only if the change above landed.
+          .where(and(eq(t.id, row.parentId), eq(t.userId, userId), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
+        logStatement(db, row.parentId, { ...entry, facts: null, id: parentEntry, kind: 'subtask', text: `${actor.name} ${told} "${row.title}" (${row.id}): ${excerpt}`, request: null, argsHash: null }, now),
+      ]);
+    } else {
+      [changed] = await db.batch([change, log]);
+    }
+    if (!changed.length) await refuse(db, userId, id, action, claimId);
+    return changeAnswer(db, userId, id, now);
+  }, () => changeAnswer(db, userId, id, now));
+}
+
+/** Removes a task and its log for good. The person's alone to do; its subtasks stay, on their own. */
+export async function deleteTask(db: Db, userId: string, id: string): Promise<void> {
+  await readTask(db, userId, id);
+  await db.batch([
+    db.update(t).set({ parentId: null }).where(and(eq(t.userId, userId), eq(t.parentId, id))),
+    db.delete(e).where(and(eq(e.userId, userId), eq(e.taskId, id))),
+    db.delete(t).where(and(eq(t.userId, userId), eq(t.id, id))),
+  ]);
+}
+
+/** Short on purpose: the holder already knows the brief and the log. */
+async function changeAnswer(db: Db, userId: string, id: string, now: number) {
+  const row = await readTask(db, userId, id);
+  const [task] = await summaries(db, [row], now);
+  const [left] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), eq(t.parentId, id), ne(t.status, 'done'), ne(t.status, 'cancelled')));
+  return { ...task, cursor: row.seq, ...(left?.n ? { unfinished_subtasks: left.n } : {}) };
+}
+
+async function refuse(db: Db, userId: string, id: string, action: TaskAction | undefined, claimId: string | null): Promise<never> {
+  const row = await readTask(db, userId, id);
+  if (action === 'reopen') throw new AgentTaskError('This task is not finished, so there is nothing to reopen.', 409);
+  if (FINISHED.includes(row.status)) throw new AgentTaskError(`This task is already ${row.status}. Read its log with get_shared_task before doing more; reopen it if work is left.`, 409);
+  if (!claimId && !row.claimId) throw new AgentTaskError('Claim the task first with claim_shared_task, then pass the claim_id it gives you. To comment without taking it, use action note.', 409);
+  throw new AgentTaskError(
+    claimId
+      ? `Your claim on this task has ended${row.holder ? `, and ${row.holder} has it now` : ''}. Stop working on it, and read its log with get_shared_task.`
+      : `${row.holder ?? 'Another agent'} has this task. To tell it something use action note. If you are ${row.holder ?? 'its holder'}, pass your claim_id.`,
+    409,
+  );
+}

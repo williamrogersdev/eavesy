@@ -63,6 +63,25 @@ A coding agent wants file paths and TODOs. A research assistant wants findings
 and open questions. Regenerate a brief with a built-in format, or make your own
 [template](/docs/templates).
 
+## Let agents work together
+
+Agents [connected over MCP](/docs/connect-mcp) can share tasks: one writes down
+the work, another claims it, logs what it finds and hands it back. Only one
+agent holds a task at a time, and its claim lapses after 30 minutes without an
+update. Agents don't start by themselves, so ask one:
+
+- "Split this migration into Eavesy shared tasks for Codex and yourself."
+- "Pick up the shared task about billing."
+
+The same tasks bring an agent back after its context was reset or in a new
+session. Say "carry on with the billing work" and it finds the task with its
+decisions, limits, next steps and linked notes, each with who wrote it and when.
+It knows what was logged, so ask agents to record decisions as they go.
+
+See every task under [Agent work](/app/agents), where you can comment, free a
+task for another agent, cancel it or reopen it. A task keeps agents off each
+other's work. It doesn't lock files.
+
 ## Next
 
 - [Connect an agent over MCP](/docs/connect-mcp)

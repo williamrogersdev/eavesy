@@ -34,6 +34,7 @@ claude mcp add --transport http eavesy https://mcp.eavesy.com
 | `/eavesy:recap` | Recap a recording: decisions, action items, open questions. `/eavesy:recap design review` |
 | `/eavesy:action-items` | List your open action items by recording and tick off the ones you say are done. `/eavesy:action-items sam` |
 | `/eavesy:prep` | Prepare for a meeting from past recordings with the same person, client or project. `/eavesy:prep Acme` |
+| `/eavesy:shared-tasks` | Pick up earlier work after a context reset, or split and hand off work between agents. Claude also loads it by itself. `/eavesy:shared-tasks continue the billing move` |
 | `/eavesy:handoff` | Write a handoff for this session and save it as a note, or send it to your other devices. |
 
 You don't have to use the commands. Ask in your own words and Claude picks
@@ -42,11 +43,11 @@ people this week?"*, *"Prep me for my 1:1 with Sam."*
 
 ## Tools
 
-The first eight only read, and are marked read-only so Claude can run them
+The first eleven only read, and are marked read-only so Claude can run them
 without asking each time. The next four change nothing in your library but
 are not read-only: they reach you on your Mac, add a report for you to
-review, or end the connection. The last five change your library and need
-write access.
+review, or end the connection. The rest change your library or your shared tasks
+and need write access.
 
 | Tool | What it does |
 |---|---|
@@ -58,11 +59,14 @@ write access.
 | `get_action_items` | List action items by status, owner, project, recording or date. |
 | `list_projects` | List your projects and your team's. |
 | `get_account_info` | Show which account and connection this is, and whether it can write. |
+| `resume_work` | Find the task Claude was on, with its status, decisions, limits and next steps. |
+| `list_shared_tasks`, `get_shared_task` | See the work your agents share, or wait for news of it. |
 | `send_to_human`, `ask_human` | Show a message, or ask a question, on your Mac. Off until you turn on agent messages in the Mac app. |
 | `report_feedback` | Flag a typo or an unclear passage for you to review. Changes nothing until you accept it. |
 | `sign_out` | Disconnect this connection. |
 | `save_note` | Save Markdown as a note. Write access. |
 | `update_note` | Add to, or rewrite, a note this connection saved. Write access. |
+| `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
 | `update_action_item` | Mark an action item done or open again. Write access. |
 | `set_project`, `rename` | File an item under a project, or retitle it. Write access. |

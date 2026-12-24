@@ -1,0 +1,70 @@
+import { createFileRoute } from '@tanstack/react-router';
+import { z } from 'zod';
+import { getDb } from '@/db/client';
+import * as usersRepo from '@/db/repo/users';
+import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, updateTask } from '@/server/agent-tasks';
+import { resolveActor } from '@/server/auth';
+
+const id = z.string().min(1).max(64);
+const input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), title: z.string(), brief: z.string(), forAgent: z.string().optional() }),
+  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen']), id, text: z.string().optional() }),
+  z.object({ action: z.literal('delete'), id }),
+]);
+
+const NO_STORE = { 'cache-control': 'private, no-store' };
+const failed = (error: unknown) => {
+  if (error instanceof AgentTaskError) return Response.json({ error: error.message }, { status: error.status });
+  throw error;
+};
+
+/** The person's side of shared tasks: what their agents are doing, and the last word on it. Agents use the MCP server. */
+export const Route = createFileRoute('/api/agent-tasks')({
+  server: {
+    handlers: {
+      GET: async ({ request }) => {
+        const actor = await resolveActor().catch(() => null);
+        if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
+        const query = new URL(request.url).searchParams;
+        const task = query.get('id');
+        const before = Number(query.get('before')) || undefined;
+        try {
+          const body = task
+            ? await getTask(getDb(), actor.userId, task, { before })
+            : await listTasks(getDb(), actor.userId, { status: query.get('status') ?? undefined, limit: 50 });
+          return Response.json(body, { headers: NO_STORE });
+        } catch (error) {
+          return failed(error);
+        }
+      },
+      POST: async ({ request }) => {
+        const actor = await resolveActor().catch(() => null);
+        if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
+        if (
+          request.headers.get('origin') !== new URL(request.url).origin ||
+          request.headers.get('content-type')?.split(';')[0] !== 'application/json'
+        ) {
+          return Response.json({ error: 'forbidden' }, { status: 403 });
+        }
+        const parsed = input.safeParse(await request.json().catch(() => null));
+        if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
+        const db = getDb();
+        const user = actor.user ?? (await usersRepo.getById(db, actor.userId));
+        const person: Actor = { kind: 'person', name: user?.displayName?.trim().slice(0, 60) || 'You' };
+        const change = parsed.data;
+        try {
+          if (change.action === 'delete') {
+            await deleteTask(db, actor.userId, change.id);
+            return Response.json({ ok: true });
+          }
+          if (change.action === 'create') {
+            return Response.json(await createTask(db, actor.userId, person, change), { status: 201 });
+          }
+          return Response.json(await updateTask(db, actor.userId, person, change.id, change));
+        } catch (error) {
+          return failed(error);
+        }
+      },
+    },
+  },
+});

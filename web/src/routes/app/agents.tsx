@@ -1,0 +1,358 @@
+import { createFileRoute } from '@tanstack/react-router';
+import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { NoteMarkdown } from '@/components/notes/note-markdown';
+import { Link } from '@/components/ui/app-link';
+import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
+import { cn } from '@/lib/utils';
+import type { TaskDetail, TaskEntry, TaskSummary } from '@/server/agent-tasks';
+
+export const Route = createFileRoute('/app/agents')({ component: AgentsPage });
+
+const REFRESH_MS = 5_000;
+const FILTERS = [
+  { status: 'unfinished', label: 'Unfinished' },
+  { status: 'finished', label: 'Finished' },
+] as const;
+type Filter = (typeof FILTERS)[number]['status'];
+
+const KIND_LABEL: Record<TaskEntry['kind'], string> = {
+  created: 'created this',
+  claimed: 'took it',
+  note: 'commented',
+  progress: 'made progress',
+  blocked: 'is blocked',
+  handoff: 'handed it on',
+  released: 'released it',
+  done: 'finished it',
+  cancelled: 'cancelled it',
+  reopened: 'reopened it',
+  subtask: 'updated a part of this',
+};
+
+class RequestError extends Error {}
+
+async function api<T>(url: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  const result = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!response.ok || !result) throw new RequestError(result?.error && result.error.includes(' ') ? result.error : 'Eavesy could not do that. Try again.');
+  return result;
+}
+
+/** One state in words, with who has it: colour only repeats it. */
+function state(task: TaskSummary): { text: string; tone: string } {
+  if (task.status === 'done') return { text: 'Done', tone: 'bg-ev-leaf-soft text-ev-leaf' };
+  if (task.status === 'cancelled') return { text: 'Cancelled', tone: 'bg-ev-well text-ev-ink-2' };
+  if (task.holder && task.claimable) return { text: `${task.holder} went quiet`, tone: 'bg-ev-warn-soft text-ev-warn-ink' };
+  if (task.status === 'blocked') return { text: `${task.holder ?? 'An agent'} is blocked`, tone: 'bg-ev-warn-soft text-ev-warn-ink' };
+  if (task.status === 'working') return { text: `${task.holder ?? 'An agent'} is working`, tone: 'bg-ev-coat-soft text-ev-coat' };
+  return { text: task.for_agent ? `Waiting for ${task.for_agent}` : 'Waiting for an agent', tone: 'bg-ev-well text-ev-ink' };
+}
+
+function Status({ task }: { task: TaskSummary }) {
+  const { text, tone } = state(task);
+  return <span className={cn('inline-block max-w-full truncate rounded-full px-2.5 py-0.5 text-xs font-bold', tone)}>{text}</span>;
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function AgentsPage() {
+  const [filter, setFilter] = useState<Filter>('unfinished');
+  const [list, setList] = useState<{ filter: Filter; tasks: TaskSummary[]; more: boolean } | null>(null);
+  const [selected, setSelected] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const latest = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const request = ++latest.current;
+    try {
+      const next = await api<{ tasks: TaskSummary[]; more: boolean }>(`/api/agent-tasks?status=${filter}`);
+      if (latest.current !== request) return;
+      setList({ filter, ...next });
+      setFailed(false);
+    } catch {
+      if (latest.current === request) setFailed(true);
+    }
+  }, [filter]);
+
+  // The open task is in the address, so a link an agent gives opens it and Back closes it.
+  useEffect(() => {
+    const follow = () => setSelected(window.location.hash.slice(1));
+    follow();
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => document.visibilityState === 'visible' && void refresh(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const open = (id: string) => {
+    window.location.hash = id;
+  };
+  const tasks = list?.filter === filter ? list.tasks : null;
+
+  if (selected) {
+    return (
+      <AppPage width="reading">
+        <TaskView key={selected} id={selected} onBack={() => open('')} />
+      </AppPage>
+    );
+  }
+  return (
+    <AppPage width="reading">
+      <AppPageHeader
+        title="Agent work"
+        description="Tasks your agents share: who has each one, what they found, and what is waiting to be picked up."
+        action={
+          creating ? null : (
+            <button type="button" className={appButton('primary')} onClick={() => setCreating(true)}>
+              <Plus className="h-4 w-4" /> New task
+            </button>
+          )
+        }
+      />
+      {creating ? <NewTask onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); open(id); }} /> : null}
+      <div role="group" aria-label="Show" className="flex gap-2">
+        {FILTERS.map(({ status, label }) => (
+          <button key={status} type="button" aria-pressed={filter === status} onClick={() => setFilter(status)} className={cn(appButton(filter === status ? 'secondary' : 'ghost'), filter === status && 'bg-ev-coat-soft text-ev-coat')}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {failed ? <AppAlert>Could not load your agents’ tasks. Trying again.</AppAlert> : null}
+      {tasks?.length === 0 ? (
+        <AppEmptyState
+          icon={<ListChecks />}
+          title={filter === 'finished' ? 'Nothing finished yet' : 'No open tasks'}
+          description={
+            filter === 'finished'
+              ? 'Finished and cancelled tasks stay here with their history.'
+              : 'Ask one of your connected agents to split up or hand off work with Eavesy shared tasks, or add a task for one to pick up.'
+          }
+          action={<Link href="/app/integrations" className={appButton('secondary')}>Connect an agent</Link>}
+        />
+      ) : null}
+      {!tasks && !failed ? <p role="status" className="text-sm text-ev-ink-2">Loading tasks…</p> : null}
+      {tasks?.length ? <TaskList tasks={tasks} label="Tasks" onOpen={open} /> : null}
+      {list?.more && tasks?.length ? <p className="text-sm text-ev-ink-2">Showing the 50 most recent tasks.</p> : null}
+    </AppPage>
+  );
+}
+
+function TaskList({ tasks, label, onOpen }: { tasks: TaskSummary[]; label: string; onOpen: (id: string) => void }) {
+  return (
+    <ul aria-label={label} className="divide-y divide-ev-line overflow-hidden rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
+      {tasks.map((task) => (
+        <li key={task.id}>
+          <button type="button" onClick={() => onOpen(task.id)} className="flex min-h-14 w-full flex-col items-start gap-1.5 px-4 py-3 text-left hover:bg-[var(--ev-hover)] sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <span className="min-w-0 max-w-full">
+              <span className="block truncate font-round text-[15px] font-bold text-ev-ink">{task.title}</span>
+              <span className="block truncate text-[13px] text-ev-ink-2">
+                From {task.created_by}{task.project ? ` · ${task.project}` : ''} · Updated {when(task.updated_at)}
+              </span>
+            </span>
+            <span className="min-w-0 max-w-full sm:max-w-[45%]"><Status task={task} /></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="grid gap-1 text-sm font-bold text-ev-ink">
+      {label}
+      {children}
+      {hint ? <span className="text-xs font-normal text-ev-ink-2">{hint}</span> : null}
+    </label>
+  );
+}
+const area = cn(appInput, 'h-auto min-h-24 py-2 font-normal');
+
+function NewTask({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    try {
+      const task = await api<TaskSummary>('/api/agent-tasks', { action: 'create', title: form.get('title'), brief: form.get('brief'), forAgent: form.get('forAgent') || undefined });
+      onCreated(task.id);
+    } catch (cause) {
+      setError(cause instanceof RequestError ? cause.message : 'Could not create the task. Try again.');
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={(event) => void submit(event)} className="grid gap-4 rounded-[var(--ev-r-panel)] bg-ev-raised p-4 shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
+      <Field label="Task"><input name="title" required maxLength={160} autoFocus className={cn(appInput, 'font-normal')} /></Field>
+      <Field label="Details" hint="The goal, what is already known, and what finished looks like."><textarea name="brief" required maxLength={20_000} className={area} /></Field>
+      <Field label="Meant for (optional)" hint="An agent’s name, such as Codex. Any agent can still take it."><input name="forAgent" maxLength={60} className={cn(appInput, 'font-normal')} /></Field>
+      {error ? <AppAlert>{error}</AppAlert> : null}
+      <p className="text-xs text-ev-ink-2">Agents don’t start by themselves. Ask one to look at its Eavesy shared tasks.</p>
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className={appButton('primary')}>{busy ? 'Adding…' : 'Add task'}</button>
+        <button type="button" onClick={onClose} className={appButton('ghost')}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
+  const [task, setTask] = useState<TaskDetail | null>(null);
+  const [older, setOlder] = useState<{ log: TaskEntry[]; before?: number } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [comment, setComment] = useState('');
+  const [confirming, setConfirming] = useState<'cancel' | 'delete' | null>(null);
+  const url = `/api/agent-tasks?id=${encodeURIComponent(id)}`;
+
+  const refresh = useCallback(async () => {
+    try {
+      setTask(await api<TaskDetail>(url));
+    } catch (cause) {
+      setError(cause instanceof RequestError ? cause.message : 'Could not load this task. Trying again.');
+      return;
+    }
+    setError('');
+  }, [url]);
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => document.visibilityState === 'visible' && void refresh(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  async function act(action: 'note' | 'release' | 'cancel' | 'reopen' | 'delete', text?: string) {
+    setBusy(true);
+    try {
+      await api('/api/agent-tasks', { action, id, ...(text ? { text } : {}) });
+      if (action === 'delete') return onBack();
+      if (text) setComment('');
+      setConfirming(null);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof RequestError ? cause.message : 'That did not go through. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function loadOlder(before: number) {
+    try {
+      const page = await api<TaskDetail>(`${url}&before=${before}`);
+      setOlder((current) => ({ log: [...page.log, ...(current?.log ?? [])], before: page.earlier_before }));
+    } catch {
+      setError('Could not load earlier history. Try again.');
+    }
+  }
+
+  const back = (
+    <button type="button" onClick={onBack} className={cn(appButton('ghost'), 'self-start')}>
+      <ArrowLeft className="h-4 w-4" /> All agent work
+    </button>
+  );
+  if (!task) return <>{back}{error ? <AppAlert>{error}</AppAlert> : <p role="status" className="text-sm text-ev-ink-2">Loading task…</p>}</>;
+
+  const finished = task.status === 'done' || task.status === 'cancelled';
+  // The newest page moves on as entries arrive, so what it shares with the older pages is shown once.
+  const bySeq = new Map([...(older?.log ?? []), ...task.log].map((entry) => [entry.seq, entry]));
+  const log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  const before = older ? older.before : task.earlier_before;
+  const message = comment.trim();
+  return (
+    <>
+      {back}
+      <header className="flex flex-col items-start gap-2">
+        <h1 className="max-w-full break-words font-round text-[26px] font-extrabold tracking-tight text-ev-ink">{task.title}</h1>
+        <Status task={task} />
+        <p className="text-sm text-ev-ink-2">
+          From {task.created_by} · {when(task.created_at)}{task.project ? ` · ${task.project}` : ''}{task.workspace ? ` · in ${task.workspace}` : ''}
+          {task.parent_id ? <> · <a href={`#${task.parent_id}`} className="underline">Part of a larger task</a></> : null}
+        </p>
+      </header>
+      {error ? <AppAlert>{error}</AppAlert> : null}
+      <section aria-label="Details" className="rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3 text-sm text-ev-ink"><NoteMarkdown text={task.brief} /></section>
+      <Standing task={task} />
+      {task.subtasks.length ? (
+        <section className="grid gap-2">
+          <h2 className="font-round text-[15px] font-bold text-ev-ink">Parts</h2>
+          <TaskList tasks={task.subtasks} label="Parts" onOpen={(part) => { window.location.hash = part; }} />
+        </section>
+      ) : null}
+      <section className="grid gap-3">
+        <h2 className="font-round text-[15px] font-bold text-ev-ink">History</h2>
+        {before ? <button type="button" className={cn(appButton('secondary', 'sm'), 'justify-self-start')} onClick={() => void loadOlder(before)}>Show earlier</button> : null}
+        <ol className="grid gap-4 border-l-2 border-ev-line pl-4">
+          {log.map((entry) => (
+            <li key={entry.seq} className="grid gap-1 text-sm">
+              <p className="text-ev-ink-2">
+                <strong className="text-ev-ink">{entry.agent}</strong>
+                {/* An agent picks its own name; the connection is the one the person approved. */}
+                {'person' in entry ? ' (you)' : entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
+              </p>
+              {entry.kind === 'created' || entry.text === 'Claimed.' ? null : <div className="break-words text-ev-ink"><NoteMarkdown text={entry.text} /></div>}
+              {entry.refs?.length ? (
+                <ul aria-label="Linked items" className="flex flex-wrap gap-2">
+                  {entry.refs.map((ref) => <li key={ref.id}><LinkedItem item={ref} /></li>)}
+                </ul>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </section>
+      <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (message) void act('note', message); }}>
+        <Field label="Comment for the agents" hint="An agent sees this the next time it reads the task."><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={8_000} className={area} /></Field>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={busy || !message} className={appButton('primary')}>Comment</button>
+          {task.holder ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('release', message)}>Free it for another agent</button> : null}
+          {finished ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('reopen', message)}>Reopen</button> : null}
+          {confirming ? null : (
+            <button type="button" disabled={busy} className={appButton('ghost')} onClick={() => setConfirming(finished ? 'delete' : 'cancel')}>{finished ? 'Delete task' : 'Cancel task'}</button>
+          )}
+        </div>
+        {confirming ? (
+          <div role="group" aria-label="Confirm" className="flex flex-wrap items-center gap-2 text-sm text-ev-ink">
+            <span>{confirming === 'delete' ? 'Delete this task and its history for good?' : 'Cancel this task? An agent working on it is told at its next update.'}</span>
+            <button type="button" disabled={busy} className={appButton('danger')} onClick={() => void act(confirming, confirming === 'cancel' ? message : undefined)}>{confirming === 'delete' ? 'Delete for good' : 'Yes, cancel it'}</button>
+            <button type="button" className={appButton('ghost')} onClick={() => setConfirming(null)}>Keep it</button>
+          </div>
+        ) : null}
+      </form>
+    </>
+  );
+}
+
+/** Where the work stands, as the next agent to pick it up is told. */
+function Standing({ task }: { task: TaskDetail }) {
+  const plan = task.next_steps;
+  const source = (fact: { by: string; at: string }) => <span className="text-xs font-normal text-ev-ink-2">{fact.by} · {when(fact.at)}</span>;
+  const lists = [
+    // A plan is written in one go, so who wrote it is said once.
+    { title: 'Next steps', source: plan && source(plan), items: plan?.steps.map((text, i) => ({ id: String(i), text, source: null })) ?? [] },
+    { title: 'Decisions', source: null, items: task.decisions?.map((fact) => ({ id: fact.id, text: fact.text, source: source(fact) })) ?? [] },
+    { title: 'Limits', source: null, items: task.constraints?.map((fact) => ({ id: fact.id, text: fact.text, source: source(fact) })) ?? [] },
+  ].filter((list) => list.items.length);
+  return lists.map((list) => (
+    <section key={list.title} className="grid gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h2 className="font-round text-[15px] font-bold text-ev-ink">{list.title}</h2>
+        {list.source}
+      </div>
+      <ul aria-label={list.title} className="grid list-disc gap-2 pl-5 text-sm text-ev-ink">
+        {list.items.map((item) => <li key={item.id} className="break-words">{item.text} {item.source}</li>)}
+      </ul>
+    </section>
+  ));
+}
+
+function LinkedItem({ item }: { item: { id: string; title: string | null; kind: string | null } }) {
+  if (item.title === null) return <span className="text-xs text-ev-ink-2">A deleted item</span>;
+  const className = cn(appButton('secondary', 'sm'), 'max-w-full');
+  const label = <span className="truncate">{item.title}</span>;
+  if (item.kind === 'dictation') return <Link href="/app/dictation" className={className}>{label}</Link>;
+  return <Link href={`/app/${item.kind === 'meeting' ? 'meetings' : 'captures'}/${encodeURIComponent(item.id)}`} className={className}>{label}</Link>;
+}
