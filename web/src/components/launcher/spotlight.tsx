@@ -1639,7 +1639,8 @@ export function Spotlight() {
             }}
             spellCheck
             autoComplete="off"
-            autoCapitalize="sentences"
+            // macOS offers a capital for a first word in a bubble, and that takes the first Esc.
+            autoCapitalize="off"
             className="min-w-0 flex-1 resize-none bg-transparent text-[16px] font-normal leading-6 tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
           ) : (
