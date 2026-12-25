@@ -10,14 +10,20 @@ export function plainTranscript(text: string): string {
 
 export type HistoryFilter = 'all' | 'voice' | 'meetings' | 'screens' | 'notes';
 
-/**
- * Whether focus arriving in the search field opens it from an icon into a
- * field. Asked for ("/") or moved there from another control (Tab, a closing
- * filter menu) opens it; the panel's quiet focus on open and the window
- * getting focus back (nothing to come from) leave it an icon until you type.
- */
-export function searchFocusOpens({ asked, quiet, fromElement }: { asked: boolean; quiet: boolean; fromElement: boolean }): boolean {
-  return asked || (!quiet && fromElement);
+/** The line above a search's results: that it is still looking, or how many it found and how to open one. */
+export function searchStatus({ query, searching, count, more = false }: { query: string; searching: boolean; count: number; more?: boolean }): string {
+  const words = `“${query.trim()}”`;
+  if (searching) return `Searching for ${words}…`;
+  if (count === 0) return `No results for ${words}`;
+  // Further pages are not counted, only known to exist.
+  return `${count}${more ? '+' : ''} ${count === 1 && !more ? 'result' : 'results'} for ${words}`;
+}
+
+/** When a note was last added to, for one changed well after it was made; null otherwise. */
+export function updatedLabel(rec: Pick<Recording, 'startedAt' | 'updatedAt'>, now: number): string | null {
+  if (!rec.updatedAt || rec.updatedAt - rec.startedAt < 60_000) return null;
+  const day = dayLabel(rec.updatedAt, now);
+  return `Updated ${day === 'Today' ? timeOfDay(rec.updatedAt) : day.toLowerCase() === 'yesterday' ? 'yesterday' : day}`;
 }
 
 export const FILTERS: { value: HistoryFilter; label: string }[] = [
@@ -28,6 +34,24 @@ export const FILTERS: { value: HistoryFilter; label: string }[] = [
   { value: 'notes', label: 'Notes' },
 ];
 
+/** What the search field looks through, said in the field: the filter in use, or everything. */
+export const SEARCH_SCOPE: Record<HistoryFilter | 'favorites', string> = {
+  all: 'Search all captures',
+  voice: 'Search voice notes',
+  meetings: 'Search meetings',
+  screens: 'Search screens',
+  notes: 'Search notes',
+  favorites: 'Search favorites',
+};
+
+/**
+ * The filter that shows a capture just made: the one in use when it already
+ * shows that kind, else everything.
+ */
+export function filterShowing(current: HistoryFilter | 'favorites', made: Exclude<HistoryFilter, 'all'> | null): HistoryFilter {
+  return made !== null && current === made ? made : 'all';
+}
+
 /** How each source reads in the panel, and which filter shows it. The one table for both. */
 const SOURCE_KIND: Record<Recording['source'], { label: string; filter: Exclude<HistoryFilter, 'all'> }> = {
   mic: { label: 'Voice note', filter: 'voice' },
@@ -36,7 +60,7 @@ const SOURCE_KIND: Record<Recording['source'], { label: string; filter: Exclude<
   system: { label: 'Meeting', filter: 'meetings' },
   screen: { label: 'Video', filter: 'screens' },
   screenshot: { label: 'Screenshot', filter: 'screens' },
-  context_snapshot: { label: 'Screen Context', filter: 'screens' },
+  context_snapshot: { label: 'Screen context', filter: 'screens' },
   image: { label: 'Image', filter: 'screens' },
   note: { label: 'Note', filter: 'notes' },
   upload: { label: 'Upload', filter: 'voice' },
@@ -103,11 +127,15 @@ export function groupByDay(recordings: Recording[], now: number): DayGroup[] {
 export function highlightParts(text: string, query: string): { text: string; hit: boolean }[] {
   const q = query.trim();
   if (!q) return [{ text, hit: false }];
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The words as typed, or each of them where they don't stand together: search finds those too.
+  const words = text.toLowerCase().includes(q.toLowerCase()) ? [q] : q.split(/\s+/);
+  const wanted = new Set(words.map((word) => word.toLowerCase()));
+  // Longest first, so "note" never cuts "notes" short.
+  const escaped = [...wanted].sort((a, b) => b.length - a.length).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return text
-    .split(new RegExp(`(${escaped})`, 'gi'))
+    .split(new RegExp(`(${escaped.join('|')})`, 'gi'))
     .filter((part) => part !== '')
-    .map((part) => ({ text: part, hit: part.toLowerCase() === q.toLowerCase() }));
+    .map((part) => ({ text: part, hit: wanted.has(part.toLowerCase()) }));
 }
 
 export function clock(sec: number): string {

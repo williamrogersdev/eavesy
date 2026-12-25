@@ -61,7 +61,7 @@ write access.
 | `send_to_human`, `ask_human` | Show a message, or ask a question, on your Mac. Off until you turn on agent messages in the Mac app. |
 | `report_feedback` | Flag a typo or an unclear passage for you to review. Changes nothing until you accept it. |
 | `sign_out` | Disconnect this connection. |
-| `save_note` | Save Markdown as a note. Write access. |
+| `save_note` | Save Markdown as a note, or keep one running note per topic by its title. Write access. |
 | `update_note` | Add to, or rewrite, a note this connection saved. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
 | `update_action_item` | Mark an action item done or open again. Write access. |

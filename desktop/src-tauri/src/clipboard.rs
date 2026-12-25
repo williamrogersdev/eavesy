@@ -1090,8 +1090,7 @@ mod imp {
     pub fn show(app: &AppHandle, _window: &WebviewWindow) {
         ACTIVE_DRAG.store(0, Ordering::SeqCst);
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
-            panel.show();
-            panel.make_key_window();
+            crate::panel::show_with_keyboard(&panel);
         }
     }
 

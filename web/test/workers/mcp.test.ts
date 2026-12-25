@@ -880,6 +880,27 @@ describe('MCP write tools', () => {
     expect(history).not.toMatch(/Friday|Tulip|password/);
   });
 
+  // D1 refuses a LIKE pattern over 50 bytes, which an ordinary sentence passes.
+  it('take a question of any allowed length', async () => {
+    const writer = await mint(['write']);
+    expect((await mode(writer.id, 'remember')).status).toBe(200);
+    const saved = await call(writer.token, 'remember', { topic: 'Navigation', category: 'decision', text: 'Keep 100% of the filters visible' });
+    for (const query of ['Eavesy usability, navigation and note capture problems', 'navigation '.repeat(18).trim(), 'ナビゲーションと使いやすさの改善 NAVIGATION']) {
+      expect((await call(writer.token, 'agent_context', { query })).memories).toMatchObject([{ id: saved.id }]);
+    }
+    // The words are matched as written: % and _ are not wildcards.
+    expect((await call(writer.token, 'agent_context', { query: '100% of' })).memories).toMatchObject([{ id: saved.id }]);
+    expect((await call(writer.token, 'agent_context', { query: '1_0%' })).memories).toEqual([]);
+    // A topic is named by whole words: the letters of "API" are in "capital", the topic is not.
+    const api = await call(writer.token, 'remember', { topic: 'API', category: 'decision', text: 'Version it in the path' });
+    expect((await call(writer.token, 'agent_context', { query: 'capital raise' })).memories).toEqual([]);
+    expect((await call(writer.token, 'agent_context', { query: 'our API, and who calls it' })).memories).toMatchObject([{ id: api.id }]);
+    // A short question needs all of its words: sharing one is not the same subject.
+    expect((await call(writer.token, 'agent_context', { query: 'path lighting' })).memories).toEqual([]);
+    expect((await call(writer.token, 'agent_context', { query: 'version path' })).memories).toMatchObject([{ id: api.id }]);
+    expect(await call(writer.token, 'search_dictations', { query: 'a sentence nobody ever dictated, which is well past fifty bytes' })).toEqual([]);
+  });
+
   it('are hidden from and refused to a read-only connection', async () => {
     const { token } = await mint();
     for (const name of ['save_note', 'update_note', 'update_action_item', 'set_project', 'rename']) {
@@ -893,7 +914,7 @@ describe('MCP write tools', () => {
   it('save a note that search, get and the user’s Macs can read', async () => {
     const { token } = await mint(['write']);
     const saved = await call(token, 'save_note', { text: '## Launch plan\n\n- Ship Friday', project: 'eavesy' });
-    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String), saved_by_this_connection: true });
+    expect(saved).toEqual({ id: expect.stringMatching(/^cap_/), kind: 'note', title: 'Launch plan', project: 'Eavesy', created_at: expect.any(String), updated_at: expect.any(String), url: `https://eavesy.com/app/captures/${String(saved.id)}`, saved_by: expect.any(String), saved_by_this_connection: true });
     expect(await row('SELECT app_name FROM captures WHERE id = ?', saved.id)).toEqual({ app_name: saved.saved_by });
     expect(await row('SELECT kind, source, title, transcript, folder_id, device_id, client_capture_id, r2_key FROM captures WHERE id = ?', saved.id)).toEqual({
       kind: 'note',

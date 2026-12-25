@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { splitKeys } from './kbd';
-import { draftAfterSave, enterGoes, noteText, shouldCollapse } from './composer';
+import { draftAfterSave, enterGoes, noteText, pasteSize, shouldCollapse } from './composer';
 
 describe('splitKeys', () => {
   test('splits modifier glyphs from the key name', () => {
@@ -18,6 +18,11 @@ describe('composer text', () => {
     expect(shouldCollapse('a short note')).toBe(false);
     expect(shouldCollapse('x'.repeat(281))).toBe(true);
     expect(shouldCollapse('1\n2\n3\n4\n5\n6\n7')).toBe(true);
+  });
+
+  test('says how much was pasted', () => {
+    expect(pasteSize('a')).toBe('1 line · 1 character');
+    expect(pasteSize('ab\ncd')).toBe('2 lines · 5 characters');
   });
 
   test('joins the typed draft and the collapsed paste', () => {

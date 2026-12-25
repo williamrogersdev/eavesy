@@ -55,8 +55,8 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
   return (
     <div className="ev-eavesy">
       <div className="ev-eavesy-head">
-        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-eavesy-back" title="Back to captures (esc)" onClick={onBack}>
-          Captures
+        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-eavesy-back" title="Back to your library (esc)" onClick={onBack}>
+          Library
         </Button>
         <span className="ev-eavesy-spacer" />
         <Menu

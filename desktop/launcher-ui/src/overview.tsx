@@ -18,6 +18,7 @@ import { errMsg } from '@/lib/desktop/errors';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 document.documentElement.style.background = 'transparent';
 document.body.style.background = 'transparent';
@@ -460,13 +461,13 @@ function Overview() {
       <div className="ev-ov-search-wrap">
         <Search size={14} strokeWidth={1.75} aria-hidden className="ev-ov-search-icon" />
         <input
+          {...AS_TYPED}
           ref={searchRef}
           className="ev-ov-search"
           value={query}
           onChange={(e) => { setQuery(e.target.value); setSelected(0); }}
           placeholder="Filter sessions, repos, apps…"
           aria-label="Filter sessions"
-          spellCheck={false}
           autoComplete="off"
         />
       </div>

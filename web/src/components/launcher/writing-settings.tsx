@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { changeWriting, errMsg, getSettings, type VoiceMode, type WritingChange, type WritingPreferences, type WritingStyle } from '@/lib/desktop/bridge';
 import { Button, Row, Select, Switch } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const modes: { value: VoiceMode; label: string; hint: string }[] = [
   { value: 'dictate', label: 'Dictate', hint: 'Use your delivery speed, app styles and personal spellings.' },
@@ -79,7 +80,7 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
       <p className="ev-set-hint">{instant ? 'Instant mode skips AI style changes.' : 'AI styles need a connected account. An app rule overrides the project style.'}</p>
       <div className="flex flex-wrap items-center gap-2 py-2">
         <label className="ev-kb-search">
-          <input aria-label="App for writing style" list="writing-apps" value={name} placeholder="App name"
+          <input {...AS_TYPED} aria-label="App for writing style" list="writing-apps" value={name} placeholder="App name"
             onChange={e => { const app = e.target.value; setName(app); if (Object.hasOwn(suggestions, app)) setStyle(suggestions[app]); }} />
         </label>
         <datalist id="writing-apps">{Object.keys(suggestions).map(app => <option key={app} value={app} />)}</datalist>
@@ -102,8 +103,8 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
       <summary className="ev-set-label cursor-pointer">Local spellings and suggestions ({reviewed.length})</summary>
       <p className="ev-set-hint">Enter up to three words exactly as heard, including commas. For example, spell “API key” as “API_KEY” or “UI settings, TSX” as “ui/Settings.tsx”. Approved spellings apply across modes. Manual edits take priority.</p>
       <div className="flex flex-wrap items-center gap-2 py-2">
-        <label className="ev-kb-search"><input aria-label="Heard as" placeholder="Heard as" value={from} onChange={e => setFrom(e.target.value)} /></label>
-        <label className="ev-kb-search"><input aria-label="Spell as" placeholder="Spell as" value={to} onChange={e => setTo(e.target.value)} /></label>
+        <label className="ev-kb-search"><input {...AS_TYPED} aria-label="Heard as" placeholder="Heard as" value={from} onChange={e => setFrom(e.target.value)} /></label>
+        <label className="ev-kb-search"><input {...AS_TYPED} aria-label="Spell as" placeholder="Spell as" value={to} onChange={e => setTo(e.target.value)} /></label>
         <Button size="sm" variant="primary" disabled={busy || !from.trim() || !to.trim()} onClick={() => void change({ kind: 'approve', from: from.trim(), to: to.trim() })}>Add</Button>
       </div>
       {reviewed.map(entry => <Row key={entry.from + '/' + entry.to} label={entry.from + ' → ' + entry.to}

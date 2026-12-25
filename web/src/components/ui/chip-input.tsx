@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { addChips } from './chips';
 import { useChipField } from './use-chip-field';
+import { AS_TYPED } from '@/lib/as-typed';
 
 function Chip({ chip, onRemove }: { chip: string; onRemove: () => void }) {
   return (
@@ -71,6 +72,7 @@ export function ChipInput({
 
   const box = (
     <input
+      {...AS_TYPED}
       ref={input}
       id={id}
       value={field.draft}
@@ -82,7 +84,6 @@ export function ChipInput({
           : field.full ? 'Limit reached' : value.length === 0 ? placeholder : 'Add another…'
       }
       autoComplete="off"
-      spellCheck={false}
       onChange={(event) => field.onInputChange(event.target.value)}
       onPaste={field.onPaste}
       onKeyDown={field.onKeyDown}

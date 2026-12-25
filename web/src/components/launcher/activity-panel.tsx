@@ -9,6 +9,7 @@ import { loadRecordingDetails, loadRecordingPage } from '@/lib/launcher/data';
 import type { Recording } from '@/lib/launcher/types';
 import { kindLabel } from './history-model';
 import { activities, compose, newest, template, type Activity } from './activity-model';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const chip = 'rounded-lg px-3 py-1.5 text-[13px] hover:bg-[var(--sp-row-hover)] aria-pressed:bg-[var(--sp-row-active)] disabled:opacity-50';
 const field = 'w-full rounded-lg border border-[var(--sp-border)] bg-[var(--sp-chip-bg)] px-3 py-2 text-sm';
@@ -217,7 +218,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
     </>}
     {activity === 'Find' && <>
       <div className="flex items-center gap-2">
-        <input className={field} aria-label="Find captures and clipboard" placeholder="Search captures and local clipboard" value={query} onChange={e => { setQuery(e.target.value); setPreview(false); }} />
+        <input {...AS_TYPED} className={field} aria-label="Find captures and clipboard" placeholder="Search captures and local clipboard" value={query} onChange={e => { setQuery(e.target.value); setPreview(false); }} />
         {button('History', () => leave(showLauncher))}
       </div>
       {!preview && <div className="mt-2 grid">

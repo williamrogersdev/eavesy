@@ -42,6 +42,7 @@ import {
   type ReactNode,
   useLayoutEffect,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   askEavesy,
   captureScreenshot,
@@ -93,6 +94,7 @@ import { EAVESY_ACTIONS } from '@/lib/launcher/eavesy-actions';
 import { fuzzyMatch, parseQuickUrl, queryAffinityBonus } from '@/lib/launcher/fuzzy';
 import type { Recording } from '@/lib/launcher/types';
 import { cn, formatDuration } from '@/lib/utils';
+import { AS_TYPED } from '@/lib/as-typed';
 
 /* -------------------------------------------------------------------------- */
 /*  Spotlight Row & Action Models                                              */
@@ -418,6 +420,14 @@ export function Spotlight() {
   const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
   const [openMode, setOpenMode] = useState<'note' | null>(null);
+  // What a quick note says so far. Leaving the window keeps it for the next quick note, also when
+  // a search came in between; saving or clearing it ends it.
+  const noteDraft = useRef('');
+  const openModeNow = useRef(openMode);
+  useEffect(() => {
+    openModeNow.current = openMode;
+    if (openMode === 'note') noteDraft.current = query;
+  }, [openMode, query]);
   // A note pasted into the search, kept whole: the field can only show one line.
   const [pasted, setPasted] = useState<PastedNote | null>(null);
   useEffect(() => { if (!query) setPasted(null); }, [query]);
@@ -456,12 +466,17 @@ export function Spotlight() {
     [flash],
   );
 
-  const focusSearch = useCallback(() => {
-    requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
-      inputRef.current?.select();
-    });
+  const focusField = useCallback((stay = false) => {
+    const field = inputRef.current;
+    field?.focus({ preventScroll: true });
+    // The next key replaces an old search, but goes on with a note: at its end, or where the caret
+    // was while the window stayed open. The Mac's web view forgets the caret once the window hides.
+    if (!(field instanceof HTMLTextAreaElement)) field?.select();
+    else if (!stay) field.setSelectionRange(field.value.length, field.value.length);
   }, []);
+  // The note's field and the search's replace each other, and the keys go to the new one.
+  useLayoutEffect(() => focusField(), [openMode, focusField]);
+  const focusSearch = useCallback(() => { requestAnimationFrame(() => focusField()); }, [focusField]);
 
   const loadAllData = useCallback(async () => {
     if (!desktop) {
@@ -486,21 +501,25 @@ export function Spotlight() {
       const offs = await Promise.all([
         onSpotlightOpened((opened) => {
           // Already open with nothing new to show: keep what's typed.
-          const keep = opened.wasVisible && !opened.query && !opened.mode && !opened.prompt;
-          if (!keep) {
-            setWorkText(opened.prompt?.instruction ?? '');
-            setVoicePrompt(opened.prompt);
-            setActivity(opened.prompt ? 'Ask' : null);
-            setQuery(opened.query ?? '');
-            setOpenMode(opened.mode ?? null);
-            // A confirmation from an earlier visit is no longer news.
-            setSavedNote(null);
-            setFiles([]);
-            setSelected(0);
-          }
-          setActionsOpen(false);
-          setActionsQuery('');
-          focusSearch();
+          const keep = opened.wasVisible && !opened.query && !opened.prompt && (!opened.mode || opened.mode === openModeNow.current);
+          // Drawn before the keys go to the field: a note's field is another one than the search's,
+          // and words typed straight after the shortcut must land in it.
+          flushSync(() => {
+            if (!keep) {
+              setWorkText(opened.prompt?.instruction ?? '');
+              setVoicePrompt(opened.prompt);
+              setActivity(opened.prompt ? 'Ask' : null);
+              setQuery(opened.query ?? (opened.mode === 'note' ? noteDraft.current : ''));
+              setOpenMode(opened.mode ?? null);
+              // A confirmation from an earlier visit is no longer news.
+              setSavedNote(null);
+              setFiles([]);
+              setSelected(0);
+            }
+            setActionsOpen(false);
+            setActionsQuery('');
+          });
+          focusField(keep);
           runTask(loadAllData);
         }),
         onSpotlightAppsUpdated(() => {
@@ -524,7 +543,7 @@ export function Spotlight() {
       disposed = true;
       unlisteners.forEach((off) => off());
     };
-  }, [focusSearch, loadAllData, runTask]);
+  }, [focusField, focusSearch, loadAllData, runTask]);
 
   // Your captures, searched in the local store: recent ones while the box is empty.
   useEffect(() => {
@@ -1009,6 +1028,7 @@ export function Spotlight() {
             await askEavesy(row.text);
           } else {
             const id = await saveNote(row.text);
+            if (openMode === 'note') noteDraft.current = '';
             setQuery('');
             setSavedNote({ text: row.text, id });
           }
@@ -1062,20 +1082,20 @@ export function Spotlight() {
         }
       }
     },
-    [flash, query],
+    [flash, openMode, query],
   );
 
   /* ---- Contextual Actions Menu (⌘K) -------------------------------------- */
   const actions = useMemo<SpotlightAction[]>(() => {
     if (!currentRow) return [];
-    if (openMode === 'note') return [{
-      id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
-      run: async () => { setActionsOpen(false); await executeRow(currentRow); },
-    }];
     const close = () => {
       setActionsOpen(false);
       focusSearch();
     };
+    if (openMode === 'note') return [{
+      id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
+      run: async () => { close(); await executeRow(currentRow); },
+    }];
     const q = query.trim() || undefined;
 
     switch (currentRow.kind) {
@@ -1111,6 +1131,7 @@ export function Spotlight() {
             icon: <StickyNote className="h-4 w-4" />,
             run: async () => {
               const id = await saveNote(currentRow.text);
+              if (openMode === 'note') noteDraft.current = '';
               setQuery('');
               setOpenMode(null);
               close();
@@ -1500,11 +1521,12 @@ export function Spotlight() {
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (query) {
+        if (openMode === 'note') {
+          // Words someone wrote are never thrown away by Esc: they wait for the next quick note.
+          runTask(hideSpotlight);
+        } else if (query) {
           setQuery('');
           setSelected(0);
-        } else if (openMode) {
-          setOpenMode(null);
         } else {
           runTask(hideSpotlight);
         }
@@ -1617,11 +1639,13 @@ export function Spotlight() {
             }}
             spellCheck
             autoComplete="off"
-            autoCapitalize="sentences"
+            // macOS offers a capital for a first word in a bubble, and that takes the first Esc.
+            autoCapitalize="off"
             className="min-w-0 flex-1 resize-none bg-transparent text-[16px] font-normal leading-6 tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
           ) : (
           <input
+            {...AS_TYPED}
             id={inputId}
             ref={inputRef as React.RefObject<HTMLInputElement>}
             type="text"
@@ -1657,9 +1681,7 @@ export function Spotlight() {
                 flash(images.length === 1 ? 'Saved image' : `Saved ${images.length} images`);
               }, 'Couldn’t save that image');
             }}
-            spellCheck={false}
             autoComplete="off"
-            autoCapitalize="off"
             className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-normal tracking-[-0.01em] text-foreground caret-[var(--ev-coat)] outline-none placeholder:text-muted-foreground/75"
           />
           )}
@@ -1683,7 +1705,7 @@ export function Spotlight() {
                 setSelected(0);
                 focusSearch();
               }}
-              aria-label="Clear search"
+              aria-label={openMode === 'note' ? 'Clear note' : 'Clear search'}
               className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-[var(--sp-row-hover)] hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
@@ -1918,6 +1940,7 @@ export function Spotlight() {
               </div>
               <div className="border-t border-[var(--sp-border-subtle)] px-2.5 py-1.5">
                 <input
+                  {...AS_TYPED}
                   ref={actionsInputRef}
                   type="text"
                   value={actionsQuery}
@@ -1927,7 +1950,6 @@ export function Spotlight() {
                   }}
                   placeholder="Search for actions…"
                   aria-label="Filter actions"
-                  spellCheck={false}
                   className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/75"
                 />
               </div>

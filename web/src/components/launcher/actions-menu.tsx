@@ -2,6 +2,7 @@
 
 import { cn } from '@/lib/utils';
 import { type Action } from './types';
+import { AS_TYPED } from '@/lib/as-typed';
 
 export function ActionsMenu({
   actions,
@@ -58,12 +59,12 @@ export function ActionsMenu({
         </div>
         <div className="border-t border-border px-2 py-1.5">
           <input
+            {...AS_TYPED}
             ref={inputRef}
             value={query}
             onChange={(e) => onQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder="Search actions…"
-            spellCheck={false}
             className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
           />
         </div>

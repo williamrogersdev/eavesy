@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Check, ClipboardPaste, Copy, Globe, Monitor, Save, ShieldAlert, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check, ChevronLeft, ClipboardPaste, Copy, Globe, Monitor, Save, ShieldAlert } from 'lucide-react';
 import {
   copyText,
   errMsg,
@@ -10,19 +10,30 @@ import {
   type SavedScreenContext,
   type ScreenContextDraft,
 } from '@/lib/desktop/bridge';
-import { Button, IconButton, Switch } from './ui';
+import { Button, Switch } from './ui';
 
 export function ScreenContextView({
   draft,
   signedIn,
   onSaved,
-  onCancel,
+  shown,
+  onBack,
+  onDiscard,
+  onWrote,
 }: {
   draft: ScreenContextDraft;
   signedIn: boolean | undefined;
   onSaved: (saved: SavedScreenContext, mode: 'copied' | 'pasted' | 'saved') => void;
-  onCancel: () => void;
+  /** On screen. It stays mounted while the person is elsewhere, so what they wrote waits for them. */
+  shown: boolean;
+  /** Back to the library, keeping the draft. */
+  onBack: () => void;
+  /** Throws the draft away. */
+  onDiscard: () => void;
+  /** Whether there are words on it that leaving must keep. */
+  onWrote: (wrote: boolean) => void;
 }) {
+  const noteId = useId();
   const [note, setNote] = useState(draft.voice_note ?? '');
   const [included, setIncluded] = useState<number[]>([]);
   const references = draft.references ?? [];
@@ -37,8 +48,26 @@ export function ScreenContextView({
 
   useEffect(() => {
     savedRef.current = null;
-    noteRef.current?.focus();
   }, [draft.id]);
+  useEffect(() => { if (shown) noteRef.current?.focus(); }, [draft.id, shown]);
+
+  // Esc drops a capture nothing was written on. With words on it, it only steps back: they wait.
+  const wrote = note !== (draft.voice_note ?? '');
+  const tellWrote = useRef(onWrote);
+  tellWrote.current = onWrote;
+  useEffect(() => { tellWrote.current(wrote); }, [wrote]);
+  const leave = useRef(onBack);
+  leave.current = wrote ? onBack : onDiscard;
+  useEffect(() => {
+    if (!shown || saving) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
+      leave.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [shown, saving]);
 
   async function submit(mode: 'copied' | 'pasted' | 'saved') {
     if (saving) return;
@@ -94,28 +123,36 @@ export function ScreenContextView({
   }
 
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-3"
+    <section
+      className="ev-context"
+      aria-label="Screen context"
+      hidden={!shown}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
           e.preventDefault();
           void submit('copied');
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onCancel();
         }
       }}
+    >
+    <div className="ev-eavesy-head">
+      <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-eavesy-back" title="Back to your library. This capture waits there." onClick={onBack}>
+        Library
+      </Button>
+      <h2 className="ev-context-title">Screen context</h2>
+      <Button variant="quiet" size="sm" title={wrote ? 'Throw this capture and your note away' : 'Throw this capture away (esc)'} onClick={onDiscard} disabled={!!saving}>Discard</Button>
+    </div>
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-3"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground">
               <Monitor size={12} aria-hidden />
-              {draft.app_name || 'Focused App'}
+              {draft.app_name || 'Focused app'}
             </span>
             {draft.redacted && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-300">
+              <span className="ev-context-warn inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium">
                 <ShieldAlert size={12} aria-hidden />
                 Sensitive content redacted
               </span>
@@ -125,20 +162,19 @@ export function ScreenContextView({
             <p className="mt-1 truncate text-xs font-medium text-foreground">{draft.window_title}</p>
           )}
           {draft.url && (
-            <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+            <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">
               <Globe size={11} className="shrink-0" aria-hidden />
               <span className="truncate">{draft.url}</span>
             </p>
           )}
         </div>
-        <IconButton label="Cancel" title="Cancel (Esc)" icon={X} onClick={onCancel} />
       </div>
 
       {draft.voice_only && draft.voice_mode === 'showAndTell' && (
         <p role="status" className="ev-set-hint">No window captured. Check the focused app and Screen Recording permission.</p>
       )}
       {!draft.voice_only && (!draft.permissions.screen || !draft.permissions.accessibility) && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-200">
+        <div className="ev-context-warn rounded-lg px-3 py-2 text-xs">
           {!draft.permissions.screen && !draft.permissions.accessibility
             ? 'Grant Screen Recording & Accessibility in macOS Privacy settings to include window screenshots and UI text.'
             : !draft.permissions.screen
@@ -148,31 +184,31 @@ export function ScreenContextView({
       )}
 
       {draft.screenshot_data_url && includeScreenshot && (
-        <div className="overflow-hidden rounded-lg border border-border bg-black/80">
+        <div className="shrink-0 overflow-hidden rounded-lg border border-border bg-black/80">
           <img
             src={draft.screenshot_data_url}
             alt={draft.window_title || draft.app_name}
-            className="max-h-44 w-full object-contain"
+            className="max-h-36 w-full object-contain"
           />
         </div>
       )}
 
       <div>
-        <label htmlFor="ev-screen-context-note" className="sr-only">
+        <label htmlFor={noteId} className="sr-only">
           Note or instruction for AI agent
         </label>
         <textarea
-          id="ev-screen-context-note"
+          id={noteId}
           ref={noteRef}
           rows={draft.voice_note ? 5 : 2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Add a note or question for your AI agent (optional)…"
-          className="w-full resize-none rounded-lg border border-border bg-background/80 px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+          className="w-full resize-none rounded-lg border border-border bg-background/80 px-3 py-2 text-[13px] leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
         />
       </div>
 
-      <div className="flex flex-col divide-y divide-border/60 rounded-lg border border-border bg-muted/20 px-3 py-1">
+      <div className="flex shrink-0 flex-col divide-y divide-border/60 rounded-lg border border-border bg-muted/20 px-3 py-1">
         {draft.voice_note && <p className="ev-set-hint">
           {references.length ? 'Choose any local references to include. Only checked items are added.' : 'No matching local references found.'}
         </p>}
@@ -210,23 +246,20 @@ export function ScreenContextView({
         <Switch
           checked={syncToCloud && signedIn === true}
           onCheckedChange={setSyncToCloud}
-          label="Sync to Eavesy Cloud & MCP"
+          label="Sync to eavesy.com for your agents"
           hint={signedIn === true ? draft.voice_note ? 'Upload this capture and checked excerpts to your account. Local reference image paths are omitted.' : 'Opt in to upload and make this capture searchable via MCP (redaction is best-effort for known password managers and private windows)' : signedIn === false ? 'Sign in to sync captures to MCP agents' : 'Checking account sign-in…'}
           disabled={!!saving || signedIn !== true}
         />
       </div>
 
       {error && (
-        <p role="alert" className="text-xs text-red-500">
+        <p role="alert" className="ev-context-error text-xs">
           {error}
         </p>
       )}
-
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-        <Button variant="quiet" size="sm" kbd="Esc" onClick={onCancel} disabled={!!saving}>
-          Cancel
-        </Button>
-        <div className="flex flex-wrap items-center gap-1.5">
+    </div>
+      <div className="ev-context-foot">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Button
             variant="ghost"
             size="sm"
@@ -245,7 +278,7 @@ export function ScreenContextView({
             disabled={!!saving}
             onClick={() => void submit('pasted')}
           >
-            Save &amp; Paste
+            Save and paste
           </Button>
           <Button
             variant="primary"
@@ -256,10 +289,10 @@ export function ScreenContextView({
             disabled={!!saving}
             onClick={() => void submit('copied')}
           >
-            Copy for Agent
+            Copy for agent
           </Button>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Archive,
+  ChevronLeft,
   CornerDownLeft,
   File as FileIcon,
   FileAudio,
@@ -15,10 +16,13 @@ import {
   Package,
   Search,
   Text,
+  X,
 } from 'lucide-react';
 import { Kbd } from '@/components/launcher/ui/kbd';
 import { Segmented } from '@/components/launcher/ui/segmented';
-import { captureThumbnailUrl, errMsg, getSettings } from '@/lib/desktop/bridge';
+import { Button } from '@/components/launcher/ui/button';
+import { IconButton } from '@/components/launcher/ui/icon-button';
+import { captureThumbnailUrl, errMsg, getSettings, showLauncher } from '@/lib/desktop/bridge';
 import { prettyAccel } from '@/lib/launcher/accel';
 import { ON_LINUX } from '@/lib/launcher/platform';
 import {
@@ -46,6 +50,7 @@ import {
 } from './clipboard-model';
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 if (import.meta.env.DEV) {
   const { installDevMock } = await import('./dev-mock');
@@ -360,6 +365,10 @@ function ClipboardPanel() {
     window.addEventListener('blur', cleanup);
   }, []);
 
+  const close = useCallback(() => void invoke('hide_clipboard'), []);
+  // The library first: closed after it, this window hands the keyboard to the library, not to the last app.
+  const toLibrary = useCallback(() => void showLauncher().then(close, (error: unknown) => setNotice(errMsg(error, 'Couldn’t open your library'))), [close]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
@@ -375,6 +384,10 @@ function ClipboardPanel() {
       } else if (view === 'clipboard' && picked.length && event.key === 'Escape') {
         event.preventDefault();
         setPicked([]);
+      } else if (event.key === '1' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
+        // The library's own key in the panel. Tab moves between the views here, so the button needs one.
+        event.preventDefault();
+        toLibrary();
       } else if (event.key === 'Tab') {
         event.preventDefault();
         setView((current) => nextView(current, event.shiftKey));
@@ -418,7 +431,7 @@ function ClipboardPanel() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, query, use, remove, picked, removed, undo]);
+  }, [view, query, use, remove, picked, removed, undo, toLibrary]);
 
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
@@ -448,18 +461,20 @@ function ClipboardPanel() {
       input.current?.focus();
     }}>
       <header className="ev-clip-top" data-tauri-drag-region>
+        <Button variant="ghost" size="sm" icon={ChevronLeft} className="ev-clip-back" title={`Back to your library (${ON_LINUX ? 'Ctrl+1' : '⌘1'})`} onClick={toLibrary}>Library</Button>
         <Search size={16} strokeWidth={1.75} aria-hidden className="ev-clip-search-icon" />
         <input
+          {...AS_TYPED}
           ref={input}
           className="ev-clip-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={searchPlaceholder}
           aria-label={searchLabel}
-          spellCheck={false}
           autoComplete="off"
         />
         <Segmented value={view} onChange={(next) => { setView(next); input.current?.focus(); }} options={VIEWS} size="sm" label="View" />
+        <IconButton label="Close" title="Close (esc)" icon={X} onClick={close} />
       </header>
 
       <div className="ev-clip-body" ref={body}>

@@ -40,6 +40,7 @@ function sampleRecordings(now: number) {
     { id: 'r2', title: 'Screenshot', started_at_ms: now - 0.9 * HOUR, duration_sec: 0, source: 'screenshot', status: 'complete', has_audio: false },
     { id: 'r3', title: 'Weekly design sync', started_at_ms: now - 2.5 * HOUR, duration_sec: 1840, source: 'both', status: 'complete', has_audio: true, summary: '# Summary\n\nThe capture panel ships first and the HUD restyle follows. The empty state keeps the mascot but loses its second paragraph.\n\n## Decisions\n\n- The capture panel ships before the HUD restyle\n- The screenshot folder watcher is on by default\n\n## Action items\n\n- Sam checks drag and drop on a real Mac\n\n## Open questions\n\n- Should imported audio be transcribed automatically or only on request?\n', transcript: 'We agreed the capture panel ships first and the HUD restyle follows. Sam will check the drag and drop on a real Mac. The empty state keeps the mascot but loses the second paragraph. Open question: whether imported audio should be transcribed automatically or only on request. We also talked through the tray icon, which now swaps to the recording glyph while the mic is live, and the screenshot folder watcher, which is now on by default.' },
     { id: 'r4', title: 'Note', started_at_ms: now - day - 3 * HOUR, duration_sec: 0, source: 'note', status: 'complete', has_audio: false, transcript: 'Ideas for the onboarding email:\n- lead with the mascot\n- one screenshot, not three', unsynced: true },
+    { id: 'r6', title: 'Handoff: onboarding email', started_at_ms: now - day - 4 * HOUR, duration_sec: 0, source: 'note', status: 'complete', has_audio: false, saved_by: 'Claude Code', updated_at_ms: now - 0.1 * HOUR, transcript: 'The draft is in the repo under docs/email. Two open points: the subject line, and which screenshot leads.' },
     { id: 'r5', title: 'Talk', started_at_ms: now - day - 5 * HOUR, duration_sec: 42, source: 'mic', status: 'processing', has_audio: true },
   ];
 }
@@ -134,9 +135,18 @@ export function installDevMock(): void {
       }
       return { ...settings.writing };
     },
-    save_screen_context: ({ args }: { args: { user_note: string } }) => ({ context_md: args.user_note }),
+    capture_screen_context: () => ({
+      id: crypto.randomUUID(), captured_at_ms: Date.now(), app_name: 'Safari', bundle_id: 'com.apple.Safari', window_title: 'Pricing | Example', url: 'https://example.com/pricing',
+      selected_text: 'Every plan includes unlimited notes.', ax_text: 'Pricing Free Pro Team', screenshot_path: '/mock/context.jpg', screenshot_data_url: SHOT, width: 480, height: 300,
+      redacted: false, permissions: { screen: true, accessibility: true },
+    }),
+    save_screen_context: ({ args }: { args: { id: string; user_note: string } }) => {
+      recordings.unshift({ id: args.id, title: 'Pricing | Example', started_at_ms: Date.now(), duration_sec: 0, source: 'context_snapshot', status: 'complete', has_audio: false, transcript: args.user_note ?? '' });
+      setTimeout(() => emit('recordings:updated'), 0);
+      return { id: args.id, context_md: args.user_note };
+    },
     list_recordings: ({ offset = 0, limit = 50, query = '', filter = 'all' }: Record<string, unknown>) => {
-      const category = (row: (typeof recordings)[number]) => row.source === 'both' ? 'meetings' : row.source === 'screenshot' ? 'screens' : row.source === 'note' ? 'notes' : 'voice';
+      const category = (row: (typeof recordings)[number]) => row.source === 'both' ? 'meetings' : row.source === 'screenshot' || row.source === 'context_snapshot' ? 'screens' : row.source === 'note' ? 'notes' : 'voice';
       const q = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
       const visible = recordings.filter((row) => (filter === 'all' || category(row) === filter) && q.every((word) => `${row.title} ${row.transcript ?? ''}`.toLowerCase().includes(word)));
       const start = Number(offset); const count = Number(limit);
@@ -255,8 +265,10 @@ export function installDevMock(): void {
     // ⌘V in the panel: text lands in the composer as a draft.
     paste_to_composer: () => ({ kind: 'text', text: copiedText || 'Pasted from the clipboard' }),
     save_note: ({ text }: Record<string, unknown>) => {
-      recordings.unshift({ id: `note-${Date.now()}`, title: 'Note', started_at_ms: Date.now(), duration_sec: 0, source: 'note', status: 'complete', has_audio: false, transcript: String(text) });
+      const id = `note-${Date.now()}`;
+      recordings.unshift({ id, title: 'Note', started_at_ms: Date.now(), duration_sec: 0, source: 'note', status: 'complete', has_audio: false, transcript: String(text) });
       setTimeout(() => emit('recordings:updated'), 0);
+      return id;
     },
     import_files: ({ paths }: Record<string, unknown>) => ({ ids: Array.isArray(paths) ? paths.map(String) : [], skipped: [] }),
     cancel_history_search: null,
@@ -270,7 +282,7 @@ export function installDevMock(): void {
   const listeners = new Map<string, Handler[]>();
   const emit = (event: string, payload: unknown = null) => listeners.get(event)?.forEach((handler) => handler({ payload }));
   const hotkeys = mockHotkeys(settings, params.get('fn') === 'ready');
-  (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), get copiedText() { return copiedText; } };
+  (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), show: (filter: string) => emit('launcher:search', { query: '', filter }), get copiedText() { return copiedText; } };
   window.__TAURI__ = {
     core: {
       convertFileSrc: () => SHOT,

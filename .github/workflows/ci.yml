@@ -68,6 +68,8 @@ jobs:
             [[ "$f" != */* && "$f" == *.md ]] && continue
             case "$f" in
               .github/workflows/ci.yml) web=true; desktop=true; mobile=true ;;
+              # The panel's page, which the web job's panel tests run.
+              desktop/launcher-ui/*) web=true; desktop=true ;;
               desktop/*) desktop=true ;;
               mobile/*) mobile=true ;;
               docs/*|packaging/*|plugins/*|LICENSE|NOTICE) ;;
@@ -218,6 +220,24 @@ jobs:
         working-directory: web
         run: bun run test:workers
 
+  web-panel:
+    name: Panel tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd desktop/launcher-ui && bun install --frozen-lockfile)
+      # Points and types at the desktop panel in the runner's own Chrome.
+      - name: Panel tests
+        working-directory: web
+        run: bun run test:launcher
+
   web-computer:
     name: Cloud computer
     needs: changes
@@ -269,7 +289,7 @@ jobs:
   # above fails it: a skipped required check would count as a pass.
   web:
     name: Web + Workers
-    needs: [changes, web-build, web-lint, web-worker-tests, web-computer, meeting-bot, meeting-bot-image]
+    needs: [changes, web-build, web-lint, web-worker-tests, web-panel, web-computer, meeting-bot, meeting-bot-image]
     if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

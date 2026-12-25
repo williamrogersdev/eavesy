@@ -3,6 +3,7 @@ import './dictionary.css';
 import { ArrowRight, Check, ListPlus, Pencil, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, IconButton } from '@/components/launcher/ui';
+import { AS_TYPED } from '@/lib/as-typed';
 import { dictionaryRequest } from '@/lib/desktop/bridge';
 import { MAX_BULK_REPLACEMENTS, parseReplacements } from '@/lib/dictionary/bulk';
 import { isConfirmed, learnedReason, normalizeTerm } from '@/lib/dictionary/learning';
@@ -36,9 +37,9 @@ function EntryRow({ entry, busy, onSave, onRemove }: {
     return (
       <li className="ev-dict-row" data-editing>
         <form className="ev-dict-pair" onSubmit={(e) => { e.preventDefault(); submit(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); } }}>
-          <input autoFocus aria-label="Heard as" className="ev-field-input" value={from} maxLength={128} onChange={(e) => setFrom(e.target.value)} />
+          <input {...AS_TYPED} autoFocus aria-label="Heard as" className="ev-field-input" value={from} maxLength={128} onChange={(e) => setFrom(e.target.value)} />
           <ArrowRight size={14} className="ev-dict-arrow" aria-hidden />
-          <input aria-label="Type instead" className="ev-field-input" value={to} maxLength={128} onChange={(e) => setTo(e.target.value)} />
+          <input {...AS_TYPED} aria-label="Type instead" className="ev-field-input" value={to} maxLength={128} onChange={(e) => setTo(e.target.value)} />
           <span className="ev-dict-actions">
             <Button variant="primary" size="sm" type="submit" icon={Check} loading={busy} disabled={busy || !from.trim() || !to.trim()}>Save</Button>
             <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
@@ -213,9 +214,9 @@ export function DictionarySettings({ active = false }: { active?: boolean }) {
 
         {bulk === null ? (
           <form className="ev-dict-pair ev-dict-add" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-            <input ref={heardAs} aria-label="Heard as" placeholder="Heard as, like “easy”" value={from} maxLength={128} disabled={disabled} onChange={(e) => setFrom(e.target.value)} className="ev-field-input" />
+            <input {...AS_TYPED} ref={heardAs} aria-label="Heard as" placeholder="Heard as, like “easy”" value={from} maxLength={128} disabled={disabled} onChange={(e) => setFrom(e.target.value)} className="ev-field-input" />
             <ArrowRight size={14} className="ev-dict-arrow" aria-hidden />
-            <input aria-label="Type instead" placeholder="Type instead, like “Eavesy”" value={to} maxLength={128} disabled={disabled} onChange={(e) => setTo(e.target.value)} className="ev-field-input" />
+            <input {...AS_TYPED} aria-label="Type instead" placeholder="Type instead, like “Eavesy”" value={to} maxLength={128} disabled={disabled} onChange={(e) => setTo(e.target.value)} className="ev-field-input" />
             <span className="ev-dict-actions">
               <Button variant="primary" size="sm" type="submit" icon={Plus} loading={busy} disabled={disabled || !from.trim() || !to.trim()}>Add</Button>
               <Button variant="ghost" size="sm" icon={ListPlus} disabled={disabled} onClick={() => setBulk('')}>Add many</Button>
@@ -231,7 +232,7 @@ export function DictionarySettings({ active = false }: { active?: boolean }) {
               rows={6}
               value={bulk}
               disabled={busy}
-              spellCheck={false}
+              {...AS_TYPED}
               placeholder={'easy → Eavesy\ncube cuddle -> kubectl\npost hog = PostHog'}
               onChange={(e) => setBulk(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setBulk(null); } }}
@@ -283,7 +284,7 @@ export function DictionarySettings({ active = false }: { active?: boolean }) {
         {kept.length > FILTER_FROM && (
           <label className="ev-dict-filter">
             <Search size={13} aria-hidden />
-            <input aria-label="Find a replacement" placeholder={`Find in ${kept.length}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <input {...AS_TYPED} aria-label="Find a replacement" placeholder={`Find in ${kept.length}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
           </label>
         )}
         {shown.length > 0 && (
