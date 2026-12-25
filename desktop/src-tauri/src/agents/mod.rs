@@ -507,13 +507,13 @@ fn refresh(app: &AppHandle) {
     }
 }
 
-/// Finished items leave the card a while after they arrive.
+/// Finished items leave the card a while after they arrive, unless you're answering them.
 fn linger_finished(app: &AppHandle) {
     for id in with_queue(Queue::start_lingering) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(FINISHED_LINGER).await;
-            if with_queue(|queue| queue.get(id).is_some_and(|item| item.kind == Kind::Finished) && queue.remove(id).is_some()) {
+            if with_queue(|queue| queue.leave(id)) {
                 refresh(&app);
             }
         });
@@ -855,10 +855,15 @@ pub fn agents_edit(app: AppHandle, id: u64) {
     card::take_keys(&app);
 }
 
-/// You left the reply: the keyboard goes back to the app you were in.
+/// You left the reply: the keyboard goes back to the app you were in. `untouched`
+/// names an item you clicked into without changing its reply.
 #[tauri::command]
-pub fn agents_edit_done(app: AppHandle) {
+pub fn agents_edit_done(app: AppHandle, untouched: Option<u64>) {
     card::give_keys_back(&app);
+    if let Some(id) = untouched {
+        with_queue(|queue| queue.left_untouched(id));
+        linger_finished(&app);
+    }
 }
 
 /// A dictation is starting: whether it answers the card (voice.rs). Call it

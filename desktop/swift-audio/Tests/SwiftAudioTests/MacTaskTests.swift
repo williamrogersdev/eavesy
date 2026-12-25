@@ -136,6 +136,12 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(MacWindow(title: "A", part: 2).result(.use)["part"] as? Int, 2)
     }
 
+    @MainActor func testOnlyAQuietAgentCanLoseItsApp() {
+        XCTAssertTrue(MacTask.isQuiet(.ready, for: 61))
+        XCTAssertFalse(MacTask.isQuiet(.ready, for: 59))
+        for busy in [MacTask.State.proposed, .opening, .working, .review("Send", every: nil)] { XCTAssertFalse(MacTask.isQuiet(busy, for: 600)) }
+    }
+
     func testSecretsAndHiddenText() {
         for label in ["Password", "API key", "Enter your one-time code", "CVV", "PIN"] { XCTAssertTrue(MacPolicy.isSecret(label), label) }
         for label in ["Spinning", "Title", "Shipping"] { XCTAssertFalse(MacPolicy.isSecret(label), label) }
