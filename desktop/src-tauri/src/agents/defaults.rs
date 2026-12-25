@@ -10,6 +10,8 @@ use std::{
 use tauri::WebviewWindow;
 
 const RULES: &str = include_str!("defaults.md");
+/// What earlier versions installed, so those can still be updated or removed.
+const EARLIER_RULES: [&str; 1] = [include_str!("defaults-1.md")];
 const URL: &str = "https://mcp.eavesy.com";
 const LOCAL: &str = "eavesy-background";
 const CLOUD: &str = "eavesy-library";
@@ -199,13 +201,13 @@ fn replace(path: &Path, before: &str, after: &str) -> Result<()> {
     result
 }
 
-fn marker(skill: bool, local: bool, cloud: bool) -> String {
+fn marker(rules: &str, skill: bool, local: bool, cloud: bool) -> String {
     let header = if skill {
         "---\nname: eavesy-defaults\ndescription: Use for prior work, decisions, notes, commitments, preferences, handoffs or computer tasks.\n---\n"
     } else {
         "\n\n"
     };
-    format!("{header}<!-- Eavesy defaults v1 local={local} cloud={cloud} -->\n{RULES}<!-- End Eavesy defaults -->\n")
+    format!("{header}<!-- Eavesy defaults v1 local={local} cloud={cloud} -->\n{rules}<!-- End Eavesy defaults -->\n")
 }
 
 fn entries(client: &Client, exe: &str) -> [Value; 2] {
@@ -230,11 +232,13 @@ fn edit(
 ) -> Result<(String, String, bool)> {
     let skill = client.guide.ends_with("SKILL.md");
     let mut managed = None;
-    for local in [false, true] {
-        for cloud in [false, true] {
-            let block = marker(skill, local, cloud);
-            if guide.contains(&block) {
-                managed = Some((block, [local, cloud]));
+    for rules in EARLIER_RULES.into_iter().chain([RULES]) {
+        for local in [false, true] {
+            for cloud in [false, true] {
+                let block = marker(rules, skill, local, cloud);
+                if guide.contains(&block) {
+                    managed = Some((block, [local, cloud]));
+                }
             }
         }
     }
@@ -367,7 +371,7 @@ fn edit(
         }
     }
     let updated = if enable {
-        base + &marker(skill, owned[0], owned[1])
+        base + &marker(RULES, skill, owned[0], owned[1])
     } else {
         base
     };
@@ -470,6 +474,25 @@ mod tests {
             assert!(updated.contains("/B/eavesy"));
             let (removed, _, _) = edit(c, "/B/eavesy", &config, &rules, false).unwrap();
             assert!(!removed.contains(LOCAL));
+        }
+    }
+
+    #[test]
+    fn earlier_instructions_can_be_updated_or_removed() {
+        for c in &CLIENTS {
+            let skill = c.guide.ends_with("SKILL.md");
+            let (config, _, _) = edit(c, "/app", "", "", true).unwrap();
+            for earlier in EARLIER_RULES {
+                assert_ne!(earlier, RULES);
+                // Which servers are Eavesy's own to remove carries over.
+                for (local, cloud) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let old = marker(earlier, skill, local, cloud);
+                    let new = marker(RULES, skill, local, cloud);
+                    assert_eq!(edit(c, "/app", &config, &old, true).unwrap(), (config.clone(), new, true));
+                    let (left, guide, _) = edit(c, "/app", &config, &old, false).unwrap();
+                    assert_eq!((left.contains(LOCAL), left.contains(CLOUD), guide.as_str()), (!local, !cloud, ""));
+                }
+            }
         }
     }
 

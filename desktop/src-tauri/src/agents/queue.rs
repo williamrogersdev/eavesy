@@ -66,6 +66,11 @@ pub struct Origin {
 }
 
 impl Item {
+    /// You're typing a reply, or dictated one that's waiting for your "send it".
+    fn answering(&self) -> bool {
+        self.typing || (self.draft.is_some() && !self.declined)
+    }
+
     /// What Eavesy last asked "Send that?" about, until you said no.
     pub fn offered(&self) -> Option<&str> {
         if self.declined {
@@ -169,12 +174,23 @@ impl Queue {
     pub fn start_lingering(&mut self) -> Vec<u64> {
         self.items
             .iter_mut()
-            .filter(|item| item.summary.is_some() && item.kind == Kind::Finished && !item.lingering)
+            .filter(|item| item.summary.is_some() && item.kind == Kind::Finished && !item.lingering && !item.answering())
             .map(|item| {
                 item.lingering = true;
                 item.id
             })
             .collect()
+    }
+
+    /// Takes a finished item off the card once its time is up. One you've started
+    /// answering stays until you send it or put it away.
+    pub fn leave(&mut self, id: u64) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id && item.kind == Kind::Finished) else { return false };
+        if item.answering() {
+            item.lingering = false;
+            return false;
+        }
+        self.remove(id).is_some()
     }
 
     pub fn get(&self, id: u64) -> Option<&Item> {
@@ -210,6 +226,14 @@ impl Queue {
     pub fn set_typing(&mut self, id: u64) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.typing = true;
+        }
+    }
+
+    /// You clicked into a reply and left it as it was: a finished item can leave again,
+    /// and a question can be answered by voice again.
+    pub fn left_untouched(&mut self, id: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.typing = false;
         }
     }
 
@@ -345,6 +369,34 @@ mod tests {
         assert!(queue.get(question).unwrap().held);
         assert!(!queue.get(done).unwrap().held);
         assert_eq!(queue.get(done).unwrap().suggestion, None);
+    }
+
+    #[test]
+    fn a_finished_item_stays_while_you_answer_it() {
+        let mut queue = Queue::default();
+        let left = ready(&mut queue, "left", Kind::Finished, false, 1);
+        let typed = ready(&mut queue, "typed", Kind::Finished, false, 2);
+        assert_eq!(queue.start_lingering(), [left, typed]);
+        queue.set_typing(typed);
+        assert!(queue.leave(left));
+        assert!(!queue.leave(typed) && queue.get(typed).is_some());
+        assert!(queue.start_lingering().is_empty(), "until you send it or put it away");
+        assert!(!queue.leave(left), "gone already");
+        queue.left_untouched(typed);
+        assert_eq!(queue.start_lingering(), [typed], "you changed nothing, so it gets its time again");
+        assert!(queue.leave(typed));
+    }
+
+    #[test]
+    fn a_finished_item_waits_for_your_yes_to_a_dictated_reply() {
+        let mut queue = Queue::default();
+        let id = ready(&mut queue, "s", Kind::Finished, false, 1);
+        queue.start_lingering();
+        queue.set_draft(id, "Ship it.".into());
+        assert!(!queue.leave(id));
+        queue.decline(id);
+        assert_eq!(queue.start_lingering(), [id]);
+        assert!(queue.leave(id));
     }
 
     #[test]

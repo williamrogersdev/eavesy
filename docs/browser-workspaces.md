@@ -58,7 +58,7 @@ An agent can ask to use one of your real apps, including your browser with your 
 - **Let it use** also lets it move around and type.
 - **Don't allow** ends the request.
 
-Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. Once an agent has been quiet for a minute, another can ask for the same app; the card says so, and allowing it ends the first task. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
 
 | Step | What happens |
 | --- | --- |
