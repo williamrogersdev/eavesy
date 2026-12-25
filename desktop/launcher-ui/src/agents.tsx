@@ -89,6 +89,12 @@ if (preview) document.body.style.background = new URLSearchParams(location.searc
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
 
+/** Its name, and whose session it is when another one has the same name. */
+const nameOf = (item: Item, items: Item[]) =>
+  item.origin?.agent && items.some((other) => other.id !== item.id && other.name === item.name && other.origin?.agent !== item.origin.agent)
+    ? `${item.name} (${item.origin.agent === 'codex' ? 'Codex' : 'Claude'})`
+    : item.name;
+
 /** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
 const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
@@ -209,7 +215,7 @@ function Agents() {
     <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${head.name}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
         <span className="ag-kind" data-kind={head.kind}>{KIND_LABEL[head.kind]}</span>
-        <span className="ag-name" title={head.name}>{head.name}</span>
+        <span className="ag-name" title={head.name}>{nameOf(head, items)}</span>
         <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
         {head.origin?.app && (
           <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
@@ -272,7 +278,7 @@ function Agents() {
                   onClick={() => open(item)}
                 >
                   <span className="ag-dot" data-kind={item.kind} aria-label={KIND_LABEL[item.kind]} />
-                  <span className="ag-other-name">{item.name}</span>
+                  <span className="ag-other-name">{nameOf(item, items)}</span>
                   <span className="ag-other-summary">{item.summary}</span>
                   {item.origin?.app && <span className="ag-other-app">{item.origin.app}</span>}
                 </button>

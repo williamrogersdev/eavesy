@@ -33,6 +33,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private static let valueLimit = 200
     /// A task whose agent has gone quiet gives the app back.
     static let idleLimit: TimeInterval = 15 * 60
+    /// After this long without a word another agent can ask for the app. Pressing
+    /// Esc in an agent stops it without telling anyone.
+    static let quietLimit: TimeInterval = 60
 
     let id: UUID
     let name: String
@@ -55,6 +58,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Told about every change, and once with how it ended.
     var onChange: (() -> Void)?
     var onEnd: ((String) -> Void)?
+    /// Told when you give it the app, before it opens it.
+    var onAllow: (() -> Void)?
+    /// Another agent had the app and went quiet.
+    var takesOver = false
 
     init(app wanted: String, goal: String, id: UUID) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
@@ -76,6 +83,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
     }
 
+    var isQuiet: Bool { Self.isQuiet(state, for: Date().timeIntervalSince(lastAsked)) }
+
+    /// Never while it's doing something or waiting for you.
+    static func isQuiet(_ state: State, for seconds: TimeInterval) -> Bool { state == .ready && seconds > quietLimit }
+
     var status: String {
         switch state {
         case .proposed, .review: return "awaiting_user"
@@ -94,6 +106,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             note = "Turn on Eavesy in System Settings → Privacy & Security → Accessibility, then choose again."
             return
         }
+        onAllow?()
+        onAllow = nil
         self.access = access
         note = ""
         lastAsked = Date()
@@ -125,6 +139,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         onEnd?(how)
         onEnd = nil
+        onAllow = nil
         onChange = nil
     }
 
@@ -457,7 +472,17 @@ extension DoWindow {
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
             let task = try MacTask(app: app, goal: goal, id: request.request)
-            guard !macTasks.contains(where: { $0.name == task.name }) else { throw DoError("An agent already has or asked for \(task.name). Wait for that task to end.") }
+            let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
+            guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
+                throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
+            }
+            if holding != nil {
+                task.onAllow = { [weak self] in
+                    // Whichever has it by now: the quiet one may have gone on since.
+                    self?.macTasks.filter { $0.name == task.name && $0.id != task.id }.forEach { $0.end("given to another agent") }
+                }
+                task.takesOver = true
+            }
             task.onChange = { [weak self] in self?.updateStatus() }
             task.onEnd = { [weak self, id = task.id] how in
                 self?.closedJobs.record(id, how)
@@ -545,6 +570,7 @@ struct MacTaskRow: View {
                 Text(verbatim: "It says: " + task.goal).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 small("Look lets it read the window. Use also lets it move around and type, and it asks you before anything that sends, saves or deletes. It lasts for this task only.")
                     .fixedSize(horizontal: false, vertical: true)
+                if task.takesOver { small("Another agent had \(task.name) and went quiet. Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
                 if !task.note.isEmpty { Text(verbatim: task.note).foregroundStyle(Coat.marigold).fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 6) {
                     Button("Don't allow") { task.end("declined") }

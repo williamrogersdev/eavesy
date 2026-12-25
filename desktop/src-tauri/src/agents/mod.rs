@@ -507,13 +507,13 @@ fn refresh(app: &AppHandle) {
     }
 }
 
-/// Finished items leave the card a while after they arrive.
+/// Finished items leave the card a while after they arrive, unless you're answering them.
 fn linger_finished(app: &AppHandle) {
     for id in with_queue(Queue::start_lingering) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(FINISHED_LINGER).await;
-            if with_queue(|queue| queue.get(id).is_some_and(|item| item.kind == Kind::Finished) && queue.remove(id).is_some()) {
+            if with_queue(|queue| queue.leave(id)) {
                 refresh(&app);
             }
         });
