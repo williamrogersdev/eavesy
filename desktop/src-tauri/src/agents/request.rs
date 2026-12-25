@@ -448,7 +448,12 @@ pub(super) mod tests {
         let patch = json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n+hello\n*** End Patch" } });
         assert_eq!(read(&patch).unwrap().summary, "wants to change files");
         assert!(read(&patch).unwrap().detail.contains("\n+hello\n"));
-        // Codex refuses a decision with anything but these in it.
+        // Codex sends a patch the same way before and after it ran.
+        let patched = json!({ "tool_name": "apply_patch", "tool_input": patch["tool_input"], "tool_response": "Exit code: 0" });
+        assert_eq!(key(Agent::Codex, &patch), key(Agent::Codex, &patched));
+        // It suggests no rules and refuses a decision that sets one, so none is on offer.
+        assert_eq!(request.rules, Vec::<String>::new());
+        assert_eq!(output(&asks, &Decision::Allow { rule: Some(0) }), None);
         assert_eq!(decided(&asks, &Decision::Allow { rule: None }), json!({ "behavior": "allow" }));
     }
 

@@ -692,6 +692,10 @@ fn install_hooks(hold_secs: u32) -> Result<(), String> {
     install::install(&install::CLAUDE, &file, &exe, hold_secs)
 }
 
+fn uninstall_hooks() -> Result<(), String> {
+    install::uninstall(&install::CLAUDE, &install::settings_file().ok_or("No home folder")?)
+}
+
 fn install_codex_hooks() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     install::install(&install::CODEX, &install::codex_file().ok_or("No home folder")?, &exe, 0)
@@ -969,7 +973,11 @@ pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
         let settings = crate::settings::load(&app);
         install_hooks(settings.agent_hold_secs())?;
         if settings.agent_codex() {
-            install_codex_hooks()?;
+            if let Err(error) = install_codex_hooks() {
+                // It stays off, so don't leave Claude's behind.
+                let _ = uninstall_hooks();
+                return Err(error);
+            }
         }
         crate::settings::update(&app, |config| config.agent_voice = Some(true))?;
         Ok(())
@@ -978,16 +986,19 @@ pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
         crate::settings::update(&app, |config| config.agent_voice = Some(false))?;
         drop_sessions(&app, |_| true);
         // Both are tried: one odd file doesn't keep the other's hooks in place.
-        let codex = uninstall_codex_hooks();
-        install::uninstall(&install::CLAUDE, &install::settings_file().ok_or("No home folder")?).and(codex)
+        let codex = if crate::settings::load(&app).agent_codex() { uninstall_codex_hooks() } else { Ok(()) };
+        uninstall_hooks().and(codex)
     }
 }
 
-/// Codex sessions too, while Claude Code sessions are on.
+/// Codex sessions too, while Claude Code sessions are on. Until they are, this
+/// is only remembered: `set_agent_voice` adds the hooks.
 #[tauri::command]
 pub fn set_agent_codex(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
-        install_codex_hooks()?;
+        if crate::settings::load(&app).agent_voice() {
+            install_codex_hooks()?;
+        }
         crate::settings::update(&app, |config| config.agent_codex = Some(true))?;
         Ok(())
     } else {

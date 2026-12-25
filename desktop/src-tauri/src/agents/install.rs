@@ -1,7 +1,8 @@
 //! Adds Eavesy's hooks to Claude Code's user settings (`~/.claude/settings.json`)
-//! and to Codex's hooks file (`~/.codex/hooks.json`), which share a format, when you turn on talking with your sessions, and takes them out when you
-//! turn it off. Your other settings and hooks are left as they are. The hook
-//! command points at this app, so it's rewritten when the app moves.
+//! and to Codex's hooks file (`~/.codex/hooks.json`), which share a format, when
+//! you turn on talking with your sessions, and takes them out when you turn it
+//! off. Your other settings and hooks are left as they are. The hook command
+//! points at this app, so it's rewritten when the app moves.
 
 use std::path::{Path, PathBuf};
 
@@ -163,13 +164,13 @@ pub fn with_hooks(wanted: &Hooks, settings: Value, exe: &str, hold_secs: u32) ->
 }
 
 /// Whether every hook is already there once, as it should be. They're then
-/// left where they are: moving one makes Codex ask you to trust it, and yours
-/// around it, again.
+/// left where they are, along with anything you put beside them: moving one
+/// makes Codex ask you to trust it, and yours around it, again.
 fn up_to_date(wanted: &Hooks, settings: &Value, exe: &str, hold_secs: u32) -> bool {
     wanted.events.iter().all(|(name, event)| {
         let entries = settings["hooks"][*name].as_array().into_iter().flatten();
-        let ours: Vec<&Value> = entries.filter(|entry| entry["hooks"].as_array().is_some_and(|hooks| hooks.iter().any(is_ours))).collect();
-        matches!(ours.as_slice(), [one] if **one == wanted.entry(exe, event, hold_secs))
+        let ours: Vec<&Value> = entries.filter_map(|entry| entry["hooks"].as_array()).flatten().filter(|hook| is_ours(hook)).collect();
+        matches!(ours.as_slice(), [one] if **one == wanted.entry(exe, event, hold_secs)["hooks"][0])
     })
 }
 
@@ -318,6 +319,9 @@ mod tests {
         out["hooks"]["PermissionRequest"].as_array_mut().unwrap().push(json!({ "hooks": [{ "type": "command", "command": "later.sh" }] }));
         assert_eq!(with_hooks(&CODEX, out.clone(), EXE, 60), out);
         assert_ne!(with_hooks(&CODEX, out.clone(), "/moved/eavesy", 60), out);
+        // Nor when you put one of yours in Eavesy's own entry.
+        out["hooks"]["Stop"][0]["hooks"].as_array_mut().unwrap().push(json!({ "type": "command", "command": "beside.sh" }));
+        assert_eq!(with_hooks(&CODEX, out.clone(), EXE, 60), out);
     }
 
     #[test]

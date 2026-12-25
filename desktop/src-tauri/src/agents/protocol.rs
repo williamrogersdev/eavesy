@@ -115,12 +115,13 @@ pub fn attended(session_attended: Option<&str>, entrypoint: Option<&str>) -> boo
 }
 
 /// Whether someone is at a Codex session. Its hooks get no sign of it in their
-/// environment, so this is the first line of the session's own log, where
-/// `codex exec` runs say `"source":"exec"`. Anything unreadable isn't attended.
+/// environment, so this is the first line of the session's own log, which says
+/// where it was started: a terminal, an editor or the app, or as a subagent of
+/// another session. Anything else, like `codex exec`, or unreadable isn't attended.
 pub fn codex_attended(first_line: &str) -> bool {
     let Ok(meta) = serde_json::from_str::<serde_json::Value>(first_line) else { return false };
     let source = &meta["payload"]["source"];
-    !source.is_null() && source != "exec" && source != "mcp"
+    source == "cli" || source == "vscode" || source["subagent"]["thread_spawn"].is_object()
 }
 
 /// The last `max` characters of `text`, on a character boundary.
@@ -144,6 +145,10 @@ mod tests {
         assert!(codex_attended(r#"{"type":"session_meta","payload":{"originator":"codex-tui","source":"cli"}}"#));
         assert!(codex_attended(r#"{"type":"session_meta","payload":{"source":"vscode"}}"#));
         assert!(!codex_attended(r#"{"type":"session_meta","payload":{"originator":"codex_exec","source":"exec"}}"#));
+        assert!(codex_attended(r#"{"type":"session_meta","payload":{"source":{"subagent":{"thread_spawn":{"parent_thread_id":"p1","depth":1}}}}}"#));
+        for other in [r#""mcp""#, r#"{"subagent":"memory_consolidation"}"#, r#""unknown""#, r#"{"custom":"bot"}"#] {
+            assert!(!codex_attended(&format!(r#"{{"type":"session_meta","payload":{{"source":{other}}}}}"#)), "{other}");
+        }
         assert!(!codex_attended(r#"{"type":"session_meta","payload":{}}"#));
         assert!(!codex_attended(""));
     }
