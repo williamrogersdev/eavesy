@@ -170,6 +170,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # prebuild.sh names the engine after rustc's host.
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
       # Everything a release prebuilds, the release build of the engine included.
       - name: Prebuild
         run: desktop/scripts/prebuild.sh
