@@ -123,36 +123,31 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// `eavesy-agents.sock` in your own temporary folder (`/var/folders/…/T`, only
-/// you can open it), shared by the app and the hook command. Socket paths
-/// are capped near 104 bytes, which a long user name in Application Support
-/// could pass.
+/// `agents.sock` in Eavesy's own Application Support folder, shared by the app
+/// and the commands agents run. Only Eavesy writes there, unlike a temporary
+/// folder, so what answers on it is Eavesy.
 pub fn socket_path() -> Option<PathBuf> {
-    const NAME: &str = "eavesy-agents.sock";
     // Development builds can point at a test server instead.
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("EAVESY_AGENTS_SOCKET") {
         return Some(PathBuf::from(path));
     }
-    #[cfg(target_os = "macos")]
-    {
-        let mut buf = vec![0 as libc::c_char; 1024];
-        let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr(), buf.len()) };
-        if len > 0 && len <= buf.len() {
-            let dir = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
-            if !dir.is_empty() {
-                return Some(PathBuf::from(dir).join(NAME));
-            }
-        }
-    }
-    Some(dirs::data_dir()?.join("com.eavesy.desktop").join(NAME))
+    socket_in(&dirs::data_dir()?, &dirs::home_dir()?)
+}
+
+/// A socket's path can't be longer than `MAX_PATH_BYTES`, so for a long home
+/// folder the socket is in `~/.eavesy` instead, which is as private. None when
+/// even that is too long.
+fn socket_in(data: &std::path::Path, home: &std::path::Path) -> Option<PathBuf> {
+    const MAX_PATH_BYTES: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+    let paths = [data.join("com.eavesy.desktop"), home.join(".eavesy")].map(|folder| folder.join("agents.sock"));
+    paths.into_iter().find(|path| path.as_os_str().len() <= MAX_PATH_BYTES)
 }
 
 /// The socket's folder must be yours alone before the socket exists, because
-/// its own mode is only set right after `bind`. The per-user temp folder
-/// normally is already; Eavesy's own Application Support folder is tightened
-/// here. Anything else that's open to other users, a symlink or someone
-/// else's folder refuses the socket, and agents can't connect.
+/// its own mode is only set right after `bind`. Eavesy's own folders are
+/// tightened here. Anything else that's open to other users, a symlink or
+/// someone else's folder refuses the socket, and agents can't connect.
 #[cfg(unix)]
 fn private_folder(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -161,7 +156,7 @@ fn private_folder(dir: &std::path::Path) -> std::io::Result<()> {
         return Err(std::io::Error::other("the agent socket's folder isn't a folder you own"));
     }
     if meta.mode() & 0o077 != 0 {
-        if dir.file_name().is_some_and(|name| name == "com.eavesy.desktop") {
+        if dir.file_name().is_some_and(|name| name == "com.eavesy.desktop" || name == ".eavesy") {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         } else {
             return Err(std::io::Error::other("the agent socket's folder can be read by other users"));
@@ -200,7 +195,7 @@ async fn listen(_app: AppHandle) -> std::io::Result<()> {
 
 #[cfg(unix)]
 async fn listen(app: AppHandle) -> std::io::Result<()> {
-    let path = socket_path().ok_or_else(|| std::io::Error::other("no Application Support folder"))?;
+    let path = socket_path().ok_or_else(|| std::io::Error::other("no home folder, or its path is too long for a socket"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
         // A test server's socket (EAVESY_AGENTS_SOCKET, dev builds only) lives wherever the test put it.
@@ -1066,6 +1061,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_socket_is_in_eavesys_own_folder() {
+        use std::path::Path;
+        let socket = |home: &Path| socket_in(&home.join("Library/Application Support"), home);
+        let path = socket(Path::new("/Users/me")).unwrap();
+        assert_eq!(path, Path::new("/Users/me/Library/Application Support/com.eavesy.desktop/agents.sock"));
+        // A long home folder gets the shorter path, and one no path fits in gets none.
+        let long = Path::new("/Users").join("x".repeat(60));
+        assert_eq!(socket(&long).unwrap(), long.join(".eavesy/agents.sock"));
+        assert_eq!(socket(&Path::new("/Users").join("x".repeat(100))), None);
+        // The longest path that is accepted is one the system can bind.
+        let root = Path::new("/tmp").join(format!("ev-{}", std::process::id()));
+        let socket = (1..100).map_while(|n| socket(&root.join("x".repeat(n)))).max_by_key(|path| path.as_os_str().len()).unwrap();
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_socket_folder_must_be_private() {
         use std::os::unix::fs::PermissionsExt;
         let mode = |dir: &std::path::Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
@@ -1084,10 +1098,14 @@ mod tests {
         set(&other, 0o755);
         assert!(private_folder(&other).is_err());
         assert_eq!(mode(&other), 0o755);
-        // Our own folder is tightened.
-        set(&ours, 0o755);
-        assert!(private_folder(&ours).is_ok());
-        assert_eq!(mode(&ours), 0o700);
+        // Our own folders are tightened.
+        let short = root.join(".eavesy");
+        std::fs::create_dir_all(&short).unwrap();
+        for ours in [&ours, &short] {
+            set(ours, 0o755);
+            assert!(private_folder(ours).is_ok());
+            assert_eq!(mode(ours), 0o700);
+        }
         // A symlink is refused even when it points somewhere private.
         let link = root.join("link");
         std::os::unix::fs::symlink(&ours, &link).unwrap();

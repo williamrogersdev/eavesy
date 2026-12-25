@@ -22,7 +22,7 @@ use tauri::AppHandle;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::{settings, spotlight, store};
+use crate::{agent_open, settings, spotlight, store};
 
 pub const LOCAL_MCP_ADDR: &str = "127.0.0.1:7842";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -426,7 +426,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "open_app",
-            "description": "Open an installed macOS app, or switch to it when it is already running, by name, bundle ID, or full .app path. The result says which app was chosen and how (matchedOn: path, bundle_id, name, or closest for a near name such as 'chat gpt'), whether it was already running, and inFront/frontmost: the app macOS reports in front up to 2 s later, so the switch can be checked without a screenshot. A name that fits several apps opens nothing and returns opened: false with candidates; call again with a candidate's bundleId.",
+            "description": "Open an installed macOS app (one in an Applications folder), or switch to it when it is already running, by name, bundle ID, or full .app path. The result says which app was chosen and how (matchedOn: path, bundle_id, name, or closest for a near name such as 'chat gpt'), whether it was already running, and inFront/frontmost: the app macOS reports in front up to 2 s later, so the switch can be checked without a screenshot. A name that fits several apps opens nothing and returns opened: false with candidates; call again with a candidate's bundleId.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -450,7 +450,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "open_file",
-            "description": "Open a local file or folder with its default app, or reveal it in Finder.",
+            "description": "Open a document (text, code, PDF, Office, image, audio or video) with its default app, or reveal any file or folder in Finder. Folders, apps, scripts, installers, web pages and other types are only revealed, never opened: the result then has opened: false and revealed: true, and the user opens it themselves.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -655,8 +655,13 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, S
                 .and_then(|v| v.as_str())
                 .ok_or("missing required argument 'path'")?;
             let reveal = args.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
-            spotlight::open_file_path(app, path, reveal, None, false)?;
-            Ok(json!({ "opened": true, "path": path, "revealed": reveal }))
+            let (opened, real) = agent_open::open(app, path, reveal)?;
+            let document = opened == agent_open::Opened::Document;
+            let mut result = json!({ "opened": document, "path": real, "revealed": !document });
+            if !document && !reveal {
+                result["reason"] = json!("Not opened: only documents open for an agent, and only when an app is there to open them. This is shown in its folder, so the user can open it.");
+            }
+            Ok(result)
         }
         "search_captures" => {
             let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
