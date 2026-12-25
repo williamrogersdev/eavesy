@@ -923,6 +923,13 @@ pub fn listening(app: &AppHandle, claim: voice::Claim) {
     emit_state(app);
 }
 
+/// The mic closed, before the words are written down: the button lets go at once.
+pub fn mic_closed(app: &AppHandle) {
+    if LISTENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take().is_some() {
+        emit_state(app);
+    }
+}
+
 /// The dictation `claim_dictation` claimed is running as `dictation`.
 pub fn answer_with(dictation: &str, claim: voice::Claim) {
     *ANSWERING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((dictation.to_string(), claim));
