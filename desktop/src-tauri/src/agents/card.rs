@@ -189,7 +189,7 @@ pub fn take_keys(app: &AppHandle) {
         if !TYPING.swap(true, std::sync::atomic::Ordering::SeqCst) {
             FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
         }
-        crate::app_menu::activate();
+        crate::app_menu::activate_for_card();
         panel.make_key_window();
     });
 }
@@ -213,7 +213,7 @@ pub fn left(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if in_another_window(&handle) {
-            TYPING.store(false, std::sync::atomic::Ordering::SeqCst);
+            lose_keys();
         }
     });
 }
@@ -234,6 +234,11 @@ fn release(app: &AppHandle, moved_on: bool) {
     }
     crate::key_window::hand_back();
     crate::app_menu::return_focus();
+}
+
+/// The keyboard is another Eavesy window's now, and so is handing it back.
+pub fn lose_keys() {
+    TYPING.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Whether you're typing in the card.
