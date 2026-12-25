@@ -44,6 +44,12 @@ struct BridgeRequest: Decodable {
     var after: String?
     var app: String?
     var goal: String?
+    /// Set by Eavesy from the process that asked, never by the agent.
+    var agent: String?
+    var part: Int?
+    var find: String?
+    var menus: Bool?
+    var direction: String?
 }
 
 struct ClosedJobs {

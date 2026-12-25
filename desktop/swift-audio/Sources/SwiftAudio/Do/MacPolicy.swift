@@ -16,6 +16,12 @@ struct MacControl: Equatable {
     let value: String
     /// Where a link goes. The agent isn't told.
     var address: URL?
+    /// The site it's on, or empty for the app itself.
+    var place = ""
+    /// The menu it's in, for one from the menu bar.
+    var menu = ""
+
+    var name: String { menu.isEmpty ? label : menu + " → " + label }
 }
 
 enum MacStep: Equatable {
@@ -124,12 +130,17 @@ struct MacWindow {
 
     let revision = UUID()
     let title: String
+    /// Which stretch of a long window this is, from 1.
+    let part: Int
     private(set) var text: [String] = []
     private(set) var controls: [MacControl] = []
     private(set) var cut = false
     private var bytes = 0
 
-    init(title: String) { self.title = title }
+    init(title: String, part: Int = 1) {
+        self.title = title
+        self.part = part
+    }
 
     /// False once there's no room, and says so to the agent.
     private mutating func fits(_ size: Int) -> Bool {
@@ -174,15 +185,16 @@ struct MacWindow {
         return control
     }
 
-    func result(_ access: MacAccess) -> [String: Any] {
+    func result(_ access: MacAccess, allowed: Set<MacStanding> = []) -> [String: Any] {
         var out: [String: Any] = ["revision": revision.uuidString, "title": title, "text": text.joined(separator: "\n"), "truncated": cut]
+        if part > 1 { out["part"] = part }
         guard access == .use else { return out }
         out["controls"] = controls.enumerated().map { index, control -> [String: Any] in
-            var row: [String: Any] = ["index": index, "kind": control.kind.rawValue, "role": control.role, "label": control.label]
+            var row: [String: Any] = ["index": index, "kind": control.kind.rawValue, "role": control.role, "label": control.name]
             if !control.value.isEmpty { row["value"] = control.value }
             switch MacPolicy.step(control) {
             case .run: break
-            case .ask: row["needsApproval"] = true
+            case .ask: if !MacStanding.covers(control, in: allowed) { row["needsApproval"] = true }
             case .never: row["personOnly"] = true
             }
             return row

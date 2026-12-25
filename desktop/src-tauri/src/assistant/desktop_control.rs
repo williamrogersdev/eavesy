@@ -12,7 +12,9 @@ use uuid::Uuid;
 type Replies = HashMap<Uuid, oneshot::Sender<Value>>;
 static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 
-fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Result<String, String> {
+/// `agent` is who's asking, worked out from its process. Nothing in `args` can
+/// set it.
+fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&str>) -> Result<String, String> {
     let mut message = json!({"request":request_id,"operation":name});
     match name {
         "browser_propose" | "virtual_mac_propose" => {
@@ -28,10 +30,29 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
                 let text = args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= limit);
                 message[key] = json!(text.ok_or_else(|| format!("Provide {key}, up to {limit} characters."))?);
             }
+            if let Some(agent) = agent { message["agent"] = json!(agent); }
         }
-        "mac_status" | "mac_wait" | "mac_look" | "mac_act" | "mac_stop" => {
+        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_act" | "mac_stop" => {
             let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
             message["job"] = json!(id("job").ok_or("Invalid job ID.")?);
+            if name == "mac_look" {
+                if let Some(part) = args.get("part") {
+                    message["part"] = json!(part.as_u64().filter(|n| (1..=5).contains(n)).ok_or("Part goes from 1 to 5.")?);
+                }
+                if let Some(find) = args.get("find") {
+                    message["find"] = json!(find.as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= 100).ok_or("Say what to find, in up to 100 characters.")?);
+                }
+                if let Some(menus) = args.get("menus") {
+                    message["menus"] = json!(menus.as_bool().ok_or("menus is true or false.")?);
+                }
+            }
+            if name == "mac_scroll" {
+                message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
+                message["direction"] = json!(args["direction"].as_str().filter(|s| ["up", "down"].contains(s)).ok_or("Scroll up or down.")?);
+                if let Some(index) = args.get("index") {
+                    message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
+                }
+            }
             if name == "mac_act" {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
                 message["index"] = json!(args["index"].as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
@@ -73,16 +94,21 @@ pub fn only_reads(name: &str) -> bool {
 }
 
 pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
-    dispatch(app, name, args, false).await
+    dispatch(app, name, args, false, None).await
+}
+
+/// The same, for a program on this Mac whose process Eavesy could look up.
+pub async fn browser_for(app: &AppHandle, name: &str, args: &Value, agent: Option<String>) -> Result<Value, String> {
+    dispatch(app, name, args, false, agent).await
 }
 
 pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
-    dispatch(app, name, args, true).await
+    dispatch(app, name, args, true, None).await
 }
 
-async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool) -> Result<Value, String> {
+async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool, agent: Option<String>) -> Result<Value, String> {
     let id = Uuid::new_v4();
-    let line = request(name, args, id, assistant)?;
+    let line = request(name, args, id, assistant, agent.as_deref())?;
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -255,37 +281,52 @@ mod tests {
     fn scoped_page_requests_cannot_forward_raw_commands() {
         let id = Uuid::new_v4();
         let args = json!({"job":id,"revision":id,"index":1,"value":"search","script":"ignored"});
-        let line = request("browser_act",&args,id,false).unwrap();
+        let line = request("browser_act",&args,id,false, None).unwrap();
         assert!(!line.contains("ignored"));
         for args in [json!({"job":id,"index":0}),json!({"job":id,"revision":id,"index":40})] {
-            assert!(request("browser_act",&args,id,false).is_err());
+            assert!(request("browser_act",&args,id,false, None).is_err());
         }
-        assert!(request("browser_wait",&json!({"job":id}),id,false).is_err());
-        assert!(request("browser_wait",&json!({"job":id,"after":"finished"}),id,false).is_ok());
+        assert!(request("browser_wait",&json!({"job":id}),id,false, None).is_err());
+        assert!(request("browser_wait",&json!({"job":id,"after":"finished"}),id,false, None).is_ok());
     }
 
     #[test]
     fn app_requests_carry_only_what_they_need() {
         let id = Uuid::new_v4();
         let asks = json!({"app":" Linear ","goal":"Read my open issues","access":"use","approve":true});
-        let message: Value = serde_json::from_str(&request("mac_propose", &asks, id, false).unwrap()).unwrap();
+        let message: Value = serde_json::from_str(&request("mac_propose", &asks, id, false, None).unwrap()).unwrap();
         assert_eq!(message, json!({"request":id,"operation":"mac_propose","app":"Linear","goal":"Read my open issues"}));
         for bad in [json!({"app":"Linear"}), json!({"goal":"Read"}), json!({"app":"","goal":"Read"}), json!({"app":"Linear","goal":"x".repeat(401)})] {
-            assert!(request("mac_propose", &bad, id, false).is_err());
+            assert!(request("mac_propose", &bad, id, false, None).is_err());
         }
         // The tool's limits count characters, so this does too.
-        assert!(request("mac_propose", &json!({"app":"Linear","goal":"é".repeat(400)}), id, false).is_ok());
+        assert!(request("mac_propose", &json!({"app":"Linear","goal":"é".repeat(400)}), id, false, None).is_ok());
         let act = json!({"job":id,"revision":id,"index":3,"approved":true});
-        assert!(!request("mac_act", &act, id, false).unwrap().contains("approved"));
+        assert!(!request("mac_act", &act, id, false, None).unwrap().contains("approved"));
         for bad in [json!({"job":id,"index":3}), json!({"job":id,"revision":id,"index":120}), json!({"job":id,"revision":id,"index":3,"value":""})] {
-            assert!(request("mac_act", &bad, id, false).is_err());
+            assert!(request("mac_act", &bad, id, false, None).is_err());
         }
-        assert!(request("mac_wait", &json!({"job":id}), id, false).is_err());
+        assert!(request("mac_wait", &json!({"job":id}), id, false, None).is_err());
+        // Who's asking comes from its process, never from what it sends.
+        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy"});
+        let sent = |agent| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
+        assert!(sent(None).get("agent").is_none());
+        assert_eq!(sent(Some("Codex in eavesy"))["agent"], "Codex in eavesy");
+        let look = json!({"job":id,"part":2,"find":" Invoices ","menus":false,"access":"use"});
+        let message: Value = serde_json::from_str(&request("mac_look", &look, id, false, None).unwrap()).unwrap();
+        assert_eq!(message, json!({"request":id,"operation":"mac_look","job":id,"part":2,"find":"Invoices","menus":false}));
+        for bad in [json!({"job":id,"part":0}), json!({"job":id,"part":6}), json!({"job":id,"find":" "}), json!({"job":id,"menus":"yes"})] {
+            assert!(request("mac_look", &bad, id, false, None).is_err());
+        }
+        assert!(request("mac_scroll", &json!({"job":id,"revision":id,"direction":"down","index":4}), id, false, None).is_ok());
+        for bad in [json!({"job":id,"direction":"down"}), json!({"job":id,"revision":id,"direction":"left"}), json!({"job":id,"revision":id,"direction":"up","index":120})] {
+            assert!(request("mac_scroll", &bad, id, false, None).is_err());
+        }
         for name in ["mac_status", "mac_look", "mac_stop"] {
-            assert!(request(name, &json!({"job":id}), id, false).is_ok());
+            assert!(request(name, &json!({"job":id}), id, false, None).is_ok());
         }
         for name in ["mac_approve", "mac_allow", "mac_run"] {
-            assert!(request(name, &json!({"job":id}), id, false).is_err());
+            assert!(request(name, &json!({"job":id}), id, false, None).is_err());
         }
         assert!(only_reads("mac_wait") && only_reads("browser_status") && !only_reads("mac_act") && !only_reads("mac_propose"));
     }
@@ -294,22 +335,22 @@ mod tests {
     fn known_operations_cross_the_pipe() {
         let id = Uuid::new_v4();
         let args = json!({"steps": "visit example.org\nshow", "approve":true,"profile":"Work"});
-        let internal = request("browser_propose", &args, id, true).unwrap();
+        let internal = request("browser_propose", &args, id, true, None).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&internal).unwrap()["assistant"], true);
-        let line = request("browser_propose", &args, id, false).unwrap();
+        let line = request("browser_propose", &args, id, false, None).unwrap();
         assert_eq!(line.lines().count(), 1);
         let message: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             message,
             json!({"request":id,"steps":args["steps"],"operation":"browser_propose"})
         );
-        assert!(request("virtual_mac_propose", &args, id, false).is_ok());
-        assert!(request("virtual_mac_status", &json!({"job":id}), id, false).is_ok());
-        assert!(request("virtual_mac_stop", &json!({"job":id}), id, false).is_ok());
-        assert!(request("virtual_mac_run", &args, id, false).is_err());
-        assert!(request("virtual_mac_shutdown", &args, id, false).is_err());
-        assert!(request("browser_approve", &args, id, false).is_err());
-        assert!(request("browser_stop", &args, id, false).is_err());
-        assert!(request("browser_status", &json!({"job":id}), id, false).is_ok());
+        assert!(request("virtual_mac_propose", &args, id, false, None).is_ok());
+        assert!(request("virtual_mac_status", &json!({"job":id}), id, false, None).is_ok());
+        assert!(request("virtual_mac_stop", &json!({"job":id}), id, false, None).is_ok());
+        assert!(request("virtual_mac_run", &args, id, false, None).is_err());
+        assert!(request("virtual_mac_shutdown", &args, id, false, None).is_err());
+        assert!(request("browser_approve", &args, id, false, None).is_err());
+        assert!(request("browser_stop", &args, id, false, None).is_err());
+        assert!(request("browser_status", &json!({"job":id}), id, false, None).is_ok());
     }
 }

@@ -46,6 +46,71 @@ final class MacTaskTests: XCTestCase {
         XCTAssertFalse(MacPolicy.hasPage(nil) || MacPolicy.acts(nil))
     }
 
+    func testAYesForTheTaskCoversTheSameStepOnly() throws {
+        var post = press("Post update")
+        post.place = "linear.app"
+        let allowed: Set = [try XCTUnwrap(MacStanding(post))]
+        XCTAssertTrue(MacStanding.covers(post, in: allowed))
+        XCTAssertFalse(MacStanding.covers(post, in: []))
+        for change in [{ $0.place = "example.com" }, { $0.place = "" }, { $0.menu = "File" }] as [(inout MacControl) -> Void] {
+            var other = post
+            change(&other)
+            XCTAssertFalse(MacStanding.covers(other, in: allowed), other.name)
+        }
+        XCTAssertFalse(MacStanding.covers(press("Post"), in: allowed))
+        // What the agent is told matches what the card will do.
+        var view = MacWindow(title: "Linear")
+        XCTAssertTrue(view.add(post))
+        XCTAssertEqual((view.result(.use)["controls"] as? [[String: Any]])?.first?["needsApproval"] as? Bool, true)
+        XCTAssertNil((view.result(.use, allowed: allowed)["controls"] as? [[String: Any]])?.first?["needsApproval"])
+    }
+
+    func testSomeStepsAskEveryTime() {
+        for control in [press("Delete issue"), press("Allow"), press("Merge pull request"), press("Löschen"), press("削除"), press("OK"), press("Continue…"), press("→"),
+                        press("Next", role: "AXLink", to: "https://example.com/logout"), field("Text field", value: "Keep me")] {
+            XCTAssertEqual(MacPolicy.step(control), .ask, control.label)
+            XCTAssertNil(MacStanding(control), control.label)
+        }
+        // Nothing to say yes to, or never yours to give.
+        for control in [press("Next"), press("Pay now")] { XCTAssertNil(MacStanding(control), control.label) }
+        var lost = press("Save")
+        XCTAssertNotNil(MacStanding(lost))
+        lost.place = MacStanding.unknownPlace
+        XCTAssertNil(MacStanding(lost))
+        XCTAssertNotNil(MacStanding(field("Title", value: "Old")))
+    }
+
+    @MainActor func testAYesBelongsToASite() {
+        XCTAssertEqual(MacTask.site(URL(string: "https://Linear.app/team/1?x=2")), "linear.app")
+        XCTAssertEqual(MacTask.site(URL(string: "http://localhost:3000/a")), "localhost:3000")
+        for other in ["file:///tmp/a.html", "about:blank", "data:text/html,hi"] { XCTAssertEqual(MacTask.site(URL(string: other)), MacStanding.unknownPlace, other) }
+        XCTAssertEqual(MacTask.site(nil), MacStanding.unknownPlace)
+    }
+
+    func testMenuCommandsFollowTheSameRules() {
+        func command(_ label: String) -> MacControl {
+            var control = press(label, role: "AXMenuItem")
+            control.menu = "File"
+            return control
+        }
+        XCTAssertEqual(command("Export…").name, "File → Export…")
+        XCTAssertEqual(MacPolicy.step(command("Export…")), .ask)
+        XCTAssertEqual(MacPolicy.step(command("Zoom In")), .run)
+        XCTAssertNil(MacStanding(command("Delete")))
+    }
+
+    func testReadingFurther() throws {
+        XCTAssertEqual(try MacRange(part: nil, find: nil, menus: nil), .first)
+        for part in [0, 6] { XCTAssertThrowsError(try MacRange(part: part, find: nil, menus: nil)) }
+        XCTAssertThrowsError(try MacRange(part: nil, find: " \u{200b} ", menus: nil))
+        let range = try MacRange(part: nil, find: "cafe", menus: nil)
+        XCTAssertTrue(range.wants("Order", "Le Café"))
+        XCTAssertFalse(range.wants("Order", ""))
+        XCTAssertTrue(MacRange.first.wants("anything"))
+        XCTAssertNil(MacWindow(title: "A").result(.use)["part"])
+        XCTAssertEqual(MacWindow(title: "A", part: 2).result(.use)["part"] as? Int, 2)
+    }
+
     func testSecretsAndHiddenText() {
         for label in ["Password", "API key", "Enter your one-time code", "CVV", "PIN"] { XCTAssertTrue(MacPolicy.isSecret(label), label) }
         for label in ["Spinning", "Title", "Shipping"] { XCTAssertFalse(MacPolicy.isSecret(label), label) }
@@ -100,6 +165,8 @@ final class MacTaskTests: XCTestCase {
         XCTAssertThrowsError(try MacTask(app: "Calculator", goal: " \n", id: UUID()))
         let task = try MacTask(app: "calculator", goal: "Add\u{202e} two\nnumbers", id: UUID())
         XCTAssertEqual(task.name, "Calculator")
+        XCTAssertEqual(task.agent, "A local agent")
+        XCTAssertEqual(try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: "Codex in\u{202e} site").agent, "Codex in site")
         XCTAssertEqual(task.goal, "Add two numbers")
         XCTAssertEqual(task.status, "awaiting_user")
         XCTAssertTrue(task.needsYou)
@@ -107,6 +174,7 @@ final class MacTaskTests: XCTestCase {
         let act = BridgeRequest(request: UUID(), operation: "mac_act", steps: nil, job: task.id, assistant: nil, revision: UUID(), index: 0)
         XCTAssertThrowsError(try task.act(act))
         XCTAssertThrowsError(try task.refresh())
+        XCTAssertThrowsError(try task.scroll(act))
         XCTAssertEqual(task.state, .proposed)
         var how: String?
         task.onEnd = { how = $0 }
