@@ -1,6 +1,6 @@
-//! Which of Eavesy's own windows you were in before a panel (search, the
-//! clipboard, the overview, the reply card) took the keyboard, so closing it
-//! sends you back there instead of to the app behind.
+//! Which of Eavesy's own windows you were in before a panel took the keyboard
+//! (search, the clipboard, the overview, the reply card, the pill's transcript
+//! box), so closing it sends you back there instead of to the app behind.
 //!
 //! A window being open isn't enough: it can sit beside the app you're in.
 
