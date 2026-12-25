@@ -64,7 +64,12 @@ export function RequestCard({ id, sessionId, agent, app, request, draft, sendabl
       .finally(() => setBusy(false));
   };
   // Bring the app forward while the card still knows which one it is, then let go of the request.
-  const answerThere = () => void invoke('agents_open', { id }).catch(() => {}).then(() => invoke('agents_dismiss', { id }));
+  const answerThere = () => {
+    setError(null);
+    void invoke('agents_open', { id })
+      .then(() => invoke('agents_dismiss', { id }))
+      .catch((reason: unknown) => setError(errMsg(reason, `Couldn’t open ${app}.`)));
+  };
   const aside = (
     <>
       {agent === 'Codex' ? (

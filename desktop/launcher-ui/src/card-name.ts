@@ -41,6 +41,7 @@ export function repeatsCard(line: string, item: { name: string; summary: string 
   const intro = line.startsWith(said) ? '' : /^\d+ sessions need you\. First, /.exec(line)?.[0];
   if (intro === undefined || !line.startsWith(said, intro.length)) return false;
   const rest = line.slice(intro.length + said.length).replace(/^\./, '').trim();
-  if (!rest || item.request?.questions.length) return true;
+  // A question's choices are on the card. A suggested answer isn't always.
+  if (!rest || (item.request?.questions.length && !rest.includes("I'd say: "))) return true;
   return replies && !!item.suggestion && rest === `I'd say: ${plain(item.suggestion)}. Send that?`;
 }
