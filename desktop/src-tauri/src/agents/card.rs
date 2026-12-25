@@ -98,6 +98,7 @@ pub fn show(app: &AppHandle) {
         match window.to_panel() {
             Ok(panel) => {
                 panel.set_style_mask(NONACTIVATING_PANEL);
+                stay_in_background(&panel);
                 panel.set_level(CARD_LEVEL);
                 panel.set_collection_behaviour(
                     NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces
@@ -113,6 +114,24 @@ pub fn show(app: &AppHandle) {
             }
         }
     });
+}
+
+/// Makes a click on the card leave the app you're in at the front. AppKit tells
+/// the window server that a panel doesn't activate its app only while creating
+/// it, and Tauri's window becomes a panel after that, so this says it again
+/// (https://philz.blog/nspanel-nonactivating-style-mask-flag/). The method is
+/// private: without it, a click brings Eavesy forward and everything else works.
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+fn stay_in_background(panel: &tauri_nspanel::raw_nspanel::RawNSPanel) {
+    use tauri_nspanel::cocoa::base::{BOOL, YES};
+    use tauri_nspanel::objc::{msg_send, sel, sel_impl};
+    unsafe {
+        let known: BOOL = msg_send![panel, respondsToSelector: sel!(_setPreventsActivation:)];
+        if known == YES {
+            let _: () = msg_send![panel, _setPreventsActivation: YES];
+        }
+    }
 }
 
 /// Fits the card to what it drew; its top edge stays put.

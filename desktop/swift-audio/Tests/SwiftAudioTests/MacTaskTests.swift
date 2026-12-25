@@ -114,4 +114,14 @@ final class MacTaskTests: XCTestCase {
         task.end("again")
         XCTAssertEqual(how, "declined")
     }
+
+    @MainActor func testItsCardKeepsClearOfTheOthers() {
+        let area = NSRect(x: 0, y: 0, width: 1000, height: 800), size = NSSize(width: 380, height: 200)
+        XCTAssertEqual(MacPrompt.origin(for: size, in: area, around: []), NSPoint(x: 604, y: 584))
+        // Under a card that's already there, and not moved by one elsewhere.
+        let card = NSRect(x: 604, y: 484, width: 380, height: 300)
+        XCTAssertEqual(MacPrompt.origin(for: size, in: area, around: [card, NSRect(x: 300, y: 0, width: 200, height: 40)]), NSPoint(x: 604, y: 280))
+        // Beside one that leaves no room below.
+        XCTAssertEqual(MacPrompt.origin(for: size, in: area, around: [NSRect(x: 604, y: 100, width: 380, height: 684)]), NSPoint(x: 220, y: 584))
+    }
 }
