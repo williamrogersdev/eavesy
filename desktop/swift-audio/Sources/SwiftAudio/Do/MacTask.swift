@@ -128,8 +128,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     func allow(_ access: MacAccess) {
         guard state == .proposed else { return }
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            note = "Turn on Eavesy in System Settings → Privacy & Security → Accessibility, then choose again."
+            MacBlock.askForAccess()
+            note = "Turn on Eavesy in \(MacBlock.place), then choose again."
             return
         }
         onAllow?()

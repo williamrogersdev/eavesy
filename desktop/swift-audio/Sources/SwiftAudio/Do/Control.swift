@@ -309,8 +309,8 @@ private struct Screen {
 
     private func requireAccess() throws {
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            throw DoError("Enable Eavesy in System Settings → Privacy & Security → Accessibility, then retry.")
+            MacBlock.askForAccess()
+            throw DoError("Enable Eavesy in \(MacBlock.place), then retry.")
         }
     }
 

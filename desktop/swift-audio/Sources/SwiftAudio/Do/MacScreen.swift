@@ -218,7 +218,21 @@ enum MacBlock {
         return AXUIElementCopyAttributeValue(root, "AXRole" as CFString, &role) == .apiDisabled
     }
 
+    /// Where Accessibility access is given. macOS 27.3 renamed it.
+    static var place: String {
+        if #available(macOS 27.3, *) { return "System Settings → Privacy & Security → System & App Protection Override" }
+        return "System Settings → Privacy & Security → Accessibility"
+    }
+
+    /// macOS 27.3 no longer shows its own prompt, so there the list opens instead.
+    @MainActor static func askForAccess() {
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        if #available(macOS 27.3, *), let list = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(list)
+        }
+    }
+
     static func error(_ name: String) -> DoError {
-        DoError("macOS isn't letting Eavesy use \(name). To allow it, open System Settings → Privacy & Security → System & App Protection Override, then add \(name) under Eavesy.")
+        DoError("macOS isn't letting Eavesy use \(name). To allow it, open \(place), then add \(name) under Eavesy.")
     }
 }
