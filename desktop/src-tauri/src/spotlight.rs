@@ -255,6 +255,7 @@ fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let was_visible = is_visible(app);
     if !was_visible {
         place(app, &window);
+        crate::came_from::note(app);
     }
     imp::show(app, &window);
     crate::app_menu::activate();
@@ -267,10 +268,10 @@ fn hide_on_main(app: &AppHandle, restore_focus: bool) {
         return;
     }
     crate::frame::remember(app, LABEL);
-    imp::hide(app);
-    if restore_focus && !crate::panel::is_visible(app) && !crate::clipboard::is_visible(app) {
-        crate::app_menu::return_focus();
-    }
+    let returns = restore_focus
+        && !crate::clipboard::is_visible(app)
+        && !crate::came_from::keeps_keyboard(app, LABEL);
+    crate::came_from::close(app, returns, imp::hide);
 }
 
 fn hide_spotlight_nonblocking(app: &AppHandle, restore_focus: bool) {

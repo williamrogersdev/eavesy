@@ -498,6 +498,9 @@ fn present(app: &AppHandle, window: &tauri::WebviewWindow) {
         Some((x, y, _low)) => { let _ = window.place((x, y, WIDTH, height), true); }
         None => { let _ = window.fit(WIDTH, height); }
     }
+    if !is_visible(app) {
+        crate::came_from::note(app);
+    }
     imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "overview:opened", ());
@@ -508,10 +511,10 @@ fn hide_on_main(app: &AppHandle, return_focus: bool) {
     if !is_visible(app) {
         return;
     }
-    imp::hide(app);
-    if return_focus && !crate::panel::is_visible(app) && !crate::clipboard::is_visible(app) {
-        crate::app_menu::return_focus();
-    }
+    let returns = return_focus
+        && !crate::clipboard::is_visible(app)
+        && !crate::came_from::keeps_keyboard(app, LABEL);
+    crate::came_from::close(app, returns, imp::hide);
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {

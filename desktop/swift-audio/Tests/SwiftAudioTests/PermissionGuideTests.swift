@@ -53,11 +53,33 @@ final class PermissionGuideTests: XCTestCase {
         XCTAssertEqual(origin, CGPoint(x: visible.maxX - card.width - 12, y: visible.minY + 12))
     }
 
-    func testStaysOnScreenBesideANarrowSettingsWindowAtTheLeftEdge() {
+    func testTakesTheFarCornerWhenThereIsNoRoomBesideSettings() {
         let settings = CGRect(x: 0, y: 0, width: 250, height: 944)
         let narrowVisible = CGRect(x: 0, y: 0, width: 600, height: 944)
         let origin = PermissionGuide.origin(card: card, settings: settings, visible: narrowVisible)
-        XCTAssertEqual(origin, CGPoint(x: 12, y: 12))
+        XCTAssertEqual(origin, CGPoint(x: 600 - card.width - 12, y: 12))
+    }
+
+    func testGoesToTheLeftWhenSettingsIsAtTheRightEdge() {
+        let settings = CGRect(x: 800, y: 40, width: 700, height: 860)
+        let origin = PermissionGuide.origin(card: card, settings: settings, visible: visible)
+        XCTAssertEqual(origin, CGPoint(x: settings.minX - 12 - card.width, y: settings.minY))
+    }
+
+    func testStaysOnScreenBesideAWindowNearTheTop() {
+        let short = CGRect(x: 0, y: 0, width: 1024, height: 400)
+        let settings = CGRect(x: 0, y: 200, width: 500, height: 200)
+        let origin = PermissionGuide.origin(card: CGSize(width: 340, height: 260), settings: settings, visible: short)
+        XCTAssertEqual(origin, CGPoint(x: 512, y: 128))
+    }
+
+    func testKeepsClearOfASheetsButtonsOnASmallScreen() {
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 743)
+        let sheet = CGRect(x: 287, y: 30, width: 450, height: 420)
+        let steps = CGSize(width: 340, height: 260)
+        let card = CGRect(origin: PermissionGuide.origin(card: steps, settings: sheet, visible: small), size: steps)
+        XCTAssertTrue(card.intersection(sheet).isEmpty)
+        XCTAssertTrue(small.contains(card))
     }
 
     func testConvertsCoreGraphicsBoundsToCocoa() {

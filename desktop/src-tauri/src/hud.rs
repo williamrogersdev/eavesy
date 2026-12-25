@@ -1357,7 +1357,9 @@ const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 /// Editing opts into app activation so AppKit routes the Edit menu shortcuts
 /// to WKWebView. Merely showing a completed dictation remains passive.
 pub fn focus_editor_on_main(app: &AppHandle) {
-    EDITOR_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    if !EDITOR_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        crate::came_from::note(app);
+    }
     crate::app_menu::activate();
     imp::focus_editor(app);
 }
@@ -1390,8 +1392,8 @@ pub fn editor_settling() -> bool {
 }
 
 fn release_editor_on_main(app: &AppHandle) {
-    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) {
-        crate::app_menu::return_focus();
+    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::came_from::keeps_keyboard(app, "hud") {
+        crate::app_menu::return_focus(app);
         mark_released();
     }
 }

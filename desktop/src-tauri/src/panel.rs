@@ -347,7 +347,10 @@ mod imp {
             .get_webview_panel("main")
             .map_err(|e| format!("panel not found: {e:?}"))?;
         let was_visible = panel.is_visible();
-        if !was_visible { set_alpha(window, 0.0, false); }
+        if !was_visible {
+            crate::came_from::note(app);
+            set_alpha(window, 0.0, false);
+        }
         crate::key_window::take();
         panel.show();
         panel.make_key_window();
@@ -391,10 +394,12 @@ mod imp {
             .map_err(|e| format!("panel not found: {e:?}"))?;
         super::remember_size(app);
         crate::hud::collapse_from_panel_on_main(app);
+        // Asked first: once this window is gone, macOS may pick any other.
+        let stays = crate::came_from::keeps_keyboard(app, "main");
         panel.order_out(None);
         // The clipboard panel taking the keyboard closes this one: it keeps the focus.
-        if !crate::clipboard::is_visible(app) {
-            crate::app_menu::return_focus();
+        if !stays && !crate::clipboard::is_visible(app) {
+            crate::app_menu::return_focus(app);
         }
         Ok(())
     }
