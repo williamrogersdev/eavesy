@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ESLint } from 'eslint';
@@ -9,6 +9,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const folder = path.join(root, 'src', `lint-parity-${randomUUID()}`);
 const jsFile = path.join(root, `lint-parity-${randomUUID()}.cjs`);
 const original = new ESLint({ cwd: root, overrideConfigFile: 'eslint.config.mjs' });
+// Finds the files the reference configuration selects. Selection comes from the
+// file patterns and ignores, so the rules and type programs stay off here.
+const lister = new ESLint({ cwd: root, overrideConfigFile: 'eslint.config.mjs', ruleFilter: () => false, overrideConfig: [{ languageOptions: { parserOptions: { projectService: false } } }] });
 const residualLint = new ESLint({ cwd: root, overrideConfigFile: 'eslint.oxlint.config.mjs' });
 const config = JSON.parse(readFileSync(path.join(root, '.oxlintrc.json'), 'utf8'));
 const ruleMap = JSON.parse(readFileSync(path.join(root, 'lint-rule-map.json'), 'utf8'));
@@ -40,7 +43,7 @@ for (let i = 0; i < config.overrides.length; i++) {
 
 // Every enabled ESLint rule must remain enabled with the same options in
 // either the native configuration or the residual ESLint pass, for every file.
-const referenceFiles = await original.lintFiles('.');
+const referenceFiles = await lister.lintFiles('.');
 const listing = spawnSync(path.join(root, 'node_modules/.bin/oxlint'), ['--disable-nested-config', '--debug', 'files', '.'], { cwd: root, encoding: 'utf8', timeout: 120_000 });
 if (listing.error || listing.status !== 0) throw new Error(`Oxlint file listing failed: ${listing.error?.message ?? listing.stderr}`);
 const nativeFiles = new Set(listing.stdout.trim().split(/\r?\n/).map((file) => path.resolve(root, file)));
@@ -129,29 +132,46 @@ module.exports = 1;
 ];
 
 function run(binary, args) {
-  const result = spawnSync(binary === 'bun' ? process.execPath : path.join(root, 'node_modules/.bin', binary), args, { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 20 * 1024 * 1024 });
-  if (result.error || result.signal || result.status === null || result.status > 1) throw new Error(`${binary}: ${result.error?.message ?? result.stderr ?? result.stdout}`);
-  return JSON.parse(result.stdout);
+  const command = binary === 'bun' ? process.execPath : path.join(root, 'node_modules/.bin', binary);
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 20 * 1024 * 1024 }, (error, stdout, stderr) => {
+      // Exit 1 means the linter ran and found problems, which most cases expect.
+      if (error && error.code !== 1) return reject(new Error(`${binary}: ${stderr || error.message}`));
+      try { resolve(JSON.parse(stdout)); }
+      catch { reject(new Error(`${binary} did not return JSON: ${stderr || stdout}`)); }
+    });
+  });
 }
-function eslintCodes(output) {
-  return output.flatMap((file) => file.messages.map((message) => message.fatal ? 'fatal' : message.ruleId ?? (message.message.startsWith('Unused eslint-disable directive') ? 'unused-disable' : 'unmapped-null-rule')));
+function eslintCodes(output, filePath, label) {
+  const files = output.filter((result) => result.filePath === filePath);
+  if (files.length !== 1) throw new Error(`${label}: expected one result, received ${files.length}`);
+  return files.flatMap((file) => file.messages.map((message) => message.fatal ? 'fatal' : message.ruleId ?? (message.message.startsWith('Unused eslint-disable directive') ? 'unused-disable' : 'unmapped-null-rule')));
 }
 function equal(actual, expected, label) {
   const normalize = (values) => JSON.stringify([...new Set(values)].sort());
   if (normalize(actual) !== normalize(expected)) throw new Error(`${label}: expected ${normalize(expected)}, received ${normalize(actual)}`);
 }
 
+const probes = [...cases, [jsFile, 'module.exports = undeclaredLintProbe;\n', ['no-undef']]]
+  .map(([name, source, expected]) => ({ name, source, expected, file: path.resolve(folder, name) }));
+const probeFiles = probes.map(({ file }) => file);
 mkdirSync(folder);
 try {
-  for (const [name, source, expected] of [...cases, [jsFile, 'module.exports = undeclaredLintProbe;\n', ['no-undef']]]) {
-    const file = path.isAbsolute(name) ? name : path.join(folder, name);
-    writeFileSync(file, source);
-    const baseline = eslintCodes(run('eslint', ['--config', 'eslint.config.mjs', '--format', 'json', file]));
-    const combined = eslintCodes(run('bun', ['scripts/lint.mjs', '--json', file]));
-    equal(baseline, expected, `${name}: ESLint contract`);
-    equal(combined, expected, `${name}: combined lint`);
+  for (const { file, source } of probes) writeFileSync(file, source);
+  // Starting a linter costs seconds and linting a probe costs milliseconds, so
+  // each linter starts once with every probe. Results are still compared per
+  // file. allSettled: both must be done reading before the probes are removed.
+  const [reference, migrated] = (await Promise.allSettled([
+    run('eslint', ['--config', 'eslint.config.mjs', '--format', 'json', ...probeFiles]),
+    run('bun', ['scripts/lint.mjs', '--json', ...probeFiles]),
+  ])).map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
+  for (const { name, file, expected } of probes) {
+    equal(eslintCodes(reference, file, `${name}: ESLint contract`), expected, `${name}: ESLint contract`);
+    equal(eslintCodes(migrated, file, `${name}: combined lint`), expected, `${name}: combined lint`);
     console.log(`${name}: preserved ${expected.join(', ') || 'valid suppression'}`);
-    rmSync(file);
   }
 } finally {
   rmSync(folder, { recursive: true, force: true });
