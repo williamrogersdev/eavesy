@@ -2,8 +2,8 @@ import XCTest
 @testable import SwiftAudio
 
 final class MacTaskTests: XCTestCase {
-    private func press(_ label: String, role: String = "AXButton", subrole: String = "", value: String = "") -> MacControl {
-        MacControl(kind: .press, role: role, subrole: subrole, label: label, value: value)
+    private func press(_ label: String, role: String = "AXButton", subrole: String = "", value: String = "", opensPage: Bool = false) -> MacControl {
+        MacControl(kind: .press, role: role, subrole: subrole, label: label, value: value, opensPage: opensPage)
     }
 
     private func field(_ label: String, value: String = "", subrole: String = "") -> MacControl {
@@ -23,19 +23,23 @@ final class MacTaskTests: XCTestCase {
     }
 
     func testOnlyMovingAroundRunsByItself() {
-        for control in [press("Next"), press("Issues", role: "AXLink"), press("Settings", role: "AXRadioButton", subrole: "AXTabButton"),
+        for control in [press("Next"), press("Issues", role: "AXLink", opensPage: true), press("Next", role: "AXLink"), press("Settings", role: "AXRadioButton", subrole: "AXTabButton"),
                         press("Status", role: "AXPopUpButton"), field("Title"), field("Search", value: "old", subrole: "AXSearchField")] {
             XCTAssertEqual(MacPolicy.step(control), .run, control.label)
         }
         // A button Eavesy doesn't know, in any language, is yours to approve.
-        for control in [press("Send"), press("Löschen"), press("Frobnicate"), press("Delete project", role: "AXLink"), press("Log out", role: "AXLink"),
+        for control in [press("Send"), press("Löschen"), press("Frobnicate"), press("Delete project", role: "AXLink", opensPage: true), press("Log out", role: "AXLink", opensPage: true),
+                        press("Issues", role: "AXLink"), press("Abmelden", role: "AXLink", opensPage: true), press("ログアウト", role: "AXLink", opensPage: true),
                         press("Allow"), press("Emails", role: "AXCheckBox", value: "off"), press("Done", role: "AXMenuItem"), field("Title", value: "Keep me")] {
             XCTAssertEqual(MacPolicy.step(control), .ask, control.label)
         }
-        for control in [press("Pay now"), press("Buy"), press("Checkout", role: "AXLink"), press("Place your order")] {
+        for control in [press("Pay now"), press("Buy"), press("Checkout", role: "AXLink", opensPage: true), press("Jetzt kaufen", role: "AXLink", opensPage: true), press("Place your order")] {
             XCTAssertEqual(MacPolicy.step(control), .never, control.label)
         }
-        XCTAssertEqual(MacPolicy.step(press("Payments", role: "AXLink")), .run)
+        XCTAssertEqual(MacPolicy.step(press("Payments", role: "AXLink", opensPage: true)), .run)
+        for page in ["https://linear.app/issues", "http://localhost:3000/#/settings"] { XCTAssertTrue(MacPolicy.opensPage(URL(string: page)), page) }
+        for other in ["https://example.com/list#", "javascript:void(0)", "mailto:a@example.com"] { XCTAssertFalse(MacPolicy.opensPage(URL(string: other)), other) }
+        XCTAssertFalse(MacPolicy.opensPage(nil))
     }
 
     func testSecretsAndHiddenText() {
@@ -67,6 +71,11 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNil(rows[1]["needsApproval"])
         XCTAssertEqual(rows[2]["personOnly"] as? Bool, true)
         XCTAssertNil(view.result(.look)["controls"])
+
+        XCTAssertFalse(view.add(field("Token", value: "hunter2", subrole: "AXSecureTextField")))
+        XCTAssertFalse(view.add(field("API key", value: "hunter2")))
+        XCTAssertTrue(view.add(press("Forgot password?", role: "AXLink", opensPage: true)))
+        XCTAssertFalse(String(describing: view.result(.use)).contains("hunter2"))
     }
 
     func testAViewStaysSmall() {

@@ -14,6 +14,9 @@ struct MacControl: Equatable {
     let subrole: String
     let label: String
     let value: String
+    /// A link with an address of its own. One without runs whatever the page
+    /// wired to it, so it counts as a button.
+    var opensPage = false
 }
 
 enum MacStep: Equatable {
@@ -52,14 +55,15 @@ enum MacPolicy {
     }
 
     static func step(_ control: MacControl) -> MacStep {
-        if matches(control.label, paying) { return .never }
+        if matches(control.label, paying) || matches(control.label, payingElsewhere) { return .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
             return control.value.isEmpty || control.subrole == "AXSearchField" ? .run : .ask
         }
-        if matches(control.label, committing) { return .ask }
+        if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
         switch (control.role, control.subrole) {
-        case ("AXLink", _), ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
+        case ("AXLink", _): return control.opensPage || navigating.contains(control.label.lowercased()) ? .run : .ask
+        case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
         default: return navigating.contains(control.label.lowercased()) ? .run : .ask
         }
     }
@@ -69,6 +73,9 @@ enum MacPolicy {
 
     private static let paying = #"\b(pay|pay now|buy|purchase|check ?out|place (your )?order|donate)\b"#
     private static let committing = #"\b(delete|remove|erase|discard|trash|archive|log ?out|sign ?out|send|submit|publish|post|share|invite|confirm|accept|agree|approve|allow|authori[sz]e|grant|enable|disable|install|uninstall|save|apply|merge|deploy|transfer|subscribe|unsubscribe|revoke|reset|restore|cancel (plan|subscription|order))\b"#
+    // The same in other languages, for links. An unknown button asks in any of them.
+    private static let payingElsewhere = #"\b(kaufen|bezahlen|zahlungspflichtig|zur kasse|acheter|passer (la )?commande|comprar|pagar|finalizar compra|acquista|paga ora|kopen|betalen|afrekenen)\b|購入|支払|注文を確定|购买|支付|付款|结账|구매|결제"#
+    private static let committingElsewhere = #"\b(löschen|entfernen|senden|abschicken|abmelden|ausloggen|speichern|bestätigen|veröffentlichen|supprimer|envoyer|payer|publier|enregistrer|déconnecter|déconnexion|confirmer|eliminar|borrar|enviar|publicar|guardar|cerrar sesión|confirmar|excluir|apagar|salvar|sair|elimina|invia|pubblica|salva|esci|conferma|verwijderen|verzenden|opslaan|uitloggen|afmelden)\b|削除|送信|保存|公開|ログアウト|删除|发送|发布|退出|삭제|보내기|저장|로그아웃"#
     private static let secret = #"password|passcode|passphrase|\bpin\b|credit|card number|cvv|cvc|security code|verification code|one.time|\botp\b|2fa|secret|private key|api.?key|access.?token|recovery code"#
     private static let navigating: Set<String> = [
         "back", "forward", "go back", "go forward", "next", "previous", "home", "up", "reload", "refresh", "reload this page",
@@ -76,6 +83,12 @@ enum MacPolicy {
         "show sidebar", "hide sidebar", "toggle sidebar", "show more", "show less", "see more", "see all", "view all", "load more", "more",
         "expand", "collapse", "expand all", "collapse all", "search", "find", "filter", "sort", "zoom in", "zoom out", "details", "menu",
     ]
+
+    /// Whether following a link only opens what's at its address.
+    static func opensPage(_ url: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return !url.absoluteString.hasSuffix("#")
+    }
 
     private static func matches(_ text: String, _ pattern: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
@@ -122,6 +135,8 @@ struct MacWindow {
 
     /// Whether it was added, so the caller can keep its element at the same index.
     mutating func add(_ control: MacControl) -> Bool {
+        // The scan skips these too. A secret field never gets a place in a view.
+        guard control.kind != .fill || !(control.subrole == "AXSecureTextField" || MacPolicy.isSecret(control.label)) else { return false }
         guard controls.count < Self.maxControls else { cut = true; return false }
         guard fits(control.label.utf8.count + control.value.utf8.count + 120) else { return false }
         controls.append(control)
@@ -139,7 +154,7 @@ struct MacWindow {
         case (.press, .some): throw DoError("Only fill controls take a value.")
         case (.fill, .none): throw DoError("Supply the text to type.")
         case (.fill, .some(let value)):
-            guard value.utf8.count <= 2000, !value.isEmpty, !MacPolicy.isSecret(control.label) else { throw DoError("Supply up to 2,000 bytes of text without secrets.") }
+            guard value.unicodeScalars.count <= 2000, !value.isEmpty, !MacPolicy.isSecret(control.label) else { throw DoError("Supply up to 2,000 characters of text without secrets.") }
             // What you approve on the card has to be what gets typed.
             guard !value.unicodeScalars.contains(where: { ($0 != "\n" && CharacterSet.controlCharacters.contains($0)) || $0.properties.isBidiControl }) else {
                 throw DoError("Use plain text.")

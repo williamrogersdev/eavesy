@@ -25,8 +25,8 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
         }
         "mac_propose" => {
             for (key, limit) in [("app", 100), ("goal", 400)] {
-                let text = args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= limit);
-                message[key] = json!(text.ok_or_else(|| format!("Provide {key}, up to {limit} bytes."))?);
+                let text = args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= limit);
+                message[key] = json!(text.ok_or_else(|| format!("Provide {key}, up to {limit} characters."))?);
             }
         }
         "mac_status" | "mac_wait" | "mac_look" | "mac_act" | "mac_stop" => {
@@ -36,7 +36,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
                 message["index"] = json!(args["index"].as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 if args.get("value").is_some() {
-                    message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.len() <= 2000).ok_or("Invalid text.")?);
+                    message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Invalid text.")?);
                 }
             }
             if name == "mac_wait" {
@@ -268,6 +268,8 @@ mod tests {
         for bad in [json!({"app":"Linear"}), json!({"goal":"Read"}), json!({"app":"","goal":"Read"}), json!({"app":"Linear","goal":"x".repeat(401)})] {
             assert!(request("mac_propose", &bad, id, false).is_err());
         }
+        // The tool's limits count characters, so this does too.
+        assert!(request("mac_propose", &json!({"app":"Linear","goal":"é".repeat(400)}), id, false).is_ok());
         let act = json!({"job":id,"revision":id,"index":3,"approved":true});
         assert!(!request("mac_act", &act, id, false).unwrap().contains("approved"));
         for bad in [json!({"job":id,"index":3}), json!({"job":id,"revision":id,"index":120}), json!({"job":id,"revision":id,"index":3,"value":""})] {

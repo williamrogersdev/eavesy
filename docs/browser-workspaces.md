@@ -62,8 +62,8 @@ Your choice covers that app and that task. It ends when the agent finishes, when
 
 | Step | What happens |
 | --- | --- |
-| Follow a link, switch tabs, open a menu, go back, type in an empty field | It goes ahead |
-| Any other button, or replacing text that's already there | You say yes to that one step |
+| Follow a link to another page, switch tabs, open a menu, go back, type in an empty field | It goes ahead |
+| Any other button, a link that acts as one, or replacing text that's already there | You say yes to that one step |
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
 | Pay, buy, check out | Never. You do it yourself |
 

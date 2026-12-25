@@ -55,7 +55,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     init(app wanted: String, goal: String, id: UUID) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
-        guard !shown.isEmpty, goal.utf8.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 bytes.") }
+        guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
         let bundle = Bundle(url: url)?.bundleIdentifier
         if let refusal = MacPolicy.refusal(bundle: bundle) { throw DoError(refusal) }
@@ -279,7 +279,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard !label.isEmpty else { return nil }
         // A checkbox's value is a number, a pop-up's is its choice.
         let value = (attribute(node, "AXValue") as? NSNumber).map { $0.intValue == 0 ? "off" : "on" } ?? string(node, "AXValue")
-        return MacControl(kind: .press, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(value, limit: 100))
+        return MacControl(kind: .press, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(value, limit: 100),
+                          opensPage: role == "AXLink" && MacPolicy.opensPage(attribute(node, "AXURL") as? URL))
     }
 
     private static let pressable: Set<String> = [
