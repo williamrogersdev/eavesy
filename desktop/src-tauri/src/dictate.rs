@@ -331,6 +331,7 @@ fn start(app: &AppHandle, pressed_at: Instant, for_eavesy: bool, can_hold: bool)
             }
             if let Some(claim) = answering {
                 crate::agents::answer_with(&session.session_id, claim);
+                crate::agents::listening(app, claim);
                 // Say so on the pill: these words go to the card, not the app in front.
                 use tauri::Emitter;
                 let _ = app.emit(

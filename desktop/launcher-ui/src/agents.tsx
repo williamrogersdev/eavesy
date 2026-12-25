@@ -1,10 +1,10 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { RotateCcw, SquareArrowOutUpRight, Volume2 } from 'lucide-react';
-import { ON_LINUX } from '@/lib/launcher/platform';
+import { MoreHorizontal, Volume2, X } from 'lucide-react';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
-import { cardField, giveKeysBack, leftWindow, startedTyping } from './card-keys';
+import { Field, Row, Rows, useArmed } from './bar';
+import { giveKeysBack, leftWindow } from './card-keys';
 import { nameOf, repeatsCard, titleOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
@@ -56,10 +56,16 @@ interface Saying {
   pending: boolean;
 }
 
-interface State { items: Item[]; saying: Saying | null }
+interface State {
+  items: Item[];
+  saying: Saying | null;
+  /** The item you're answering out loud: the mic is open. */
+  listening?: number | null;
+}
 
 const preview = !(window as unknown as { __TAURI__?: unknown }).__TAURI__;
-const NO_ORIGIN: Origin = { cwd: null, branch: null, app: null };
+/** Other sessions listed at once. */
+const MOST_OTHERS = 5;
 const PREVIEW: State = preview ? {
   items: [
     { id: 1, session_id: 'a', name: 'eavesy', kind: 'question', summary: 'wants to know whether to ship the HUD fix behind a flag', suggestion: 'No flag. Ship it and open a PR.', message: 'The HUD fix is ready and tests pass. Should I put it behind a flag or ship it directly?', held: true, draft: null, typing: false, declined: false, origin: { cwd: '~/Developer/eavesy/.claude/worktrees/fix-hud-0971e9', branch: 'claude/fix-hud-0971e9', app: 'iTerm' } },
@@ -69,14 +75,17 @@ const PREVIEW: State = preview ? {
   ],
   saying: { token: 1, line: '2 sessions need you. First, eavesy: wants to know whether to ship the HUD fix behind a flag. I\'d say: No flag. Ship it and open a PR. Send that?', covers: [1], pending: false },
 } : { items: [], saying: null };
-// `?show=permission|codex|question|questions` previews a request at the front.
+// `?show=permission|codex|question|questions|long|finished` previews what's at the front.
 const SHOW = preview ? new URLSearchParams(location.search).get('show') : null;
-if (SHOW) {
+if (SHOW === 'finished') { PREVIEW.items = PREVIEW.items.slice(2); PREVIEW.saying = null; }
+else if (SHOW) {
   const flag = { question: 'Should the HUD fix go behind a flag?', header: 'Rollout', multiSelect: false, options: [{ label: 'No flag', description: 'Ship it to everyone in the next release' }, { label: 'Behind a flag', description: 'Turn it on for yourself first' }] };
   const areas = { question: 'Which tests should I run?', header: 'Tests', multiSelect: true, options: [{ label: 'Web', description: 'bun test src' }, { label: 'Desktop', description: 'cargo test' }, { label: 'Mobile', description: '' }] };
   const base = { tool: 'AskUserQuestion', detail: '', note: null, cut: false, rules: [], questions: [] };
   const request: Request = SHOW === 'codex'
     ? { ...base, tool: 'Bash', summary: 'wants to run a command outside its sandbox', detail: 'git push origin fix-hud\n\nsandbox_permissions: "require_escalated"', note: 'Push the branch so CI can run?' }
+    : SHOW === 'long'
+    ? { ...base, tool: 'Bash', summary: 'wants to run a command', detail: Array.from({ length: 30 }, (_, line) => `echo "step ${line + 1}" >> build.log`).join('\n'), note: null, rules: [] }
     : SHOW === 'permission'
     ? { ...base, tool: 'Bash', summary: 'wants to run a command', detail: 'bunx wrangler d1 migrations apply eavesy --remote \\\n  && bun run deploy', note: 'Apply the pending migrations and deploy', rules: ['Bash(bunx wrangler d1 migrations apply *) in this project'] }
     : { ...base, summary: flag.question, questions: SHOW === 'questions' ? [flag, areas] : [flag] };
@@ -84,45 +93,38 @@ if (SHOW) {
   PREVIEW.items[0] = { ...PREVIEW.items[0], kind: request.questions.length ? 'question' : 'approval', summary: request.summary, suggestion: null, message: null, request, origin: { ...PREVIEW.items[0].origin, agent: SHOW === 'codex' ? 'codex' : 'claude' } };
   PREVIEW.saying = { token: 1, line, covers: [1], pending: false };
 }
-// The real card floats over any app; preview it over a dark desktop so a card
-// that forgot its own background shows up here too.
-if (preview) document.body.style.background = new URLSearchParams(location.search).get('bg') ?? '#2b2f36';
+// The real bar floats over any app; preview it over a desktop so a bar that
+// forgot its own background shows up here too.
+if (preview) document.body.style.background = new URLSearchParams(location.search).get('bg') ?? '#8fb0c4';
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
 
-/** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
-const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
+/** What the field starts from: what you dictated. Eavesy's suggestion is a row of its own. */
+const given = (item: Item | null) => item?.draft ?? '';
 
-/** “claude/fix-hud · iTerm”, after the name. The folder shows only when there's no branch; the tooltip has it all. */
-function Where({ item }: { item: Item }) {
-  const { cwd, branch, app } = item.origin ?? NO_ORIGIN;
-  return (
-    <span className="ag-where" title={[cwd, branch && `on ${branch}`, app && `in ${app}`].filter(Boolean).join(' ') || undefined}>
-      {/* A path is cut from the left, so its end stays: “…/worktrees/fix-hud”. */}
-      {branch ? <span className="ag-where-branch">{branch}</span> : cwd && <span className="ag-where-path"><bdi>{cwd}</bdi></span>}
-      {app && <span className="ag-where-app">{app}</span>}
-    </span>
-  );
-}
+/** Which session this is, in full, for the tooltip. */
+const whereOf = ({ origin }: Item) => [origin?.cwd, origin?.branch && `on ${origin.branch}`, origin?.app && `in ${origin.app}`].filter(Boolean).join(' ') || undefined;
 
 /** Eavesy said this, or is about to. */
 const Spoken = ({ pending }: { pending: boolean }) =>
-  <Volume2 className="ag-spoken" size={12} strokeWidth={1.75} data-pending={pending || undefined} aria-label={pending ? 'About to say this' : 'Said this'} />;
+  <Volume2 className="ag-spoken" size={13} strokeWidth={1.75} data-pending={pending || undefined} aria-label={pending ? 'About to say this' : 'Said this'} />;
 
 /**
- * The reply card: the session at the front of the queue, which session it is
- * (its name, branch and app), what it needs, and the reply Eavesy suggests. The
- * line Eavesy reads aloud is made of those, so it's written out only when it
- * says something else. Eavesy speaks only once this card is drawn
- * (`agents_rendered`). Send goes into that session
- * through its waiting hook; nothing is sent until you press it or say “send it”.
- * A tool it asks to use, or a multiple-choice question, is answered by RequestCard.
+ * The bar, while an agent needs you: who asks, one large sentence, the answers
+ * as rows, and a field to say or type your own. Everything else (later, say it
+ * again, go to the app, the other sessions) waits behind a button. Eavesy
+ * speaks only once the bar is drawn (`agents_rendered`). A reply goes into that
+ * session through its waiting hook; nothing is sent until you press it or say
+ * “send it”. A tool it asks to use, or a multiple-choice question, is answered
+ * by RequestCard.
  */
 function Agents() {
   const [state, setState] = useState<State>(PREVIEW);
   const [draft, setDraft] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(false);
+  const [listOthers, setListOthers] = useState(false);
   const shownId = useRef<number | null>(null);
   const shownDraft = useRef<string | null>(null);
   const untouched = useRef<number | null>(null);
@@ -134,13 +136,13 @@ function Agents() {
   // Anything that isn't a queue snapshot is ignored rather than drawn.
   const take = (next: unknown) => {
     const candidate = next as Partial<State> | null;
-    if (candidate && Array.isArray(candidate.items)) setState({ items: candidate.items, saying: candidate.saying ?? null });
+    if (candidate && Array.isArray(candidate.items)) setState({ items: candidate.items, saying: candidate.saying ?? null, listening: candidate.listening ?? null });
   };
   useEffect(() => { void invoke('agents_state').then(take); }, []);
   useEvent('agents:state', take);
 
-  // A new session at the front starts from its own suggestion; a reply you
-  // dictated replaces what's in the box.
+  // A new session at the front starts empty; a reply you dictated replaces
+  // what's in the field.
   useEffect(() => {
     if (head?.id === shownId.current && (head?.draft ?? null) === shownDraft.current) return;
     shownId.current = head?.id ?? null;
@@ -150,7 +152,9 @@ function Agents() {
     const mine = head && typed.current.get(head.id);
     setDraft(mine && mine.over === given(head) ? mine.text : given(head));
     setNote(null);
-  }, [head?.id, head?.suggestion, head?.draft]);
+  }, [head?.id, head?.draft]);
+  useEffect(() => { setMore(false); setListOthers(false); }, [head?.id]);
+  const armed = useArmed(head?.id ?? null);
 
   // Tell Eavesy the line is on screen, and how tall the card is: it speaks
   // only after this, so nothing is ever said without the card showing.
@@ -174,7 +178,7 @@ function Agents() {
     return () => window.removeEventListener('blur', left);
   }, []);
   const report = () => {
-    // The card's 6px margin on each side is part of the window.
+    // The bar's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
     void invoke('agents_rendered', { token: tokenRef.current, height });
   };
@@ -198,24 +202,24 @@ function Agents() {
   const remote = head.session_id.startsWith('remote:');
   const agent = head.origin?.agent === 'codex' ? 'Codex' : 'Claude';
   const request = head.request ?? null;
-  const canReply = !request && head.kind !== 'approval' && (!remote || head.held);
+  // A finished session that isn't waiting has nothing to send a reply to: go to it instead.
+  const canReply = !request && head.kind !== 'approval' && (head.held || (!remote && head.kind === 'question'));
   const others = items.slice(1);
-  // A request needs the room to be read. A last one shows itself, rather than “and 1 more”.
-  const room = request ? 2 : 5;
-  const listed = others.length === room + 1 ? others.length : room;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
-  // “First, eavesy: wants to run a command. I’d say: …” is the title and the reply, both already here.
-  const repeats = !!heard && repeatsCard(heard.line, head, canReply);
+  // “First, eavesy: wants to run a command. I’d say: …” is the title and the first row, both already here.
+  const suggested = canReply && !head.draft && !head.declined ? head.suggestion : null;
+  const repeats = !!heard && repeatsCard(heard.line, head, !!suggested);
   const title = titleOf(head, agent, remote);
-  // A line about the others is only written out when it covers one that isn't listed.
-  const alsoHeard = saying && !heard && saying.covers.some((id) => others.slice(listed).some((item) => item.id === id)) ? saying : null;
+  // About the others only: written out, since they're a count until you open them.
+  const alsoHeard = saying && !heard ? saying : null;
+  const app = head.origin?.app ?? null;
 
-  const send = () => {
+  const send = (text: string) => {
     setBusy(true);
     setNote(null);
     const sent = remote
-      ? invoke('agents_answer', { id: head.id, text: draft })
-      : invoke('agents_send', { id: head.id, sessionId: head.session_id, text: draft });
+      ? invoke('agents_answer', { id: head.id, text })
+      : invoke('agents_send', { id: head.id, sessionId: head.session_id, text });
     void sent
       .then((how) => { if (how === 'copied') setNote('This session stopped waiting, so your reply is copied. Paste it into the session.'); })
       .catch((error: unknown) => setNote(errMsg(error, 'Couldn’t send that reply.')))
@@ -225,90 +229,91 @@ function Agents() {
     void invoke('agents_open', { id: item.id }).catch((error: unknown) => setNote(errMsg(error, 'Couldn’t open that session.')));
   };
 
+  // Bring the app forward while the bar still knows which one it is, then let go of the request.
+  const answerThere = () => {
+    setNote(null);
+    void invoke('agents_open', { id: head.id }).then(
+      () => invoke('agents_dismiss', { id: head.id }).catch((error: unknown) => setNote(errMsg(error, `Couldn’t take this off the bar. ${app ?? agent} asks you itself after a minute.`))),
+      (error: unknown) => setNote(errMsg(error, `Couldn’t open ${app ?? agent}.`)),
+    );
+  };
+  // Codex asks for itself only once Eavesy lets go (agents/mod.rs `CODEX_HOLD`).
+  const go = request && agent === 'Codex' ? answerThere : () => open(head);
+  const talk = {
+    listening: state.listening === head.id,
+    toggle: () => void invoke('agents_talk', { id: head.id }).catch((error: unknown) => setNote(errMsg(error, 'Couldn’t start listening.'))),
+  };
+  const dismissHint = request
+    ? `Take it off the bar. ${agent} asks you in ${app ?? 'its own window'}.`
+    : head.held && !remote ? `Take it off the bar. ${agent} stops and waits in ${app ?? 'its window'}.` : 'Dismiss';
+
   return (
     <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${nameOf(head, items)}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
-        <span className="ag-dot" data-kind={head.kind} aria-hidden />
-        <span className="ag-name" title={nameOf(head, items)}>{nameOf(head, items)}</span>
-        <Where item={head} />
-        <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
-        {head.origin?.app && (request || canReply) && (
-          <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
+        <span className="ag-name" title={whereOf(head)}>{nameOf(head, items)}</span>
+        {heard && repeats && <Spoken pending={heard.pending} />}
+        {others.length > 0 && (
+          <button type="button" className="ag-link" aria-expanded={listOthers} onClick={() => setListOthers(!listOthers)}>{others.length} more waiting</button>
         )}
-      </div>
-      {/* A question says itself, above its choices. */}
-      <p className={request?.questions.length ? 'ag-note' : 'ag-summary'}>{title}{heard && repeats && <Spoken pending={heard.pending} />}</p>
-      {head.message && <p className="ag-message" title={head.message}>{head.message}</p>}
-      {heard && !repeats && (
-        <p className="ag-heard" data-pending={heard.pending || undefined}>
-          <Volume2 size={12} strokeWidth={1.75} aria-label={heard.pending ? 'About to say' : 'Said'} />
-          <span>“{heard.line}”</span>
-        </p>
-      )}
-      {canReply ? (
-        <textarea
-          className="ag-reply"
-          value={draft}
-          placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
-          rows={3}
-          maxLength={20000}
-          {...cardField(head.id, draft === given(head))}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            // You may have come back to a field you'd left as it was.
-            if (untouched.current === head.id) startedTyping(head.id);
-            typed.current.set(head.id, { over: given(head), text: event.target.value });
-          }}
-          onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
-        />
-      ) : head.kind === 'approval' && !request ? (
-        <p className="ag-note">Answer it in {head.origin?.app ?? agent}.</p>
-      ) : null}
-      {remote && canReply && <p className="ag-note">Your answer goes back to {head.name} as text. It never approves anything.</p>}
-      {canReply && head.draft && !head.typing && !head.declined && !note && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
-      {note && <p className="ag-note">{note}</p>}
-      {request && <RequestCard key={head.id} id={head.id} sessionId={head.session_id} agent={agent} app={head.origin?.app ?? agent} request={request} draft={head.draft} sendable={!!head.draft && !head.typing && !head.declined} />}
-      {!request && <div className="ag-actions">
-        <button type="button" className="ag-btn" data-quiet title={head.held && !remote ? `Take it off this card. ${agent} stops and waits in ${head.origin?.app ?? 'its window'}.` : undefined} onClick={() => void invoke('agents_dismiss', { id: head.id })}>Dismiss</button>
-        {head.kind !== 'finished' && <button type="button" className="ag-btn" data-quiet onClick={() => void invoke('agents_later', { id: head.id })}>Later</button>}
         <span className="ag-gap" />
-        {canReply && (
-          <button type="button" className="ag-btn" data-primary disabled={busy || !draft.trim()} onClick={send} title={remote ? `Send to ${head.name} (⌘↩)` : head.held ? `Send to ${agent} (⌘↩)` : 'Copy your reply (⌘↩)'}>
-            {head.held || remote ? 'Send' : 'Copy'}
-          </button>
-        )}
-        {!canReply && head.origin?.app && <button type="button" className="ag-btn" data-primary={head.kind === 'approval' || undefined} onClick={() => open(head)}>Go to {head.origin.app}</button>}
-      </div>}
-      {others.length > 0 && (
-        <div className="ag-others">
-          <p className="ag-others-title">{others.length === 1 ? '1 more session' : `${others.length} more sessions`}</p>
-          {alsoHeard && (
-            <p className="ag-heard">
-              <Volume2 size={12} strokeWidth={1.75} aria-label="Said" />
-              <span>“{alsoHeard.line}”</span>
-            </p>
-          )}
-          <ul>
-            {others.slice(0, listed).map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className="ag-other"
-                  disabled={!item.origin?.app}
-                  title={[item.origin?.cwd, item.origin?.branch && `on ${item.origin.branch}`, item.origin?.app && `Click to go to it in ${item.origin.app}`].filter(Boolean).join(' ')}
-                  onClick={() => open(item)}
-                >
-                  <span className="ag-dot" data-kind={item.kind} aria-label={KIND_LABEL[item.kind]} />
-                  <span className="ag-other-name">{nameOf(item, items)}</span>
-                  <span className="ag-other-summary">{item.summary}</span>
-                  {saying?.covers.includes(item.id) && <Spoken pending={saying.pending} />}
-                  {item.origin?.app && <span className="ag-other-app">{item.origin.app}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {others.length > listed && <p className="ag-note">and {others.length - listed} more</p>}
+        <button type="button" className="ag-icon" title="More" aria-label="More" aria-expanded={more} onClick={() => setMore(!more)}><MoreHorizontal size={17} /></button>
+        <button type="button" className="ag-icon" title={dismissHint} aria-label="Dismiss" onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={17} /></button>
+      </div>
+      {more && (
+        <div className="ag-more">
+          {head.kind !== 'finished' && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}>Later</button>}
+          <button type="button" className="ag-btn" onClick={() => void invoke('agents_repeat')}>Say it again</button>
+          {app && <button type="button" className="ag-btn" onClick={go}>{request ? 'Answer in' : 'Go to'} {app}</button>}
         </div>
+      )}
+      {/* A question is its own title. */}
+      {!request?.questions.length && <p className="ag-title">{title}</p>}
+      {head.message && <p className="ag-message" title={head.message}>{head.message}</p>}
+      {heard && !repeats && <p className="ag-heard"><Spoken pending={heard.pending} /><span>{heard.line}</span></p>}
+      {request ? (
+        <RequestCard key={head.id} id={head.id} sessionId={head.session_id} agent={agent} app={app ?? agent} request={request} draft={head.draft} sendable={!!head.draft && !head.typing && !head.declined} talk={talk} open={go} />
+      ) : (
+        <>
+          {(suggested || (!canReply && app)) && (
+            <Rows label="Your answer">
+              {suggested && <Row label={suggested} detail={head.held || remote ? 'Send this' : 'Copy this'} disabled={busy || !armed} onPress={() => send(suggested)} />}
+              {!canReply && app && <Row label={head.kind === 'approval' ? `Answer in ${app}` : `Go to ${app}`} disabled={!armed} onPress={go} />}
+            </Rows>
+          )}
+          {remote && canReply && <p className="ag-note">Your answer goes back to {head.name} as text. It never approves anything.</p>}
+          {canReply && head.draft && !head.typing && !head.declined && !note && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
+          {canReply && (
+            <Field
+              id={head.id}
+              label={head.kind === 'finished' ? `Tell ${remote ? head.name : agent} what to do next` : suggested ? 'Or say something else' : 'Say or type your answer'}
+              value={draft}
+              untouched={draft === given(head)}
+              ready={!!draft.trim()}
+              busy={busy}
+              maxLength={20000}
+              copies={!head.held && !remote}
+              send={head.held || remote ? 'Send' : 'Copy your reply'}
+              onChange={(text) => { setDraft(text); typed.current.set(head.id, { over: given(head), text }); }}
+              onSend={() => send(draft)}
+              talk={head.kind === 'question' ? talk : undefined}
+            />
+          )}
+        </>
+      )}
+      {note && <p className="ag-note" role="alert">{note}</p>}
+      {alsoHeard && <p className="ag-heard"><Spoken pending={alsoHeard.pending} /><span>{alsoHeard.line}</span></p>}
+      {listOthers && others.length > 0 && (
+        <ul className="ag-others">
+          {others.slice(0, MOST_OTHERS).map((item) => (
+            <li key={item.id}>
+              <button type="button" className="ag-other" disabled={!item.origin?.app} title={whereOf(item)} onClick={() => open(item)}>
+                <b>{nameOf(item, items)}</b>
+                <span>{item.summary}</span>
+              </button>
+            </li>
+          ))}
+          {others.length > MOST_OTHERS && <li className="ag-note">and {others.length - MOST_OTHERS} more</li>}
+        </ul>
       )}
     </div>
   );

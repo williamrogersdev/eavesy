@@ -165,15 +165,30 @@ pub fn read_back(draft: &str) -> String {
     format!("I'll send: {start}… and the rest, on the card. Send that?")
 }
 
+/// How soon after the bar's mic button is pressed the dictation it starts must come.
+const TALK_PRESS: Duration = Duration::from_secs(3);
+
+/// The claim of a dictation started with the mic button of item `pressed.0`:
+/// it answers that question whatever Eavesy said last. No "Send that?" was
+/// heard, so a bare "yes" is read back first.
+pub fn pressed(head: Option<&Item>, pressed: Option<(u64, Instant)>, now: Instant) -> Option<Claim> {
+    let (id, at) = pressed?;
+    let head = head.filter(|head| head.id == id && takes_voice(head))?;
+    (now.saturating_duration_since(at) <= TALK_PRESS).then_some(Claim { item: head.id, prompt: false })
+}
+
+/// Only a question, and one reply can't answer several of them.
+fn takes_voice(item: &Item) -> bool {
+    item.kind == Kind::Question && !item.request.as_ref().is_some_and(|request| request.questions.len() > 1)
+}
+
 /// Whether a dictation starting `now` answers `head`, the card's front item:
 /// it's a question you haven't started typing into, Eavesy's last words were
 /// about it, and it's still talking or stopped within [`ANSWER_WINDOW`].
 /// `quiet_since` is when it stopped, and whether the line played to its end.
 pub fn answers(head: Option<&Item>, last_said: Option<u64>, speaking: bool, quiet_since: Option<(Instant, bool)>, now: Instant) -> Option<Claim> {
     let head = head?;
-    // One reply can't answer several questions: those need the card.
-    let several = head.request.as_ref().is_some_and(|request| request.questions.len() > 1);
-    if head.kind != Kind::Question || several || head.typing || last_said != Some(head.id) {
+    if !takes_voice(head) || head.typing || last_said != Some(head.id) {
         return None;
     }
     let since = |window: Duration| quiet_since.filter(|(at, _)| now.saturating_duration_since(*at) <= window);
@@ -306,5 +321,19 @@ mod tests {
         let mut queue = Queue::default();
         let finished = question(&mut queue, Kind::Finished);
         assert_eq!(answers(Some(&finished), Some(finished.id), true, None, now), None);
+    }
+
+    #[test]
+    fn the_mic_button_answers_its_own_question_only() {
+        let now = Instant::now();
+        let mut queue = Queue::default();
+        let item = question(&mut queue, Kind::Question);
+        assert_eq!(pressed(Some(&item), Some((item.id, now)), now), Some(Claim { item: item.id, prompt: false }));
+        assert_eq!(pressed(Some(&item), None, now), None);
+        assert_eq!(pressed(Some(&item), Some((item.id + 1, now)), now), None, "something else came to the front");
+        assert_eq!(pressed(Some(&item), Some((item.id, now)), now + TALK_PRESS + Duration::from_secs(1)), None, "an old press");
+        let mut queue = Queue::default();
+        let approval = question(&mut queue, Kind::Approval);
+        assert_eq!(pressed(Some(&approval), Some((approval.id, now)), now), None, "approvals are never answered by voice");
     }
 }

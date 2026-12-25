@@ -999,7 +999,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   onCheckedChange={toggleAgents}
                   disabled={!settings || agentsBusy}
                   label="Tell me when Claude Code needs me or finishes"
-                  hint="A card at the top right says what it needs and lets you answer. Nothing is sent until you press a button or say “send it”."
+                  hint="A bar at the top of the screen says what it needs. Nothing is sent until you press an answer or say “send it”."
                 />
                 {agentsOn && (
                   <>

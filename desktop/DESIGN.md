@@ -627,15 +627,30 @@ Preserve drafts when switching sections. Show errors beside the affected
 controls. Use reduced-motion behavior. The capture panel and pill retain their
 geometry when Settings opens or closes.
 
-**Reply card (`agents.tsx`, 380 wide, top right):** answers a Claude Code or
-Codex session. From the top: which session (name, branch, app; the tooltip has
-the folder), then a title that is a whole sentence naming who asks ("Claude
-wants to run a command"), exactly what would run, and the buttons. What puts it
-off (Dismiss, Later) is quiet on the left; what answers it is on the right,
-with the one marigold button last. A speaker mark by the title says Eavesy said
-it aloud; the spoken line is written out only when it says something the card
-doesn't. Other sessions are one row each. The command is always shown in full
-or can't be allowed.
+**The bar, while an agent needs you (`agents.tsx`, `bar.tsx`, 580 wide, top
+centre):** what a Claude Code or Codex session, or another agent, asks. It
+should feel like one sentence and its answers, not a form.
+
+- **Look:** white by day, near-black at night, neutral greys, 22px corners, one
+  solid round button. No brand colour, badges or boxes inside the box: it floats
+  over other people's apps. Coral only while the mic is open.
+- **One large sentence** says who wants what ("Claude wants to run a command");
+  a question is its own sentence. Above it, small: the session's name (folder,
+  branch and app in its tooltip) and how many more wait.
+- **Answers are full-width rows,** and one click answers. The first is filled
+  until you point at another. Several questions come one at a time. Rows can't
+  be pressed for the first 0.6s, so a click meant for the last thing never lands
+  on this one.
+- **The field at the foot** is always there when words can be an answer: type,
+  or press the mic, whose dictation goes here and not to the app you're in.
+  Return sends, ⇧Return starts a line. Permission is never given by voice, so
+  there the field only says what to do instead.
+- **Everything else waits behind ⋯:** Later, Say it again, Answer in the app. ×
+  takes it off the bar.
+- **What would run is always shown in full** under the sentence, scrolling when
+  it's long, or it can't be allowed here.
+- A speaker mark by the name says Eavesy said it aloud; the spoken line is
+  written out only when it says something the bar doesn't.
 
 **HUD (floating pill, one fixed size per phase).** A pill in its own colour
 (Settings → Pill), not vibrancy glass. Unless a colour is chosen it follows
