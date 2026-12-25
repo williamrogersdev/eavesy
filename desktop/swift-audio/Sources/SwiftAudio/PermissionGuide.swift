@@ -47,6 +47,9 @@ enum PermissionGuide {
         }
     }
 
+    /// The list that lets Eavesy type and click, as this macOS calls it.
+    static var controlList: String { pane("accessibility")?.name ?? "Accessibility" }
+
     /// macOS 27.3's own button names. "Choose Apps" is the blue one, so it's the easy mistake, and
     /// it can't be changed to every app afterwards: Eavesy has to be removed and added again.
     static func overrideSteps(limited: Bool) -> [String] {
