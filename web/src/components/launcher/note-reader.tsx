@@ -121,6 +121,13 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     setHit(0);
     body.current?.querySelector('mark')?.scrollIntoView({ block: 'center' });
   }, [hits, find, query]);
+  // A spoken note's timing arrives after its text and splits it into more lines, which moves the match.
+  const placed = useRef(local);
+  useLayoutEffect(() => {
+    if (placed.current === local) return;
+    placed.current = local;
+    if (hit >= 0) body.current?.querySelectorAll('mark')[hit]?.scrollIntoView({ block: 'center' });
+  }, [local, hit]);
   // The transport updates continuously. Render the transcript only on phrase changes.
   const active = useSyncExternalStore(player.subscribe, () => {
     const current = player.snapshot();

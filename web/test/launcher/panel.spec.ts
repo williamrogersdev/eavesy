@@ -303,6 +303,51 @@ test('a menu opened with ⌘K stays closed once closed, whatever brings its capt
   }
 });
 
+test('closing a menu opened with ⌘K gives the arrows and Return back to the results', async ({ page }) => {
+  const picked = page.locator('.ev-row[aria-current="true"]');
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await page.keyboard.press('ArrowDown');
+  await expect(picked).toHaveCount(1);
+  const first = await picked.getAttribute('aria-label');
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.getByRole('searchbox')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(picked).not.toHaveAttribute('aria-label', first!);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('↓ on a capture’s ⋯ button opens its menu without picking another capture', async ({ page }) => {
+  const picked = page.locator('.ev-row[aria-current="true"]');
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await page.keyboard.press('ArrowDown');
+  await expect(picked).toHaveCount(1);
+  const first = await picked.getAttribute('aria-label');
+  await picked.getByRole('button', { name: /^Actions:/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menu')).toHaveCount(1);
+  await expect(picked).toHaveAttribute('aria-label', first!);
+});
+
+test('a capture opened from its ⌘K menu gives the keyboard back when it closes', async ({ page }) => {
+  const picked = page.locator('.ev-row[aria-current="true"]');
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding');
+  await page.keyboard.press('ArrowDown');
+  const first = await picked.getAttribute('aria-label');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('menuitem', { name: 'Open', exact: true }).press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(picked).not.toHaveAttribute('aria-label', first!);
+});
+
 test('a new search starts at the top of its results', async ({ page }) => {
   const list = page.locator('.ev-scroll');
   await list.hover();
@@ -333,6 +378,37 @@ test('moving through results keeps the line above them whole', async ({ page }) 
     await expect(status).toContainText('to open');
     await expect(status).toBeInViewport({ ratio: 1 });
   }
+});
+
+test('a spoken note opened from a search keeps its match in view when its timing arrives later', async ({ page }) => {
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: { query?: string }) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    const text = [...Array.from({ length: 80 }, (_, i) => `Phrase number ${i + 1} is here.`), 'The onboarding deck.', ...Array.from({ length: 40 }, (_, i) => `Later phrase ${i + 1} is here.`)].join(' ');
+    core.invoke = async (name, args) => {
+      if (name === 'note_offsets') {
+        await new Promise((resolve) => { (window as unknown as { timingArrives: (value?: unknown) => void }).timingArrives = resolve; });
+        return Array.from(text.matchAll(/[^.]+\./g), (phrase, i) => [i * 1000, phrase.index + (i && 1)]);
+      }
+      const answer = await invoke(name, args);
+      const items = (answer as { items?: { id?: string; revision?: number; transcript?: string; duration_sec?: number }[] } | null)?.items;
+      if (name === 'list_recordings' && items) for (const item of items) {
+        if (item.id === 'r1') Object.assign(item, { transcript: text, revision: 1, duration_sec: 300 });
+      }
+      return answer;
+    };
+  });
+  const reader = page.getByRole('dialog');
+  await page.keyboard.press('/');
+  await page.keyboard.type('onboarding deck');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  const match = reader.locator('mark').first();
+  await expect(match).toBeInViewport();
+  await page.waitForFunction(() => 'timingArrives' in window);
+  await page.evaluate(() => (window as unknown as { timingArrives: () => void }).timingArrives());
+  await expect.poll(() => reader.locator('.ev-reader-text').evaluate((node) => node.childElementCount)).toBeGreaterThan(100);
+  await expect(match).toBeInViewport();
 });
 
 test('a capture opened from a search opens at its first match, and says when only the title has it', async ({ page }) => {

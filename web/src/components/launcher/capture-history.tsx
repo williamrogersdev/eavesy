@@ -465,8 +465,10 @@ const CaptureRow = memo(function CaptureRow({
   onMenuShown?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuReturn = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!menuAsked) return;
+    menuReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setMenuOpen(true);
     onMenuShown?.();
   }, [menuAsked, onMenuShown]);
@@ -632,6 +634,7 @@ const CaptureRow = memo(function CaptureRow({
       align="end"
       open={menuOpen}
       onOpenChange={setMenuOpen}
+      returnFocus={menuReturn}
       trigger={<IconButton ref={moreButton} size={24} className="ev-rh-more" aria-label={`Actions: ${subject}`} label="Actions (⌘K on the picked capture)" icon={MoreHorizontal} />}
       items={[
         ...(readable ? [{ label: 'Open', icon: BookOpen, onSelect: read }] : []),
@@ -1244,6 +1247,8 @@ export const CaptureHistory = memo(function CaptureHistory({
           aria-busy={view === 'loading' || history.loading || undefined}
           data-searching={(typed && !onlyPrompts && !history.settled) || undefined}
           onKeyDown={(e) => {
+            // A ⋯ button that has the keyboard opens its own menu with ↓: the pick must not move under it.
+            if (e.defaultPrevented) return;
             if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
             onActionsKey(e);
             if (e.key === 'ArrowDown') { e.preventDefault(); onArrow(1); }
