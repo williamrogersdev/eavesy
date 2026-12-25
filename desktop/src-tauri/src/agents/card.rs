@@ -157,15 +157,19 @@ pub fn hide(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         use tauri_nspanel::ManagerExt;
+        // Asked first: once the card is gone, macOS may pick any window.
+        let moved_on = in_another_window(&handle);
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
             // Asked for on every event with nothing to show, too.
             if panel.is_visible() {
                 // macOS now looks for another window to give the keyboard to.
-                crate::key_window::hand_back();
+                if !moved_on {
+                    crate::key_window::hand_back();
+                }
                 panel.order_out(None);
             }
         }
-        release(&handle);
+        release(&handle, moved_on);
     });
 }
 
@@ -195,13 +199,24 @@ pub fn take_keys(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 pub fn give_keys_back(app: &AppHandle) {
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || release(&handle));
+    let _ = app.run_on_main_thread(move || {
+        let moved_on = in_another_window(&handle);
+        release(&handle, moved_on);
+    });
+}
+
+/// Whether you've gone from the card to another of Eavesy's windows, like
+/// Settings. The keyboard is where you want it then.
+#[cfg(target_os = "macos")]
+fn in_another_window(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.webview_windows().values().any(|window| window.label() != LABEL && window.is_focused().unwrap_or(false))
 }
 
 #[cfg(target_os = "macos")]
-fn release(app: &AppHandle) {
+fn release(app: &AppHandle, moved_on: bool) {
     use std::sync::atomic::Ordering::SeqCst;
-    if !TYPING.swap(false, SeqCst) || (FROM_EAVESY.load(SeqCst) && crate::panel::is_visible(app)) {
+    if !TYPING.swap(false, SeqCst) || moved_on || (FROM_EAVESY.load(SeqCst) && crate::panel::is_visible(app)) {
         return;
     }
     crate::key_window::hand_back();
