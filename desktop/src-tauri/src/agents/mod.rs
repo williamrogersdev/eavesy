@@ -974,8 +974,10 @@ pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
         install_hooks(settings.agent_hold_secs())?;
         if settings.agent_codex() {
             if let Err(error) = install_codex_hooks() {
-                // It stays off, so don't leave Claude's behind.
-                let _ = uninstall_hooks();
+                // If it was off it stays off, so don't leave Claude's behind.
+                if !settings.agent_voice() {
+                    let _ = uninstall_hooks();
+                }
                 return Err(error);
             }
         }

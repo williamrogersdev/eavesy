@@ -43,7 +43,8 @@ pub const CODEX: Hooks = Hooks {
         // Runs before Codex's own prompt, which waits for it (mod.rs `CODEX_HOLD`).
         ("PermissionRequest", "permission"),
         ("PostToolUse", "tool_done"),
-        // You pressed Esc: whatever it was asking is over.
+        // You pressed Esc: whatever it was asking is over. Codex 0.180.0 sends
+        // `"hook_event_name":"Interrupt"` then.
         ("Interrupt", "end"),
         ("SessionEnd", "end"),
     ],

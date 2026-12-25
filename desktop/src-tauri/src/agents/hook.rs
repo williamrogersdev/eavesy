@@ -57,8 +57,8 @@ pub fn maybe_run() -> bool {
         return true;
     };
     // Looking for the daemon starts a process, so only for what goes on the card.
-    let known_app = agent == Agent::Claude || (matches!(event, Event::Stop | Event::Permission) && !in_codex_daemon());
-    if attended && known_app {
+    let known_app = || agent == Agent::Claude || (matches!(event, Event::Stop | Event::Permission) && !in_codex_daemon());
+    if attended && known_app() {
         message.host_app = super::host::from_env(env("__CFBundleIdentifier").as_deref(), env("TERM_PROGRAM").as_deref());
     }
     // Only a held stop is ended by typing in Claude: its own prompt for a request stays open.
