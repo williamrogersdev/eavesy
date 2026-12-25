@@ -16,6 +16,15 @@ pub const MAX_PROMPT_CHARS: usize = 4_000;
 /// Your reply to a session; far below `MAX_LINE`, so the hook can always read it.
 pub const MAX_REPLY_CHARS: usize = 20_000;
 
+/// Whose session it is. A hook that doesn't say is Claude Code's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Agent {
+    #[default]
+    Claude,
+    Codex,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Event {
@@ -36,6 +45,8 @@ pub enum Event {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookMessage {
     pub v: u8,
+    #[serde(default)]
+    pub agent: Agent,
     pub event: Event,
     pub session_id: String,
     #[serde(default)]
@@ -103,6 +114,16 @@ pub fn attended(session_attended: Option<&str>, entrypoint: Option<&str>) -> boo
     }
 }
 
+/// Whether someone is at a Codex session. Its hooks get no sign of it in their
+/// environment, so this is the first line of the session's own log, which says
+/// where it was started: a terminal, an editor or the app, or as a subagent of
+/// another session. Anything else, like `codex exec`, or unreadable isn't attended.
+pub fn codex_attended(first_line: &str) -> bool {
+    let Ok(meta) = serde_json::from_str::<serde_json::Value>(first_line) else { return false };
+    let source = &meta["payload"]["source"];
+    source == "cli" || source == "vscode" || source["subagent"]["thread_spawn"].is_object()
+}
+
 /// The last `max` characters of `text`, on a character boundary.
 pub fn tail(text: &str, max: usize) -> String {
     let count = text.chars().count();
@@ -117,6 +138,20 @@ pub fn head(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_says_who_is_there_in_its_log() {
+        // The first lines Codex 0.180.0 writes, cut down.
+        assert!(codex_attended(r#"{"type":"session_meta","payload":{"originator":"codex-tui","source":"cli"}}"#));
+        assert!(codex_attended(r#"{"type":"session_meta","payload":{"source":"vscode"}}"#));
+        assert!(!codex_attended(r#"{"type":"session_meta","payload":{"originator":"codex_exec","source":"exec"}}"#));
+        assert!(codex_attended(r#"{"type":"session_meta","payload":{"source":{"subagent":{"thread_spawn":{"parent_thread_id":"p1","depth":1}}}}}"#));
+        for other in [r#""mcp""#, r#"{"subagent":"memory_consolidation"}"#, r#""unknown""#, r#"{"custom":"bot"}"#] {
+            assert!(!codex_attended(&format!(r#"{{"type":"session_meta","payload":{{"source":{other}}}}}"#)), "{other}");
+        }
+        assert!(!codex_attended(r#"{"type":"session_meta","payload":{}}"#));
+        assert!(!codex_attended(""));
+    }
 
     #[test]
     fn only_a_present_person_counts_as_attended() {

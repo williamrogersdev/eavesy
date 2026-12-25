@@ -20,6 +20,7 @@ import {
   setCaptureSounds,
   setSnapshots,
   setAgentHold,
+  setAgentCodex,
   setAgentVoice,
   setAgentMessages,
   setAgentSpeakFinished,
@@ -408,7 +409,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     { id: 'prompts', group: 'words' as const, label: 'Prompts', icon: MessageSquareText, hint: 'Text you send often, ready to paste or to run as a slash command.' },
     { id: 'projects', group: 'words' as const, label: 'Projects', icon: FolderOpen, hint: 'Group recordings, words and dictation style by codebase, client or topic.' },
     { id: 'connections', group: 'connected' as const, label: 'Connections', icon: Cable, hint: 'AI model API keys, Google Calendar, and the AI apps that use Eavesy.' },
-    ...(isDesktop() ? [{ id: 'agents' as const, group: 'connected' as const, label: 'Agent notifications', icon: BellRing, hint: 'What your Claude Code sessions and other agents tell you: on a card at the top right, and out loud when they need you.' }] : []),
+    ...(isDesktop() ? [{ id: 'agents' as const, group: 'connected' as const, label: 'Agent notifications', icon: BellRing, hint: 'What your Claude Code and Codex sessions and other agents tell you: on a card at the top right, and out loud when they need you.' }] : []),
     ...(isDesktop() ? [{ id: 'assistant' as const, group: 'connected' as const, label: 'Assistant', icon: MessageCircle, hint: 'How Eavesy talks, its voice, how much it does without asking, and what it did.' }] : []),
     ...(isDesktop() ? [{ id: 'machine' as const, group: 'connected' as const, label: 'This Mac', icon: Laptop, hint: 'Worktrees and processes your agent sessions left behind, and cleaning them up.' }] : []),
     { id: 'account', group: 'app' as const, label: 'Account', icon: UserRound, hint: 'Your account, connection, and app updates.' },
@@ -502,6 +503,15 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
     void setAgentHold(Number(next))
       .then(() => setSettings((current) => current ? { ...current, agent_hold_secs: Number(next) } : current))
       .catch((error: unknown) => setAgentsError(errMsg(error, 'Couldn’t change how long sessions wait.')));
+  };
+  const codexOn = settings?.agent_codex ?? false;
+  const toggleCodex = (next: boolean) => {
+    setAgentsBusy(true);
+    setAgentsError(null);
+    void setAgentCodex(next)
+      .then(() => setSettings((current) => current ? { ...current, agent_codex: next } : current))
+      .catch((error: unknown) => setAgentsError(errMsg(error, 'Couldn’t change that setting.')))
+      .finally(() => setAgentsBusy(false));
   };
   const speakFinished = settings?.agent_speak_finished ?? false;
   const toggleSpeakFinished = (next: boolean) => {
@@ -1021,7 +1031,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
         <div id="settings-agents" role="region" aria-label="Agent notifications" data-label="Agent notifications" hidden={!onPage('agents')}>
             {isDesktop() && (
               <>
-              <Section title="Claude Code sessions">
+              <Section title="Claude Code and Codex sessions">
                 <div className="ev-set-row flex-col">
                   <Switch
                     checked={agentsOn}
@@ -1034,6 +1044,17 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                     <summary>How it works</summary>
                     <p className="ev-set-hint">Eavesy adds hooks to Claude Code on this Mac. Right after it reads out a question, your next dictation (started while it’s talking or up to 30 seconds after) answers that question instead of typing into your app: say “send it”, “later” or “dismiss”, or say your own reply and Eavesy reads it back before sending. When Claude asks to use a tool, the card shows exactly what it would do, with Allow once, Deny, and Claude’s own “always allow” rule when it offers one. Only a click on the card allows a tool, never your voice, and Claude’s own prompt stays open, so you can answer in either place. What it asks to run stays on this Mac. When you’re signed in, each session’s last message and your prompt go to Eavesy’s cloud, where Anthropic’s Claude writes the summary and suggestion.</p>
                   </details>
+                  {agentsOn && (
+                    <div className="mt-3">
+                      <Switch
+                        checked={codexOn}
+                        onCheckedChange={toggleCodex}
+                        disabled={!settings || agentsBusy}
+                        label="Codex sessions too"
+                        hint="Codex asks you to trust Eavesy’s hooks the next time you open it, and they do nothing until you do. Codex waits up to a minute for your answer on the card, then asks you itself."
+                      />
+                    </div>
+                  )}
                   {agentsOn && (
                     <div className="mt-3">
                       <Switch

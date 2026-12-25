@@ -52,6 +52,7 @@ pub struct Item {
 /// Where a session runs: its folder (shortened with `~`), branch and app.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Origin {
+    pub agent: super::protocol::Agent,
     pub cwd: Option<String>,
     pub branch: Option<String>,
     /// The app's name, like "iTerm".
@@ -356,7 +357,7 @@ mod tests {
     }
 
     fn request(input: serde_json::Value) -> (Request, Option<String>) {
-        (super::super::request::read(&input).unwrap(), super::super::request::key(&input))
+        (super::super::request::read(&input).unwrap(), super::super::request::key(Default::default(), &input))
     }
 
     #[test]

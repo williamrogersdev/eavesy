@@ -95,16 +95,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build:
-    name: Build, sign, and notarize
+  # The web, Worker and desktop Rust checks, on the exact commit being released
+  # (ci.yml ran the full set before it merged). They run beside the build, in
+  # jobs that hold no secrets. The draft release waits for both, so nothing is
+  # published when one fails.
+  verify-web:
+    name: Verify web and Worker code
     needs: prepare
-    runs-on: macos-26
-    timeout-minutes: 90
-    environment: macos-signing
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,9 +113,6 @@ jobs:
         with:
           bun-version: 1.3.13
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-
       - name: Install locked dependencies
         run: |
           cd web
@@ -125,8 +121,15 @@ jobs:
           bun install --frozen-lockfile
           cd ../mcp
           bun install --frozen-lockfile
-          cd ../../desktop/launcher-ui
-          bun install --frozen-lockfile
+
+      - name: Write placeholder env for the build
+        # Same values as ci.yml. This build is only checked, never deployed;
+        # deploy.yml writes the real ones.
+        run: |
+          {
+            echo "VITE_CLERK_PUBLISHABLE_KEY=pk_test_cGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA"
+            echo "VITE_APP_URL=https://eavesy.com"
+          } > web/.env.production
 
       - name: Verify web and Worker code
         run: |
@@ -144,16 +147,55 @@ jobs:
           bun run typecheck
           bunx wrangler deploy --dry-run --outdir "${RUNNER_TEMP}/mcp-dry-run"
 
+  verify-rust:
+    name: Verify desktop Rust core
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.13
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+
+      # The Rust build script needs the launcher UI and the SwiftAudio sidecar.
+      - name: Prebuild launcher UI and SwiftAudio sidecar
+        run: desktop/scripts/prebuild.sh
+
+      # No cargo check first: the release build compiles the same code.
+      - name: Test
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+  build:
+    name: Build, sign, and notarize
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: macos-signing
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.13
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+
       # The Rust build script needs the launcher UI and the SwiftAudio sidecar
       # (ci.yml runs the same prebuild before its Rust tests).
       - name: Prebuild launcher UI and SwiftAudio sidecar
         run: desktop/scripts/prebuild.sh
-
-      - name: Verify desktop Rust core
-        working-directory: desktop/src-tauri
-        run: |
-          cargo check --locked
-          cargo test --locked
 
       - name: Import Developer ID certificate
         env:
@@ -204,8 +246,13 @@ jobs:
       # notarize the .app; the next step notarizes the exact final DMG.
       - name: Build signed release candidate
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           EAVESY_POSTHOG_KEY: ${{ vars.DESKTOP_POSTHOG_KEY }}
           EAVESY_POSTHOG_HOST: ${{ vars.DESKTOP_POSTHOG_HOST }}
+          # All of the runner's cores: the script's default of 2 is for a Mac
+          # someone is using.
+          CARGO_BUILD_JOBS: 3
         run: desktop/scripts/build-macos-release.sh
 
       # The hardened runtime only applies to a signed build, so this is where a
@@ -313,11 +360,28 @@ jobs:
       signed: true
     secrets: inherit
 
+  # Signing runs beside the checks, so a candidate can be signed while a check
+  # fails. A release can't: the draft release below needs both checks.
+  red-candidate:
+    name: Do not hand out this candidate
+    needs: [prepare, verify-web, verify-rust]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.prepare.result == 'success' && (needs.verify-web.result != 'success' || needs.verify-rust.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mark the run
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          echo "## Do not hand out eavesy-macos-$VERSION from this run: a check did not pass" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The checks did not pass, so eavesy-macos-$VERSION from this run is not a good candidate"
+          exit 1
+
   github-release:
     name: Create draft GitHub Release
-    needs: [prepare, build, linux]
+    needs: [prepare, verify-web, verify-rust, build, linux]
     # Without the Linux packages if they failed to build.
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
+    if: ${{ !cancelled() && needs.verify-web.result == 'success' && needs.verify-rust.result == 'success' && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

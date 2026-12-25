@@ -9,14 +9,17 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Each push to main gets its own group: a run checks only what its push
+  # changed, so one waiting its turn must not be replaced by the next.
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
 
 jobs:
-  # Decides which of the two required jobs this change needs. A job skipped by
+  # Decides which jobs this change needs, on a pull request and on main alike
+  # (a run started by hand checks everything). A job skipped by
   # its `if` still reports success, so both required checks always resolve;
   # if this job itself fails, both run.
   changes:
@@ -36,14 +39,26 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
-          if [[ "$EVENT" != "pull_request" ]]; then
-            echo "web=true" >> "$GITHUB_OUTPUT"
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            echo "mobile=true" >> "$GITHUB_OUTPUT"
+          all() {
+            echo "$1: checking everything"
+            printf '%s=true\n' web desktop mobile >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          files="$(git diff --name-only "$BASE...$HEAD")"
+          }
+          # --no-renames: a file moved between areas counts for both.
+          case "$EVENT" in
+            pull_request) files="$(git diff --name-only --no-renames "$BASE...$HEAD")" ;;
+            # Everything this push added to main. The old tip must be an
+            # ancestor: after a rewrite, or on a new branch, there is nothing
+            # to compare with.
+            push)
+              git merge-base --is-ancestor "$BEFORE" "$AFTER" || all "No usable previous commit"
+              files="$(git diff --name-only --no-renames "$BEFORE" "$AFTER")"
+              ;;
+            *) all "Started by hand" ;;
+          esac
           printf '%s\n' "$files"
           web=false
           desktop=false
@@ -65,8 +80,10 @@ jobs:
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
           echo "mobile=$mobile" | tee -a "$GITHUB_OUTPUT"
 
-  web:
-    name: Web + Workers
+  # The web checks run side by side in the jobs below. "Web + Workers", last,
+  # is the required check: it passes only when all of them did.
+  web-build:
+    name: Web build and tests
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
@@ -81,10 +98,6 @@ jobs:
           (cd workers/mcp && bun install --frozen-lockfile)
           (cd workers/meeting-bot && bun install --frozen-lockfile)
           (cd cli && bun install --frozen-lockfile)
-      - name: Verify offline cloud computer and cold restore
-        run: |
-          bash web/computer/test.sh
-          (cd web/computer && ../node_modules/.bin/wrangler deploy --config ./wrangler.jsonc --dry-run)
       - name: Check migration numbering
         run: scripts/check-migrations.sh
       - name: Write placeholder env for the build
@@ -107,29 +120,9 @@ jobs:
           (cd workers/processing && bun run typecheck)
           (cd workers/mcp && bun run typecheck)
           (cd workers/meeting-bot && bun run typecheck)
-      # Keep upstream diagnostics visible while the pinned tsrs is experimental.
-      # tsrs remains the required gate; this reference check is advisory.
-      - name: TypeScript reference (advisory)
-        continue-on-error: true
-        run: |
-          status=0
-          (cd web && bun run typecheck:tsc) || status=1
-          (cd workers/processing && bun run typecheck:tsc) || status=1
-          (cd workers/mcp && bun run typecheck:tsc) || status=1
-          (cd web && bun run typecheck:tsc --project test/tsconfig.json) || status=1
-          exit "$status"
-      - name: Lint
-        working-directory: web
-        run: bun run lint
-      - name: Lint rule parity
-        working-directory: web
-        run: bun run lint:parity
       - name: Test
         working-directory: web
         run: bun test src
-      - name: Worker tests
-        working-directory: web
-        run: bun run test:workers
       - name: CLI
         working-directory: cli
         run: |
@@ -146,6 +139,110 @@ jobs:
         run: |
           (cd workers/processing && bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/processing")
           (cd workers/mcp && bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/mcp")
+
+  web-lint:
+    name: Web lint
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd workers/processing && bun install --frozen-lockfile)
+          (cd workers/mcp && bun install --frozen-lockfile)
+      - name: Write placeholder env for the build
+        # VITE_* values are baked in at build time and web/.env.production is not
+        # tracked. PR builds only need a well-formed key; deploy.yml writes the
+        # real one from repository variables.
+        run: |
+          {
+            echo "VITE_CLERK_PUBLISHABLE_KEY=pk_test_cGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA"
+            echo "VITE_APP_URL=https://eavesy.com"
+          } > web/.env.production
+      # Build must run before typecheck: it generates src/routeTree.gen.ts
+      # (gitignored), which the type checker needs to resolve the route tree types.
+      - name: Build
+        working-directory: web
+        run: bun run build
+      - name: Lint
+        working-directory: web
+        run: bun run lint
+      - name: Lint rule parity
+        working-directory: web
+        run: bun run lint:parity
+      # Keep upstream diagnostics visible while the pinned tsrs is experimental.
+      # tsrs remains the required gate; this reference check is advisory.
+      - name: TypeScript reference (advisory)
+        continue-on-error: true
+        run: |
+          status=0
+          (cd web && bun run typecheck:tsc) || status=1
+          (cd workers/processing && bun run typecheck:tsc) || status=1
+          (cd workers/mcp && bun run typecheck:tsc) || status=1
+          (cd web && bun run typecheck:tsc --project test/tsconfig.json) || status=1
+          exit "$status"
+
+  web-worker-tests:
+    name: Worker tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd workers/processing && bun install --frozen-lockfile)
+          (cd workers/mcp && bun install --frozen-lockfile)
+      - name: Write placeholder env for the build
+        # VITE_* values are baked in at build time and web/.env.production is not
+        # tracked. PR builds only need a well-formed key; deploy.yml writes the
+        # real one from repository variables.
+        run: |
+          {
+            echo "VITE_CLERK_PUBLISHABLE_KEY=pk_test_cGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA"
+            echo "VITE_APP_URL=https://eavesy.com"
+          } > web/.env.production
+      # Build must run before typecheck: it generates src/routeTree.gen.ts
+      # (gitignored), which the type checker needs to resolve the route tree types.
+      - name: Build
+        working-directory: web
+        run: bun run build
+      - name: Worker tests
+        working-directory: web
+        run: bun run test:workers
+
+  web-computer:
+    name: Cloud computer
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: cd web && bun install --frozen-lockfile
+      - name: Verify offline cloud computer and cold restore
+        run: |
+          bash web/computer/test.sh
+          (cd web/computer && ../node_modules/.bin/wrangler deploy --config ./wrangler.jsonc --dry-run)
+
+  meeting-bot:
+    name: Meeting bot (Rust)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           components: clippy
@@ -154,13 +251,58 @@ jobs:
         run: |
           bun run test:bot
           bun run lint:bot
+
+  meeting-bot-image:
+    name: Meeting bot image
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Meeting bot image
         # The image deploy.yml ships: catches a broken Dockerfile or package
         # before it reaches production.
         run: docker build --platform linux/amd64 -t eavesy-meeting-bot:ci workers/meeting-bot
 
-  desktop:
-    name: Desktop (Rust + Swift)
+  # Branch protection requires this name. always(), so a failed or cancelled job
+  # above fails it: a skipped required check would count as a pass.
+  web:
+    name: Web + Workers
+    needs: [changes, web-build, web-lint, web-worker-tests, web-computer, meeting-bot, meeting-bot-image]
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every web check passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'del(.changes) | all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
+
+  # The capture engine and the Rust core check side by side. "Desktop (Rust +
+  # Swift)", below them, is the required check: it passes only when both did.
+  desktop-swift:
+    name: Desktop (Swift)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.desktop == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # prebuild.sh names the engine after rustc's host.
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      # Everything a release prebuilds, the release build of the engine included.
+      - name: Prebuild
+        run: desktop/scripts/prebuild.sh
+      - name: Swift tests
+        working-directory: desktop/swift-audio
+        run: swift test
+
+  desktop-rust:
+    name: Desktop (Rust)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.desktop == 'true') }}
     runs-on: macos-26
@@ -175,13 +317,21 @@ jobs:
       # instead of each branch storing (and evicting) its own copy.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # The job's old name, so runs keep using the cache main already has.
+          shared-key: desktop
           workspaces: desktop/src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Prebuild
-        run: desktop/scripts/prebuild.sh
-      - name: Swift tests
-        working-directory: desktop/swift-audio
-        run: swift test
+      - name: Build launcher UI
+        working-directory: desktop/launcher-ui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      # tauri-build only needs a file where the bundled engine goes. The job
+      # above builds and tests the real one.
+      - name: Placeholder capture engine
+        run: |
+          mkdir -p desktop/src-tauri/binaries
+          touch "desktop/src-tauri/binaries/SwiftAudio-$(rustc -vV | sed -n 's/^host: //p')"
       - name: Rust tests
         working-directory: desktop/src-tauri
         run: cargo test --locked
@@ -196,6 +346,22 @@ jobs:
       - name: Audit dependencies
         working-directory: desktop/src-tauri
         run: cargo audit
+
+  # Branch protection requires this name. always(), so a failed or cancelled job
+  # above fails it: a skipped required check would count as a pass.
+  desktop:
+    name: Desktop (Rust + Swift)
+    needs: [changes, desktop-swift, desktop-rust]
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.desktop == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Mac check passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'del(.changes) | all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
 
   mobile:
     name: Mobile (iOS)
