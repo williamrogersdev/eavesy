@@ -371,16 +371,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Sync core tests
-        working-directory: mobile/EavesyKit
-        run: swift test
-      - name: Build the app
-        run: |
-          xcodebuild -project mobile/Eavesy.xcodeproj -scheme Eavesy \
-            -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO build
       # The app end to end on a simulator, against a stand-in for the account.
-      # Releases go out on this check with nobody trying them on a phone.
+      # Releases go out on this check with nobody trying them on a phone. It
+      # builds the app and the share extension itself, so there is no separate
+      # build step.
       - name: Smoke test on a simulator
         run: OUT="$RUNNER_TEMP/smoke" mobile/scripts/smoke.sh
       - name: Keep the smoke test result
@@ -389,6 +383,19 @@ jobs:
         with:
           name: mobile-smoke-test
           path: ${{ runner.temp }}/smoke/smoke.xcresult
+
+  # Beside the simulator run, not after it: nothing here needs a simulator.
+  mobile-core:
+    name: Mobile (sync core + app size)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mobile == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Sync core tests
+        working-directory: mobile/EavesyKit
+        run: swift test
       # The download-size budget is in docs/plans/mobile.md. A zip of the
       # release app is close to what the App Store sends to a phone.
       - name: Report app size
