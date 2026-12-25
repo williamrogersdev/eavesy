@@ -13,6 +13,7 @@ target/
 Cargo.lock
 !desktop/src-tauri/Cargo.lock
 !desktop/linux-audio/Cargo.lock
+!desktop/verify-updater/Cargo.lock
 !desktop/bench/next-runner/Cargo.lock
 desktop/src-tauri/gen/
 desktop/src-tauri/frontend-shell/
