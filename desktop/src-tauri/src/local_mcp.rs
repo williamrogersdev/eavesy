@@ -561,9 +561,17 @@ pub(crate) fn workspace_tools() -> Vec<Value> {
             "mac_key" => (json!({"job":id,"revision":id,"key":{"type":"string","enum":crate::assistant::desktop_control::KEYS},"index":{"type":"integer","minimum":0,"maximum":119}}), json!(["job","revision","key"])),
             _ => (json!({"job":id}), json!(["job"])),
         };
+        let mut annotations = json!({"readOnlyHint":crate::assistant::desktop_control::only_reads(name)});
+        // These change nothing in the app, so an agent such as Codex needn't ask
+        // before them on top of Eavesy's card. What acts in it keeps the default,
+        // which is that it could do anything.
+        if matches!(name, "mac_propose" | "mac_stop" | "mac_scroll") {
+            annotations["destructiveHint"] = json!(false);
+            annotations["openWorldHint"] = json!(false);
+        }
         list.push(json!({"name":name,"description":description,
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-            "annotations":{"readOnlyHint":crate::assistant::desktop_control::only_reads(name)}
+            "annotations":annotations
         }));
     }
     list
@@ -757,6 +765,12 @@ mod tests {
                 };
                 assert_eq!(tool["inputSchema"]["required"], json!([field]));
             }
+        }
+        // Only what can't change anything in an app says so.
+        for tool in defs.as_array().unwrap().iter().filter(|tool| tool["name"].as_str().is_some_and(|name| name.starts_with("mac_"))) {
+            let harmless = ["mac_propose", "mac_stop", "mac_scroll"].contains(&tool["name"].as_str().unwrap());
+            assert_eq!(tool["annotations"]["destructiveHint"] == false, harmless, "{}", tool["name"]);
+            assert_eq!(tool["annotations"]["openWorldHint"] == false, harmless, "{}", tool["name"]);
         }
         assert!(names.contains(&"search_apps"));
         assert!(names.contains(&"open_app"));
