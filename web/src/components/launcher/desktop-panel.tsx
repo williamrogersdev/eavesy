@@ -242,7 +242,7 @@ export function DesktopPanel() {
           updatePrefs({ assistantModel: nextModel }, { assistantModel: nextModel });
         }}
         onManageKeys={() => {
-          void openSettingsWindow('connections');
+          void openSettingsWindow('assistant');
         }}
       />
       {activeAssistantModelInfo.supportsThinking ? (

@@ -72,7 +72,7 @@ function MeetingCard() {
       <button
         type="button"
         className="ev-meeting-all"
-        onClick={() => { void openSettingsWindow('connections'); void invoke('close_meeting_card'); }}
+        onClick={() => { void openSettingsWindow('meetings'); void invoke('close_meeting_card'); }}
       >
         All upcoming meetings
       </button>

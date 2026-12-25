@@ -42,6 +42,7 @@ import {
 } from '@/lib/mcp-tokens';
 import { claudeCodeConnected, claudeCodeStage, type ClaudeCodeStage } from './connections-model';
 import type { CaptureMode } from '@/lib/meetings/capture-plan';
+import { formatRelative } from './format';
 import { meetingTime } from './meeting-model';
 
 /** Text to copy (a URL, a command or a whole prompt), with a Copy button that says when it worked. */
@@ -456,7 +457,7 @@ function UpcomingMeetings({ captureDefault, notetakerAvailable, active }: { capt
   }, [active, captureDefault]);
   if (error) return <p role="alert" className="ev-set-hint">{error}</p>;
   if (meetings === undefined) return null;
-  if (meetings === null) return <p className="ev-set-hint">Connect a calendar above to choose meeting by meeting.</p>;
+  if (meetings === null) return <p className="ev-set-hint">Connect your calendar above to choose for each meeting.</p>;
   if (meetings.length === 0) return <p className="ev-set-hint">No meetings in the next day.</p>;
   const now = Date.now();
   const choose = (meeting: UpcomingMeeting, mode: CaptureMode) => {
@@ -507,7 +508,7 @@ function MeetingsCard({ signedIn, active }: { signedIn: boolean; active: boolean
   if (!signedIn) return null;
   return (
     <>
-      <Card title="Meetings">
+      <Card title="How calls are captured">
         {error && <p role="alert" className="ev-set-hint">{error}</p>}
         {prefs && <MeetingCapture prefs={prefs} onChange={setPrefs} />}
       </Card>
@@ -530,8 +531,8 @@ function markFor(name: string): LucideIcon {
 }
 
 function usedLine(token: McpToken): string {
-  const access = token.workspaceOnly ? 'Cloud workspace only' : token.canWrite ? 'Read & write' : 'Read-only';
-  const used = token.lastUsedAt ? `used ${new Date(token.lastUsedAt).toLocaleDateString()}` : 'not used yet';
+  const access = token.workspaceOnly ? 'Cloud browser only' : token.canWrite ? 'Can read and add to your library' : 'Can read your library';
+  const used = token.lastUsedAt ? `used ${formatRelative(token.lastUsedAt, Date.now())}` : 'not used yet';
   const expired = token.expiresAt !== null && token.expiresAt <= Date.now();
   return `${access} · ${used}${expired ? ' · expired, sign in again from the app' : ''}`;
 }
@@ -687,8 +688,8 @@ function ClaudeCodeByHand({ desktop }: { desktop: boolean }) {
       <Step title="Check it worked">
         <p className="ev-set-hint">
           {desktop
-            ? 'Come back here: Claude Code moves to Connected AI apps by itself.'
-            : 'Claude Code shows under Connected AI apps once it’s signed in.'}
+            ? 'Come back here: Claude Code moves to Connected apps by itself.'
+            : 'Claude Code shows under Connected apps once it’s signed in.'}
         </p>
         <p className="ev-set-hint ev-conn-then">
           Only want the connection, without the skill? Use <code>{CLAUDE_CODE_ADD}</code> for step 1, and <code>claude mcp login eavesy</code> for step 2.
@@ -701,7 +702,7 @@ function ClaudeCodeByHand({ desktop }: { desktop: boolean }) {
 /**
  * Claude Code: "Set up" opens three ways to do it. In the Mac app the first is
  * two buttons (add, then sign in), and the row watches Claude Code until it
- * says it's signed in. Then it moves up to Connected AI apps.
+ * says it's signed in. Then it moves up to Connected apps.
  */
 function ClaudeCodeApp({ open, toggle, claude, stage, elsewhere, onConnected }: {
   open: boolean;
@@ -710,7 +711,7 @@ function ClaudeCodeApp({ open, toggle, claude, stage, elsewhere, onConnected }: 
   stage: ClaudeCodeStage;
   /** The account has a Claude Code sign-in, from this Mac or another computer. */
   elsewhere: boolean;
-  /** Reloads the account's sign-ins, so Connected AI apps catches up. */
+  /** Reloads the account's sign-ins, so Connected apps catches up. */
   onConnected: () => void;
 }) {
   const { desktop, setStatus, refresh, running } = claude;
@@ -837,7 +838,7 @@ function ClaudeCodeApp({ open, toggle, claude, stage, elsewhere, onConnected }: 
               <Step title={stage === 'connected' ? 'Connected' : 'Done'} done={stage === 'connected'}>
                 <p className="ev-set-hint">
                   {stage === 'connected'
-                    ? 'Claude Code can use Eavesy now. It’s listed under Connected AI apps.'
+                    ? 'Claude Code can use Eavesy now. It’s listed under Connected apps.'
                     : 'This turns to Connected by itself once Claude Code is signed in.'}
                 </p>
               </Step>
@@ -939,7 +940,7 @@ function AvailableApps({ open, setOpen, claude, stage, showClaudeCode, elsewhere
           />
         )}
       </AppRow>
-      <AppRow mark={<Glyph icon={MessageCircle} />} name="ChatGPT" detail="Needs developer mode in ChatGPT." action={setUp('chatgpt', 'ChatGPT')} panelId={ids.chatgpt}>
+      <AppRow mark={<Glyph icon={MessageCircle} />} name="ChatGPT" detail="ChatGPT on the web, desktop and phone. Needs developer mode." action={setUp('chatgpt', 'ChatGPT')} panelId={ids.chatgpt}>
         {open === 'chatgpt' && (
           <UrlSteps
             where={<>In ChatGPT, open <b>Settings → Apps &amp; Connectors</b> and turn on developer mode</>}
@@ -947,21 +948,31 @@ function AvailableApps({ open, setOpen, claude, stage, showClaudeCode, elsewhere
           />
         )}
       </AppRow>
-      <AppRow mark={<Glyph icon={Plug} />} name="Other MCP apps" detail="Cursor, Codex and anything else that speaks MCP." action={setUp('other', 'another MCP app')} panelId={ids.other}>
+      <AppRow mark={<Glyph icon={Plug} />} name="Another app" detail="Cursor, Codex, and anything else that supports MCP." action={setUp('other', 'another MCP app')} panelId={ids.other}>
         {open === 'other' && <OtherApps />}
       </AppRow>
     </>
   );
 }
 
+/** Settings → Meetings: the calendar Eavesy reads, how calls are captured, and the next day's meetings one by one. */
+export function MeetingsSettings({ signedIn, active }: { signedIn: boolean; active: boolean }) {
+  return (
+    <>
+      <Card title="Calendar">
+        <Accounts signedIn={signedIn} active={active} />
+      </Card>
+      <MeetingsCard signedIn={signedIn} active={active} />
+    </>
+  );
+}
+
 /**
- * Settings → Connections, laid out like a list of apps: the accounts Eavesy
- * reads (Google Calendar), the AI apps connected over MCP and the ones you can
- * add, then (`children`) what Eavesy does with your agents. Claude Code is in
- * one list or the other, never both. On the Mac (`autoRecord` given), the
- * day's meetings and whether to record each.
+ * Settings → Connections, laid out like a list of apps: the ones signed in to
+ * your Eavesy account, then the ones you can add. Claude Code is in one list
+ * or the other, never both.
  */
-export function ConnectionsSettings({ signedIn, active, children }: { signedIn: boolean; active: boolean; children?: ReactNode }) {
+export function ConnectionsSettings({ signedIn, active }: { signedIn: boolean; active: boolean }) {
   const mcp = useMcpTokens(signedIn, active);
   const claude = useClaudeCode(active);
   const [open, setOpen] = useState<AppId | null>(null);
@@ -971,17 +982,12 @@ export function ConnectionsSettings({ signedIn, active, children }: { signedIn: 
   const showClaudeCode = !connected || open === 'claude-code';
   return (
     <>
-      <Card title="Accounts">
-        <Accounts signedIn={signedIn} active={active} />
-      </Card>
-      <MeetingsCard signedIn={signedIn} active={active} />
-      <Card title="Connected AI apps">
+      <Card title="Connected apps">
         <ConnectedApps signedIn={signedIn} mcp={mcp} claudeLocal={stage === 'connected'} onClaudeSetup={() => setOpen('claude-code')} />
       </Card>
-      <Card title="Add an AI app">
+      <Card title="Add an app">
         <AvailableApps open={open} setOpen={setOpen} claude={claude} stage={stage} showClaudeCode={showClaudeCode} elsewhere={!!mcp.tokens?.some(isClaudeCodeToken)} onConnected={mcp.load} />
       </Card>
-      {children}
     </>
   );
 }

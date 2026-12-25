@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, ChevronRight, FolderOpen, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ChevronsUpDown, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseProject, type ProjectFields, type ProjectSummary } from '@/lib/api/projects';
 import { accountCall, errMsg } from '@/lib/desktop/bridge';
@@ -386,18 +386,16 @@ export function LanguagesCard({ account }: { account: AccountPrefsState }) {
               </button>
             </span>
           ))}
-          <select
-            aria-label="Add a language"
-            className="ev-field-input ev-field-select"
-            disabled={!prefs}
+          <Select
+            label="Add a language"
             value=""
-            onChange={(e) => { if (e.target.value) set([...languages, e.target.value]); }}
-          >
-            <option value="">{languages.length ? 'Add another…' : 'Add a language…'}</option>
-            {NOTES_LANGUAGES.filter((l) => !languages.includes(l.code)).map((l) => (
-              <option key={l.code} value={l.code}>{l.label}</option>
-            ))}
-          </select>
+            disabled={!prefs}
+            options={[
+              { value: '', label: languages.length ? 'Add another…' : 'Add a language…' },
+              ...NOTES_LANGUAGES.filter((l) => !languages.includes(l.code)).map((l) => ({ value: l.code, label: l.label })),
+            ]}
+            onChange={(code) => { if (code) set([...languages, code]); }}
+          />
         </div>
         <p className="ev-set-hint">{languages.length ? 'Transcripts listen for these.' : 'None chosen, so Eavesy detects the language each time.'}</p>
         {!prefs && error && <div role="alert" className="ev-settings-feedback"><p>{error}</p><Button variant="outline" size="sm" onClick={retry}>Retry</Button></div>}
@@ -420,8 +418,8 @@ const PROVIDER_GROUPS: { id: 'anthropic' | 'openai' | 'gemini' | 'openrouter'; l
   { id: 'openrouter', label: 'OpenRouter (your key)' },
 ];
 
-/** Which model writes meeting notes and answers questions, and which provider/model the assistant runs on. */
-export function ModelsCard({ account }: { account: AccountPrefsState }) {
+/** Which model writes meeting notes, and which one the assistant runs on. `only` shows one of the two, on the page it belongs to. */
+export function ModelsCard({ account, only }: { account: AccountPrefsState; only?: 'notes' | 'assistant' }) {
   const { prefs, update, error, retry } = account;
   const connected = connectedProvidersOf(prefs);
   const currentAssistantId = prefs?.assistantModel ?? '';
@@ -431,8 +429,8 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
   const [customOpenRouter, setCustomOpenRouter] = useState('');
 
   return (
-    <Card title="AI models">
-      <Row label="Meeting notes and questions" hint={`Writes the notes after a meeting and answers what you ask during it. ${modelNote(prefs?.notesModel, DEFAULT_NOTES_MODEL)}`}>
+    <Card title={only ? 'AI model' : 'AI models'}>
+      {only !== 'assistant' && <Row label="Meeting notes and questions" hint={`Writes your notes and answers questions about them. ${modelNote(prefs?.notesModel, DEFAULT_NOTES_MODEL)}`}>
         <Select
           label="The model for meeting notes and questions"
           value={prefs?.notesModel ?? ''}
@@ -440,8 +438,8 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
           disabled={!prefs}
           onChange={(next) => update({ notesModel: next || null }, { notesModel: next || null })}
         />
-      </Row>
-      <Row label="Eavesy assistant" hint={`What answers in Ask Eavesy and with Talk. ${activeSpec.note}`}>
+      </Row>}
+      {only !== 'notes' && <Row label="Eavesy assistant" hint={`Answers in Ask Eavesy and when you talk to it. ${activeSpec.note}`}>
         <span className="ev-select">
           <select
             aria-label="The model for Eavesy’s assistant"
@@ -460,7 +458,7 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
                   const unlocked = hasProviderKeyForModel(item.id, connected);
                   return (
                     <option key={item.id} value={item.id} disabled={!unlocked}>
-                      {item.name}{unlocked ? '' : ' (add key in Connections)'}
+                      {item.name}{unlocked ? '' : ' (needs your API key)'}
                     </option>
                   );
                 })}
@@ -470,10 +468,11 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
               </optgroup>
             ))}
           </select>
+          <ChevronsUpDown className="ev-select-icon" aria-hidden />
         </span>
-      </Row>
-      {activeSpec.supportsThinking && (
-        <Row label="Thinking depth" hint="Higher depth thinks longer on complex multi-meeting synthesis.">
+      </Row>}
+      {only !== 'notes' && activeSpec.supportsThinking && (
+        <Row label="Thinking depth" hint="Deep takes longer and does better on hard questions.">
           <Segmented
             label="Thinking depth"
             size="sm"
@@ -486,7 +485,7 @@ export function ModelsCard({ account }: { account: AccountPrefsState }) {
           />
         </Row>
       )}
-      {prefs?.hasOpenRouterKey && (
+      {only !== 'notes' && prefs?.hasOpenRouterKey && (
         <div className="ev-set-body">
           <form
             className="flex items-center gap-2"

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, Clock, Send, SquareTerminal, X } from 'lucide-react';
 import { errMsg } from '@/lib/desktop/errors';
 import { cardField } from './card-keys';
 import { invoke } from './marking';
@@ -68,15 +67,12 @@ export function RequestCard({ id, sessionId, agent, app, request, draft, sendabl
     <>
       {agent === 'Codex' ? (
         // Codex asks for itself only once Eavesy lets go (agents/mod.rs `CODEX_HOLD`).
-        <button type="button" className="ag-btn" title={`Codex then asks you in ${app}. It does that by itself after a minute.`} onClick={() => void invoke('agents_dismiss', { id })}>
-          <SquareTerminal size={13} strokeWidth={1.75} />Ask me there
-        </button>
+        <button type="button" className="ag-btn" data-quiet title={`Codex then asks you in ${app}. It does that by itself after a minute.`} onClick={() => void invoke('agents_dismiss', { id })}>Answer in {app}</button>
       ) : (
-        <button type="button" className="ag-btn" title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>
-          <X size={13} strokeWidth={1.75} />Dismiss
-        </button>
+        <button type="button" className="ag-btn" data-quiet title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>Dismiss</button>
       )}
-      <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id })}><Clock size={13} strokeWidth={1.75} />Later</button>
+      <button type="button" className="ag-btn" data-quiet onClick={() => void invoke('agents_later', { id })}>Later</button>
+      <span className="ag-gap" />
     </>
   );
   const Body = request.questions.length > 0 ? Questions : Permission;
@@ -153,7 +149,7 @@ function Permission({ id, agent, app, request, busy, decide, aside }: BodyProps)
         <button type="button" className="ag-btn" disabled={busy} onClick={deny}>Deny</button>
         {!request.cut && (
           <button type="button" className="ag-btn" data-primary disabled={busy || !armed} onClick={() => decide({ allow: { rule: null } })}>
-            <Check size={13} strokeWidth={1.75} />Allow once
+            Allow once
           </button>
         )}
       </div>
@@ -229,7 +225,7 @@ function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyPr
       {sendable && own[0] === draft && !picked[0].length && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
       <div className="ag-actions">
         {aside}
-        <button type="button" className="ag-btn" data-primary disabled={busy || !ready} onClick={send}><Send size={13} strokeWidth={1.75} />Send</button>
+        <button type="button" className="ag-btn" data-primary disabled={busy || !ready} onClick={send}>Send</button>
       </div>
     </>
   );

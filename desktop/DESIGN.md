@@ -577,10 +577,26 @@ there is no extra manila mixing. Manila stays a highlight (the notch, step
 numbers, tags). All of it lives in `preferences.css`; coral stays for
 recording only.
 
-The sidebar switches between Capture, Dictation, Transcription, Dictionary,
-Shortcuts, Projects, Permissions and Account. Every change saves as it is made
-(the sidebar says so), so the header has a primary **Done** (`esc`) that
-closes the window; there is no Save button.
+The sidebar has five pages. A page with several sections shows them as tabs
+under its heading, **one section at a time**, and the heading's line says what
+the open one is for: Shortcuts; Recording (Capture, Meetings, Pill, Dictation,
+Transcription); Words (Dictionary, Prompts, Projects); AI and agents
+(Connections, Agent sessions, Assistant, Clean up); Account (Account,
+Permissions). Every change saves as it is made, and the sidebar says so: there
+is no Save button.
+
+What keeps a section easy to read:
+
+- One setting per row: a short name, one sentence that says what it does for
+  you, one control. No file names, protocol names or limits in that sentence.
+- A setting lives in one place. Don't repeat it, or its opposite, elsewhere.
+- What most people need comes first. Lists and options few people open go in a
+  `Fold` (a row with a count that opens in place). How something works goes in
+  a closed "How it works" under it.
+- Something waiting for an answer is never inside a fold.
+- One marigold button per card at most. In a list, every button is outlined.
+- In a narrow window a wide choice drops under its name; it never squeezes it.
+
 - **Dictation:** your default tone and "Write it as a prompt for AI agents",
   with a worked example (one sentence said aloud, and what is typed). Below,
   the projects that set their own style, each linking to its page. On the
@@ -590,7 +606,9 @@ closes the window; there is no Save button.
   Typing stops for good once you type in that spot or move the caret, and
   pauses while another field has the keyboard. A field Eavesy can't read back
   gets the words at the end, as usual.
-- **Transcription:** the languages you speak.
+- **Meetings:** recording calls automatically, Google Calendar, who captures a
+  call (this Mac, a notetaker or both), and the next day's meetings.
+- **Transcription:** the languages you speak, and the model that writes notes.
 - **Dictionary:** Words (vocabulary chips: type, paste a list, × to remove) and
   Replacements ("heard as → type instead": add one, **Add many** to paste a
   list, click a row to edit, × to remove with Undo). Fixes made to a
@@ -599,13 +617,25 @@ closes the window; there is no Save button.
   has About, "Picked automatically when you're in…" (the app or window title
   words, defaulting to its name), Words, and Dictation style, whose options read
   "Your default (…)" and show the same example.
+- **Assistant:** what it may do without asking, then its model (your own API
+  keys are folded: Claude is built in), how it talks, Memory, Rules, Activity.
 - **Permissions:** a one-line summary, then every macOS permission with its
-  state and Allow/Open Settings, then Connected (the Eavesy account), then Run
-  setup again. Nothing is hidden behind "everything is on".
+  state and Allow/Open Settings, then Run setup again. Nothing is hidden
+  behind "everything is on".
 
 Preserve drafts when switching sections. Show errors beside the affected
 controls. Use reduced-motion behavior. The capture panel and pill retain their
 geometry when Settings opens or closes.
+
+**Reply card (`agents.tsx`, 380 wide, top right):** answers a Claude Code or
+Codex session. From the top: which session (name, branch, app; the tooltip has
+the folder), then a title that is a whole sentence naming who asks ("Claude
+wants to run a command"), exactly what would run, and the buttons. What puts it
+off (Dismiss, Later) is quiet on the left; what answers it is on the right,
+with the one marigold button last. A speaker mark by the title says Eavesy said
+it aloud; the spoken line is written out only when it says something the card
+doesn't. Other sessions are one row each. The command is always shown in full
+or can't be allowed.
 
 **HUD (floating pill, one fixed size per phase).** A pill in its own colour
 (Settings → Pill), not vibrancy glass. Unless a colour is chosen it follows
@@ -838,7 +868,7 @@ the synced calendars (every connected account, merged by
   like a calendar popover: title, time, up to five people ("and 3 more"),
   the join link's host with **Join**, and the meeting's record switch,
   labelled **Record on this Mac**. It closes on Esc or a click elsewhere.
-  "All upcoming meetings" opens Settings → Connections, which uses the same
+  "All upcoming meetings" opens Settings → Meetings, which uses the same
   switch.
 - **Copy:** it only ever talks about recording on this Mac. Never suggest
   that anything joins the call for you. **Join** only opens the meeting's
@@ -947,6 +977,7 @@ lead say it once.
 | `Segmented<T>` | `value: T`, `onChange`, `options: {value: T, label: string, icon?}[]`, `size: 'sm' \| 'md'`. Well track, raised thumb that slides (240ms). |
 | `Menu` | `trigger: ReactNode`, `items: ({label, icon?, kbd?, onSelect, tone?: 'default' \| 'warn'} \| 'separator')[]`, `align: 'start' \| 'end'`. Raised, r12, e-2, 4px padding, 28px items, full keyboard nav. |
 | `Card` | `title?`, `children`, `inset?: boolean`. Settings groups only. |
+| `Fold` (settings rows) | `label`, `hint?`, `value?` (what's inside, like "3 notes"), `defaultOpen?`, `children`. A `<details>` row with a chevron. |
 | `Kbd` | `keys: string \| string[]` (e.g. `['⌘','⇧','Space']`), `size: 'sm' \| 'md'`, `tone?: 'well' \| 'hud'` |
 | `Chip` | `selected`, `onClick`, `count?`, `icon?` |
 | `Mascot` | `state: 'idle' \| 'listening' \| 'thinking' \| 'happy' \| 'confused' \| 'sleeping'`, `level?: number` (0–1), `size?: number` (default 64), `recording?: boolean` (red peak dot), `detail?: 'auto' \| 'full' \| 'mini'`, `title?: string` (when present: role img, otherwise aria-hidden). Implementation: `ui/mascot.tsx`. |

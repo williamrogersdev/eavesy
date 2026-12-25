@@ -924,18 +924,12 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
   font: var(--ev-t-body);
 }
 .ag-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ag-kind {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--ev-hud-line);
-  font: var(--ev-t-small);
-}
-.ag-kind[data-kind='approval'], .ag-kind[data-kind='question'] { background: var(--ev-manila); color: #2b1d05; }
-.ag-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ev-t-ui); }
+.ag-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ev-t-ui); }
 .ag-summary { margin: 0; font: var(--ev-t-head); }
-.ag-summary > svg { display: inline; margin-left: 6px; vertical-align: -1px; color: var(--ev-manila); }
-.ag-summary > svg[data-pending] { opacity: 0.5; }
+.ag-summary { overflow-wrap: anywhere; }
+.ag-spoken { display: inline; flex: none; color: var(--ev-manila); }
+.ag-spoken[data-pending] { opacity: 0.5; }
+p > .ag-spoken { margin-left: 6px; vertical-align: -1px; }
 .ag-message {
   margin: 0;
   display: -webkit-box;
@@ -959,7 +953,9 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
 .ag-reply:focus { box-shadow: inset 0 0 0 1.5px var(--ev-manila); }
 .ag-reply::placeholder { color: var(--ev-hud-ink-2); }
 .ag-note { margin: 0; color: var(--ev-hud-ink-2); font: var(--ev-t-small); }
-.ag-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.ag-actions { display: flex; align-items: center; gap: 6px; }
+/* What puts it off sits on the left, what answers it on the right. */
+.ag-gap { flex: 1; }
 .ag-btn, .ag-icon {
   display: inline-flex;
   align-items: center;
@@ -974,7 +970,9 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
 .ag-btn { padding: 5px 9px; white-space: nowrap; box-shadow: inset 0 0 0 1px var(--ev-hud-line); }
 .ag-icon { flex: none; padding: 3px; color: var(--ev-hud-ink-2); }
 .ag-btn:hover, .ag-icon:hover { background: rgb(255 240 220 / 0.08); }
-.ag-btn[data-primary] { background: var(--ev-manila); color: #2b1d05; box-shadow: none; }
+.ag-btn[data-quiet] { padding: 5px 7px; box-shadow: none; color: var(--ev-hud-ink-2); }
+.ag-btn[data-quiet]:hover { color: var(--ev-hud-ink); }
+.ag-btn[data-primary] { padding: 5px 12px; font-weight: 600; background: var(--ev-manila); color: #2b1d05; box-shadow: none; }
 .ag-btn[data-primary]:hover { background: var(--ev-manila-shade); }
 .ag-btn:disabled { opacity: 0.45; }
 /* A request from Claude (agent-request.tsx). The card stops growing at its
@@ -1000,29 +998,28 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
   outline: none;
 }
 .ag-detail:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ev-manila); }
-.ag-rule { justify-content: flex-start; text-align: left; white-space: normal; }
-.ag-rule b { font-weight: 650; overflow-wrap: anywhere; }
-.ag-questions { display: flex; flex-direction: column; gap: 14px; }
-.ag-question { display: flex; flex-direction: column; gap: 4px; flex: none; min-width: 0; }
+.ag-btn:focus-visible, .ag-icon:focus-visible, .ag-other:focus-visible { outline: 1.5px solid var(--ev-manila); outline-offset: 1px; }
+.ag-rule { justify-content: flex-start; padding: 3px 7px; box-shadow: none; color: var(--ev-hud-ink-2); text-align: left; white-space: normal; }
+.ag-rule b { color: var(--ev-hud-ink); font-weight: 600; overflow-wrap: anywhere; }
+.ag-questions { display: flex; flex-direction: column; gap: 14px; margin: 0 -2px; padding: 2px; }
+.ag-question { display: flex; flex-direction: column; gap: 6px; flex: none; min-width: 0; }
 .ag-question-title { margin: 0 0 2px; font: var(--ev-t-head); }
-.ag-option { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 8px; font: var(--ev-t-body); }
-.ag-option:hover, .ag-option:has(:checked) { background: rgb(255 240 220 / 0.08); }
-.ag-option input { flex: none; margin: 3px 0 0; accent-color: var(--ev-manila); }
+.ag-option { display: flex; align-items: flex-start; gap: 9px; padding: 7px 9px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--ev-hud-line); font: var(--ev-t-body); }
+.ag-option:hover { background: rgb(255 240 220 / 0.06); }
+.ag-option:has(:checked) { background: rgb(255 240 220 / 0.1); box-shadow: inset 0 0 0 1.5px var(--ev-manila); }
+.ag-option:has(:focus-visible) { outline: 1.5px solid var(--ev-manila); outline-offset: 1px; }
+.ag-option input { appearance: none; flex: none; display: grid; place-items: center; width: 14px; height: 14px; margin: 2px 0 0; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--ev-hud-ink-2); outline: none; }
+.ag-option input[type='radio'] { border-radius: 50%; }
+.ag-option input:checked { background: var(--ev-manila); box-shadow: none; }
+.ag-option input[type='radio']:checked::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #2b1d05; }
+.ag-option input[type='checkbox']:checked::before { content: ''; width: 7px; height: 4px; margin-top: -2px; border: solid #2b1d05; border-width: 0 0 1.75px 1.75px; transform: rotate(-45deg); }
 .ag-option small { display: block; color: var(--ev-hud-ink-2); font: var(--ev-t-small); }
-/* Which session this is: folder, branch, and the app it runs in. */
-.ag-where {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  margin: -2px 0 0;
-  color: var(--ev-hud-ink-2);
-  font: var(--ev-t-small);
-}
-.ag-where > svg { flex: none; }
-.ag-where-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.ag-where-branch, .ag-where-app { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ag-where-branch { padding: 0 6px; border-radius: 6px; background: rgb(255 240 220 / 0.08); color: var(--ev-hud-ink); }
+/* Which session this is, after its name: branch (or folder) and the app it runs in. */
+.ag-where { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ev-hud-ink-2); font: var(--ev-t-small); }
+.ag-where-path, .ag-where-branch { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-where-path { direction: rtl; text-align: left; }
+.ag-where-app { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-where > * + *::before { content: '·'; margin-right: 6px; }
 /* The exact line Eavesy reads aloud. */
 .ag-heard {
   display: flex;

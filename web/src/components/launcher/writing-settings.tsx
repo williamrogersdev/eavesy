@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { changeWriting, errMsg, getSettings, type VoiceMode, type WritingChange, type WritingPreferences, type WritingStyle } from '@/lib/desktop/bridge';
-import { Button, Row, Select, Switch } from './ui';
+import { Button, Fold, Row, Select, Switch } from './ui';
 
 const modes: { value: VoiceMode; label: string; hint: string }[] = [
   { value: 'dictate', label: 'Dictate', hint: 'Use your delivery speed, app styles and personal spellings.' },
@@ -73,8 +73,13 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
     <Switch checked={prefs.spoken} disabled={busy} label="Follow spoken day changes"
       hint="Say “Monday, actually change that to Thursday” to keep Thursday. Works offline."
       onCheckedChange={enabled => void change({ kind: 'spoken', enabled })} />
-    <details>
-      <summary className="ev-set-label cursor-pointer">Style by app ({Object.keys(prefs.apps).length})</summary>
+    <Switch checked={prefs.learn} disabled={busy} label="Learn from edits on this device"
+      hint="Notices when you fix the same spelling twice and offers to keep it. Stays on this device."
+      onCheckedChange={enabled => void change({ kind: 'learn', enabled })} />
+    {prefs.learn && <Switch checked={prefs.automatic} disabled={busy} label="Adapt length when there’s no app rule"
+      hint={prefs.shorter + ' shorter edits · ' + prefs.longer + ' longer edits · ' + (learned ?? 'No clear preference yet')}
+      onCheckedChange={enabled => void change({ kind: 'automatic', enabled })} />}
+    <Fold label="Style by app" hint="Friendly in Slack, professional in Gmail, and so on." value={Object.keys(prefs.apps).length || 'None'}>
       <p className="ev-set-hint">Use the app’s name. Gmail also matches Gmail in a browser tab title when available. Technical uses local cleanup to preserve code and filenames.</p>
       <p className="ev-set-hint">{instant ? 'Instant mode skips AI style changes.' : 'AI styles need a connected account. An app rule overrides the project style.'}</p>
       <div className="flex flex-wrap items-center gap-2 py-2">
@@ -84,35 +89,28 @@ export function WritingSettings({ initial, instant }: { initial: WritingPreferen
         </label>
         <datalist id="writing-apps">{Object.keys(suggestions).map(app => <option key={app} value={app} />)}</datalist>
         <Select label="New app style" value={style} options={styles} onChange={setStyle} />
-        <Button variant="primary" size="sm" disabled={busy || !name.trim()} onClick={() => void change({ kind: 'app', name, style })}>Save</Button>
+        <Button variant="outline" size="sm" disabled={busy || !name.trim()} onClick={() => void change({ kind: 'app', name, style })}>Save</Button>
       </div>
       {Object.entries(prefs.apps).map(([app, value]) => <Row key={app} label={app}>
         <Select label={app + ' writing style'} disabled={busy} value={value} options={styles}
           onChange={next => void change({ kind: 'app', name: app, style: next })} />
         <Button variant="quiet" size="sm" disabled={busy} onClick={() => void change({ kind: 'app', name: app, style: null })}>Remove</Button>
       </Row>)}
-    </details>
-    <Switch checked={prefs.learn} disabled={busy} label="Learn from edits on this device"
-      hint="Keep short spelling changes and length counts locally. Repeated spellings appear for review after two edits. Account dictionary and recording sync settings stay the same."
-      onCheckedChange={enabled => void change({ kind: 'learn', enabled })} />
-    {prefs.learn && <Switch checked={prefs.automatic} disabled={busy} label="Adapt length when there’s no app rule"
-      hint={prefs.shorter + ' shorter edits · ' + prefs.longer + ' longer edits · ' + (learned ?? 'No clear preference yet')}
-      onCheckedChange={enabled => void change({ kind: 'automatic', enabled })} />}
-    <details>
-      <summary className="ev-set-label cursor-pointer">Local spellings and suggestions ({reviewed.length})</summary>
+    </Fold>
+    <Fold label="Spellings on this device" hint="Words Eavesy should always spell your way." value={reviewed.length || 'None'}>
       <p className="ev-set-hint">Enter up to three words exactly as heard, including commas. For example, spell “API key” as “API_KEY” or “UI settings, TSX” as “ui/Settings.tsx”. Approved spellings apply across modes. Manual edits take priority.</p>
       <div className="flex flex-wrap items-center gap-2 py-2">
         <label className="ev-kb-search"><input aria-label="Heard as" placeholder="Heard as" value={from} onChange={e => setFrom(e.target.value)} /></label>
         <label className="ev-kb-search"><input aria-label="Spell as" placeholder="Spell as" value={to} onChange={e => setTo(e.target.value)} /></label>
-        <Button size="sm" variant="primary" disabled={busy || !from.trim() || !to.trim()} onClick={() => void change({ kind: 'approve', from: from.trim(), to: to.trim() })}>Add</Button>
+        <Button size="sm" variant="outline" disabled={busy || !from.trim() || !to.trim()} onClick={() => void change({ kind: 'approve', from: from.trim(), to: to.trim() })}>Add</Button>
       </div>
       {reviewed.map(entry => <Row key={entry.from + '/' + entry.to} label={entry.from + ' → ' + entry.to}
         hint={entry.approved ? 'Approved' : entry.count + ' matching edits'}>
-        {!entry.approved && <Button size="sm" variant="primary" disabled={busy} onClick={() => void change({ kind: 'approve', from: entry.from, to: entry.to })}>Approve</Button>}
+        {!entry.approved && <Button size="sm" variant="outline" disabled={busy} onClick={() => void change({ kind: 'approve', from: entry.from, to: entry.to })}>Approve</Button>}
         <Button size="sm" variant="quiet" disabled={busy} onClick={() => void change({ kind: 'forget', from: entry.from, to: entry.to })}>Forget</Button>
       </Row>)}
-      <Button size="sm" variant="quiet" disabled={busy} onClick={() => void change({ kind: 'resetCounts' })}>Clear suggestions and length counts</Button>
-    </details>
+      <Button size="sm" variant="quiet" className="self-start" disabled={busy} onClick={() => void change({ kind: 'resetCounts' })}>Clear suggestions and length counts</Button>
+    </Fold>
     {error && <p role="alert" className="ev-set-hint">{error}</p>}
   </>;
 }

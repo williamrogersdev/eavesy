@@ -1,11 +1,11 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X } from 'lucide-react';
+import { RotateCcw, SquareArrowOutUpRight, Volume2 } from 'lucide-react';
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
 import { cardField, giveKeysBack, setTyping } from './card-keys';
-import { nameOf } from './card-name';
+import { nameOf, titleOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -96,26 +96,28 @@ const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
 /** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
 const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
-/** “eavesy · claude/fix-hud”: the name, with the branch when the name doesn't already carry it. */
+/** “claude/fix-hud · iTerm”, after the name. The folder shows only when there's no branch; the tooltip has it all. */
 function Where({ item }: { item: Item }) {
   const { cwd, branch, app } = item.origin ?? NO_ORIGIN;
-  if (!cwd && !branch && !app) return null;
   return (
-    <p className="ag-where" title={[cwd, branch && `on ${branch}`, app && `in ${app}`].filter(Boolean).join(' ')}>
-      <FolderGit2 size={12} strokeWidth={1.75} aria-hidden />
-      {/* Cut from the left, so the end of a long path stays: “…/worktrees/fix-hud”. */}
-      {cwd && <span className="ag-where-path"><bdi>{cwd}</bdi></span>}
-      {branch && <span className="ag-where-branch">{branch}</span>}
-      {app && <span className="ag-where-app">in {app}</span>}
-    </p>
+    <span className="ag-where" title={[cwd, branch && `on ${branch}`, app && `in ${app}`].filter(Boolean).join(' ') || undefined}>
+      {/* A path is cut from the left, so its end stays: “…/worktrees/fix-hud”. */}
+      {branch ? <span className="ag-where-branch">{branch}</span> : cwd && <span className="ag-where-path"><bdi>{cwd}</bdi></span>}
+      {app && <span className="ag-where-app">{app}</span>}
+    </span>
   );
 }
 
+/** Eavesy said this, or is about to. */
+const Spoken = ({ pending }: { pending: boolean }) =>
+  <Volume2 className="ag-spoken" size={12} strokeWidth={1.75} data-pending={pending || undefined} aria-label={pending ? 'About to say this' : 'Said this'} />;
+
 /**
- * The reply card: the session at the front of the queue, which
- * session it is (folder, branch, the app it runs in), what it needs, the line
- * Eavesy reads aloud, and the reply Eavesy suggests. Eavesy only speaks once
- * this card has drawn the line (`agents_rendered`). Send goes into that session
+ * The reply card: the session at the front of the queue, which session it is
+ * (its name, branch and app), what it needs, and the reply Eavesy suggests. The
+ * line Eavesy reads aloud is made of those, so it's written out only when it
+ * says something else. Eavesy speaks only once this card is drawn
+ * (`agents_rendered`). Send goes into that session
  * through its waiting hook; nothing is sent until you press it or say “send it”.
  * A tool it asks to use, or a multiple-choice question, is answered by RequestCard.
  */
@@ -201,12 +203,15 @@ function Agents() {
   const request = head.request ?? null;
   const canReply = !request && head.kind !== 'approval' && (!remote || head.held);
   const others = items.slice(1);
-  // A request needs the room to be read.
-  const listed = request ? 2 : 5;
+  // A request needs the room to be read. A last one shows itself, rather than “and 1 more”.
+  const room = request ? 2 : 5;
+  const listed = others.length === room + 1 ? others.length : room;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
-  // “eavesy: wants to run a command.” is the name and the summary or question, both already here.
-  const repeats = !!heard && plain(heard.line) === plain(`${head.name}: ${head.summary ?? ''}`);
-  const alsoHeard = saying && !heard && saying.covers.some((id) => others.some((item) => item.id === id)) ? saying : null;
+  // “First, eavesy: wants to run a command. I’d say: …” is the title and the reply, both already here.
+  const repeats = !!heard && !!head.summary && heard.line.includes(plain(head.summary));
+  const title = titleOf(head, agent, remote);
+  // A line about the others is only written out when it covers one that isn't listed.
+  const alsoHeard = saying && !heard && saying.covers.some((id) => others.slice(listed).some((item) => item.id === id)) ? saying : null;
 
   const send = () => {
     setBusy(true);
@@ -226,16 +231,16 @@ function Agents() {
   return (
     <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${nameOf(head, items)}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
-        <span className="ag-kind" data-kind={head.kind}>{KIND_LABEL[head.kind]}</span>
+        <span className="ag-dot" data-kind={head.kind} aria-hidden />
         <span className="ag-name" title={nameOf(head, items)}>{nameOf(head, items)}</span>
+        <Where item={head} />
         <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
-        {head.origin?.app && (
+        {head.origin?.app && (request || canReply) && (
           <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
         )}
       </div>
-      <Where item={head} />
       {/* A question says itself, above its choices. */}
-      {!request?.questions.length && <p className="ag-summary">{head.summary}{heard && repeats && <Volume2 size={12} strokeWidth={1.75} data-pending={heard.pending || undefined} aria-label={heard.pending ? 'About to say this' : 'Said this'} />}</p>}
+      <p className={request?.questions.length ? 'ag-note' : 'ag-summary'}>{title}{heard && repeats && <Spoken pending={heard.pending} />}</p>
       {head.message && <p className="ag-message" title={head.message}>{head.message}</p>}
       {heard && !repeats && (
         <p className="ag-heard" data-pending={heard.pending || undefined}>
@@ -260,20 +265,22 @@ function Agents() {
           onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' && !request ? (
-        <p className="ag-note">Answer it in {head.origin?.app ?? agent}. It can’t be answered from here.</p>
+        <p className="ag-note">Answer it in {head.origin?.app ?? agent}.</p>
       ) : null}
       {remote && canReply && <p className="ag-note">Your answer goes back to {head.name} as text. It never approves anything.</p>}
       {canReply && head.draft && !head.typing && !head.declined && !note && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
       {note && <p className="ag-note">{note}</p>}
       {request && <RequestCard key={head.id} id={head.id} sessionId={head.session_id} agent={agent} app={head.origin?.app ?? agent} request={request} draft={head.draft} sendable={!!head.draft && !head.typing && !head.declined} />}
       {!request && <div className="ag-actions">
-        <button type="button" className="ag-btn" onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={13} strokeWidth={1.75} />{head.held && !remote ? 'Let it stop' : 'Dismiss'}</button>
-        {head.kind !== 'finished' && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}><Clock size={13} strokeWidth={1.75} />Later</button>}
+        <button type="button" className="ag-btn" data-quiet title={head.held && !remote ? `Take it off this card. ${agent} stops and waits in ${head.origin?.app ?? 'its window'}.` : undefined} onClick={() => void invoke('agents_dismiss', { id: head.id })}>Dismiss</button>
+        {head.kind !== 'finished' && <button type="button" className="ag-btn" data-quiet onClick={() => void invoke('agents_later', { id: head.id })}>Later</button>}
+        <span className="ag-gap" />
         {canReply && (
           <button type="button" className="ag-btn" data-primary disabled={busy || !draft.trim()} onClick={send} title={remote ? `Send to ${head.name} (⌘↩)` : head.held ? `Send to ${agent} (⌘↩)` : 'Copy your reply (⌘↩)'}>
-            <Send size={13} strokeWidth={1.75} />{head.held || remote ? 'Send' : 'Copy'}
+            {head.held || remote ? 'Send' : 'Copy'}
           </button>
         )}
+        {!canReply && head.origin?.app && <button type="button" className="ag-btn" data-primary={head.kind === 'approval' || undefined} onClick={() => open(head)}>Go to {head.origin.app}</button>}
       </div>}
       {others.length > 0 && (
         <div className="ag-others">
@@ -297,6 +304,7 @@ function Agents() {
                   <span className="ag-dot" data-kind={item.kind} aria-label={KIND_LABEL[item.kind]} />
                   <span className="ag-other-name">{nameOf(item, items)}</span>
                   <span className="ag-other-summary">{item.summary}</span>
+                  {saying?.covers.includes(item.id) && <Spoken pending={saying.pending} />}
                   {item.origin?.app && <span className="ag-other-app">{item.origin.app}</span>}
                 </button>
               </li>
