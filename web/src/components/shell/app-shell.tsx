@@ -28,6 +28,7 @@ import { KindIcon } from '@/components/library/kind';
 import { appButton } from '@/components/ui/app-page';
 import { Link } from '@/components/ui/app-link';
 import { type LibItem, useLibraryItems } from '@/lib/api/use-library';
+import { appContent } from '@/lib/scroll-places';
 import { useMe } from '@/lib/api/use-me';
 import { useProjects } from '@/lib/api/use-projects';
 import { isDesktop } from '@/lib/desktop/bridge';
@@ -97,6 +98,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex h-dvh min-h-[560px] w-full overflow-hidden bg-ev-paper">
         <a
           href="#app-content"
+          onClick={(event) => {
+            // Moved to without a change of address, which on some pages says what is open.
+            event.preventDefault();
+            appContent()?.focus();
+          }}
           className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-full bg-ev-brand px-3 py-2 font-round text-sm font-bold text-ev-on-brand transition focus:translate-y-0"
         >
           Skip to content
@@ -144,7 +150,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span aria-hidden className="hidden h-5 w-px shrink-0 bg-ev-line-strong sm:block" />
             <CaptureBar />
           </header>
-          <main id="app-content" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <main id="app-content" tabIndex={-1} className="min-h-0 outline-none flex-1 overflow-y-auto overscroll-contain">
             {children}
           </main>
         </div>

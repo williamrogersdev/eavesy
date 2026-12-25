@@ -4,6 +4,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
+import { appContent, placeOf, restoresItself, showing, visitKey } from '@/lib/scroll-places';
 import { cn } from '@/lib/utils';
 import type { TaskDetail, TaskEntry, TaskSummary } from '@/server/agent-tasks';
 
@@ -59,7 +60,8 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short',
 function AgentsPage() {
   const [filter, setFilter] = useState<Filter>('unfinished');
   const [list, setList] = useState<{ filter: Filter; tasks: TaskSummary[]; more: boolean } | null>(null);
-  const [selected, setSelected] = useState('');
+  // What is open, and by which visit: null until mounted, since the server knows neither.
+  const [{ selected, visit }, setShown] = useState<{ selected: string; visit: string | null }>({ selected: '', visit: null });
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef(0);
@@ -80,13 +82,16 @@ function AgentsPage() {
   // the router, since following a link inside the app fires no hashchange, and only once mounted, since
   // the server never sees a hash.
   const navigate = useNavigate();
-  const hash = useLocation({ select: (location) => location.hash });
-  useEffect(() => setSelected(hash), [hash]);
-  // The shell scrolls, not the window: a task opens at its top, and the list where it was left.
-  const listTop = useRef(0);
-  useLayoutEffect(() => {
-    document.getElementById('app-content')?.scrollTo({ top: selected ? 0 : listTop.current });
-  }, [selected]);
+  // While another page loads, the address is already that page's: this one stays as it is until then. It
+  // also stays for a place in the page, which is no task.
+  const isView = ({ pathname, hash: to }: { pathname: string; hash: string }) => restoresItself({ pathname }) && (!to || to.startsWith('tsk_'));
+  const hash = useLocation({ select: (location) => (isView(location) ? location.hash : null) });
+  const key = useLocation({ select: (location) => (isView(location) ? visitKey(location) : null) });
+  useEffect(() => {
+    if (hash !== null) setShown({ selected: hash, visit: key });
+  }, [hash, key]);
+  // Where the list was left, for "All agent work" to return to.
+  const leftAt = useRef(0);
   useEffect(() => {
     // Again on the way back from a task, which may have been changed there.
     if (selected) return;
@@ -96,20 +101,23 @@ function AgentsPage() {
   }, [refresh, selected]);
 
   const open = (id: string) => {
-    if (!selected) listTop.current = document.getElementById('app-content')?.scrollTop ?? 0;
-    void navigate({ to: '/app/agents', hash: id, resetScroll: false });
+    if (!selected) leftAt.current = appContent()?.scrollTop ?? 0;
+    void navigate({ to: '/app/agents', hash: id });
   };
+  const [returning, setReturning] = useState(false);
+  useEffect(() => setReturning(false), [visit]);
   const tasks = list?.filter === filter ? list.tasks : null;
 
   if (selected) {
     return (
       <AppPage width="reading">
-        <TaskView key={selected} id={selected} onOpen={open} onBack={() => open('')} />
+        <TaskView key={selected} id={selected} visit={visit} onOpen={open} onBack={() => { setReturning(true); open(''); }} />
       </AppPage>
     );
   }
   return (
     <AppPage width="reading">
+      <KeepPlace key={visit} visit={visit} ready={list !== null} otherwise={returning ? leftAt.current : 0} />
       <AppPageHeader
         title="Agent work"
         description="Tasks your agents share: who has each one, what they found, and what is waiting to be picked up."
@@ -147,6 +155,22 @@ function AgentsPage() {
       {list?.more && tasks?.length ? <p className="text-sm text-ev-ink-2">Showing the 50 most recent tasks.</p> : null}
     </AppPage>
   );
+}
+
+/** Opens what it is shown with at the top, or, on the way back, where it was left, once its content is there to scroll. */
+function KeepPlace({ visit, ready, otherwise = 0 }: { visit: string | null; ready: boolean; otherwise?: number }) {
+  const [start] = useState(() => (visit === null ? 0 : (placeOf(visit) ?? otherwise)));
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (visit === null) return;
+    const content = appContent();
+    if (!opened.current) content?.scrollTo({ top: ready ? start : 0 });
+    // Someone who has moved on while it loaded, to write a new task say, is left where they are.
+    else if (ready && start && !content?.scrollTop) content?.scrollTo({ top: start });
+    opened.current = true;
+    return showing(visit, ready);
+  }, [ready, visit, start]);
+  return null;
 }
 
 function TaskList({ tasks, label, onOpen }: { tasks: TaskSummary[]; label: string; onOpen: (id: string) => void }) {
@@ -210,7 +234,7 @@ function NewTask({ onClose, onCreated }: { onClose: () => void; onCreated: (id: 
   );
 }
 
-function TaskView({ id, onOpen, onBack }: { id: string; onOpen: (id: string) => void; onBack: () => void }) {
+function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | null; onOpen: (id: string) => void; onBack: () => void }) {
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [older, setOlder] = useState<{ log: TaskEntry[]; before?: number } | null>(null);
   const [error, setError] = useState('');
@@ -262,7 +286,8 @@ function TaskView({ id, onOpen, onBack }: { id: string; onOpen: (id: string) => 
       <ArrowLeft className="h-4 w-4" /> All agent work
     </button>
   );
-  if (!task) return <>{back}{error ? <AppAlert>{error}</AppAlert> : <p role="status" className="text-sm text-ev-ink-2">Loading task…</p>}</>;
+  const place = <KeepPlace key={visit} visit={visit} ready={task !== null} />;
+  if (!task) return <>{place}{back}{error ? <AppAlert>{error}</AppAlert> : <p role="status" className="text-sm text-ev-ink-2">Loading task…</p>}</>;
 
   const finished = task.status === 'done' || task.status === 'cancelled';
   // The newest page moves on as entries arrive, so what it shares with the older pages is shown once.
@@ -272,13 +297,14 @@ function TaskView({ id, onOpen, onBack }: { id: string; onOpen: (id: string) => 
   const message = comment.trim();
   return (
     <>
+      {place}
       {back}
       <header className="flex flex-col items-start gap-2">
         <h1 className="max-w-full break-words font-round text-[26px] font-extrabold tracking-tight text-ev-ink">{task.title}</h1>
         <Status task={task} />
         <p className="text-sm text-ev-ink-2">
           From {task.created_by} · {when(task.created_at)}{task.project ? ` · ${task.project}` : ''}{task.workspace ? ` · in ${task.workspace}` : ''}
-          {task.parent_id ? <> · <RouterLink to="/app/agents" hash={task.parent_id} resetScroll={false} className="underline">Part of a larger task</RouterLink></> : null}
+          {task.parent_id ? <> · <RouterLink to="/app/agents" hash={task.parent_id} className="underline">Part of a larger task</RouterLink></> : null}
         </p>
       </header>
       {error ? <AppAlert>{error}</AppAlert> : null}

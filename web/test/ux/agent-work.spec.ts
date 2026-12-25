@@ -57,7 +57,7 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Agent work' }).click();
   await expect(page.getByRole('heading', { name: 'Agent work' })).toBeInViewport();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: title })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Agent work' })).toBeInViewport();
 
@@ -86,4 +86,229 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
 
   await context.request.post('/api/agent-tasks', { headers, data: { action: 'cancel', id } });
   await context.request.post('/api/agent-tasks', { headers, data: { action: 'delete', id } });
+});
+
+test('a page followed to opens at its top, and Back returns to where it was', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1024, height: 400 });
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const brief = Array.from({ length: 60 }, (_, i) => `Line ${i}`).join('\n\n');
+  const ids: string[] = [];
+  const stamp = Date.now();
+  for (let i = 0; i < 12; i++) {
+    const made = await context.request.post('/api/agent-tasks', { headers, data: { action: 'create', title: `Scroll ${stamp} ${i}.`, brief } });
+    ids.push(((await made.json()) as { id: string }).id);
+  }
+  const content = page.locator('#app-content');
+  const top = () => content.evaluate((element) => Math.round(element.scrollTop));
+  const scrollTo = async (y: number) => {
+    await content.evaluate((element, to) => element.scrollTo(0, to), y);
+    await expect.poll(top).toBe(y);
+  };
+  const workspace = page.getByRole('navigation', { name: 'Workspace' });
+  const list = page.getByRole('heading', { name: 'Agent work' });
+  const task = page.getByRole('heading', { name: `Scroll ${stamp} 6.` });
+
+  await page.goto('/app/agents', { waitUntil: 'networkidle' });
+  await scrollTo(300);
+  await page.getByRole('button', { name: `Scroll ${stamp} 6.` }).click();
+  await expect(task).toBeInViewport();
+  await expect.poll(top).toBe(0);
+  await scrollTo(700);
+
+  // The sidebar starts afresh, on this page and on others.
+  await workspace.getByRole('link', { name: 'Agent work' }).click();
+  await expect(list).toBeInViewport();
+  await expect.poll(top).toBe(0);
+  await page.goBack();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+
+  // The task's own way back, which is at its top, returns to the place in the list.
+  await page.getByRole('button', { name: 'All agent work' }).click();
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(300);
+  await page.goBack();
+  await expect(task).toBeInViewport();
+  await scrollTo(700);
+
+  // Another page starts at its top as well, and does not cost the task its place.
+  await workspace.getByRole('link', { name: 'Integrations' }).click();
+  await expect(page).toHaveURL(/integrations/);
+  await expect.poll(top).toBe(0);
+  await page.goBack();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.goBack();
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(300);
+
+  // A reload keeps the place on the page, and the ones behind it.
+  await page.goForward();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.goBack();
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(300);
+
+  for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
+});
+
+test('ordinary pages open at their top, and Back, Forward and a reload return to where they were', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 400 });
+  const content = page.locator('#app-content');
+  const top = () => content.evaluate((element) => Math.round(element.scrollTop));
+  const scrollTo = async (y: number) => {
+    await expect.poll(() => content.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(y);
+    await content.evaluate((element, to) => element.scrollTo(0, to), y);
+    await expect.poll(top).toBe(y);
+  };
+  const follow = async (name: string) => {
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name }).click();
+    await expect(page.getByRole('main').getByRole('heading', { name, level: 1 })).toBeAttached();
+  };
+
+  await page.goto('/app/integrations', { waitUntil: 'networkidle' });
+  await scrollTo(250);
+  await follow('Settings');
+  await expect.poll(top).toBe(0);
+  await follow('Integrations');
+  // The same page followed to again is a new visit.
+  await expect.poll(top).toBe(0);
+  await scrollTo(120);
+  await follow('Agent work');
+  await expect.poll(top).toBe(0);
+
+  await page.goBack();
+  await expect.poll(top).toBe(120);
+  await page.goBack();
+  await expect(page).toHaveURL(/settings/);
+  await expect.poll(top).toBe(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/integrations/);
+  await expect.poll(top).toBe(250);
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect.poll(top).toBe(250);
+  await page.goForward();
+  await expect(page).toHaveURL(/settings/);
+  await page.goForward();
+  await expect(page).toHaveURL(/integrations/);
+  await expect.poll(top).toBe(120);
+});
+
+test('a change within a page does not move it', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 400 });
+  await page.goto('/app', { waitUntil: 'networkidle' });
+  const content = page.locator('#app-content');
+  // Tall whatever the library holds.
+  await content.evaluate((element) => ((element.firstElementChild as HTMLElement).style.minHeight = '2000px'));
+  await content.evaluate((element) => element.scrollTo(0, 60));
+  const notes = page.getByRole('main').getByRole('button', { name: /^Notes/ }).first();
+  await notes.evaluate((element) => (element as HTMLElement).click());
+  await expect(page).toHaveURL(/filter=note/);
+  await page.waitForTimeout(300);
+  expect(await content.evaluate((element) => Math.round(element.scrollTop))).toBe(60);
+});
+
+test('Skip to content moves the keyboard there and leaves Agent work open', async ({ page }) => {
+  await page.goto('/app/agents', { waitUntil: 'networkidle' });
+  await page.getByRole('link', { name: 'Skip to content' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#app-content')).toBeFocused();
+  await expect(page).toHaveURL(/\/app\/agents$/);
+  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeVisible();
+  // A link to a place in the page is not a task either.
+  await page.goto('/app/agents#app-content', { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeVisible();
+  await expect(page.getByText('No shared task has the id')).toHaveCount(0);
+});
+
+test('Agent work keeps its places over a slow connection', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1024, height: 400 });
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const stamp = Date.now();
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const brief = Array.from({ length: 60 }, (_, line) => `Line ${line}`).join('\n\n');
+    const made = await context.request.post('/api/agent-tasks', { headers, data: { action: 'create', title: `Slow ${stamp} ${i}.`, brief } });
+    ids.push(((await made.json()) as { id: string }).id);
+  }
+  const content = page.locator('#app-content');
+  const top = () => content.evaluate((element) => Math.round(element.scrollTop));
+  const scrollTo = async (y: number) => {
+    await content.evaluate((element, to) => element.scrollTo(0, to), y);
+    await expect.poll(top).toBe(y);
+  };
+  const workspace = page.getByRole('navigation', { name: 'Workspace' });
+  const list = page.getByRole('heading', { name: 'Agent work' });
+  const task = page.getByRole('heading', { name: `Slow ${stamp} 6.` });
+
+  // The list arriving does not take a person away from the task they are writing.
+  let slowList = true;
+  await page.route('**/api/agent-tasks?status=*', async (route) => {
+    if (slowList) await new Promise((resolve) => setTimeout(resolve, 4_000));
+    await route.continue();
+  });
+  await page.goto('/app/agents');
+  // Until the page is live, a press does nothing.
+  await expect(async () => {
+    await page.getByRole('button', { name: 'New task' }).click({ timeout: 500 });
+    await expect(page.getByLabel('Details')).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await scrollTo(100);
+  await expect(page.getByRole('button', { name: `Slow ${stamp} 6.` })).toBeAttached();
+  expect(await top()).toBe(100);
+  slowList = false;
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await scrollTo(300);
+  await page.getByRole('button', { name: `Slow ${stamp} 6.` }).click();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(0);
+  await scrollTo(700);
+  await workspace.getByRole('link', { name: 'Agent work' }).click();
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(0);
+  await page.waitForLoadState('networkidle');
+
+  // The page changes before the router has settled. A second Back in between must not mix two places up.
+  await page.route('**/_serverFn/**', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
+  await page.goBack({ waitUntil: 'commit' });
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.goBack({ waitUntil: 'commit' });
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(300);
+  await page.waitForTimeout(1_500);
+  await page.goForward();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.waitForTimeout(1_500);
+  await page.goForward();
+  await expect(list).toBeAttached();
+  await expect.poll(top).toBe(0);
+  await page.waitForTimeout(1_500);
+
+  // From one visit of the list straight to another, past the task between them.
+  await page.evaluate(() => history.go(-2));
+  await expect.poll(top).toBe(300);
+  await page.waitForTimeout(1_500);
+  await page.goForward();
+  await expect(task).toBeAttached();
+  await expect.poll(top).toBe(700);
+  await page.waitForTimeout(1_500);
+
+  // An open task stays open until the next page is there.
+  await workspace.getByRole('link', { name: 'Integrations' }).click();
+  await expect(page).toHaveURL(/integrations/);
+  await expect(task).toBeAttached();
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Integrations', level: 1 })).toBeAttached();
+  await expect.poll(top).toBe(0);
+
+  for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
 });
