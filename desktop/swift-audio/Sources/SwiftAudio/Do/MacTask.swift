@@ -214,11 +214,16 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     }
 
     /// Some apps, like Chrome, come forward by themselves as they start. Puts
-    /// the app you were in back, once: after that it's you who switched.
+    /// the app you were in back and stops there: after that it's you who switched.
     private func keepInFront(_ front: NSRunningApplication, over opened: NSRunningApplication) async throws {
+        var came = false
         for _ in 0..<30 {
             if opened.isActive {
+                came = true
+                // Right after an app comes forward macOS can say yes and do nothing,
+                // so this asks again until it's done.
                 AXUIElementSetAttributeValue(AXUIElementCreateApplication(front.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
+            } else if came {
                 return
             }
             try await Task.sleep(for: .milliseconds(100))
