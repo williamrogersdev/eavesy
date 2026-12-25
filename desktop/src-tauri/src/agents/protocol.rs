@@ -1,8 +1,10 @@
 //! What a Claude Code hook and the app say to each other over the agents
 //! socket: one JSON line from the hook, one line back saying whether it holds,
-//! and, for a held stop, one more line with the reply or a release.
+//! and, for a held stop or request, one more line with your answer or a release.
 
 use serde::{Deserialize, Serialize};
+
+use super::request::{Decision, Request};
 
 pub const VERSION: u8 = 1;
 /// A hook message is a hook's stdin plus a few fields; Claude's final message
@@ -23,8 +25,12 @@ pub enum Event {
     Notification,
     /// You sent Claude a prompt (`UserPromptSubmit`).
     Prompt,
-    /// A tool finished (`PostToolUse`), so an approval it waited on was given.
+    /// A tool ran (`PostToolUse`, `PostToolUseFailure`), so an approval it waited on was given.
     ToolDone,
+    /// Claude is asking to use a tool, or asking you a question (`PermissionRequest`).
+    Permission,
+    /// The session closed (`SessionEnd`).
+    End,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +59,13 @@ pub struct HookMessage {
     /// or `TERM_PROGRAM`), so the card can name it and bring it to the front.
     #[serde(default)]
     pub host_app: Option<String>,
+    /// What Claude is asking for, for a permission event.
+    #[serde(default)]
+    pub request: Option<Request>,
+    /// Which tool call this is about, for a permission or tool-done event
+    /// (request.rs `key`).
+    #[serde(default)]
+    pub tool_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +75,8 @@ pub enum Answer {
     Ack { hold: bool },
     /// A reply you confirmed: the hook hands it to Claude.
     Reply { text: String },
+    /// What you decided about the request the hook sent.
+    Decide { decision: Decision },
     /// Stop waiting and let the turn end.
     Release,
 }
