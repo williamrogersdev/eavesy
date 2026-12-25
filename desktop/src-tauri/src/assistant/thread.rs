@@ -89,8 +89,7 @@ pub(super) struct Turn {
     /// Your turn, marked "Don't remember this" (H3): what it taught was forgotten, and
     /// its words no longer count when a note or rule is checked.
     pub(super) unremembered: bool,
-    /// Eavesy had read one of your apps by now. Every later turn has it too, so it
-    /// outlasts the turn that asked for the app.
+    /// `Thread::saw_app` by this turn. The newest one brings it back after a restart.
     pub(super) saw_app: bool,
 }
 
@@ -112,6 +111,9 @@ pub struct Thread {
     jobs: Jobs,
     #[cfg(target_os = "macos")]
     apps: Apps,
+    /// Eavesy has read one of your apps in this conversation, or the brief of one where it
+    /// had. What was on that screen can live on in its own words, so only Clear ends it.
+    saw_app: bool,
     next_id: u64,
     busy: bool,
     /// Notes waiting for your next turn.
@@ -282,6 +284,8 @@ fn view(thread: &Thread) -> View {
                     .filter_map(|block| match block {
                         Block::ToolUse { id, name, input } => {
                             let (line, ok) = results.get(id.as_str()).cloned().map_or((None, true), |(line, ok)| (Some(line), ok));
+                            #[cfg(target_os = "macos")]
+                            let line = thread.apps.line(id).map(str::to_string).or(line);
                             // The note as kept (a duplicate keeps its first spelling), so Undo finds it.
                             let kept = (name == "remember" && ok && !forgotten).then(|| line.as_deref().and_then(remembered_on)).flatten();
                             let (remembered, book) = kept.map_or((None, None), |(note, book)| (Some(note), Some(book)));
@@ -376,14 +380,17 @@ pub fn assistant_stop(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     Ok(())
 }
 
-/// Whether Eavesy read one of your apps in this conversation. What was on that screen can
-/// live on in its own words, so this lasts until you clear it, and through a restart.
+/// Whether something Eavesy read in one of your apps could be steering this conversation.
 pub(super) fn saw_app(app: &AppHandle) -> bool {
-    has_seen_app(&app.state::<Mutex<Thread>>().lock().unwrap().turns)
+    app.state::<Mutex<Thread>>().lock().unwrap().saw_app
 }
 
-fn has_seen_app(turns: &[Turn]) -> bool {
-    turns.last().is_some_and(|turn| turn.saw_app)
+/// Eavesy read these briefs here. One from a conversation that had read an app brings
+/// that along.
+pub(super) fn read_briefs(app: &AppHandle, briefs: &[super::saved::Kept]) {
+    if briefs.iter().any(|kept| kept.saw_app) {
+        app.state::<Mutex<Thread>>().lock().unwrap().saw_app = true;
+    }
 }
 
 fn asks_for_app(message: &Message) -> bool {
@@ -428,8 +435,8 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
             thread.conversation = uuid::Uuid::new_v4().to_string();
             thread.first_turn = id;
         }
-        let saw_app = has_seen_app(&thread.turns) || asks_for_app(&message);
-        let turn = Turn { id, message, at_ms: super::now_ms(), spoken, notes, failed, unremembered: false, saw_app };
+        thread.saw_app |= asks_for_app(&message);
+        let turn = Turn { id, message, at_ms: super::now_ms(), spoken, notes, failed, unremembered: false, saw_app: thread.saw_app };
         thread.turns.push(turn.clone());
         if thread.turns.len() > KEPT_MESSAGES {
             let messages: Vec<Message> = thread.turns.iter().map(|turn| turn.message.clone()).collect();
@@ -599,7 +606,9 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
             #[cfg(target_os = "macos")]
             show(&mut going, thread.apps.seen());
             let yours: Vec<&Turn> = thread.turns.iter().filter(|turn| is_your_words(&turn.message)).collect();
-            (going, yours.iter().map(|turn| text_of(&turn.message)).collect::<Vec<_>>(), asked_for_notes(&yours), has_seen_app(&thread.turns))
+            // After that, only what you typed or said counts as asking: not what you attached.
+            let words = |turn: &Turn| if thread.saw_app { super::tools::typed(&text_of(&turn.message)) } else { text_of(&turn.message) };
+            (going, yours.iter().map(|turn| words(turn)).collect::<Vec<_>>(), asked_for_notes(&yours, words), thread.saw_app)
         };
         let request = newest_chars(&said_by_you[said_by_you.len().saturating_sub(CHECKED_TURNS)..].join("\n"), CHECK_CHARS).to_string();
         let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).collect();
@@ -684,9 +693,9 @@ fn show<'a>(messages: &mut [Message], seen: impl Iterator<Item = &'a mac_app::Se
 
 /// Your newest turns as the check sees them for a note or a rule: the same turns as for
 /// anything else, less those you marked "Don't remember this".
-fn asked_for_notes(yours: &[&Turn]) -> String {
+fn asked_for_notes(yours: &[&Turn], words: impl Fn(&Turn) -> String) -> String {
     let recent = &yours[yours.len().saturating_sub(CHECKED_TURNS)..];
-    let words: Vec<String> = recent.iter().filter(|turn| !turn.unremembered).map(|turn| text_of(&turn.message)).collect();
+    let words: Vec<String> = recent.iter().filter(|turn| !turn.unremembered).map(|turn| words(turn)).collect();
     newest_chars(&words.join("\n"), CHECK_CHARS).to_string()
 }
 
@@ -755,6 +764,7 @@ pub fn restore(app: &AppHandle) {
             return;
         }
         thread.next_id = turns.last().map_or(0, |turn| turn.id + 1);
+        thread.saw_app = turns.last().is_some_and(|turn| turn.saw_app);
         thread.turns = turns;
         thread.conversation = conversation;
         thread.first_turn = first_turn;
@@ -783,6 +793,8 @@ pub(super) struct Snapshot {
     pub(super) entries: Vec<Entry>,
     /// Older turns are gone from the thread, so the entries aren't all of it.
     pub(super) partial: bool,
+    /// Its brief can carry what was in one of your apps.
+    pub(super) saw_app: bool,
 }
 
 /// The start of `text`, at most `max` characters.
@@ -843,7 +855,7 @@ fn snapshot_of(thread: &Thread, settled: Option<u64>) -> Option<Snapshot> {
     if !entries.iter().any(|entry| entry.role == "you") {
         return None;
     }
-    Some(Snapshot { conversation: thread.conversation.clone(), covers: last.id, updated_ms: last.at_ms, entries, partial: thread.turns.first().is_some_and(|turn| turn.id != thread.first_turn) })
+    Some(Snapshot { conversation: thread.conversation.clone(), covers: last.id, updated_ms: last.at_ms, entries, partial: thread.turns.first().is_some_and(|turn| turn.id != thread.first_turn), saw_app: thread.saw_app })
 }
 
 /// The conversation for its brief, if it has been quiet since turn `since`. The caller
@@ -1188,6 +1200,7 @@ pub fn assistant_clear(app: AppHandle, window: WebviewWindow, forget: Option<boo
         }
         let conversation = std::mem::take(&mut thread.conversation);
         thread.turns.clear();
+        thread.saw_app = false;
         #[cfg(target_os = "macos")]
         {
             thread.jobs = Jobs::default();
@@ -1310,9 +1323,11 @@ mod tests {
         let used = Message { role: Role::Assistant, content: vec![Block::ToolUse { id: "1".into(), name: "use_app".into(), input: serde_json::json!({}) }] };
         assert!(asks_for_app(&used));
         assert!(!asks_for_app(&said("use_app")) && !asks_for_app(&call("1")));
-        // Every later turn has it, so the newest one knows, whatever was dropped before it.
-        assert!(has_seen_app(&[Turn { saw_app: true, ..turn(9, said("a")) }]));
-        assert!(!has_seen_app(&[turn(9, said("a"))]) && !has_seen_app(&[]));
+        // And the brief of a marked one is marked.
+        let mut thread = Thread { conversation: "c1".into(), turns: vec![turn(0, said("a"))], ..Default::default() };
+        assert!(!snapshot_of(&thread, None).unwrap().saw_app);
+        thread.saw_app = true;
+        assert!(snapshot_of(&thread, None).unwrap().saw_app);
     }
 
     #[cfg(target_os = "macos")]
@@ -1432,7 +1447,7 @@ mod tests {
         let mut turns = conversation();
         turns[5].unremembered = true;
         let yours: Vec<&Turn> = turns.iter().filter(|turn| is_your_words(&turn.message)).collect();
-        assert_eq!(asked_for_notes(&yours), "I use bun\nthanks");
+        assert_eq!(asked_for_notes(&yours, |turn| text_of(&turn.message)), "I use bun\nthanks");
     }
 
     #[test]

@@ -505,6 +505,7 @@ pub fn search_briefs(app: &AppHandle, query: &str, limit: usize) -> Result<Ran, 
     }
     let kept = crate::sqlite::with_open(app, |conn| super::saved::search_briefs(conn, query, limit))
         .and_then(|r| r)?;
+    super::thread::read_briefs(app, &kept);
     let count = kept.len();
     let items: Vec<BriefHit> = kept
         .into_iter()

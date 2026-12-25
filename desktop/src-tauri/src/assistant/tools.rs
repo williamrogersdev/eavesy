@@ -524,6 +524,14 @@ fn is_web_link(url: &str) -> bool {
     host.contains('.') && !host.starts_with('.') && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// Your own words in this message: not the captures you attached, and not what you quoted.
+pub(super) fn typed(message: &str) -> String {
+    static QUOTED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(?s)```.*?(```|$)|`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»"#).unwrap());
+    let own = message.split("\n\nCaptures I’m asking about:").next().unwrap_or_default();
+    let own: Vec<&str> = own.lines().filter(|line| !line.trim_start().starts_with('>')).collect();
+    QUOTED.replace_all(&own.join("\n"), " ").into_owned()
+}
+
 /// What the check (C7) compares an action with: your newest words, and for a note or a
 /// rule, the same less any turn you marked "Don't remember this" (thread.rs builds it
 /// with `asked_for_notes`, which its tests cover).
@@ -927,9 +935,9 @@ impl Action for ActivityHistory {
             entries.retain(|e| e.tool == *filter || e.tool.contains(filter.as_str()));
         }
         entries.truncate(self.limit);
-        let briefs = crate::sqlite::with_open(&self.app, |conn| super::saved::briefs(conn, 8))
-            .and_then(|r| r)
-            .unwrap_or_default()
+        let briefs = crate::sqlite::with_open(&self.app, |conn| super::saved::briefs(conn, 8)).and_then(|r| r).unwrap_or_default();
+        super::thread::read_briefs(&self.app, &briefs);
+        let briefs = briefs
             .into_iter()
             .map(|kept| serde_json::json!({
                 "title": kept.brief.title,

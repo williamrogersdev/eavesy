@@ -865,13 +865,16 @@ Each step ships on its own and is useful alone.
    (`use_app` and the `app_` tools, `assistant/tools/mac_app.rs`), under the
    same rules as a local agent. Naming the app in your own words, in a request
    the second-model check agrees asks for it, stands in for the app's card;
-   steps that ask every time still ask. It gives every app back when it
-   answers. What it read stays in memory for that answer: the thread and the
-   disk keep only what it did.
-   Reading an app marks the conversation until Clear, also through a restart,
+   steps that ask every time still ask. An app named like an ordinary word
+   (Notes, Numbers) counts as named only when it's clear you mean the app.
+   Saying no to an app, or Stop, takes it back until you name it again. It
+   gives every app back when it answers. What it read stays in memory for that answer: the thread and the
+   disk keep only which control it used, by number.
+   Reading an app, or the brief of a conversation that had, marks the
+   conversation until Clear, also through a restart,
    because words on that screen could steer what comes next. From then on, in
    every mode: no commands; reading your files or recordings only when your
-   own words ask; and a card for anything that sends, changes or opens
+   own words ask (not a quote or an attachment); and a card for anything that sends, changes or opens
    something you didn't pick.
 9. **Secrets** (M): handles in the Keychain, destinations (Doppler,
    wrangler, `gh`, `.env`), checks, then rotation with the two cards.
