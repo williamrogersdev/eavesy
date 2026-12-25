@@ -222,9 +222,10 @@ fn named(message: &str, app: &str) -> bool {
 }
 
 /// Apps whose whole name is an ordinary word.
-const ORDINARY: [&str; 38] = [
-    "access", "arc", "bear", "books", "calculator", "calendar", "chess", "clock", "contacts", "craft", "drafts", "edge", "files", "home", "linear", "mail", "maps", "messages", "music", "news", "notes",
-    "numbers", "pages", "photos", "preview", "project", "reminders", "shortcuts", "signal", "spark", "stocks", "teams", "things", "tips", "todo", "tv", "weather", "word",
+const ORDINARY: [&str; 52] = [
+    "access", "arc", "bear", "books", "calculator", "calendar", "chess", "clock", "contacts", "craft", "cursor", "dictionary", "drafts", "edge", "excel", "files", "games", "home",
+    "journal", "linear", "mail", "maps", "messages", "music", "news", "notes", "notion", "numbers", "outlook", "pages", "passwords", "phone", "photos", "podcasts", "preview", "project",
+    "reminders", "shortcuts", "signal", "slack", "spark", "stocks", "teams", "terminal", "things", "tips", "todo", "tv", "warp", "weather", "word", "zoom",
 ];
 
 /// Whether this ordinary word is the app's name here: capitalized inside a sentence, or
@@ -682,10 +683,10 @@ mod tests {
 
     #[test]
     fn an_ordinary_word_names_an_app_only_when_you_mean_the_app() {
-        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("Any news? Messages from Dana?", "Messages")] {
+        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("Any news? Messages from Dana?", "Messages"), ("zoom in on the chart", "zoom.us"), ("zoom in on the chart", "Zoom"), ("cut them some slack", "Slack"), ("excel at this", "Microsoft Excel")] {
             assert!(!named(message, app), "{message}");
         }
-        for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome")] {
+        for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome"), ("reply to Dana in Slack", "Slack"), ("open the zoom app", "Zoom")] {
             assert!(named(message, app), "{message}");
         }
     }
