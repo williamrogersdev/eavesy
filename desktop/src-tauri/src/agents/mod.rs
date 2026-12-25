@@ -73,8 +73,6 @@ static HOLDS: Mutex<Option<HashMap<u64, oneshot::Sender<Answer>>>> = Mutex::new(
 static LAST_SAID: Mutex<Option<u64>> = Mutex::new(None);
 /// The dictation that answers the card, and the item it answers.
 static ANSWERING: Mutex<Option<(String, voice::Claim)>> = Mutex::new(None);
-/// The item whose mic button was just pressed, for the dictation it starts.
-static TALK_PRESSED: Mutex<Option<(u64, std::time::Instant)>> = Mutex::new(None);
 /// The item being answered by voice while the mic is open, for its button.
 static LISTENING: Mutex<Option<u64>> = Mutex::new(None);
 /// The line waiting for the card to draw it, and the last one said.
@@ -888,16 +886,16 @@ pub fn agents_edit_done(app: AppHandle, untouched: Option<u64>) {
 
 /// A dictation is starting: whether it answers the card (voice.rs). Call it
 /// before the dictation stops Eavesy talking. Forgets any earlier answer.
-pub fn claim_dictation() -> Option<voice::Claim> {
+/// `pressed` is the item whose mic button started it, if one did.
+pub fn claim_dictation(pressed: Option<u64>) -> Option<voice::Claim> {
     *ANSWERING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     // Read under separate locks: a line ending between them only shifts
     // whether this one dictation counts, and a playing line counts anyway.
     let last_said = *LAST_SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (speaking, quiet_since) = speak::status();
-    let pressed = TALK_PRESSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
     let now = std::time::Instant::now();
     with_queue(|queue| {
-        voice::pressed(queue.head(), pressed, now).or_else(|| voice::answers(queue.head(), last_said, speaking, quiet_since, now))
+        voice::pressed(queue.head(), pressed).or_else(|| voice::answers(queue.head(), last_said, speaking, quiet_since, now))
     })
 }
 
@@ -910,10 +908,7 @@ pub fn agents_talk(app: AppHandle, window: tauri::WebviewWindow, id: u64) -> Res
     }
     // You're saying it, not typing it.
     with_queue(|queue| queue.left_untouched(id));
-    // A press that stops one leaves nothing for the next dictation to answer.
-    let starts = !crate::dictate::capture_busy(&app);
-    *TALK_PRESSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = starts.then(|| (id, std::time::Instant::now()));
-    crate::dictate::toggle(&app);
+    crate::dictate::toggle_answer(&app, id);
     Ok(())
 }
 

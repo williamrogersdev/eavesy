@@ -100,7 +100,7 @@ pub fn reset_key() {
     *press() = Press::default();
 }
 
-/// Whether something is recording or about to: the next press stops it.
+#[cfg(target_os = "macos")]
 pub fn capture_busy(app: &AppHandle) -> bool {
     let (active, starting) = active_session(app);
     active.is_some() || starting
@@ -122,7 +122,7 @@ pub fn key_down(app: &AppHandle) {
     if !take_press(app, &KEY_DOWN, &KEY_DOWN_AT) {
         return;
     }
-    pressed(app, true, false);
+    pressed(app, true, Purpose::Words);
 }
 
 /// The Talk to Eavesy shortcut went down: like dictation, but the words go to Eavesy.
@@ -130,7 +130,7 @@ pub fn talk_key_down(app: &AppHandle) {
     if !take_press(app, &TALK_KEY_DOWN, &TALK_KEY_DOWN_AT) {
         return;
     }
-    pressed(app, true, true);
+    pressed(app, true, Purpose::Eavesy);
 }
 
 /// Whether this key-down is a press to act on, marking the key down and, if so, when.
@@ -179,9 +179,19 @@ pub fn key_up(app: &AppHandle) {
     crate::hotkeys::request_profile_refresh();
 }
 
-/// `can_hold`: a real key press, whose release can end a push-to-talk. `for_eavesy`:
-/// a recording this press starts is a message to Eavesy.
-fn pressed(app: &AppHandle, can_hold: bool, for_eavesy: bool) {
+/// What a recording is for, if this press starts one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// Words for the app in front, or for a question Eavesy just read out.
+    Words,
+    /// A message to Eavesy.
+    Eavesy,
+    /// An answer to this item on the bar.
+    Answer(u64),
+}
+
+/// `can_hold`: a real key press, whose release can end a push-to-talk.
+fn pressed(app: &AppHandle, can_hold: bool, purpose: Purpose) {
     let at = Instant::now();
     let app = app.clone();
     std::thread::spawn(move || {
@@ -197,7 +207,7 @@ fn pressed(app: &AppHandle, can_hold: bool, for_eavesy: bool) {
             }
             OnPress::Start => {
                 *press() = Press { started_by: can_hold.then_some(at), stop_when_ready: false };
-                start(&app, at, for_eavesy, can_hold);
+                start(&app, at, purpose, can_hold);
             }
         }
     });
@@ -270,13 +280,19 @@ pub fn send_on_return(app: &AppHandle, command: bool) -> bool {
 
 /// A press that toggles without a release (Fn tap, menu bar).
 pub fn toggle(app: &AppHandle) {
-    pressed(app, false, false);
+    pressed(app, false, Purpose::Words);
+}
+
+/// The mic button on an agent's question: starts a dictation that answers it, or stops
+/// the one that's open.
+pub fn toggle_answer(app: &AppHandle, item: u64) {
+    pressed(app, false, Purpose::Answer(item));
 }
 
 /// Talk to Eavesy as a toggle: the fn tap on macOS, and the Eavesy tab's mic button
 /// on any platform.
 pub fn toggle_talk(app: &AppHandle) {
-    pressed(app, false, true);
+    pressed(app, false, Purpose::Eavesy);
 }
 
 /// Where the cursor is right now: the paste goes back there. Looking it up
@@ -286,11 +302,16 @@ fn note_press_in_background() {
     std::thread::spawn(crate::dictation::note_shortcut_press);
 }
 
-fn start(app: &AppHandle, pressed_at: Instant, for_eavesy: bool, can_hold: bool) {
+fn start(app: &AppHandle, pressed_at: Instant, purpose: Purpose, can_hold: bool) {
+    let for_eavesy = purpose == Purpose::Eavesy;
     // Decided before Eavesy stops talking: a dictation that starts over (or
     // just after) a question it read out answers that question's card. Talking
     // to Eavesy is never an answer to a card.
-    let answering = if for_eavesy { None } else { crate::agents::claim_dictation() };
+    let answering = match purpose {
+        Purpose::Eavesy => None,
+        Purpose::Words => crate::agents::claim_dictation(None),
+        Purpose::Answer(item) => crate::agents::claim_dictation(Some(item)),
+    };
     // You're talking: Eavesy stops talking.
     crate::assistant::voice::hush(app);
     // However start ends, the next recording isn't taken for Eavesy's by mistake.

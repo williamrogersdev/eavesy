@@ -165,16 +165,13 @@ pub fn read_back(draft: &str) -> String {
     format!("I'll send: {start}… and the rest, on the card. Send that?")
 }
 
-/// How soon after the bar's mic button is pressed the dictation it starts must come.
-const TALK_PRESS: Duration = Duration::from_secs(3);
-
-/// The claim of a dictation started with the mic button of item `pressed.0`:
+/// The claim of a dictation started with the mic button of item `pressed`:
 /// it answers that question whatever Eavesy said last. No "Send that?" was
 /// heard, so a bare "yes" is read back first.
-pub fn pressed(head: Option<&Item>, pressed: Option<(u64, Instant)>, now: Instant) -> Option<Claim> {
-    let (id, at) = pressed?;
+pub fn pressed(head: Option<&Item>, pressed: Option<u64>) -> Option<Claim> {
+    let id = pressed?;
     let head = head.filter(|head| head.id == id && takes_voice(head))?;
-    (now.saturating_duration_since(at) <= TALK_PRESS).then_some(Claim { item: head.id, prompt: false })
+    Some(Claim { item: head.id, prompt: false })
 }
 
 /// Only a question, and one reply can't answer several of them.
@@ -325,15 +322,13 @@ mod tests {
 
     #[test]
     fn the_mic_button_answers_its_own_question_only() {
-        let now = Instant::now();
         let mut queue = Queue::default();
         let item = question(&mut queue, Kind::Question);
-        assert_eq!(pressed(Some(&item), Some((item.id, now)), now), Some(Claim { item: item.id, prompt: false }));
-        assert_eq!(pressed(Some(&item), None, now), None);
-        assert_eq!(pressed(Some(&item), Some((item.id + 1, now)), now), None, "something else came to the front");
-        assert_eq!(pressed(Some(&item), Some((item.id, now)), now + TALK_PRESS + Duration::from_secs(1)), None, "an old press");
+        assert_eq!(pressed(Some(&item), Some(item.id)), Some(Claim { item: item.id, prompt: false }));
+        assert_eq!(pressed(Some(&item), None), None);
+        assert_eq!(pressed(Some(&item), Some(item.id + 1)), None, "something else came to the front");
         let mut queue = Queue::default();
         let approval = question(&mut queue, Kind::Approval);
-        assert_eq!(pressed(Some(&approval), Some((approval.id, now)), now), None, "approvals are never answered by voice");
+        assert_eq!(pressed(Some(&approval), Some(approval.id)), None, "approvals are never answered by voice");
     }
 }
