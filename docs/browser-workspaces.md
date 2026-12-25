@@ -73,7 +73,7 @@ A yes for the task covers that app and that task. It ends when the agent finishe
 
 ### How much each agent may do
 
-You choose this once for each agent, and it stays until you change it.
+You choose this once for each agent, on its first request or in **Settings → AI and agents → Connections**, and it stays until you change it.
 
 | Level | What it does without asking | What it asks for |
 | --- | --- | --- |

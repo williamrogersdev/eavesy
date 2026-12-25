@@ -1703,6 +1703,29 @@ export function configureAgents(action: 'status' | 'enable' | 'remove', clients:
   return invoke('agent_defaults', { action, clients });
 }
 
+/** How much an agent may do in your apps without asking (agent_level.rs `Level`). */
+export type AgentLevel = 'ask' | 'big_steps' | 'full';
+
+export interface AgentAccess {
+  id: string;
+  name: string;
+  level: AgentLevel;
+  /** False when the choice can't be kept, so it ends when the agent or Eavesy quits. */
+  lasting: boolean;
+  /** You pressed Stop, so its next request asks whatever its level is. */
+  stopped: boolean;
+}
+
+/** Every agent that has asked for one of your apps. */
+export function agentLevels(): Promise<AgentAccess[]> {
+  return invoke('agent_levels');
+}
+
+/** Giving an agent more asks for your fingerprint or password, and rejects if you cancel. */
+export function setAgentLevel(id: string, level: AgentLevel): Promise<AgentAccess[]> {
+  return invoke('set_agent_level', { id, level });
+}
+
 export async function setWorkspaceStdio(enabled: boolean): Promise<void> {
   await invoke('set_workspace_stdio', { enabled });
 }

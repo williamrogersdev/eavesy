@@ -2,6 +2,7 @@
 
 import './preferences.css';
 import { workspaceConfig, type WorkspaceClient } from './workspace-config';
+import { AgentLevels } from './agent-levels';
 import { AgentSetup } from './agent-setup';
 
 import { ArrowLeft, ArrowUpRight, AudioLines, BellRing, BookOpen, Bot, Cable, CalendarDays, Check, Disc3, FolderOpen, Keyboard, Languages, Laptop, Loader2, LogOut, MessageCircle, MessageSquareText, RectangleHorizontal, RotateCcw, Search, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
@@ -1269,45 +1270,48 @@ function LocalMcpCard({ active }: { active: boolean }) {
   const setAllowed = (workspaceEnabled: boolean) => setInfo((prev) => prev && { ...prev, workspaceEnabled });
   const allowed = !!info?.workspaceEnabled;
   return (
-    <Section title="Agents on this Mac">
-      {info?.workspaceCommand && (
-        <>
-          <AgentSetup active={active} allowed={allowed} onAllowed={setAllowed} />
-          <Row label="Memory" hint="Choose when each agent looks things up or saves a note.">
-            <Button variant="outline" size="sm" onClick={() => void openWebApp('/integrations')}>Manage</Button>
-          </Row>
-        </>
-      )}
-      <details className="ev-conn-about">
-        <summary>Advanced</summary>
-        <div className="ev-set-body">
-          {info?.workspaceCommand && (
-            <>
-              <WorkspaceAccess enabled={allowed} onChange={setAllowed} />
-              {allowed && <ManualSetup command={info.workspaceCommand} />}
-            </>
-          )}
-          <Row
-            label="Local MCP server"
-            hint={failed ? 'Not running.' : info?.running ? `On ${info.address}. It can also search your files and open apps, so keep its private token to yourself.` : 'Starting.'}
-          >
-            <div className="flex items-center gap-2">
-              {failed ? (
-                <Button variant="outline" size="sm" onClick={refresh}>Retry</Button>
-              ) : (
-                <>
-                  <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
-                    {copied === 'url' ? 'Copied' : 'Copy URL'}
-                  </Button>
-                  <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
-                    {copied === 'json' ? 'Copied' : 'Copy setup'}
-                  </Button>
-                </>
-              )}
-            </div>
-          </Row>
-        </div>
-      </details>
-    </Section>
+    <>
+      <Section title="Agents on this Mac">
+        {info?.workspaceCommand && (
+          <>
+            <AgentSetup active={active} allowed={allowed} onAllowed={setAllowed} />
+            <Row label="Memory" hint="Choose when each agent looks things up or saves a note.">
+              <Button variant="outline" size="sm" onClick={() => void openWebApp('/integrations')}>Manage</Button>
+            </Row>
+          </>
+        )}
+        <details className="ev-conn-about">
+          <summary>Advanced</summary>
+          <div className="ev-set-body">
+            {info?.workspaceCommand && (
+              <>
+                <WorkspaceAccess enabled={allowed} onChange={setAllowed} />
+                {allowed && <ManualSetup command={info.workspaceCommand} />}
+              </>
+            )}
+            <Row
+              label="Local MCP server"
+              hint={failed ? 'Not running.' : info?.running ? `On ${info.address}. It can also search your files and open apps, so keep its private token to yourself.` : 'Starting.'}
+            >
+              <div className="flex items-center gap-2">
+                {failed ? (
+                  <Button variant="outline" size="sm" onClick={refresh}>Retry</Button>
+                ) : (
+                  <>
+                    <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
+                      {copied === 'url' ? 'Copied' : 'Copy URL'}
+                    </Button>
+                    <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
+                      {copied === 'json' ? 'Copied' : 'Copy setup'}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </Row>
+          </div>
+        </details>
+      </Section>
+      {info?.workspaceCommand && allowed && <AgentLevels active={active} />}
+    </>
   );
 }
