@@ -513,7 +513,7 @@ export function AssistantSettings({ models, active, settings, onSettings }: {
         </div>
       </Card>
       <Card title="Activity">
-        <Fold label="What Eavesy did" hint="Everything it did or asked about. Kept on this Mac." value={activity?.length || 'Nothing yet'}>
+        <Fold label="What Eavesy did" hint="Everything it did or asked about. Kept on this Mac." value={activity ? activity.length || 'Nothing yet' : undefined}>
           <IconButton className="self-end" label="Refresh the activity" icon={RefreshCw} size={24} disabled={loadingActivity} onClick={loadActivity} />
         {activity && activity.length > 0 && (
           <ol className="ev-assistant-activity">

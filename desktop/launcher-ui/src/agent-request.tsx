@@ -63,11 +63,13 @@ export function RequestCard({ id, sessionId, agent, app, request, draft, sendabl
       .catch((reason: unknown) => setError(errMsg(reason, `Couldn’t send that. Answer it in ${app}.`)))
       .finally(() => setBusy(false));
   };
+  // Bring the app forward while the card still knows which one it is, then let go of the request.
+  const answerThere = () => void invoke('agents_open', { id }).catch(() => {}).then(() => invoke('agents_dismiss', { id }));
   const aside = (
     <>
       {agent === 'Codex' ? (
         // Codex asks for itself only once Eavesy lets go (agents/mod.rs `CODEX_HOLD`).
-        <button type="button" className="ag-btn" data-quiet title={`Codex then asks you in ${app}. It does that by itself after a minute.`} onClick={() => void invoke('agents_dismiss', { id })}>Answer in {app}</button>
+        <button type="button" className="ag-btn" data-quiet title={`Go to ${app}, where Codex then asks you. It does that by itself after a minute.`} onClick={answerThere}>Answer in {app}</button>
       ) : (
         <button type="button" className="ag-btn" data-quiet title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>Dismiss</button>
       )}

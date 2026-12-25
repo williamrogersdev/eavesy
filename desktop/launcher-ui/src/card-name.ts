@@ -25,3 +25,22 @@ export function titleOf(item: { kind: string; summary: string | null; request?: 
   if (!summary) return item.kind === 'approval' ? `${agent} needs your approval` : item.kind === 'question' ? `${agent} has a question` : `${agent} finished`;
   return !remote && /^[a-z]+[\s:]/.test(summary) ? `${agent} ${summary}` : summary;
 }
+
+/** A line without its closing full stop, as the spoken one has it (agents/queue.rs `speech`). */
+const plain = (line: string) => line.trim().replace(/\.+$/, '');
+
+/**
+ * Whether a spoken line only says what the card already shows: the name and
+ * summary, then nothing more, the choices of a question, or the suggestion that
+ * started the reply box (`replies`: there is one). Follows agents/queue.rs
+ * `speech`; any other line is written out.
+ */
+export function repeatsCard(line: string, item: { name: string; summary: string | null; suggestion: string | null; request?: { questions: unknown[] } | null }, replies: boolean): boolean {
+  if (!item.summary) return false;
+  const said = `${item.name}: ${plain(item.summary)}`;
+  const intro = line.startsWith(said) ? '' : /^\d+ sessions need you\. First, /.exec(line)?.[0];
+  if (intro === undefined || !line.startsWith(said, intro.length)) return false;
+  const rest = line.slice(intro.length + said.length).replace(/^\./, '').trim();
+  if (!rest || item.request?.questions.length) return true;
+  return replies && !!item.suggestion && rest === `I'd say: ${plain(item.suggestion)}. Send that?`;
+}

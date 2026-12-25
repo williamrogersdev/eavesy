@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nameOf, titleOf } from './card-name';
+import { nameOf, repeatsCard, titleOf } from './card-name';
 
 const session = (id: number, name: string, agent: string | null, cwd: string | null = null) => ({ id, name, origin: { agent, cwd } });
 
@@ -38,4 +38,20 @@ test('says how many questions there are', () => {
   const ask = (count: number) => titleOf({ kind: 'question', summary: 'Which one?', request: { questions: Array(count).fill({}) } }, 'Codex', false);
   expect(ask(1)).toBe('Codex has a question');
   expect(ask(2)).toBe('Codex has 2 questions');
+});
+
+test('writes out a spoken line only when it says more than the card', () => {
+  const item = { name: 'eavesy', summary: 'wants to run a command', suggestion: null as string | null };
+  expect(repeatsCard('eavesy: wants to run a command.', item, false)).toBe(true);
+  expect(repeatsCard('3 sessions need you. First, eavesy: wants to run a command.', item, false)).toBe(true);
+  expect(repeatsCard('eavesy: wants to run a command outside its sandbox.', item, false)).toBe(false);
+  expect(repeatsCard('You said: no. eavesy: wants to run a command.', item, false)).toBe(false);
+  const asks = { name: 'eavesy', summary: 'asks: Ship it?', suggestion: 'Yes.' };
+  expect(repeatsCard("eavesy: asks: Ship it? I'd say: Yes. Send that?", asks, true)).toBe(true);
+  // No reply box, so the suggestion is only in the line.
+  expect(repeatsCard("eavesy: asks: Ship it? I'd say: Yes. Send that?", asks, false)).toBe(false);
+  // The box started from something else.
+  expect(repeatsCard("eavesy: asks: Ship it? I'd say: No. Send that?", asks, true)).toBe(false);
+  // The choices are on the card.
+  expect(repeatsCard('eavesy: Ship it? Yes or no.', { name: 'eavesy', summary: 'Ship it?', suggestion: null, request: { questions: [{}] } }, false)).toBe(true);
 });

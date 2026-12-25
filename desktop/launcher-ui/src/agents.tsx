@@ -5,7 +5,7 @@ import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
 import { cardField, giveKeysBack, setTyping } from './card-keys';
-import { nameOf, titleOf } from './card-name';
+import { nameOf, repeatsCard, titleOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -67,7 +67,7 @@ const PREVIEW: State = preview ? {
     { id: 3, session_id: 'c', name: 'docs', kind: 'finished', summary: 'finished: Rewrote the setup guide.', suggestion: null, message: null, held: false, draft: null, typing: false, declined: false, origin: { cwd: '~/Developer/docs', branch: 'rewrite-setup', app: 'VS Code' } },
     { id: 4, session_id: 'd', name: 'eavesy on api keys', kind: 'finished', summary: 'finished: Merged the REST API PR.', suggestion: null, message: null, held: false, draft: null, typing: false, declined: false, origin: { cwd: '~/Developer/eavesy/.claude/worktrees/api-keys', branch: 'claude/api-keys', app: 'Claude' } },
   ],
-  saying: { token: 1, line: '2 sessions need you. First, eavesy: wants to know whether to ship the HUD fix behind a flag. I’d say: No flag. Ship it and open a PR. Send that?', covers: [1], pending: false },
+  saying: { token: 1, line: '2 sessions need you. First, eavesy: wants to know whether to ship the HUD fix behind a flag. I\'d say: No flag. Ship it and open a PR. Send that?', covers: [1], pending: false },
 } : { items: [], saying: null };
 // `?show=permission|codex|question|questions` previews a request at the front.
 const SHOW = preview ? new URLSearchParams(location.search).get('show') : null;
@@ -92,9 +92,6 @@ const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question:
 
 /** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
 const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
-
-/** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
-const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
 /** “claude/fix-hud · iTerm”, after the name. The folder shows only when there's no branch; the tooltip has it all. */
 function Where({ item }: { item: Item }) {
@@ -208,7 +205,7 @@ function Agents() {
   const listed = others.length === room + 1 ? others.length : room;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
   // “First, eavesy: wants to run a command. I’d say: …” is the title and the reply, both already here.
-  const repeats = !!heard && !!head.summary && heard.line.includes(plain(head.summary));
+  const repeats = !!heard && repeatsCard(heard.line, head, canReply);
   const title = titleOf(head, agent, remote);
   // A line about the others is only written out when it covers one that isn't listed.
   const alsoHeard = saying && !heard && saying.covers.some((id) => others.slice(listed).some((item) => item.id === id)) ? saying : null;
