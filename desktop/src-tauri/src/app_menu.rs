@@ -235,7 +235,8 @@ pub fn activate() {
 /// Hands focus back to the app that was in front before [`activate`], if Eavesy is still the
 /// active app (when the user clicked another app, that app is already in front). Main thread only.
 pub fn return_focus() {
-    if KEEP_FOCUS.load(std::sync::atomic::Ordering::SeqCst) {
+    // You may have gone straight to the reply card, which hands focus back itself.
+    if KEEP_FOCUS.load(std::sync::atomic::Ordering::SeqCst) || crate::agents::card::has_keys() {
         return;
     }
     imp::return_focus();

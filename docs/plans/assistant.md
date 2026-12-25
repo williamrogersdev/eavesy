@@ -851,7 +851,12 @@ Each step ships on its own and is useful alone.
 7. **"Hey Eavesy"** (voice-conversation 3d).
 8. **Hands** (L): Eavesy's browser and app grants, then accessibility
    actions, then the screenshot fallback. Local agents can call
-   `browser_task` (N).
+   `browser_task` (N). Built: background browser jobs, and app requests from
+   local agents (`mac_propose` and friends, [browser-workspaces.md](../browser-workspaces.md)).
+   A grant lasts for one task instead of standing in Settings (L3), and your
+   own browser can be granted like any other app (changes L2). Still to do:
+   the outline around the window (L4), naming which agent asks (N3), the
+   record of each task's steps (L7), and the screenshot fallback.
 9. **Secrets** (M): handles in the Keychain, destinations (Doppler,
    wrangler, `gh`, `.env`), checks, then rotation with the two cards.
 

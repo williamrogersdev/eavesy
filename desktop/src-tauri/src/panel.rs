@@ -312,6 +312,7 @@ mod tests {
 /// they only come back when the window becomes key, so a panel already open is just brought forward.
 #[cfg(target_os = "macos")]
 pub fn show_with_keyboard(panel: &tauri_nspanel::Panel) {
+    crate::key_window::take();
     if panel.is_visible() {
         panel.order_front_regardless();
         panel.make_key_window();
@@ -378,6 +379,7 @@ mod imp {
         let panel = window
             .to_panel()
             .map_err(|e| format!("failed to convert window to NSPanel: {e}"))?;
+        crate::key_window::guard(&panel);
 
         panel.set_style_mask(NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL | NS_WINDOW_STYLE_MASK_RESIZABLE);
         panel.set_level(PANEL_WINDOW_LEVEL);

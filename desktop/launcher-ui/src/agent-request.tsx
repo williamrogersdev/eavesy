@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Clock, Send, SquareTerminal, X } from 'lucide-react';
 import { errMsg } from '@/lib/desktop/errors';
+import { cardField } from './card-keys';
 import { invoke } from './marking';
 
 interface Question {
@@ -115,7 +116,7 @@ interface BodyProps {
   aside: React.ReactNode;
 }
 
-function Permission({ agent, app, request, busy, decide, aside }: BodyProps) {
+function Permission({ id, agent, app, request, busy, decide, aside }: BodyProps) {
   const [why, setWhy] = useState('');
   const [armed, setArmed] = useState(false);
   const [detail, scrolls] = useScrolls<HTMLPreElement>();
@@ -138,7 +139,9 @@ function Permission({ agent, app, request, busy, decide, aside }: BodyProps) {
         placeholder={`If you deny it, what should ${agent} do instead?`}
         aria-label={`Tell ${agent} why you’re denying it (optional)`}
         maxLength={2000}
+        {...cardField(id)}
         onChange={(event) => setWhy(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); }}
       />
       {!request.cut && request.rules.map((rule, index) => (
         <button key={rule} type="button" className="ag-btn ag-rule" disabled={busy || !armed} onClick={() => decide({ allow: { rule: index } })}>
@@ -196,8 +199,8 @@ function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyPr
     <>
       <div ref={list} className="ag-questions">
         {questions.map((question, at) => (
-          <fieldset key={question.question} className="ag-question">
-            <legend>{question.question}{question.multiSelect && <span className="ag-note"> Pick any</span>}</legend>
+          <div key={question.question} className="ag-question" role="group" aria-label={question.question}>
+            <p className="ag-question-title">{question.question}{question.multiSelect && <span className="ag-note"> Pick any</span>}</p>
             {question.options.map((option) => (
               <label key={option.label} className="ag-option">
                 <input
@@ -215,10 +218,11 @@ function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyPr
               placeholder="Or your own answer"
               aria-label={`Your own answer to: ${question.question}`}
               maxLength={5000}
-              onFocus={() => void invoke('agents_edit', { id })}
+              {...cardField(id)}
               onChange={(event) => write(at, event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); }}
             />
-          </fieldset>
+          </div>
         ))}
       </div>
       {scrolls && <p className="ag-note">Scroll to see every choice.</p>}

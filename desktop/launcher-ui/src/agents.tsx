@@ -4,6 +4,7 @@ import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X }
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
+import { cardField, giveKeysBack } from './card-keys';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -78,7 +79,7 @@ if (SHOW) {
     : SHOW === 'permission'
     ? { ...base, tool: 'Bash', summary: 'wants to run a command', detail: 'bunx wrangler d1 migrations apply eavesy --remote \\\n  && bun run deploy', note: 'Apply the pending migrations and deploy', rules: ['Bash(bunx wrangler d1 migrations apply *) in this project'] }
     : { ...base, summary: flag.question, questions: SHOW === 'questions' ? [flag, areas] : [flag] };
-  const line = `eavesy: ${request.summary}`;
+  const line = `eavesy: ${request.summary}${/[?!]$/.test(request.summary) ? '' : '.'}`;
   PREVIEW.items[0] = { ...PREVIEW.items[0], kind: request.questions.length ? 'question' : 'approval', summary: request.summary, suggestion: null, message: null, request, origin: { ...PREVIEW.items[0].origin, agent: SHOW === 'codex' ? 'codex' : 'claude' } };
   PREVIEW.saying = { token: 1, line, covers: [1], pending: false };
 }
@@ -87,6 +88,9 @@ if (SHOW) {
 if (preview) document.body.style.background = new URLSearchParams(location.search).get('bg') ?? '#2b2f36';
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
+
+/** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
+const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
 /** “eavesy · claude/fix-hud”: the name, with the branch when the name doesn't already carry it. */
 function Where({ item }: { item: Item }) {
@@ -146,6 +150,12 @@ function Agents() {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const headId = head?.id ?? null;
+  // What you typed was for this session: the next one doesn't get the keyboard,
+  // and a field that goes away while you're in it sends no blur.
+  useEffect(() => () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    giveKeysBack();
+  }, [headId]);
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
@@ -176,6 +186,8 @@ function Agents() {
   // A request needs the room to be read.
   const listed = request ? 2 : 5;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
+  // “eavesy: wants to run a command.” is the name and the summary or question, both already here.
+  const repeats = !!heard && plain(heard.line) === plain(`${head.name}: ${head.summary ?? ''}`);
   const alsoHeard = saying && !heard && saying.covers.some((id) => others.some((item) => item.id === id)) ? saying : null;
 
   const send = () => {
@@ -205,9 +217,9 @@ function Agents() {
       </div>
       <Where item={head} />
       {/* A question says itself, above its choices. */}
-      {!request?.questions.length && <p className="ag-summary">{head.summary}</p>}
+      {!request?.questions.length && <p className="ag-summary">{head.summary}{heard && repeats && <Volume2 size={12} strokeWidth={1.75} data-pending={heard.pending || undefined} aria-label={heard.pending ? 'About to say this' : 'Said this'} />}</p>}
       {head.message && <p className="ag-message" title={head.message}>{head.message}</p>}
-      {heard && (
+      {heard && !repeats && (
         <p className="ag-heard" data-pending={heard.pending || undefined}>
           <Volume2 size={12} strokeWidth={1.75} aria-label={heard.pending ? 'About to say' : 'Said'} />
           <span>“{heard.line}”</span>
@@ -220,9 +232,9 @@ function Agents() {
           placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
           rows={3}
           maxLength={20000}
-          onFocus={() => void invoke('agents_edit', { id: head.id })}
+          {...cardField(head.id)}
           onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
+          onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' && !request ? (
         <p className="ag-note">Answer it in {head.origin?.app ?? agent}. It can’t be answered from here.</p>

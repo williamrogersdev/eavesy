@@ -1,4 +1,4 @@
-import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
@@ -512,6 +512,10 @@ function useLearned(): { text: string; title?: string; tone: 'leaf' | 'warn' } |
   }, [learned]);
   return learned;
 }
+
+/** A press in the field that already has the cursor. Back from another app, WebKit
+ *  may send no focus event for it, so the field asks for the keyboard itself. */
+const stillFocused = (event: PointerEvent<HTMLElement>) => document.activeElement === event.currentTarget;
 
 function Hud() {
   const [state, setState] = useState<HudState | null>(browserPreviewState);
@@ -1304,6 +1308,11 @@ function Hud() {
     readOnly={!state.sessionId || rewriting}
     onFocus={() => {
       if (!state.sessionId) return;
+      setEditing(true);
+      void prepareNativeEditor(state.sessionId);
+    }}
+    onPointerDown={(event) => {
+      if (!state.sessionId || !stillFocused(event)) return;
       setEditing(true);
       void prepareNativeEditor(state.sessionId);
     }}
@@ -2268,6 +2277,7 @@ function Hud() {
             data-said={pillSaid ? true : undefined}
             onChange={(event) => setPillText(event.target.value)}
             onFocus={() => { if (tauri()) void invoke('focus_hud_input').catch(() => {}); }}
+            onPointerDown={(event) => { if (tauri() && stillFocused(event)) void invoke('focus_hud_input').catch(() => {}); }}
             onBlur={() => { if (tauri()) void invoke('release_hud_input').catch(() => {}); }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submitPill(event.metaKey && !waiting); }
@@ -2408,6 +2418,7 @@ function MeetingPanel({ sessionId, rows, startedAtMs, empty, releaseKeys }: { se
         <input ref={input} type="text" value={draft} maxLength={2000} disabled={!sessionId} placeholder="Ask about this meeting…" aria-label="Ask about this meeting" autoComplete="off" spellCheck
           onChange={(event) => setDraft(event.target.value)}
           onFocus={() => { if (sessionId && tauri()) void invoke('focus_preview_editor', { sessionId }).catch(() => {}); }}
+          onPointerDown={(event) => { if (sessionId && tauri() && stillFocused(event)) void invoke('focus_preview_editor', { sessionId }).catch(() => {}); }}
           onBlur={() => { window.setTimeout(() => { if (document.hasFocus() && document.activeElement !== input.current) releaseKeys(); }, 0); }}
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); input.current?.blur(); } }} />
         <button type="submit" className="ctl-btn ctl-icon ctl-send" disabled={!draft.trim() || asking || !sessionId} aria-label="Ask" title="Ask (return)"><ArrowUp className="h-3.5 w-3.5" /></button>
