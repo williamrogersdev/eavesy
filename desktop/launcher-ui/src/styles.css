@@ -975,6 +975,35 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
 .ag-btn[data-primary] { background: var(--ev-manila); color: #2b1d05; box-shadow: none; }
 .ag-btn[data-primary]:hover { background: var(--ev-manila-shade); }
 .ag-btn:disabled { opacity: 0.45; }
+/* A request from Claude (agent-request.tsx). The card stops growing at its
+   window's tallest (card.rs MAX_HEIGHT, less the margins), so what's long
+   scrolls and the buttons stay in reach. */
+.ag-card { max-height: 548px; }
+.ag-card > * { flex-shrink: 0; }
+.ag-card > .ag-detail, .ag-card > .ag-questions { flex-shrink: 1; min-height: 64px; overflow-y: auto; }
+.ag-detail {
+  max-height: 200px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgb(0 0 0 / 0.28);
+  color: var(--ev-hud-ink);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  outline: none;
+}
+.ag-detail:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ev-manila); }
+.ag-rule { justify-content: flex-start; text-align: left; }
+.ag-rule b { font-weight: 650; overflow-wrap: anywhere; }
+.ag-questions { display: flex; flex-direction: column; gap: 14px; }
+.ag-question { display: flex; flex-direction: column; gap: 4px; flex: none; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ag-question legend { padding: 0 0 6px; font: var(--ev-t-head); }
+.ag-option { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 8px; font: var(--ev-t-body); }
+.ag-option:hover, .ag-option:has(:checked) { background: rgb(255 240 220 / 0.08); }
+.ag-option input { flex: none; margin: 3px 0 0; accent-color: var(--ev-manila); }
+.ag-option small { display: block; color: var(--ev-hud-ink-2); font: var(--ev-t-small); }
 /* Which session this is: folder, branch, and the app it runs in. */
 .ag-where {
   display: flex;
