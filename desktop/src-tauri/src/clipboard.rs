@@ -783,8 +783,6 @@ impl PartialEq for Request {
 }
 
 static GATE: crate::lazy_panel::Gate<Request> = crate::lazy_panel::Gate::new();
-/// Whether you were in one of Eavesy's own windows when the panel opened.
-static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `toggle`: a shortcut press, which cancels the same open still waiting.
 fn show_on_main(app: &AppHandle, view: View, toggle: bool) {
@@ -811,7 +809,7 @@ fn present(app: &AppHandle, window: &tauri::WebviewWindow, Request { view, targe
     let was_visible = is_visible(app);
     if !was_visible {
         place(app, window);
-        FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
+        crate::came_from::note(app);
     }
     imp::show(app, window);
     crate::app_menu::activate();
@@ -824,11 +822,7 @@ fn hide_on_main(app: &AppHandle) {
     GATE.dismissed();
     if !is_visible(app) { return; }
     crate::frame::remember(app, LABEL);
-    let stays = crate::panel::keeps_keyboard(app, FROM_EAVESY.load(std::sync::atomic::Ordering::SeqCst));
-    #[cfg(target_os = "macos")]
-    if !stays { crate::key_window::hand_back(); }
-    imp::hide(app);
-    if !stays { crate::app_menu::return_focus(app); }
+    crate::came_from::close(app, !crate::came_from::keeps_keyboard(app, LABEL), imp::hide);
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {

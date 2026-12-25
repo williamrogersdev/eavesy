@@ -347,7 +347,10 @@ mod imp {
             .get_webview_panel("main")
             .map_err(|e| format!("panel not found: {e:?}"))?;
         let was_visible = panel.is_visible();
-        if !was_visible { set_alpha(window, 0.0, false); }
+        if !was_visible {
+            crate::came_from::note(app);
+            set_alpha(window, 0.0, false);
+        }
         crate::key_window::take();
         panel.show();
         panel.make_key_window();
@@ -391,9 +394,11 @@ mod imp {
             .map_err(|e| format!("panel not found: {e:?}"))?;
         super::remember_size(app);
         crate::hud::collapse_from_panel_on_main(app);
+        // Asked first: once this window is gone, macOS may pick any other.
+        let stays = crate::came_from::keeps_keyboard(app, "main");
         panel.order_out(None);
         // The clipboard panel taking the keyboard closes this one: it keeps the focus.
-        if !crate::clipboard::is_visible(app) {
+        if !stays && !crate::clipboard::is_visible(app) {
             crate::app_menu::return_focus(app);
         }
         Ok(())
@@ -455,12 +460,3 @@ mod imp {
 }
 
 pub use imp::{hide, install, is_visible, show};
-
-/// Whether this window gets the keyboard when search, the clipboard or the overview closes over it, rather than
-/// the app behind: you were in Eavesy when it opened (`from_eavesy`), or you've clicked this window
-/// since. Being open isn't enough, as it can sit beside the app you're in. Ask before hiding the
-/// other panel: macOS may give the keyboard to any window after that.
-pub fn keeps_keyboard(app: &tauri::AppHandle, from_eavesy: bool) -> bool {
-    use tauri::Manager;
-    is_visible(app) && (from_eavesy || app.get_webview_window("main").is_some_and(|window| window.is_focused().unwrap_or(false)))
-}

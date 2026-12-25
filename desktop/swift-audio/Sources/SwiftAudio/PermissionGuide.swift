@@ -95,8 +95,8 @@ enum PermissionGuide {
     // MARK: Placement
 
     /// Where the card goes, in Cocoa screen coordinates (origin bottom-left): under the Settings
-    /// window's right edge when there's room, else beside it on the right, else in the corner of
-    /// the screen where it covers the least of it. The window can be a sheet whose buttons you need.
+    /// window's right edge when there's room, else beside it on the right or the left, else in the
+    /// corner of the screen where it covers the least of it. The window can be a sheet whose buttons you need.
     static func origin(card: CGSize, settings: CGRect, visible: CGRect, gap: CGFloat = 12) -> CGPoint {
         let alignedRight = min(max(settings.maxX - card.width, visible.minX + gap), visible.maxX - card.width - gap)
         let below = settings.minY - gap - card.height
@@ -107,14 +107,19 @@ enum PermissionGuide {
         if right + card.width <= visible.maxX - gap {
             return CGPoint(x: right, y: max(settings.minY, visible.minY + gap))
         }
+        let beside = settings.minX - gap - card.width
+        if beside >= visible.minX + gap {
+            return CGPoint(x: beside, y: max(settings.minY, visible.minY + gap))
+        }
         let left = visible.minX + gap, far = max(left, visible.maxX - card.width - gap)
         let bottom = visible.minY + gap, top = max(bottom, visible.maxY - card.height - gap)
+        // The first of these wins a tie.
         let corners = [CGPoint(x: far, y: bottom), CGPoint(x: far, y: top), CGPoint(x: left, y: bottom), CGPoint(x: left, y: top)]
         func covered(_ corner: CGPoint) -> CGFloat {
             let shared = CGRect(origin: corner, size: card).intersection(settings)
             return shared.isNull ? 0 : shared.width * shared.height
         }
-        return corners.min { covered($0) < covered($1) } ?? corners[0]
+        return corners.dropFirst().reduce(corners[0]) { covered($1) < covered($0) ? $1 : $0 }
     }
 
     /// Converts a CoreGraphics window bound (origin top-left of the main display) to Cocoa.

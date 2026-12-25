@@ -499,15 +499,12 @@ fn present(app: &AppHandle, window: &tauri::WebviewWindow) {
         None => { let _ = window.fit(WIDTH, height); }
     }
     if !is_visible(app) {
-        FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
+        crate::came_from::note(app);
     }
     imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "overview:opened", ());
 }
-
-/// Whether you were in one of Eavesy's own windows when the overview opened.
-static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn hide_on_main(app: &AppHandle, return_focus: bool) {
     GATE.dismissed();
@@ -516,15 +513,8 @@ fn hide_on_main(app: &AppHandle, return_focus: bool) {
     }
     let returns = return_focus
         && !crate::clipboard::is_visible(app)
-        && !crate::panel::keeps_keyboard(app, FROM_EAVESY.load(std::sync::atomic::Ordering::SeqCst));
-    #[cfg(target_os = "macos")]
-    if returns {
-        crate::key_window::hand_back();
-    }
-    imp::hide(app);
-    if returns {
-        crate::app_menu::return_focus(app);
-    }
+        && !crate::came_from::keeps_keyboard(app, LABEL);
+    crate::came_from::close(app, returns, imp::hide);
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {

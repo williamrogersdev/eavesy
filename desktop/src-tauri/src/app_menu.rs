@@ -279,10 +279,19 @@ fn make_sure(app: &AppHandle, pid: i32) {
     });
 }
 
-/// Whether one of Eavesy's windows has the keyboard.
+/// Whether one of Eavesy's windows or dialogs has the keyboard. The reply card can still be named
+/// as the one that does after you're done typing in it, when it takes no keys.
+#[cfg(target_os = "macos")]
 fn holds_keyboard(app: &AppHandle) -> bool {
     use tauri::Manager;
-    app.webview_windows().values().any(|window| window.is_focused().unwrap_or(false))
+    let Some(key) = imp::key_window() else { return false };
+    let card = app.get_webview_window(crate::agents::card::LABEL).and_then(|window| window.ns_window().ok());
+    card != Some(key) || crate::agents::card::has_keys()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn holds_keyboard(_app: &AppHandle) -> bool {
+    false
 }
 
 /// The app in front right now (pid and name), unless it is Eavesy.
@@ -379,6 +388,15 @@ mod imp {
             let app: id = msg_send![class!(NSApplication), sharedApplication];
             let active: BOOL = msg_send![app, isActive];
             active != NO
+        }
+    }
+
+    /// The window with the keyboard, native dialogs and the About panel included.
+    pub fn key_window() -> Option<*mut std::ffi::c_void> {
+        unsafe {
+            let app: id = msg_send![class!(NSApplication), sharedApplication];
+            let window: id = msg_send![app, keyWindow];
+            (window != nil).then_some(window.cast())
         }
     }
 
