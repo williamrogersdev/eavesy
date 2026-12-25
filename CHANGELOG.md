@@ -6,6 +6,24 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-25 - desktop
+
+After updating, restart Claude Code, Codex and any other agent connected to Eavesy. Until then, an agent that was already running may say that Workspace access is off.
+
+### Added
+
+- Mac app: agents on your Mac can use one of your real apps at a time, after you allow it on the card. It needs Workspace access, which is off until you turn it on in Settings → Connections ([#620](https://github.com/williamrogersdev/eavesy/pull/620))
+- Mac app: answer Claude Code's permission prompts and questions from the card ([#618](https://github.com/williamrogersdev/eavesy/pull/618))
+- Mac app: answer Codex's approvals and send it replies from the card. Turn it on in Settings, then choose "Trust all and continue" once in Codex ([#619](https://github.com/williamrogersdev/eavesy/pull/619))
+
+### Fixed
+
+- Mac app: allowing Eavesy to control other apps opens the right list on macOS 27.3, where Apple moved it. This hasn't been tried on a Mac running 27.3 yet ([#625](https://github.com/williamrogersdev/eavesy/pull/625))
+- Mac app: the keyboard goes back to the app you were in after you answer on the card ([#625](https://github.com/williamrogersdev/eavesy/pull/625))
+- Mac app: a half-written reply stays when another agent asks something, and an app is freed when its agent leaves ([#624](https://github.com/williamrogersdev/eavesy/pull/624))
+- Mac app: agents can only open documents and installed apps. Scripts and web pages are shown in Finder instead ([#628](https://github.com/williamrogersdev/eavesy/pull/628))
+- Mac app: agents and search can open Safari, and a newly installed app is found right away ([#629](https://github.com/williamrogersdev/eavesy/pull/629))
+
 ## [0.26.2] - 2026-12-19 - desktop
 
 ### Added
