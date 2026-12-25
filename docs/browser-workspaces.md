@@ -54,11 +54,11 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A card appears at the top right without taking your keyboard. It names the app and what the agent says it needs.
 
-- **Look Only** lets it read the text in that app's front window.
-- **Let It Use** also lets it move around and type.
-- **Don't Allow** ends the request.
+- **Look only** lets it read the text in that app's front window.
+- **Let it use** also lets it move around and type.
+- **Don't allow** ends the request.
 
-Your choice covers that app and that task. It ends when the agent finishes, when you press **Stop**, or after 15 minutes without a word from the agent. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
 
 | Step | What happens |
 | --- | --- |
