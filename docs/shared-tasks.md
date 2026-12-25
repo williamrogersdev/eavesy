@@ -33,7 +33,8 @@ What it returns comes from what agents recorded:
 
 - `decisions` and `constraints` that still hold, each with who, when and an id.
   `retire` takes an id out; the log then shows it under `superseded`. Next steps
-  that were finished or replaced show under `past_next_steps`.
+  that were finished, replaced or dropped with a cancelled task show under
+  `past_next_steps`.
 - `next_steps`, the newest list only, with `entries_since`: how far the log has
   moved on since it was written.
 - The last few log entries, and linked items with `changed_at` and the note's

@@ -280,7 +280,7 @@ function shownFacts(row: EntryRow, live: Set<string>, planSeq: number | undefine
       ...facts.decisions.filter((words, i) => !holds('d')(words, i)),
       ...facts.constraints.filter((words, i) => !holds('c')(words, i)),
     ],
-    // Done or replaced, which nobody recorded: so not called wrong either.
+    // Done, replaced or dropped with the task, and nobody recorded which: so not called wrong either.
     past_next_steps: current ? [] : facts.next_steps,
   };
   return Object.fromEntries(Object.entries(shown).filter(([, list]) => list.length)) as Partial<typeof shown>;

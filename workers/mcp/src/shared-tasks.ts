@@ -115,7 +115,7 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
     name: 'get_shared_task',
     title: 'Read a shared task, or wait for news on it',
     description:
-      'Read one shared task: its brief, its log (who did what, newest page first, in order) with titled refs to library items, and its subtasks. ' +
+      'Read one shared task: its brief, its log (who did what, newest page first, in order) with titled refs to library items, and its subtasks. In the log, superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished, replaced or dropped with its task. ' +
       'To follow a task another agent has, pass after (the cursor you were given) and wait_sec: the call returns as soon as something new is logged, or when the time is up with changed false. ' +
       'A task hears when its subtasks finish, block or are handed on, so waiting on the parent covers them all. If nothing changes after a few waits, do other work or tell the user rather than waiting on.',
     inputSchema: {
@@ -164,7 +164,7 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
     name: 'claim_shared_task',
     title: 'Take a shared task',
     description:
-      'Take a task before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_shared_task needs, with the brief and the log so far: read the last handoff and its refs before you start. superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished or replaced. ' +
+      'Take a task before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_shared_task needs, with the brief and the log so far: read the last handoff and its refs before you start. superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished, replaced or dropped with its task. ' +
       `The claim lasts ${LEASE_MIN} minutes from your last update with it, so log progress at least that often. After that another agent may take the task. ` +
       'resume gives you back a claim you made yourself, under the same agent name on this connection, and lost with your context: a new claim_id, what is in force, and news logged since your last entry, but not the brief and log, which resume_work or get_shared_task give. ' +
       'take_over takes it from a holder whose claim still runs: only when the user says so, or you know that session has ended.',
