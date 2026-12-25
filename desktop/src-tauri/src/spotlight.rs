@@ -1559,9 +1559,24 @@ fn choose_installed_app(mut apps: Vec<MacApp>, target: &str, home: Option<&Path>
     }
 }
 
-fn app_list_age_ms() -> i64 {
+/// The apps after a fresh look at the folders. Calls that arrive together share one look,
+/// and there is at most one every `APP_RECHECK_MS`, whether or not it worked.
+async fn look_again(app: &AppHandle) -> Option<Vec<MacApp>> {
+    static LAST_LOOK_MS: tokio::sync::Mutex<i64> = tokio::sync::Mutex::const_new(0);
+    let mut last_look = LAST_LOOK_MS.lock().await;
+    let now = chrono::Utc::now().timestamp_millis();
     let refreshed = cache().read().unwrap_or_else(|e| e.into_inner()).refreshed_at_ms;
-    chrono::Utc::now().timestamp_millis() - refreshed
+    let due = now - refreshed.max(*last_look) > APP_RECHECK_MS;
+    if due {
+        *last_look = now;
+    }
+    match build_snapshot(app, due).await {
+        Ok(snapshot) => Some(snapshot.apps),
+        Err(error) => {
+            eprintln!("apps: couldn't list them again: {error}");
+            None
+        }
+    }
 }
 
 /// The listed path of the app a path leads to: the list has where /Applications/Safari.app
@@ -1585,9 +1600,9 @@ pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<Ap
     let home = dirs::home_dir();
     let mut choice = choose_installed_app(build_snapshot(app, false).await?.apps, target, home.as_deref());
     // Perhaps installed since the list was made.
-    if matches!(choice, AppChoice::NotFound) && app_list_age_ms() > APP_RECHECK_MS {
-        if let Ok(fresh) = build_snapshot(app, true).await {
-            choice = choose_installed_app(fresh.apps, target, home.as_deref());
+    if matches!(choice, AppChoice::NotFound) {
+        if let Some(apps) = look_again(app).await {
+            choice = choose_installed_app(apps, target, home.as_deref());
         }
     }
     let (found, matched_on, others) = match choice {
