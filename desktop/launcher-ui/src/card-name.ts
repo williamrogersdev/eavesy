@@ -35,13 +35,15 @@ const plain = (line: string) => line.trim().replace(/\.+$/, '');
  * started the reply box (`replies`: there is one). Follows agents/queue.rs
  * `speech`; any other line is written out.
  */
-export function repeatsCard(line: string, item: { name: string; summary: string | null; suggestion: string | null; request?: { questions: unknown[] } | null }, replies: boolean): boolean {
+export function repeatsCard(line: string, item: { name: string; summary: string | null; suggestion: string | null; request?: { questions: { options?: { label: string }[] }[] } | null }, replies: boolean): boolean {
   if (!item.summary) return false;
   const said = `${item.name}: ${plain(item.summary)}`;
   const intro = line.startsWith(said) ? '' : /^\d+ sessions need you\. First, /.exec(line)?.[0];
   if (intro === undefined || !line.startsWith(said, intro.length)) return false;
   const rest = line.slice(intro.length + said.length).replace(/^\./, '').trim();
-  // A question's choices are on the card. A suggested answer isn't always.
-  if (!rest || (item.request?.questions.length && !rest.includes("I'd say: "))) return true;
+  if (!rest) return true;
+  // The choices of a single question, as agents/request.rs `spoken_choices` reads them out.
+  const questions = item.request?.questions ?? [];
+  if (questions.length) return questions.length === 1 && rest === `${(questions[0].options ?? []).map((option) => option.label).join(', or ')}.`;
   return replies && !!item.suggestion && rest === `I'd say: ${plain(item.suggestion)}. Send that?`;
 }

@@ -130,9 +130,10 @@ export function SetupView({
   }, [cheer]);
 
   // The fn key works only once Eavesy has reopened, if it was allowed on this screen.
-  const fnOnAtStart = useRef<boolean | undefined>(undefined);
-  if (fnOnAtStart.current === undefined) fnOnAtStart.current = isGranted(permissions, 'inputMonitoring');
-  const mustReopen = fnInUse && fnOnAtStart.current === false && permissions?.inputMonitoring === true;
+  const fnOn = isGranted(permissions, 'inputMonitoring');
+  const [fnOnAtStart, setFnOnAtStart] = useState(fnOn);
+  if (fnOnAtStart === undefined && fnOn !== undefined) setFnOnAtStart(fnOn);
+  const mustReopen = fnInUse && fnOnAtStart === false && permissions?.inputMonitoring === true;
 
   const heard = pasted && tried.trim().length > 0;
   const mascot: MascotState = listening

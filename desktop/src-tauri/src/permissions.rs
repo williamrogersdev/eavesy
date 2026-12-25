@@ -293,8 +293,9 @@ pub fn can_type_in_front_app() -> bool {
     }
 }
 
-/// Asks macOS 27.3 for access just before its list opens. It shows nothing, but puts Eavesy under
-/// "Recently Requested" behind the + button for a short while, which saves looking for it.
+/// Asks macOS 27.3 for access just before its list opens. The ask shows no window there
+/// (developer.apple.com/forums/thread/860570), but puts Eavesy under "Recently Requested" behind
+/// the + button for a short while, which saves looking for it.
 pub fn list_as_recently_requested() {
     if ControlList::current() == ControlList::ProtectionOverride {
         imp::prompt_accessibility();
