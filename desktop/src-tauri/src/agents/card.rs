@@ -1,7 +1,7 @@
 //! The reply card: a small panel at the top right of the screen you're on that
 //! shows the session at the front of the queue. It never takes focus by
-//! itself, so a session finishing can't pull your typing away; clicking it
-//! lets you edit the reply.
+//! itself, so a session finishing can't pull your typing away, and neither can
+//! its buttons. Only clicking into a text field does, until you leave it.
 //!
 //! Eavesy only speaks once the card says it has drawn the item
 //! (`agents_rendered`), so nothing is ever said without the card on screen.
@@ -9,6 +9,8 @@
 use tauri::AppHandle;
 
 pub const LABEL: &str = "agents";
+/// Whether you're typing in the card, the only time it may have the keyboard.
+static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const WIDTH: f64 = 380.0;
 /// Where the card starts before it has measured itself.
 const HEIGHT: f64 = 260.0;
@@ -99,6 +101,7 @@ pub fn show(app: &AppHandle) {
             Ok(panel) => {
                 panel.set_style_mask(NONACTIVATING_PANEL);
                 stay_in_background(&panel);
+                refuse_stray_keys(&panel);
                 panel.set_level(CARD_LEVEL);
                 panel.set_collection_behaviour(
                     NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces
@@ -134,6 +137,29 @@ fn stay_in_background(panel: &tauri_nspanel::raw_nspanel::RawNSPanel) {
     }
 }
 
+/// Lets the card become the key window only while you type in it. tauri-nspanel's
+/// panels always may, so a click on a button would take the keyboard from the
+/// app you're in and leave it with no one.
+#[cfg(target_os = "macos")]
+#[allow(deprecated, unexpected_cfgs)]
+fn refuse_stray_keys(panel: &tauri_nspanel::raw_nspanel::RawNSPanel) {
+    use tauri_nspanel::cocoa::base::{id, BOOL, NO, YES};
+    use tauri_nspanel::objc::{declare::ClassDecl, runtime::{Class, Object, Sel}, sel, sel_impl};
+    const NAME: &str = "EavesyReplyCard";
+    extern "C" fn can_become_key(_: &Object, _: Sel) -> BOOL {
+        if has_keys() { YES } else { NO }
+    }
+    let class = Class::get(NAME).or_else(|| {
+        let mut class = ClassDecl::new(NAME, Class::get("RawNSPanel")?)?;
+        unsafe { class.add_method(sel!(canBecomeKeyWindow), can_become_key as extern "C" fn(&Object, Sel) -> BOOL) };
+        Some(class.register())
+    });
+    let Some(class) = class else { return };
+    // The same swap tauri-nspanel makes to turn the window into its panel; the
+    // new class adds no storage.
+    unsafe { tauri_nspanel::raw_nspanel::object_setClass(std::ptr::from_ref(panel) as id, std::ptr::from_ref(class) as id) };
+}
+
 /// Fits the card to what it drew; its top edge stays put.
 #[cfg(target_os = "macos")]
 pub fn fit(app: &AppHandle, height: f64) {
@@ -154,19 +180,47 @@ pub fn hide(app: &AppHandle) {
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
             panel.order_out(None);
         }
+        release(&handle);
     });
 }
 
 /// You clicked into the reply to edit it: let the card take the keyboard.
+/// Eavesy comes to the front for as long as you type, as for the HUD's
+/// transcript box: that is what makes macOS send it every key.
 #[cfg(target_os = "macos")]
 pub fn take_keys(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         use tauri_nspanel::ManagerExt;
-        if let Ok(panel) = handle.get_webview_panel(LABEL) {
-            panel.make_key_window();
+        let Ok(panel) = handle.get_webview_panel(LABEL) else { return };
+        // The item may have gone while the click was on its way here.
+        if !panel.is_visible() {
+            return;
         }
+        TYPING.store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::app_menu::activate();
+        panel.make_key_window();
     });
+}
+
+/// You left the text field: hand the keyboard back to the app you were in.
+/// Nothing to do if the card never took it.
+#[cfg(target_os = "macos")]
+pub fn give_keys_back(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || release(&handle));
+}
+
+#[cfg(target_os = "macos")]
+fn release(app: &AppHandle) {
+    if TYPING.swap(false, std::sync::atomic::Ordering::SeqCst) && !crate::panel::is_visible(app) {
+        crate::app_menu::return_focus();
+    }
+}
+
+/// Whether you're typing in the card.
+pub fn has_keys() -> bool {
+    TYPING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -177,6 +231,8 @@ pub fn fit(_app: &AppHandle, _height: f64) {}
 pub fn hide(_app: &AppHandle) {}
 #[cfg(not(target_os = "macos"))]
 pub fn take_keys(_app: &AppHandle) {}
+#[cfg(not(target_os = "macos"))]
+pub fn give_keys_back(_app: &AppHandle) {}
 
 #[cfg(test)]
 mod tests {

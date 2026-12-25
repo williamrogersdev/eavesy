@@ -158,6 +158,7 @@ pub fn run() {
             agents::agents_dismiss,
             agents::agents_repeat,
             agents::agents_edit,
+            agents::agents_edit_done,
             agents::agents_rendered,
             agents::agents_open,
             agents::set_agent_speak_finished,

@@ -982,7 +982,10 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
    scrolls and the buttons stay in reach. */
 .ag-card { max-height: 548px; }
 .ag-card > * { flex-shrink: 0; }
-.ag-card > .ag-detail, .ag-card > .ag-questions { flex-shrink: 1; min-height: 64px; overflow-y: auto; }
+.ag-card > .ag-detail, .ag-card > .ag-questions { flex-shrink: 1; overflow-y: auto; }
+.ag-card > .ag-questions { min-height: 64px; }
+/* One line, so a short command gets a short box. */
+.ag-card > .ag-detail { min-height: 34px; }
 .ag-detail {
   max-height: 200px;
   margin: 0;

@@ -149,11 +149,34 @@ pub fn maybe_run() -> bool {
     {
         return false;
     }
-    serve(io::stdin().lock(), io::stdout().lock());
+    serve(io::stdin().lock(), io::stdout().lock(), forward);
     true
 }
 
-fn serve(mut input: impl BufRead, mut out: impl Write) {
+/// The apps this agent asked for and hasn't stopped. They end with it: nobody
+/// else can use them, and each keeps the app from other agents until it does.
+#[derive(Default)]
+struct Apps(Vec<Value>);
+
+impl Apps {
+    fn note(&mut self, call: &Call, reply: &Reply) {
+        let Ok(reply) = reply else { return };
+        if call.name == "mac_propose" {
+            self.0.extend(reply.get("job").cloned());
+        } else if call.name == "mac_stop" {
+            self.0.retain(|job| *job != call.arguments["job"]);
+        }
+    }
+
+    fn stop(self, send: impl Fn(&Call) -> Reply) {
+        for job in self.0 {
+            let _ = send(&Call { name: "mac_stop".into(), arguments: json!({"job": job}) });
+        }
+    }
+}
+
+fn serve(mut input: impl BufRead, mut out: impl Write, send: impl Fn(&Call) -> Reply) {
+    let mut apps = Apps::default();
     loop {
         let mut line = Vec::new();
         if !matches!((&mut input).take(LIMIT).read_until(b'\n', &mut line), Ok(n) if n > 0) {
@@ -166,7 +189,11 @@ fn serve(mut input: impl BufRead, mut out: impl Write) {
             Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":INVALID}}))
         } else {
             match serde_json::from_slice(&line) {
-                Ok(value) => rpc(value, forward),
+                Ok(value) => rpc(value, |call| {
+                    let reply = send(call);
+                    apps.note(call, &reply);
+                    reply
+                }),
                 Err(_) => Some(
                     json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Invalid JSON."}}),
                 ),
@@ -178,6 +205,7 @@ fn serve(mut input: impl BufRead, mut out: impl Write) {
             }
         }
     }
+    apps.stop(send);
 }
 
 #[cfg(test)]
@@ -227,11 +255,31 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_apps_end_with_it() {
+        let ask = |name: &str, arguments: Value| format!("{}\n", json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
+        let input = ask("mac_propose", json!({"app":"Notes"}))
+            + &ask("mac_propose", json!({"app":"Mail"}))
+            + &ask("mac_propose", json!({"app":"Terminal"}))
+            + &ask("browser_propose", json!({"steps":"Visit www.python.org"}))
+            + &ask("mac_stop", json!({"job":"Notes"}));
+        let sent = std::cell::RefCell::new(Vec::new());
+        serve(input.as_bytes(), io::sink(), |call| {
+            sent.borrow_mut().push(format!("{} {}", call.name, call.arguments["job"]));
+            match call.arguments["app"].as_str() {
+                Some("Terminal") => Err("No agent gets Terminal.".into()),
+                app => Ok(json!({"job": app.unwrap_or("other")})),
+            }
+        });
+        // Notes was stopped and Terminal was never given.
+        assert_eq!(sent.borrow()[4..], ["mac_stop \"Notes\"", "mac_stop \"Mail\""]);
+    }
+
+    #[test]
     fn rejects_bad_frames_and_recovers_for_the_next_request() {
         let mut input = vec![b'x'; LIMIT as usize + 1];
         input.extend_from_slice(b"\n{\"id\":11}\n{\"id\":12,\"method\":\"ping\"}\n");
         let mut out = Vec::new();
-        serve(&input[..], &mut out);
+        serve(&input[..], &mut out, |_| panic!());
         let replies: Vec<Value> = out
             .lines()
             .map(|line| serde_json::from_str(&line.unwrap()).unwrap())

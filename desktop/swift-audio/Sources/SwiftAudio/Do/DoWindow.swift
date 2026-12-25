@@ -29,7 +29,9 @@ import SwiftUI
     func updateStatus() {
         flushChanges()
         let asking = macTasks.first { $0.needsYou }
-        macPrompt.show(panel.isVisible ? nil : asking)
+        // Only while you're in the Do window does it show the question itself:
+        // open behind another app, nobody would see it.
+        macPrompt.show(panel.isKeyWindow ? nil : asking)
         if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil
@@ -149,13 +151,16 @@ import SwiftUI
         updateStatus()
     }
 
+    func windowDidBecomeKey(_ notification: Notification) { updateStatus() }
+    func windowDidResignKey(_ notification: Notification) { updateStatus() }
+
     func windowWillClose(_ notification: Notification) {
         voice.stop()
         listening = false
         planningJob?.cancel()
         planning = false
         if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil && !virtualMac.running { exit(0) }
-        // The panel still counts as visible here. What waits for you moves to the prompt once it's gone.
+        // The panel can still be the key window here. What waits for you moves to the prompt once it's gone.
         DispatchQueue.main.async { [weak self] in self?.updateStatus() }
     }
 

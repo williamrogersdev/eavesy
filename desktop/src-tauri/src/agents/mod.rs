@@ -855,6 +855,12 @@ pub fn agents_edit(app: AppHandle, id: u64) {
     card::take_keys(&app);
 }
 
+/// You left the reply: the keyboard goes back to the app you were in.
+#[tauri::command]
+pub fn agents_edit_done(app: AppHandle) {
+    card::give_keys_back(&app);
+}
+
 /// A dictation is starting: whether it answers the card (voice.rs). Call it
 /// before the dictation stops Eavesy talking. Forgets any earlier answer.
 pub fn claim_dictation() -> Option<voice::Claim> {

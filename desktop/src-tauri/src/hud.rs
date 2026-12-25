@@ -1390,7 +1390,8 @@ pub fn editor_settling() -> bool {
 }
 
 fn release_editor_on_main(app: &AppHandle) {
-    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) {
+    // You may have gone straight from here to the reply card, which gives it back itself.
+    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) && !crate::agents::card::has_keys() {
         crate::app_menu::return_focus();
         mark_released();
     }

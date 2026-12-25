@@ -4,6 +4,7 @@ import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X }
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
+import { cardField, giveKeysBack } from './card-keys';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -149,6 +150,12 @@ function Agents() {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const headId = head?.id ?? null;
+  // What you typed was for this session: the next one doesn't get the keyboard,
+  // and a field that goes away while you're in it sends no blur.
+  useEffect(() => () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    giveKeysBack();
+  }, [headId]);
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
@@ -179,8 +186,8 @@ function Agents() {
   // A request needs the room to be read.
   const listed = request ? 2 : 5;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
-  // “eavesy: wants to run a command.” is the name and the summary, both already here.
-  const repeats = !!heard && !request?.questions.length && plain(heard.line) === plain(`${head.name}: ${head.summary ?? ''}`);
+  // “eavesy: wants to run a command.” is the name and the summary or question, both already here.
+  const repeats = !!heard && plain(heard.line) === plain(`${head.name}: ${head.summary ?? ''}`);
   const alsoHeard = saying && !heard && saying.covers.some((id) => others.some((item) => item.id === id)) ? saying : null;
 
   const send = () => {
@@ -225,9 +232,9 @@ function Agents() {
           placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
           rows={3}
           maxLength={20000}
-          onFocus={() => void invoke('agents_edit', { id: head.id })}
+          {...cardField(head.id)}
           onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
+          onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' && !request ? (
         <p className="ag-note">Answer it in {head.origin?.app ?? agent}. It can’t be answered from here.</p>

@@ -48,7 +48,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private var nodes: [AXUIElement] = []
     private var source: AXUIElement?
     private var app: NSRunningApplication?
-    private var wokeTree = false
+    /// What was turned on to make the app describe its pages.
+    private var wokeTree: String?
     private var answer: Bool?
     private var work: Task<Void, Never>?
     /// Told about every change, and once with how it ended.
@@ -116,11 +117,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         work = nil
         window = nil
         nodes = []
-        if wokeTree, let app, !app.isTerminated {
+        if let switchedOn = wokeTree, let app, !app.isTerminated {
             let root = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.5)
-            AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanFalse)
-            wokeTree = false
+            AXUIElementSetAttributeValue(root, switchedOn as CFString, kCFBooleanFalse)
+            wokeTree = nil
         }
         onEnd?(how)
         onEnd = nil
@@ -179,25 +180,41 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     // MARK: The app
 
     private func open() async throws {
-        let options = NSWorkspace.OpenConfiguration()
-        options.activates = false
-        options.addsToRecentItems = false
-        let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
-        try Task.checkCancellation()
+        let opened: NSRunningApplication
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { !$0.isTerminated && hasWindow($0) }) {
+            // Opening an app that's running can bring it forward, whatever the options say.
+            opened = running
+        } else {
+            let options = NSWorkspace.OpenConfiguration()
+            options.activates = false
+            options.addsToRecentItems = false
+            opened = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
+            try Task.checkCancellation()
+        }
         guard opened.bundleIdentifier == bundle else { throw DoError("A different app opened.") }
         app = opened
         let root = AXUIElementCreateApplication(opened.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        // Electron apps and Chrome build their tree only once something asks for it.
-        // `end` puts it back.
+        // Electron apps and Chrome build their tree only once something asks for it,
+        // each its own way. `end` puts it back.
         if attribute(root, "AXManualAccessibility") as? Bool == false {
-            wokeTree = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+            if AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success { wokeTree = "AXManualAccessibility" }
+        } else if opensPages, !bundle.hasPrefix("com.apple."), attribute(root, "AXEnhancedUserInterface") as? Bool != true {
+            // Chrome answers this with an error and does it all the same.
+            AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            wokeTree = "AXEnhancedUserInterface"
         }
         for _ in 0..<50 {
             if frontWindow(root) != nil { return }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw DoError("\(name) has no open window. Ask the person to open one.")
+    }
+
+    private func hasWindow(_ app: NSRunningApplication) -> Bool {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        return frontWindow(root) != nil
     }
 
     private func frontWindow(_ root: AXUIElement) -> AXUIElement? {
@@ -220,7 +237,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let front = try currentWindow()
         var (view, found, page) = try await scan(front)
         for attempt in 0..<6 {
-            let expected = first && page == .none && (opensPages || wokeTree)
+            let expected = first && page == .none && (opensPages || wokeTree != nil)
             guard page == .loading || expected || (attempt == 0 && view.controls.count < 5) else { break }
             try await Task.sleep(for: .milliseconds(600))
             (view, found, page) = try await scan(front)
@@ -336,23 +353,23 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// with something else, as one that formats what you type does.
     private func type(_ value: String, into node: AXUIElement) async throws -> Bool {
         let before = string(node, "AXValue")
-        let inPage = Self.isInPage(node)
-        // Safari puts the text wherever the page's own cursor is and calls that
-        // a success, so the cursor has to be in this field first.
-        AXUIElementSetAttributeValue(node, "AXFocused" as CFString, kCFBooleanTrue)
-        let focused = try await settles { attribute(node, "AXFocused") as? Bool == true }
-        guard focused || !inPage else { throw DoError("\(name) didn't put its cursor in that field, so nothing was typed.") }
+        if Self.isInPage(node) {
+            // Safari puts the text wherever the page's own cursor is and calls that
+            // a success, so the cursor goes in this field first. Selecting does that
+            // with the app in the background; focusing the field brings it forward.
+            var start = CFRange(location: 0, length: 0)
+            let selected = AXValueCreate(.cfRange, &start).map { AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, $0) }
+            if selected != .success {
+                AXUIElementSetAttributeValue(node, "AXFocused" as CFString, kCFBooleanTrue)
+                guard try await settles({ attribute(node, "AXFocused") as? Bool == true }) else {
+                    throw DoError("\(name) didn't put its cursor in that field, so nothing was typed.")
+                }
+            }
+        }
         guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, value as CFString) == .success else {
             throw DoError("\(name) didn't take the text.")
         }
         if try await settles({ string(node, "AXValue") == value }) { return true }
-        // Some pages only take text as typing over a selection.
-        if inPage, string(node, "AXValue") == before, attribute(node, "AXFocused") as? Bool == true {
-            var all = CFRange(location: 0, length: before.utf16.count)
-            if let range = AXValueCreate(.cfRange, &all) { AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, range) }
-            AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, value as CFString)
-            if try await settles({ string(node, "AXValue") == value }) { return true }
-        }
         guard string(node, "AXValue") != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
         return false
     }
@@ -574,6 +591,8 @@ private final class CardPanel: NSPanel {
 
     init() {
         panel.level = .floating
+        // The scroll bar takes its colour from here, not from the card.
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
