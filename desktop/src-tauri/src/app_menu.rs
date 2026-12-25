@@ -240,6 +240,12 @@ pub fn frontmost() -> Option<(i32, Option<String>)> {
     imp::frontmost()
 }
 
+/// The bundle id of the app in front, Eavesy included.
+#[cfg(target_os = "macos")]
+pub fn frontmost_bundle() -> Option<String> {
+    imp::frontmost_bundle()
+}
+
 /// Whether Eavesy is the active app.
 pub fn is_active() -> bool {
     imp::is_active()
@@ -284,6 +290,18 @@ mod imp {
             }
             let name: id = msg_send![front, localizedName];
             Some((pid, ns_string(name)))
+        }
+    }
+
+    pub fn frontmost_bundle() -> Option<String> {
+        unsafe {
+            let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: id = msg_send![workspace, frontmostApplication];
+            if front == nil {
+                return None;
+            }
+            let bundle: id = msg_send![front, bundleIdentifier];
+            ns_string(bundle)
         }
     }
 

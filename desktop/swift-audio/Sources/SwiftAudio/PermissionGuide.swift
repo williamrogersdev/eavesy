@@ -4,7 +4,9 @@ import Foundation
 /// `--permission-guide <pane> --app <Eavesy.app>`: a small floating card beside System Settings
 /// that holds Eavesy's icon, so the person can drag the app straight into a Privacy & Security
 /// list (Accessibility, Screen Recording, Input Monitoring) instead of hunting through the "+"
-/// file picker.
+/// file picker. From macOS 27.3 the list for apps that type and click for you takes no drag, so
+/// there the card lists the clicks to make. `--limited` says Eavesy is in that list already, for
+/// chosen apps only.
 ///
 /// The card follows the System Settings window and closes on its own when Settings closes. The
 /// app writes `granted` on stdin once the permission is on: the card shows a check, then quits.
@@ -16,15 +18,26 @@ enum PermissionGuide {
         /// The list's name, short enough for the card's title.
         let list: String
         let reason: String
+        /// The clicks to make, for a list that takes no drag. Empty: drag the icon in.
+        var steps: [String] = []
     }
 
-    static func pane(_ id: String) -> Pane? {
+    /// What System Settings calls the list, and how it takes an app, both changed in macOS 27.
+    /// The names match `ControlList` in permissions.rs.
+    static func pane(_ id: String, limited: Bool = false,
+                     macOS version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Pane? {
         switch id {
         case "accessibility":
-            return Pane(id: id, name: "Accessibility", list: "Accessibility", reason: "so Eavesy can paste what you dictate")
+            let reason = "so Eavesy can type and click for you"
+            if (version.majorVersion, version.minorVersion) >= (27, 3) {
+                let name = "System & App Protection Override"
+                return Pane(id: id, name: name, list: name, reason: reason, steps: overrideSteps(limited: limited))
+            }
+            let name = version.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility"
+            return Pane(id: id, name: name, list: name, reason: reason)
         case "screen":
             // macOS 15 renamed the list from "Screen Recording".
-            let name = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15
+            let name = version.majorVersion >= 15
                 ? "Screen & System Audio Recording" : "Screen Recording"
             return Pane(id: id, name: name, list: name, reason: "so Eavesy can record meetings and your screen")
         case "input_monitoring":
@@ -34,9 +47,21 @@ enum PermissionGuide {
         }
     }
 
+    /// macOS 27.3's own button names. "Choose Apps" is the blue one, so it's the easy mistake, and
+    /// it can't be changed to every app afterwards: Eavesy has to be removed and added again.
+    static func overrideSteps(limited: Bool) -> [String] {
+        let add = [
+            "Click + under the list. Pick Eavesy under Recently Requested, or click Choose App…",
+            "Click Override System Protections, the gray button. Choose Apps only covers the apps you pick.",
+            "Click OK next to each of the five warnings. Scroll down for the last ones.",
+            "Click Allow System & App Protection Override, then use Touch ID or your password.",
+        ]
+        return limited ? ["Select Eavesy in the list and click – to remove it."] + add : add
+    }
+
     static func run(arguments: [String]) -> Never {
         guard let index = arguments.firstIndex(of: "--permission-guide"), index + 1 < arguments.count,
-              let pane = pane(arguments[index + 1]),
+              let pane = pane(arguments[index + 1], limited: arguments.contains("--limited")),
               let appIndex = arguments.firstIndex(of: "--app"), appIndex + 1 < arguments.count else {
             fail("usage: --permission-guide accessibility|screen|input_monitoring --app /path/to/Eavesy.app")
         }
@@ -226,6 +251,13 @@ private final class GuideView: NSVisualEffectView {
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let hint = NSTextField(wrappingLabelWithString: "")
     private let dragRow: DragRow
+    private let steps: NSStackView = {
+        let steps = NSStackView()
+        steps.orientation = .vertical
+        steps.alignment = .leading
+        steps.spacing = 8
+        return steps
+    }()
     private let onClose: () -> Void
 
     init(pane: PermissionGuide.Pane, appURL: URL, onClose: @escaping () -> Void) {
@@ -247,12 +279,16 @@ private final class GuideView: NSVisualEffectView {
         arrow.contentTintColor = .controlAccentColor
         arrow.wantsLayer = true
 
-        title.stringValue = "Drag Eavesy into the \(pane.list) list"
+        let byDrag = pane.steps.isEmpty
+        title.stringValue = byDrag ? "Drag Eavesy into the \(pane.list) list" : "Let Eavesy type and click for you"
         title.font = .systemFont(ofSize: 14, weight: .semibold)
-        detail.stringValue = "Turns on \(pane.name), \(pane.reason)."
+        detail.stringValue = byDrag
+            ? "Turns on \(pane.name), \(pane.reason)."
+            : "macOS shows the same red warnings for every app that can do this."
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .secondaryLabelColor
-        hint.stringValue = "Or click + under the list and choose Eavesy."
+        hint.stringValue = byDrag ? "Or click + under the list and choose Eavesy." : ""
+        hint.isHidden = !byDrag
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         for label in [title, detail, hint] { label.preferredMaxLayoutWidth = 260 }
@@ -274,7 +310,7 @@ private final class GuideView: NSVisualEffectView {
         arrow.setContentHuggingPriority(.required, for: .horizontal)
         close.setContentHuggingPriority(.required, for: .horizontal)
 
-        let stack = NSStackView(views: [header, dragRow, hint])
+        let stack = NSStackView(views: [header, dragRow, steps, hint])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -290,11 +326,38 @@ private final class GuideView: NSVisualEffectView {
             header.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -30),
             dragRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -30),
         ])
+        dragRow.isHidden = !byDrag
+        steps.isHidden = byDrag
+        for (index, text) in pane.steps.enumerated() {
+            let row = Self.stepRow(index + 1, text)
+            steps.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: steps.widthAnchor).isActive = true
+        }
+        steps.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -30).isActive = true
         dragRow.onDropped = { [weak self] in self?.showDropped() }
         layoutSubtreeIfNeeded()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// A numbered step. The number is read out with its text, as one element.
+    private static func stepRow(_ number: Int, _ text: String) -> NSView {
+        let mark = NSTextField(labelWithString: "\(number)")
+        mark.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        mark.textColor = .controlAccentColor
+        mark.setAccessibilityElement(false)
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 12)
+        label.isSelectable = false
+        label.preferredMaxLayoutWidth = 285
+        label.setAccessibilityLabel("Step \(number). \(text)")
+        let row = NSStackView(views: [mark, label])
+        row.alignment = .firstBaseline
+        row.spacing = 9
+        mark.setContentHuggingPriority(.required, for: .horizontal)
+        mark.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return row
+    }
 
     override var acceptsFirstResponder: Bool { false }
 
@@ -333,6 +396,7 @@ private final class GuideView: NSVisualEffectView {
         title.stringValue = "\(pane.name) is on"
         detail.stringValue = "You can close System Settings."
         dragRow.isHidden = true
+        steps.isHidden = true
         hint.isHidden = true
         layoutSubtreeIfNeeded()
         if let window {
