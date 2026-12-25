@@ -82,8 +82,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
-        let bundle = Bundle(url: url)?.bundleIdentifier
-        if let refusal = MacPolicy.refusal(bundle: bundle) { throw DoError(refusal) }
+        let app = Bundle(url: url)
+        let bundle = app?.bundleIdentifier
+        let documents = app?.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
+        if let refusal = MacPolicy.refusal(bundle: bundle, roles: documents.compactMap { $0["CFBundleTypeRole"] as? String }) { throw DoError(refusal) }
         self.id = id
         self.goal = shown
         let asking = MacPolicy.plain(agent ?? "", limit: 60)

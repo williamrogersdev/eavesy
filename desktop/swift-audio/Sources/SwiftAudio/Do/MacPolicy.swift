@@ -41,22 +41,30 @@ enum MacPolicy {
         // Shells, and editors with one built in.
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.", "net.kovidgoyal.kitty",
         "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio",
+        "dev.commandline.waveterm", "com.cmuxterm.app", "com.conductor.app", "com.termius-dmg.mac",
         "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.", "com.exafunction.windsurf", "dev.zed.", "com.jetbrains.",
         "com.google.android.studio", "com.apple.dt.", "com.sublimetext.", "com.panic.Nova",
+        "com.google.antigravity", "dev.kiro.", "com.trae.", "com.voideditor.", "com.rstudio.", "org.gnu.Emacs", "org.vim.", "com.qvacua.VimR", "com.neovide.",
+        "com.barebones.bbedit", "com.macromates.TextMate",
         // Things that run or press other things.
         "com.apple.ScriptEditor", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.ScreenSharing",
-        "com.raycast.", "com.runningwithcrayons.", "com.hegenberg.",
+        "com.raycast.", "com.runningwithcrayons.", "com.hegenberg.", "org.hammerspoon.", "com.stairways.keyboardmaestro",
+        // Other computers, real and virtual, each with a shell of its own.
+        "com.docker.", "com.electron.dockerdesktop", "dev.kdrag0n.MacVirt", "com.parallels.", "com.utmapp.UTM", "com.vmware.fusion",
+        "com.lemonmojo.RoyalTSX", "com.philandro.anydesk", "com.teamviewer.", "com.carriez.rustdesk", "com.microsoft.rdc.",
         // Agents.
         "com.eavesy.", "com.anthropic.", "com.openai.",
         // Secrets and security.
         "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.",
-        "com.dashlane.", "org.keepassxc.", "in.sinew.", "me.proton.pass", "com.apple.systempreferences", "com.apple.SecurityAgent",
+        "com.dashlane.", "com.nordsec.nordpass", "com.maxgoedjen.Secretive", "org.keepassxc.", "org.keepassx.", "in.sinew.", "me.proton.pass", "com.apple.systempreferences", "com.apple.SecurityAgent",
     ].map { $0.lowercased() }
 
-    static func refusal(bundle: String?) -> String? {
+    /// `roles` are the ones the app declares for the documents it opens. "Shell"
+    /// is how a terminal says it runs them, so one not on the list is still caught.
+    static func refusal(bundle: String?, roles: [String] = []) -> String? {
         guard let bundle = bundle?.lowercased(), !bundle.isEmpty else { return "Eavesy can't tell which app that is." }
-        guard closed.contains(where: { $0.hasSuffix(".") ? bundle.hasPrefix($0) : bundle == $0 || bundle.hasPrefix($0 + ".") || bundle.hasPrefix($0 + "-") }) else { return nil }
-        return "Eavesy never lets an agent use that app. Shells, code editors, password managers, system settings and other agents stay with the person."
+        guard roles.contains("Shell") || closed.contains(where: { $0.hasSuffix(".") ? bundle.hasPrefix($0) : bundle == $0 || bundle.hasPrefix($0 + ".") || bundle.hasPrefix($0 + "-") }) else { return nil }
+        return "Eavesy never lets an agent use that app. Shells, code editors, virtual machines, remote desktops, password managers, system settings and other agents stay with the person."
     }
 
     static func step(_ control: MacControl) -> MacStep {

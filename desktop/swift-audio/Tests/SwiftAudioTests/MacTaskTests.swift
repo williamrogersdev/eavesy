@@ -13,10 +13,15 @@ final class MacTaskTests: XCTestCase {
     func testAppsNoAgentGets() {
         for bundle in ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
                        "com.todesktop.230313mzl4w4u92", "com.jetbrains.intellij", "com.1password.1password", "com.apple.keychainaccess",
-                       "com.apple.systempreferences", "com.eavesy.desktop", "com.anthropic.claudefordesktop", "com.openai.codex", "COM.APPLE.TERMINAL"] {
+                       "com.apple.systempreferences", "com.eavesy.desktop", "com.anthropic.claudefordesktop", "com.openai.codex", "COM.APPLE.TERMINAL",
+                       "com.google.antigravity", "org.gnu.Emacs", "org.vim.MacVim", "dev.kiro.desktop", "dev.commandline.waveterm", "com.docker.docker",
+                       "com.parallels.desktop.console", "com.lemonmojo.RoyalTSX.App", "com.microsoft.rdc.macos", "com.nordsec.nordpass", "org.keepassx.keepassxc"] {
             XCTAssertNotNil(MacPolicy.refusal(bundle: bundle), bundle)
         }
         XCTAssertNotNil(MacPolicy.refusal(bundle: nil))
+        // A terminal nobody listed says what it is.
+        XCTAssertNotNil(MacPolicy.refusal(bundle: "com.example.term", roles: ["Editor", "Shell"]))
+        XCTAssertNil(MacPolicy.refusal(bundle: "com.example.notes", roles: ["Editor", "Viewer"]))
         for bundle in ["com.linear", "com.google.Chrome", "com.apple.Safari", "com.apple.Notes", "com.tinyspeck.slackmacgap"] {
             XCTAssertNil(MacPolicy.refusal(bundle: bundle), bundle)
         }
