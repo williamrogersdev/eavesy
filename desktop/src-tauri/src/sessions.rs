@@ -673,6 +673,8 @@ mod tests {
                 full_cwd: Some("/Users/will/Developer/eavesy".into()),
             },
             lingering: false,
+            request: None,
+            tool_key: None,
         }];
         let all_procs = vec![
             proc(10, 1, "ghostty", "/Applications/Ghostty.app/Contents/MacOS/ghostty", None),

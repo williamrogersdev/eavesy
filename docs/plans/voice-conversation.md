@@ -187,7 +187,7 @@ Claude answer `BANANA` in the same session. The input had
 
 **First slice, as built (desktop `src-tauri/src/agents/`):**
 
-- The hook is the app's own binary, `Eavesy --agent-hook <stop|notification|prompt>`,
+- The hook is the app's own binary, `Eavesy --agent-hook <event>`,
   written into `~/.claude/settings.json` when you turn on "Claude Code
   sessions" in Settings → Dictation, and taken out when you turn it off. It
   talks to the app over a 0600 Unix socket in the per-user temp dir and exits
@@ -211,6 +211,25 @@ Claude answer `BANANA` in the same session. The input had
   model picks the command. Approvals and a card you clicked into to type
   never take a dictation. If the session went away in the meantime, the
   words are copied, never pasted into your app.
+- **Answering permission prompts and questions** (`agents/request.rs`, since
+  2026-12): the `PermissionRequest` hook carries what Claude wants to do. The
+  card shows the exact command, file change or arguments, with Allow once,
+  Deny (with an optional reason Claude reads) and the "always allow" rules
+  Claude Code itself suggests. `AskUserQuestion` comes through the same hook
+  and shows its choices. Checked against Claude Code 2.1.358:
+  - The hook runs beside Claude's own prompt, in the terminal and over the
+    SDK's control protocol, and the first answer counts. So holding it (up to
+    29 minutes) never blocks answering in Claude.
+  - Answered in Claude: `PostToolUse` or `PostToolUseFailure` clears the card,
+    matched by a hash of the tool and its input. Denied or Esc: Claude Code
+    ends the hook, and the closed socket clears it.
+  - Answers go back as `updatedInput.answers`. The separate free-text
+    `response` field does nothing from a hook, so your own words go in as the
+    answer to the question.
+  - Only a click on the card allows a tool. Voice, the pill's text reply and
+    the socket can't. Text too long to show whole can only be denied here, and
+    control or text-reordering characters are spelled out. Mode switches and
+    `ExitPlanMode` stay in Claude's own prompt.
 - An end-to-end run of real `claude -p` through the hook and a stand-in app
   continued with the reply in the same session. The Code tab is still
   unverified.
@@ -331,8 +350,8 @@ One small, fast model call with one prompt each:
   the app over the local socket (peer-checked, architecture "The local API").
   It opens no HTTP port, so no other local sender can reach the channel.
 - The `reply` tool is `send_to_human`, so it's spoken like everything else.
-- **Permission relay stays off in v1.** Every tool approval still needs a
-  click in Claude Code or in Eavesy's own UI (architecture rule 6). Approval
+- **Permission relay over the channel stays off in v1.** Every tool approval
+  needs a click in Claude Code or on Eavesy's card (3b, architecture rule 6). Approval
   by voice is decision 4.
 - Limits, as of 2026-10-23: channels are a research preview. Custom channels need
   `--dangerously-load-development-channels` until they're allowlisted, they

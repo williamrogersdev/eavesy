@@ -1,7 +1,7 @@
-//! `Eavesy --agent-hook <stop|notification|prompt|tool_done>`: the command Claude Code
+//! `Eavesy --agent-hook <event>`: the command Claude Code
 //! runs for its hooks. It runs before Tauri starts (no window, no telemetry,
 //! no single-instance check), hands the event to the running app over the
-//! agents socket, and for a held stop waits for your reply.
+//! agents socket, and for a held stop or a request waits for your answer.
 //!
 //! It never stands in Claude's way: if the app isn't running or doesn't answer
 //! within `CONNECT_BUDGET`, it exits 0 with no output and Claude carries on.
@@ -19,6 +19,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::protocol::{self, Answer, Event, HookMessage};
+use super::request;
 
 const CONNECT_BUDGET: Duration = Duration::from_millis(250);
 /// A held hook gives up on its own after this, whatever the app says; Claude
@@ -36,6 +37,8 @@ pub fn maybe_run() -> bool {
         Some("notification") => Event::Notification,
         Some("prompt") => Event::Prompt,
         Some("tool_done") => Event::ToolDone,
+        Some("permission") => Event::Permission,
+        Some("end") => Event::End,
         _ => return true,
     };
     let mut input = Vec::new();
@@ -52,9 +55,15 @@ pub fn maybe_run() -> bool {
     if attended {
         message.host_app = super::host::from_env(env("__CFBundleIdentifier").as_deref(), env("TERM_PROGRAM").as_deref());
     }
-    let transcript = transcript_path(&input);
-    if let Some(reply) = deliver(&socket, &message, transcript.as_deref()) {
-        println!("{}", protocol::block_output(&reply));
+    // Only a held stop is ended by typing in Claude: its own prompt for a request stays open.
+    let transcript = if event == Event::Stop { transcript_path(&input) } else { None };
+    let printed = match deliver(&socket, &message, transcript.as_deref()) {
+        Some(Answer::Reply { text }) if event == Event::Stop => Some(protocol::block_output(&text)),
+        Some(Answer::Decide { decision }) if event == Event::Permission => serde_json::from_slice(&input).ok().and_then(|input| request::output(&input, &decision)),
+        _ => None,
+    };
+    if let Some(printed) = printed {
+        println!("{printed}");
     }
     true
 }
@@ -73,7 +82,7 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
         Event::Stop => (text("last_assistant_message").map(|m| protocol::tail(&m, protocol::MAX_MESSAGE_CHARS)), None),
         Event::Notification => (text("message").map(|m| protocol::head(&m, protocol::MAX_PROMPT_CHARS)), None),
         Event::Prompt => (None, text("prompt").map(|p| protocol::head(&p, protocol::MAX_PROMPT_CHARS))),
-        Event::ToolDone => (None, None),
+        Event::ToolDone | Event::Permission | Event::End => (None, None),
     };
     Some(HookMessage {
         v: protocol::VERSION,
@@ -86,6 +95,8 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
         attended,
         host_session_id: host_session_id.filter(|id| !id.is_empty()),
         host_app: None,
+        request: if event == Event::Permission { request::read(&value) } else { None },
+        tool_key: if matches!(event, Event::Permission | Event::ToolDone) { request::key(&value) } else { None },
     })
 }
 
@@ -105,22 +116,22 @@ fn transcript_path(input: &[u8]) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-/// Sends the event, and if the app holds it, waits for your reply. None means
+/// Sends the event, and if the app holds it, waits for your answer. None means
 /// let Claude carry on: no app, no answer in time, a release, a dropped
 /// connection, or a message you typed into the session yourself.
-pub fn deliver(socket: &Path, message: &HookMessage, transcript: Option<&Path>) -> Option<String> {
+pub fn deliver(socket: &Path, message: &HookMessage, transcript: Option<&Path>) -> Option<Answer> {
     deliver_within(socket, message, CONNECT_BUDGET, transcript)
 }
 
 /// `deliver`, with how long the app gets to acknowledge. Tests that exercise the reply
 /// path give a loaded machine more room than the hook's real budget.
 #[cfg(not(unix))]
-fn deliver_within(_socket: &Path, _message: &HookMessage, _budget: Duration, _transcript: Option<&Path>) -> Option<String> {
+fn deliver_within(_socket: &Path, _message: &HookMessage, _budget: Duration, _transcript: Option<&Path>) -> Option<Answer> {
     None
 }
 
 #[cfg(unix)]
-fn deliver_within(socket: &Path, message: &HookMessage, budget: Duration, transcript: Option<&Path>) -> Option<String> {
+fn deliver_within(socket: &Path, message: &HookMessage, budget: Duration, transcript: Option<&Path>) -> Option<Answer> {
     // Measured before connecting, so a message typed while the app answers still counts.
     let watch = transcript.and_then(|path| Some((path.to_path_buf(), std::fs::metadata(path).ok()?.len())));
     let mut stream = UnixStream::connect(socket).ok()?;
@@ -149,7 +160,8 @@ fn deliver_within(socket: &Path, message: &HookMessage, budget: Duration, transc
     let answer = read_answer(&mut reader);
     done.store(true, Ordering::Relaxed);
     match answer? {
-        Answer::Reply { text } if !text.trim().is_empty() => Some(text),
+        Answer::Reply { text } if text.trim().is_empty() => None,
+        answer @ (Answer::Reply { .. } | Answer::Decide { .. }) => Some(answer),
         _ => None,
     }
 }
@@ -278,8 +290,23 @@ mod tests {
     fn a_held_stop_returns_your_reply() {
         let path = temp_socket("reply");
         let server = serve(&path, vec![Answer::Ack { hold: true }, Answer::Reply { text: "ship it".into() }]);
-        assert_eq!(deliver_within(&path, &stop_message(), ROOMY, None).as_deref(), Some("ship it"));
+        assert_eq!(deliver_within(&path, &stop_message(), ROOMY, None), Some(Answer::Reply { text: "ship it".into() }));
         assert_eq!(server.join().unwrap().session_id, "s1");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_request_carries_what_it_asks_and_returns_your_decision() {
+        let input = request::tests::bash();
+        let asked = message(Event::Permission, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
+        assert_eq!(asked.request.as_ref().unwrap().detail, "npm test");
+        let done = message(Event::ToolDone, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
+        assert!(done.tool_key.is_some() && done.tool_key == asked.tool_key && done.request.is_none());
+        let path = temp_socket("decide");
+        let decision = Answer::Decide { decision: request::Decision::Allow { rule: Some(0) } };
+        let server = serve(&path, vec![Answer::Ack { hold: true }, decision.clone()]);
+        assert_eq!(deliver_within(&path, &asked, ROOMY, None), Some(decision));
+        assert_eq!(server.join().unwrap().request, asked.request);
         let _ = std::fs::remove_file(path);
     }
 

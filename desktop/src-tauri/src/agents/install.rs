@@ -9,12 +9,16 @@ use serde_json::{json, Map, Value};
 
 /// Every hook command Eavesy writes has this in it, which is how it finds its own.
 const MARK: &str = "--agent-hook";
-const EVENTS: [(&str, &str); 4] = [
+const EVENTS: [(&str, &str); 7] = [
     ("Stop", "stop"),
     ("Notification", "notification"),
     ("UserPromptSubmit", "prompt"),
-    // Only to take an approval off the card once you've given it in Claude.
+    // Runs beside Claude's own prompt, so waiting here never holds Claude up.
+    ("PermissionRequest", "permission"),
+    // Only to take a request off the card once you've answered it in Claude.
     ("PostToolUse", "tool_done"),
+    ("PostToolUseFailure", "tool_done"),
+    ("SessionEnd", "end"),
 ];
 /// Seconds Claude Code waits for a hook that doesn't hold.
 const QUICK_TIMEOUT: u64 = 5;
@@ -83,7 +87,11 @@ pub fn with_hooks(settings: Value, exe: &str, hold_secs: u32) -> Value {
     }
     let hooks = hooks.as_object_mut().expect("just made an object");
     for (name, event) in EVENTS {
-        let timeout = if event == "stop" { u64::from(hold_secs) + 30 } else { QUICK_TIMEOUT };
+        let timeout = match event {
+            "stop" => u64::from(hold_secs) + 30,
+            "permission" => super::REQUEST_HOLD.as_secs() + 30,
+            _ => QUICK_TIMEOUT,
+        };
         let entry = json!({ "hooks": [{ "type": "command", "command": command(exe, event), "timeout": timeout }] });
         match hooks.entry(name).or_insert_with(|| json!([])) {
             Value::Array(list) => list.push(entry),

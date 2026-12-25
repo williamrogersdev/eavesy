@@ -1,0 +1,218 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Clock, Send, X } from 'lucide-react';
+import { errMsg } from '@/lib/desktop/errors';
+import { invoke } from './marking';
+
+interface Question {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: { label: string; description: string }[];
+}
+
+/** What Claude is asking for, while its hook waits (agents/request.rs `Request`). */
+export interface Request {
+  tool: string;
+  summary: string;
+  /** Exactly what runs. */
+  detail: string;
+  /** Claude's own words about it. */
+  note: string | null;
+  /** Too long to show whole, so it can't be allowed here. */
+  cut: boolean;
+  /** “Always allow” rules, in words. */
+  rules: string[];
+  questions: Question[];
+}
+
+/** agents/request.rs `Decision`. */
+type Decision =
+  | { allow: { rule: number | null } }
+  | { deny: { message: string | null } }
+  | { answers: { answers: Record<string, string> } };
+
+/** A request that just slid under the pointer can't be allowed by a click meant for the last one. */
+const ARM_MS = 600;
+
+interface Props {
+  id: number;
+  sessionId: string;
+  /** The app the session runs in, or “Claude”. */
+  app: string;
+  request: Request;
+  /** An answer you dictated. */
+  draft: string | null;
+}
+
+/**
+ * The part of the reply card that answers Claude: allow or deny a tool, or
+ * pick answers to its questions. Give it a `key` per item, so nothing typed or
+ * picked for one request carries over to the next.
+ */
+export function RequestCard({ id, sessionId, app, request, draft }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const decide = (decision: Decision) => {
+    setBusy(true);
+    setError(null);
+    void invoke('agents_decide', { id, sessionId, decision })
+      .catch((reason: unknown) => setError(errMsg(reason, `Couldn’t send that. Answer it in ${app}.`)))
+      .finally(() => setBusy(false));
+  };
+  const aside = (
+    <>
+      <button type="button" className="ag-btn" title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>
+        <X size={13} strokeWidth={1.75} />Dismiss
+      </button>
+      <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id })}><Clock size={13} strokeWidth={1.75} />Later</button>
+    </>
+  );
+  const Body = request.questions.length > 0 ? Questions : Permission;
+  return (
+    <>
+      <Body id={id} app={app} request={request} draft={draft} busy={busy} decide={decide} aside={aside} />
+      {error && <p className="ag-note" role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** Whether part of the element is scrolled out of sight. macOS hides scrollbars, so the card says so. */
+function useScrolls<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => setScrolls(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, scrolls] as const;
+}
+
+interface BodyProps {
+  id: number;
+  app: string;
+  request: Request;
+  draft: string | null;
+  busy: boolean;
+  decide: (decision: Decision) => void;
+  aside: React.ReactNode;
+}
+
+function Permission({ app, request, busy, decide, aside }: BodyProps) {
+  const [why, setWhy] = useState('');
+  const [armed, setArmed] = useState(false);
+  const [detail, scrolls] = useScrolls<HTMLPreElement>();
+  useEffect(() => {
+    const timer = setTimeout(() => setArmed(true), ARM_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const deny = () => decide({ deny: { message: why.trim() || null } });
+
+  return (
+    <>
+      <pre ref={detail} className="ag-detail" tabIndex={0} aria-label="Exactly what Claude wants to do">{request.detail}</pre>
+      {request.note && <p className="ag-note">Claude says: {request.note}</p>}
+      {request.cut
+        ? <p className="ag-note">This is too long to show whole. Read it in {app} to allow it.</p>
+        : scrolls && <p className="ag-note">Scroll to see all of it.</p>}
+      <input
+        className="ag-reply"
+        value={why}
+        placeholder="If you deny it, what should Claude do instead?"
+        aria-label="Tell Claude why you’re denying it (optional)"
+        maxLength={2000}
+        onChange={(event) => setWhy(event.target.value)}
+      />
+      {!request.cut && request.rules.map((rule, index) => (
+        <button key={rule} type="button" className="ag-btn ag-rule" disabled={busy || !armed} onClick={() => decide({ allow: { rule: index } })}>
+          <span>Always allow <b>{rule}</b></span>
+        </button>
+      ))}
+      <div className="ag-actions">
+        {aside}
+        <button type="button" className="ag-btn" disabled={busy} onClick={deny}>Deny</button>
+        {!request.cut && (
+          <button type="button" className="ag-btn" data-primary disabled={busy || !armed} onClick={() => decide({ allow: { rule: null } })}>
+            <Check size={13} strokeWidth={1.75} />Allow once
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Questions({ id, request, draft, busy, decide, aside }: BodyProps) {
+  const { questions } = request;
+  const [list, scrolls] = useScrolls<HTMLDivElement>();
+  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  const [own, setOwn] = useState<string[]>(() => questions.map(() => ''));
+  // Dictated answers only ever go to a single question (request.rs `answers_from`).
+  useEffect(() => {
+    if (draft === null || questions.length !== 1) return;
+    setPicked([[]]);
+    setOwn([draft]);
+  }, [draft, questions.length]);
+
+  const put = <T,>(list: T[], at: number, value: T) => list.map((old, index) => (index === at ? value : old));
+  const pick = (at: number, label: string, on: boolean) => {
+    if (questions[at].multiSelect) {
+      setPicked((now) => put(now, at, on ? [...now[at], label] : now[at].filter((other) => other !== label)));
+    } else {
+      setPicked((now) => put(now, at, [label]));
+      setOwn((now) => put(now, at, ''));
+    }
+  };
+  const write = (at: number, text: string) => {
+    setOwn((now) => put(now, at, text));
+    if (!questions[at].multiSelect && text) setPicked((now) => put(now, at, []));
+  };
+  // In the order Claude listed them, however they were clicked.
+  const answers = questions.map((question, at) => [
+    ...question.options.map((option) => option.label).filter((label) => picked[at].includes(label)),
+    ...(own[at].trim() ? [own[at].trim()] : []),
+  ].join(', '));
+  const ready = answers.every(Boolean);
+  const send = () => decide({ answers: { answers: Object.fromEntries(questions.map((question, at) => [question.question, answers[at]])) } });
+
+  return (
+    <>
+      <div ref={list} className="ag-questions">
+        {questions.map((question, at) => (
+          <fieldset key={question.question} className="ag-question">
+            <legend>{question.question}{question.multiSelect && <span className="ag-note"> Pick any</span>}</legend>
+            {question.options.map((option) => (
+              <label key={option.label} className="ag-option">
+                <input
+                  type={question.multiSelect ? 'checkbox' : 'radio'}
+                  name={`q${at}`}
+                  checked={picked[at].includes(option.label)}
+                  onChange={(event) => pick(at, option.label, event.target.checked)}
+                />
+                <span>{option.label}{option.description && <small>{option.description}</small>}</span>
+              </label>
+            ))}
+            <input
+              className="ag-reply"
+              value={own[at]}
+              placeholder="Or your own answer"
+              aria-label={`Your own answer to: ${question.question}`}
+              maxLength={5000}
+              onFocus={() => void invoke('agents_edit', { id })}
+              onChange={(event) => write(at, event.target.value)}
+            />
+          </fieldset>
+        ))}
+      </div>
+      {scrolls && <p className="ag-note">Scroll to see every choice.</p>}
+      <div className="ag-actions">
+        {aside}
+        <button type="button" className="ag-btn" data-primary disabled={busy || !ready} onClick={send}><Send size={13} strokeWidth={1.75} />Send</button>
+      </div>
+    </>
+  );
+}

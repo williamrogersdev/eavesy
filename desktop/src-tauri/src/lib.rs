@@ -153,6 +153,7 @@ pub fn run() {
             agents::connect::connect_claude_code,
             agents::connect::sign_in_claude_code,
             agents::agents_send,
+            agents::agents_decide,
             agents::agents_later,
             agents::agents_dismiss,
             agents::agents_repeat,
