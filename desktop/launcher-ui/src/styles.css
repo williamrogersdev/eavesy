@@ -934,7 +934,7 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
 .ag-kind[data-kind='approval'], .ag-kind[data-kind='question'] { background: var(--ev-manila); color: #2b1d05; }
 .ag-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ev-t-ui); }
 .ag-summary { margin: 0; font: var(--ev-t-head); }
-.ag-summary > svg { margin-left: 6px; vertical-align: -1px; color: var(--ev-manila); }
+.ag-summary > svg { display: inline; margin-left: 6px; vertical-align: -1px; color: var(--ev-manila); }
 .ag-summary > svg[data-pending] { opacity: 0.5; }
 .ag-message {
   margin: 0;

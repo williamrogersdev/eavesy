@@ -122,7 +122,7 @@ pub fn show(app: &AppHandle) {
 /// (https://philz.blog/nspanel-nonactivating-style-mask-flag/). The method is
 /// private: without it, a click brings Eavesy forward and everything else works.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
+#[allow(deprecated, unexpected_cfgs)]
 fn stay_in_background(panel: &tauri_nspanel::raw_nspanel::RawNSPanel) {
     use tauri_nspanel::cocoa::base::{BOOL, YES};
     use tauri_nspanel::objc::{msg_send, sel, sel_impl};
