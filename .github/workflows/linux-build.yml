@@ -23,7 +23,9 @@ on:
       - desktop/linux-audio/**
       - desktop/scripts/linux-deps.sh
       - desktop/scripts/prebuild.sh
+      - desktop/scripts/verify-updater-signature.sh
       - desktop/src-tauri/tauri.linux.conf.json
+      - desktop/verify-updater/**
 
 permissions:
   contents: read
@@ -43,6 +45,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
       - name: Install packages
         run: sudo desktop/scripts/linux-deps.sh
+      # Before the build, so a broken checker doesn't cost a full one. It also
+      # runs on pull requests, whose unsigned packages skip the check below.
+      - name: Test the signature check
+        working-directory: desktop/verify-updater
+        run: cargo test --release --locked
       - name: Build
         working-directory: desktop/src-tauri
         env:
@@ -62,7 +69,7 @@ jobs:
         working-directory: desktop/src-tauri
         run: |
           for package in target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage; do
-            cargo run --release --quiet --locked --example verify_updater_signature -- "$package" "$package.sig" tauri.conf.json
+            ../scripts/verify-updater-signature.sh "$package" "$package.sig"
           done
       - name: Start each package
         run: desktop/scripts/test-linux-packages.sh
