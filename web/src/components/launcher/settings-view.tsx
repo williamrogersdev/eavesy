@@ -1157,8 +1157,8 @@ const workspaceDestinations = {
   codex: 'Add the server entry to ~/.codex/config.toml.',
 };
 
-const agentNames: Record<WorkspaceClient,string> = {
-  codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', cursor: 'Cursor', openclaw: 'OpenClaw',
+const agentNames: Record<AgentDefault['id'],string> = {
+  codex: 'Codex', claude: 'Claude Code', 'claude-app': 'Claude app', gemini: 'Gemini CLI', cursor: 'Cursor', openclaw: 'OpenClaw',
 };
 
 function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:boolean)=>void}) {
@@ -1182,7 +1182,7 @@ function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:bool
           return;
         }
       }
-      setMessage(warning?'Check the agent settings below.':action==='enable'?'Restart your agent and sign in to the library when prompted.':action==='remove'?'Settings removed. Restart that agent. Revoke its library access separately.':'');
+      setMessage(warning?'Check the agent settings below.':action==='enable'?clients.every(id=>id==='claude-app')?'Quit and reopen Claude to use it.':'Restart your agent and sign in to the library when prompted.':action==='remove'?'Settings removed. Restart that agent. Revoke its library access separately.':'');
     } catch {setMessage('Could not finish setup. Refresh and check Workspace access.');}
     finally {
       if(action!=='status') {
@@ -1199,7 +1199,7 @@ function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:bool
   const pending=detected.filter(item=>!item.ready&&!item.problem);
   const names=detected.map(item=>agentNames[item.id]).join(', ');
   return <>
-    <Row label="Use Eavesy automatically" hint={names ? names+'. Close these clients before setup to avoid concurrent edits. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
+    <Row label="Use Eavesy automatically" hint={names ? names+'. Close these clients before setup to avoid concurrent edits. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, the Claude app, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
       <div className="flex flex-wrap items-center justify-end gap-1">
         {pending.length>0 && <Button variant="primary" size="sm" disabled={busy} onClick={()=>void run('enable', pending.map(item=>item.id))}>
           {pending.length>1?'Enable all':'Enable '+agentNames[pending[0].id]}
@@ -1208,7 +1208,7 @@ function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:bool
         <Button size="sm" disabled={busy} onClick={()=>void run('status')}>Refresh</Button>
       </div>
     </Row>
-    {expanded && detected.map(item=><Row key={item.id} label={agentNames[item.id]} hint={item.problem ?? (item.ready?'Setup installed. Sign in from the agent for notes and memory.':item.configured?'Setup incomplete':'Available on this Mac')}>
+    {expanded && detected.map(item=><Row key={item.id} label={agentNames[item.id]} hint={item.problem ?? (item.ready?item.id==='claude-app'?'Setup installed. For notes and memory, add the Eavesy connector in Claude.':'Setup installed. Sign in from the agent for notes and memory.':item.configured?'Setup incomplete':'Available on this Mac')}>
       <div className="flex items-center gap-1">
         {!item.ready&&!item.problem&&<Button size="sm" disabled={busy} onClick={()=>void run('enable',[item.id])}>{item.configured?'Repair':'Enable'}</Button>}
         {item.configured&&<Button size="sm" disabled={busy} onClick={()=>void run('remove',[item.id])}>Remove</Button>}

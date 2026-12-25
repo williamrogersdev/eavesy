@@ -24,6 +24,8 @@ Change modes in Integrations and restart the agent session to refresh its tools.
 
 ## Manage local setup
 
-The Mac installer detects standard settings directories for Codex, Claude Code, Gemini CLI, Cursor and OpenClaw. It registers the background and library servers and adds managed instructions to the client's user rules or skills. **Refresh** checks local files only. **Repair** restores missing setup. Close the client before updating settings to avoid concurrent writes. The installer rewrites JSON formatting and preserves unrelated values. For custom profiles or unsupported formats use manual setup. Existing entries pointing at the same server can be reused.
+The Mac installer detects standard settings directories for Codex, Claude Code, the Claude app, Gemini CLI, Cursor and OpenClaw. It registers the background and library servers and adds managed instructions to the client's user rules or skills. **Refresh** checks local files only. **Repair** restores missing setup. Close the client before updating settings to avoid concurrent writes. The installer rewrites JSON formatting and preserves unrelated values. For custom profiles or unsupported formats use manual setup. Existing entries pointing at the same server can be reused.
+
+The Claude app takes only the background server, since its settings file holds local servers and it has no file for standing instructions. Quit and reopen Claude afterwards. Add the library there as a connector, with https://mcp.eavesy.com. With that connector and [Agents on the web](browser-workspaces.md#from-an-agent-on-the-web), Claude on your phone can reach your Mac apps too.
 
 **Remove** removes managed setup for that client. Revoke library access separately in Eavesy. Turn off Workspace access to stop local workspace access for all clients. Removing setup leaves saved notes in your library.
