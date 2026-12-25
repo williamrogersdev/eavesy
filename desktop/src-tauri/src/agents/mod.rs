@@ -855,15 +855,21 @@ pub fn agents_edit(app: AppHandle, id: u64) {
     card::take_keys(&app);
 }
 
-/// You switched apps without changing a reply, or came back to it and are changing it.
+/// You went from the card to another window or app. `untouched` is as in
+/// [`agents_edit_done`]; the keyboard is already where you want it.
 #[tauri::command]
-pub fn agents_typing(app: AppHandle, id: u64, typing: bool) {
-    if typing {
-        with_queue(|queue| queue.set_typing(id));
-    } else {
+pub fn agents_left(app: AppHandle, untouched: Option<u64>) {
+    card::left(&app);
+    if let Some(id) = untouched {
         with_queue(|queue| queue.left_untouched(id));
         linger_finished(&app);
     }
+}
+
+/// You came back to a reply you'd left as it was, and are changing it.
+#[tauri::command]
+pub fn agents_typing(id: u64) {
+    with_queue(|queue| queue.set_typing(id));
 }
 
 /// You left the reply: the keyboard goes back to the app you were in. `untouched`

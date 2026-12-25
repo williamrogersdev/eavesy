@@ -4,7 +4,7 @@ import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X }
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
-import { cardField, giveKeysBack, setTyping } from './card-keys';
+import { cardField, giveKeysBack, leftWindow, startedTyping } from './card-keys';
 import { nameOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
@@ -170,7 +170,7 @@ function Agents() {
   // Switching apps leaves the field focused, and WebKit then sends the window a
   // blur but the field no focusout, the one React listens for.
   useEffect(() => {
-    const left = () => { if (untouched.current !== null) setTyping(untouched.current, false); };
+    const left = () => leftWindow(untouched.current);
     window.addEventListener('blur', left);
     return () => window.removeEventListener('blur', left);
   }, []);
@@ -254,7 +254,7 @@ function Agents() {
           onChange={(event) => {
             setDraft(event.target.value);
             // You may have come back to a field you'd left as it was.
-            if (untouched.current === head.id) setTyping(head.id, true);
+            if (untouched.current === head.id) startedTyping(head.id);
             typed.current.set(head.id, { over: given(head), text: event.target.value });
           }}
           onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}

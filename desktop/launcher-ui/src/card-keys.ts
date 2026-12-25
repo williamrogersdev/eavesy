@@ -6,8 +6,11 @@ import { invoke } from './marking';
  */
 export const giveKeysBack = (untouched: number | null = null) => void invoke('agents_edit_done', { untouched });
 
-/** Whether you're in the middle of a reply to this item. Doesn't move the keyboard. */
-export const setTyping = (id: number, typing: boolean) => void invoke('agents_typing', { id, typing });
+/** You went to another window or app. The field stays focused, and the keyboard isn't moved. */
+export const leftWindow = (untouched: number | null) => void invoke('agents_left', { untouched });
+
+/** You came back to a reply you'd left as it was, and are changing it. */
+export const startedTyping = (id: number) => void invoke('agents_typing', { id });
 
 /**
  * Props for a text field on the reply card. The card never takes the keyboard by

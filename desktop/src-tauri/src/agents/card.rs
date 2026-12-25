@@ -205,6 +205,19 @@ pub fn give_keys_back(app: &AppHandle) {
     });
 }
 
+/// You went from the card to another window. If it's one of Eavesy's, like
+/// Settings, the card's buttons may no longer take the keyboard from it. After
+/// a switch to another app the field keeps it, for when you ⌘Tab back.
+#[cfg(target_os = "macos")]
+pub fn left(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if in_another_window(&handle) {
+            TYPING.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+}
+
 /// Whether you've gone from the card to another of Eavesy's windows, like
 /// Settings. The keyboard is where you want it then.
 #[cfg(target_os = "macos")]
@@ -238,6 +251,8 @@ pub fn hide(_app: &AppHandle) {}
 pub fn take_keys(_app: &AppHandle) {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_keys_back(_app: &AppHandle) {}
+#[cfg(not(target_os = "macos"))]
+pub fn left(_app: &AppHandle) {}
 
 #[cfg(test)]
 mod tests {
