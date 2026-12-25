@@ -2,9 +2,11 @@
 //! talks about them: approvals, then questions, then finished turns, oldest
 //! first within each.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
+
+use super::request::Request;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,11 +42,17 @@ pub struct Item {
     /// A finished item is already set to leave the card.
     #[serde(skip)]
     pub lingering: bool,
+    /// What Claude is asking for, while its hook waits for your decision.
+    pub request: Option<Request>,
+    /// The tool call it's about, to know when it ran (request.rs `key`).
+    #[serde(skip)]
+    pub tool_key: Option<String>,
 }
 
 /// Where a session runs: its folder (shortened with `~`), branch and app.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Origin {
+    pub agent: super::protocol::Agent,
     pub cwd: Option<String>,
     pub branch: Option<String>,
     /// The app's name, like "iTerm".
@@ -75,16 +83,65 @@ pub struct Queue {
     next_id: u64,
     /// The last prompt you sent each session, so a summary knows what was asked.
     prompts: HashMap<String, String>,
+    /// Sessions whose request you put away, so Claude's reminder about the
+    /// same one doesn't bring it back.
+    put_away: HashSet<String>,
 }
 
 impl Queue {
     /// Adds an item for a session, replacing (and returning) one already there.
-    pub fn push(&mut self, session_id: &str, name: String, kind: Kind, message: Option<String>, held: bool, now: u64) -> (u64, Option<Item>) {
+    pub fn push(&mut self, session_id: &str, name: String, kind: Kind, message: Option<String>, held: bool, now: u64) -> (u64, Vec<Item>) {
         let replaced = self.remove_session(session_id);
         self.next_id += 1;
         let id = self.next_id;
-        self.items.push(Item { id, session_id: session_id.to_string(), name, kind, summary: None, suggestion: None, message, held, spoken: false, draft: None, typing: false, declined: false, received_at: now, origin: Origin::default(), lingering: false });
+        self.items.push(Item { id, session_id: session_id.to_string(), name, kind, summary: None, suggestion: None, message, held, spoken: false, draft: None, typing: false, declined: false, received_at: now, origin: Origin::default(), lingering: false, request: None, tool_key: None });
         (id, replaced)
+    }
+
+    /// Adds what a session is asking for. Its other requests stay: two of its
+    /// subagents can each be waiting on you.
+    pub fn push_request(&mut self, session_id: &str, name: String, request: Request, tool_key: Option<String>, now: u64) -> (u64, Vec<Item>) {
+        let asking = self.take(|item| item.session_id == session_id && item.request.is_some());
+        let kind = if request.questions.is_empty() { Kind::Approval } else { Kind::Question };
+        let (id, replaced) = self.push(session_id, name, kind, None, true, now);
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.summary = Some(request.summary.clone());
+            item.request = Some(request);
+            item.tool_key = tool_key;
+        }
+        self.items.extend(asking);
+        (id, replaced)
+    }
+
+    /// Whether Claude's reminder that it needs you is already dealt with: the
+    /// request is on the card, or you put it away.
+    pub fn knows_request(&self, session_id: &str) -> bool {
+        self.put_away.contains(session_id) || self.items.iter().any(|item| item.session_id == session_id && item.request.is_some())
+    }
+
+    /// The session is asking for something new, so the next reminder counts.
+    pub fn asks_again(&mut self, session_id: &str) {
+        self.put_away.remove(session_id);
+    }
+
+    pub fn put_away(&mut self, session_id: &str) {
+        self.put_away.insert(session_id.to_string());
+    }
+
+    /// Eavesy stopped waiting on a request: it can only be answered in Claude now.
+    pub fn expire_request(&mut self, id: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.request = None;
+            item.tool_key = None;
+            item.held = false;
+            item.kind = Kind::Approval;
+        }
+    }
+
+    fn take(&mut self, wanted: impl Fn(&Item) -> bool) -> Vec<Item> {
+        let (taken, kept) = std::mem::take(&mut self.items).into_iter().partition(wanted);
+        self.items = kept;
+        taken
     }
 
     /// Fills in the summary. A finished turn that needs nothing from you stops
@@ -172,15 +229,23 @@ impl Queue {
         Some(self.items.remove(at))
     }
 
-    pub fn remove_session(&mut self, session_id: &str) -> Option<Item> {
-        let at = self.items.iter().position(|item| item.session_id == session_id)?;
-        Some(self.items.remove(at))
+    pub fn remove_session(&mut self, session_id: &str) -> Vec<Item> {
+        self.put_away.remove(session_id);
+        self.take(|item| item.session_id == session_id)
     }
 
-    /// Takes the session's approval off, once the tool it asked about has run.
-    pub fn clear_approval(&mut self, session_id: &str) -> Option<Item> {
-        let at = self.items.iter().position(|item| item.session_id == session_id && item.kind == Kind::Approval)?;
-        Some(self.items.remove(at))
+    /// Takes off what the session asked once the tool it asked about has run:
+    /// the request for that very call, and an approval Eavesy only knows of by
+    /// Claude's reminder. A call it can't name (`None`) leaves requests waiting.
+    pub fn clear_approval(&mut self, session_id: &str, tool_key: Option<&str>) -> Vec<Item> {
+        self.put_away.remove(session_id);
+        self.take(|item| {
+            item.session_id == session_id
+                && match &item.request {
+                    Some(_) => tool_key.is_some() && item.tool_key.as_deref() == tool_key,
+                    None => item.kind == Kind::Approval,
+                }
+        })
     }
 
     /// Puts an item behind the others of its kind.
@@ -242,6 +307,9 @@ pub fn speech(item: &Item, others_waiting: usize) -> String {
     // "asks: Should I open a PR?" keeps its own question mark.
     let stop = if summary.ends_with(['?', '!']) { "" } else { "." };
     out.push_str(&format!("{}: {summary}{stop}", item.name));
+    if let Some(choices) = item.request.as_ref().and_then(Request::spoken_choices) {
+        out.push_str(&format!(" {choices}."));
+    }
     if let Some(suggestion) = item.suggestion.as_deref() {
         out.push_str(&format!(" I'd say: {}. Send that?", suggestion.trim().trim_end_matches('.')));
     }
@@ -284,8 +352,48 @@ mod tests {
         let mut queue = Queue::default();
         let first = ready(&mut queue, "s", Kind::Finished, true, 1);
         let (_, replaced) = queue.push("s", "s".into(), Kind::Finished, None, true, 2);
-        assert_eq!(replaced.map(|item| item.id), Some(first));
+        assert_eq!(replaced.iter().map(|item| item.id).collect::<Vec<_>>(), [first]);
         assert_eq!(queue.ordered().len(), 0, "the new one waits for its summary");
+    }
+
+    fn request(input: serde_json::Value) -> (Request, Option<String>) {
+        (super::super::request::read(&input).unwrap(), super::super::request::key(Default::default(), &input))
+    }
+
+    #[test]
+    fn requests_from_one_session_wait_side_by_side() {
+        let mut queue = Queue::default();
+        ready(&mut queue, "s", Kind::Finished, true, 1);
+        let (asks, asks_key) = request(super::super::request::tests::ask());
+        let (runs, runs_key) = request(super::super::request::tests::bash());
+        let (question, replaced) = queue.push_request("s", "s".into(), asks, asks_key.clone(), 2);
+        assert_eq!(replaced.len(), 1, "what the session said before is over");
+        let (approval, replaced) = queue.push_request("s", "s".into(), runs, runs_key.clone(), 3);
+        assert!(replaced.is_empty());
+        assert_eq!(queue.ordered().iter().map(|item| item.id).collect::<Vec<_>>(), [approval, question]);
+        assert!(queue.get(question).unwrap().held && queue.get(approval).unwrap().held);
+        assert_eq!(queue.get(question).unwrap().kind, Kind::Question);
+        assert_eq!(speech(queue.get(question).unwrap(), 0), "s: Ship behind a flag? No flag, or Flag.");
+
+        assert!(queue.clear_approval("s", Some("another call")).is_empty());
+        assert!(queue.clear_approval("s", None).is_empty(), "a call it can't name");
+        assert_eq!(queue.clear_approval("s", runs_key.as_deref()).len(), 1);
+        assert!(queue.get(question).is_some());
+        assert_eq!(queue.remove_session("s").len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_never_repeats_a_request() {
+        let mut queue = Queue::default();
+        assert!(!queue.knows_request("s"));
+        let (runs, key) = request(super::super::request::tests::bash());
+        let (id, _) = queue.push_request("s", "s".into(), runs, key, 1);
+        assert!(queue.knows_request("s"));
+        queue.remove(id);
+        queue.put_away("s");
+        assert!(queue.knows_request("s"), "you put it away");
+        queue.asks_again("s");
+        assert!(!queue.knows_request("s"), "the next one is new");
     }
 
     #[test]
