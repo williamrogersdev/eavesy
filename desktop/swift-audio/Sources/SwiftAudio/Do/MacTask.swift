@@ -1009,7 +1009,8 @@ struct MacTaskRow: View {
 
     private var proposed: some View {
         question("Let \(task.agent) use \(task.name)?") {
-            Text(verbatim: task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            // Marked as the agent's words: they could claim anything.
+            Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
             if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
             if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
