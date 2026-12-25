@@ -637,7 +637,7 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, S
             let document = opened == agent_open::Opened::Document;
             let mut result = json!({ "opened": document, "path": real, "revealed": !document });
             if !document && !reveal {
-                result["reason"] = json!("Only documents open for an agent. This is shown in its folder, so the user can open it.");
+                result["reason"] = json!("Not opened: only documents open for an agent, and only when an app is there to open them. This is shown in its folder, so the user can open it.");
             }
             Ok(result)
         }

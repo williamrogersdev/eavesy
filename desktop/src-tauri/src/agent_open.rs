@@ -11,8 +11,8 @@ use tauri::AppHandle;
 use crate::spotlight;
 
 /// Documents an app shows or edits. Scripts, apps, installers, disk images,
-/// archives, shortcuts, links and macro-enabled Office files are left out, as
-/// is any type not listed here.
+/// archives, shortcuts, links and Office's macro-enabled types (docm, xlsm,
+/// pptm) are left out, as is any type not listed here.
 const DOCUMENTS: &[&str] = &[
     // Text and data.
     "txt", "text", "md", "markdown", "rst", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "xml", "diff", "patch",
@@ -23,6 +23,9 @@ const DOCUMENTS: &[&str] = &[
     // Pictures, sound and video.
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "mp3", "m4a", "wav", "aac", "flac", "aiff", "ogg", "mp4", "mov", "m4v", "webm", "mkv", "srt", "vtt",
 ];
+
+/// Documents that can also be saved as a folder macOS shows as one file.
+const PACKAGES: &[&str] = &["pages", "numbers", "key"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Opened {
@@ -35,11 +38,15 @@ pub enum Opened {
 /// The extension of a document an agent may open. `path` must already be free
 /// of links, so its name is the file's own and not that of a link to a script.
 fn document_type(path: &Path) -> Option<&'static str> {
-    if !path.is_file() {
-        return None;
-    }
     let extension = path.extension()?.to_str()?;
-    DOCUMENTS.iter().copied().find(|known| known.eq_ignore_ascii_case(extension))
+    let kinds = if path.is_file() {
+        DOCUMENTS
+    } else if path.is_dir() {
+        PACKAGES
+    } else {
+        return None;
+    };
+    kinds.iter().copied().find(|known| known.eq_ignore_ascii_case(extension))
 }
 
 /// Opens `path` for an agent, or shows it in its folder when it isn't a document.
@@ -49,6 +56,8 @@ pub fn open(app: &AppHandle, path: &str, reveal: bool) -> Result<(Opened, PathBu
         return Err("File path is empty.".into());
     }
     let real = std::fs::canonicalize(asked).map_err(|_| format!("Path does not exist: {asked}"))?;
+    // Asked to show a link, show the link itself.
+    let real = if reveal { std::path::absolute(asked).map_err(|error| error.to_string())? } else { real };
     let shown = real.to_str().ok_or("That path can't be opened by name.")?;
     let document = if reveal { None } else { document_type(&real) };
     if let Some(extension) = document {
@@ -60,19 +69,22 @@ pub fn open(app: &AppHandle, path: &str, reveal: bool) -> Result<(Opened, PathBu
     Ok((Opened::Revealed, real))
 }
 
-/// Opens the file in the app for its type, by naming that app, so it is only
-/// ever read as the type it was checked as. False when no app opens this type.
+/// Opens the file in the app for its type, by naming that app: if something
+/// else takes the file's place after the check, that app is handed it, and
+/// macOS doesn't pick another way to open it. False when no app opened it.
 #[cfg(target_os = "macos")]
 fn open_document(app: &AppHandle, path: &str, extension: &str) -> Result<bool, String> {
     let Some(reader) = reader_for(extension) else { return Ok(false) };
-    let _ = crate::sqlite::record_spotlight_usage(app, &format!("file:{path}"), "file", None);
     let status = std::process::Command::new("/usr/bin/open")
         .arg("-a")
         .arg(reader)
         .arg(path)
         .status()
         .map_err(|error| format!("Could not open file: {error}"))?;
-    if status.success() { Ok(true) } else { Err(format!("macOS could not open '{path}'.")) }
+    if status.success() {
+        let _ = crate::sqlite::record_spotlight_usage(app, &format!("file:{path}"), "file", None);
+    }
+    Ok(status.success())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -135,6 +147,11 @@ mod tests {
             "a.fileloc", "a.shortcut", "a.mobileconfig", "a.workflow", "sheet.xlsm", "notes.md.command", "no-extension", ".md", "a.desktop",
         ] {
             assert_eq!(document_type(&file(name)), None, "{name}");
+        }
+        // Pages saves some documents as a folder; no other folder is a document.
+        for name in ["Report.pages", "Budget.numbers", "Talk.KEY"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            assert!(document_type(&dir.join(name)).is_some(), "{name}");
         }
         std::fs::create_dir_all(dir.join("Evil.app")).unwrap();
         std::fs::create_dir_all(dir.join("folder.md")).unwrap();

@@ -1547,17 +1547,21 @@ pub fn is_front(frontmost: Option<&str>, app: &MacApp) -> bool {
     frontmost.is_some_and(|front| front.eq_ignore_ascii_case(&app.name) || front.eq_ignore_ascii_case(bundle_name))
 }
 
+/// `choose_app` among installed apps only (agent_open.rs).
+fn choose_installed_app(mut apps: Vec<MacApp>, target: &str, home: Option<&Path>) -> AppChoice {
+    apps.retain(|app| crate::agent_open::is_installed(&app.path, home));
+    choose_app(&apps, target)
+}
+
 /// Opens or switches to the one app `target` names and reports what happened.
 /// `Ok(Err(candidates))` when the name fits several apps: nothing is opened.
-/// Agents call this, so only installed apps count (agent_open.rs).
+/// Agents call this, so only installed apps count.
 pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<AppOpened, Vec<MacApp>>, String> {
     if target.trim().is_empty() {
         return Err("Provide an application name, bundle ID, or path.".to_string());
     }
-    let mut snapshot = build_snapshot(app, false).await?;
-    let home = dirs::home_dir();
-    snapshot.apps.retain(|found| crate::agent_open::is_installed(&found.path, home.as_deref()));
-    let (found, matched_on, others) = match choose_app(&snapshot.apps, target) {
+    let snapshot = build_snapshot(app, false).await?;
+    let (found, matched_on, others) = match choose_installed_app(snapshot.apps, target, dirs::home_dir().as_deref()) {
         AppChoice::Exact { app, matched_on } => (app, matched_on, Vec::new()),
         AppChoice::Closest { app, others } => (app, "closest", others),
         AppChoice::Unclear { candidates } => return Ok(Err(candidates)),
@@ -1932,6 +1936,20 @@ mod tests {
             AppChoice::Unclear { candidates } => assert!(candidates.iter().any(|a| a.name == "Microsoft Word"), "{candidates:?}"),
             other => panic!("word should not pick an app: {other:?}"),
         }
+    }
+
+    /// Only macOS lists apps by folder, so only there does the folder decide.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_outside_the_applications_folders_is_not_found() {
+        let mut apps = installed(&[("Notes", "com.apple.Notes"), ("Built Here", "com.example.built")]);
+        apps[0].path = "/System/Applications/Notes.app".into();
+        apps[1].path = "/Users/me/code/Built Here.app".into();
+        let home = Some(Path::new("/Users/me"));
+        for target in ["Built Here", "com.example.built", "/Users/me/code/Built Here.app"] {
+            assert!(matches!(choose_installed_app(apps.clone(), target, home), AppChoice::NotFound), "{target}");
+        }
+        assert!(matches!(choose_installed_app(apps, "com.apple.Notes", home), AppChoice::Exact { .. }));
     }
 
     #[test]

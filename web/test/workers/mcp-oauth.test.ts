@@ -535,8 +535,11 @@ describe('MCP OAuth tokens', () => {
     expect((await toolsList(third.access_token)).status).toBe(200);
 
     await testEnv.DB.prepare('UPDATE mcp_tokens SET expires_at = expires_at - 61000').run();
-    // Neither another client nor a token that names no connection can end this one.
+    // Only a refresh token this connection was given can end it, from the app it was given to.
     expect((await spend(first.refresh_token, other)).status).toBe(400);
+    const { id } = (await testEnv.DB.prepare('SELECT id FROM mcp_tokens').first<{ id: string }>())!;
+    expect((await spend(`rt_${id}.${'a'.repeat(64)}`)).status).toBe(400);
+    expect((await spend(`rt_${'a'.repeat(64)}.${'a'.repeat(64)}`)).status).toBe(400);
     expect((await spend('rt_' + 'a'.repeat(64))).status).toBe(400);
     expect((await toolsList(third.access_token)).status).toBe(200);
 
@@ -546,15 +549,19 @@ describe('MCP OAuth tokens', () => {
     expect(await (await spend(third.refresh_token)).json()).toMatchObject({ error: 'invalid_grant' });
   });
 
-  it('keep a connection made before refresh tokens named theirs', async () => {
+  it('keep a connection made before refresh tokens had a family', async () => {
     const client = await clientId();
     await tokens(client);
     const old = 'rt_' + 'b'.repeat(64);
     await testEnv.DB.prepare('UPDATE mcp_tokens SET refresh_hash = ?').bind(await sha256Hex(old)).run();
-    const refreshed = await token({ grant_type: 'refresh_token', refresh_token: old, client_id: client });
-    expect(refreshed.status).toBe(200);
-    const { id } = (await testEnv.DB.prepare('SELECT id FROM mcp_tokens').first<{ id: string }>())!;
-    expect(((await refreshed.json()) as Tokens).refresh_token).toContain(`rt_${id}.`);
+    const spend = (refresh_token: string) => token({ grant_type: 'refresh_token', refresh_token, client_id: client });
+    const refreshed = (await (await spend(old)).json()) as Tokens;
+    expect(refreshed.refresh_token).toMatch(/^rt_[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    // From then on it is protected like any other.
+    const next = (await (await spend(refreshed.refresh_token)).json()) as Tokens;
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET expires_at = expires_at - 61000').run();
+    expect((await spend(refreshed.refresh_token)).status).toBe(400);
+    expect((await toolsList(next.access_token)).status).toBe(401);
   });
 
   it('stop working, refresh included, once the connection is revoked in settings', async () => {

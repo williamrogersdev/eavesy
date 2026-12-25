@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, gt, inArray, isNull, lte, ne } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { pid } from '../db/ids';
 import * as schema from '../db/schema';
@@ -424,11 +424,26 @@ export interface TokenResponse {
   scope: string;
 }
 
-/** A refresh token names its connection, so one that was already used can be traced to it (`refresh`). */
-function newTokens(now: number, connectionId: string) {
+/**
+ * A refresh token is `rt_<family>.<random>`. The family is a secret its connection keeps through every
+ * rotation, so a token that was already used still shows which connection it belonged to (`refresh`).
+ * Null for a token made before they had one.
+ */
+function refreshFamily(refreshToken: string): string | null {
+  return /^rt_([0-9a-f]{64})\.[0-9a-f]{64}$/.exec(refreshToken)?.[1] ?? null;
+}
+
+/** What `refresh_hash` holds: the family's hash, then the token's own. */
+async function refreshTokenHash(refreshToken: string): Promise<string> {
+  const family = refreshFamily(refreshToken);
+  const own = await sha256Hex(refreshToken);
+  return family ? `${await sha256Hex(family)}.${own}` : own;
+}
+
+function newTokens(now: number, family: string = randomHex(32)) {
   return {
     accessToken: `nt_${randomHex(32)}`,
-    refreshToken: `rt_${connectionId}.${randomHex(32)}`,
+    refreshToken: `rt_${family}.${randomHex(32)}`,
     expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_MS,
     refreshExpiresAt: now + OAUTH_REFRESH_TOKEN_TTL_MS,
   };
@@ -481,8 +496,8 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   if (!client) return oauthError('invalid_client');
 
   const scopes = parseMcpScopes(row.scopesJson);
+  const tokens = newTokens(now);
   const id = pid('mcp');
-  const tokens = newTokens(now, id);
   await db.insert(schema.mcpTokens).values({
     id,
     userId: row.userId,
@@ -493,7 +508,7 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     createdAt: now,
     expiresAt: tokens.expiresAt,
     clientId,
-    refreshHash: await sha256Hex(tokens.refreshToken),
+    refreshHash: await refreshTokenHash(tokens.refreshToken),
     refreshExpiresAt: tokens.refreshExpiresAt,
   });
   // Re-authorizing the same client replaces its earlier connection rather than piling up rows.
@@ -526,10 +541,10 @@ async function refresh(db: Db, form: URLSearchParams, now: number): Promise<Toke
   const clientId = form.get('client_id') ?? '';
   if (!refreshToken || !clientId) return oauthError('invalid_request', 'refresh_token and client_id are required');
 
-  const refreshHash = await sha256Hex(refreshToken);
+  const refreshHash = await refreshTokenHash(refreshToken);
   const current = (
     await db
-      .select({ id: schema.mcpTokens.id, scopesJson: schema.mcpTokens.scopesJson })
+      .select({ scopesJson: schema.mcpTokens.scopesJson })
       .from(schema.mcpTokens)
       .where(eq(schema.mcpTokens.refreshHash, refreshHash))
       .limit(1)
@@ -547,13 +562,13 @@ async function refresh(db: Db, form: URLSearchParams, now: number): Promise<Toke
     }
   }
 
-  const tokens = newTokens(now, current.id);
+  const tokens = newTokens(now, refreshFamily(refreshToken) ?? undefined);
   // Rotate in one statement: the old refresh token stops working the moment a new one exists.
   const rotated = await db
     .update(schema.mcpTokens)
     .set({
       tokenHash: await sha256Hex(tokens.accessToken),
-      refreshHash: await sha256Hex(tokens.refreshToken),
+      refreshHash: await refreshTokenHash(tokens.refreshToken),
       expiresAt: tokens.expiresAt,
       refreshExpiresAt: tokens.refreshExpiresAt,
     })
@@ -575,18 +590,21 @@ async function refresh(db: Db, form: URLSearchParams, now: number): Promise<Toke
 /**
  * A refresh token works once, so one that comes back after its connection moved on means two parties
  * hold it, and there's no telling which is the user's app: the connection ends, and the app connects
- * again (RFC 9700 §4.14.2). Not right after a rotation, when it is the app itself, asking twice at once
- * or retrying an answer it lost.
+ * again (RFC 9700 §4.14.2). In the first minute after a rotation it is only refused: that is more likely
+ * the app itself, asking twice at once. An app that lost its new tokens has to connect again either way.
  */
 async function endReplayed(db: Db, refreshToken: string, clientId: string, now: number): Promise<void> {
-  const connectionId = /^rt_(mcp_[0-9A-Z]{26})\.[0-9a-f]{64}$/.exec(refreshToken)?.[1];
-  if (!connectionId) return;
+  const family = refreshFamily(refreshToken);
+  if (!family) return;
+  const familyHash = await sha256Hex(family);
   await db
     .update(schema.mcpTokens)
     .set({ revokedAt: now })
     .where(
       and(
-        eq(schema.mcpTokens.id, connectionId),
+        // Every hash that starts with this family's ('/' sorts right after '.').
+        gte(schema.mcpTokens.refreshHash, `${familyHash}.`),
+        lt(schema.mcpTokens.refreshHash, `${familyHash}/`),
         eq(schema.mcpTokens.clientId, clientId),
         isNull(schema.mcpTokens.revokedAt),
         // An access token is issued with each rotation, so its expiry dates the last one.
