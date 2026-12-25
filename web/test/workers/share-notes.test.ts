@@ -6,7 +6,7 @@ import { Route as recapsOffRoute } from '../../src/routes/api/email/recaps-off';
 import { Route as meRoute } from '../../src/routes/api/me';
 import { ensureClerkUser } from '../../src/db/repo/users';
 import { getDb } from '../../src/db/client';
-import { handler, insertMeeting, resetTables, row, testEnv } from './support';
+import { handler, holdClock, insertMeeting, resetTables, row, testEnv } from './support';
 
 const actor = vi.hoisted(() => ({ userId: null as string | null }));
 const queued = vi.hoisted(() => ({ messages: [] as { kind: string; meetingId?: string }[] }));
@@ -135,6 +135,7 @@ describe('Send to everyone', () => {
   });
 
   it('is rate-limited', async () => {
+    holdClock();
     actor.userId = OWNER;
     const statuses: number[] = [];
     for (let i = 0; i < 7; i++) statuses.push((await send({ recipients: [`p${i}@acme.com`] })).status);

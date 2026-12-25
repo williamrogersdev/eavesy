@@ -189,7 +189,7 @@ pub fn take_keys(app: &AppHandle) {
         if !TYPING.swap(true, std::sync::atomic::Ordering::SeqCst) {
             FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
         }
-        crate::app_menu::activate();
+        crate::app_menu::activate_for_card();
         panel.make_key_window();
     });
 }
@@ -202,6 +202,19 @@ pub fn give_keys_back(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || {
         let moved_on = in_another_window(&handle);
         release(&handle, moved_on);
+    });
+}
+
+/// You went from the card to another window. If it's one of Eavesy's, like
+/// Settings, the card's buttons may no longer take the keyboard from it. After
+/// a switch to another app the field keeps it, for when you ⌘Tab back.
+#[cfg(target_os = "macos")]
+pub fn left(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if in_another_window(&handle) {
+            lose_keys();
+        }
     });
 }
 
@@ -223,6 +236,11 @@ fn release(app: &AppHandle, moved_on: bool) {
     crate::app_menu::return_focus();
 }
 
+/// The keyboard is another Eavesy window's now, and so is handing it back.
+pub fn lose_keys() {
+    TYPING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Whether you're typing in the card.
 pub fn has_keys() -> bool {
     TYPING.load(std::sync::atomic::Ordering::SeqCst)
@@ -238,6 +256,8 @@ pub fn hide(_app: &AppHandle) {}
 pub fn take_keys(_app: &AppHandle) {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_keys_back(_app: &AppHandle) {}
+#[cfg(not(target_os = "macos"))]
+pub fn left(_app: &AppHandle) {}
 
 #[cfg(test)]
 mod tests {
