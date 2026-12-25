@@ -1,4 +1,4 @@
-//! The reply card: a small panel at the top right of the screen you're on that
+//! The reply card: the bar at the top centre of the screen you're on, which
 //! shows the session at the front of the queue. It never takes focus by
 //! itself, so a session finishing can't pull your typing away, and neither can
 //! its buttons. Only clicking into a text field does, until you leave it.
@@ -14,13 +14,14 @@ static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// Whether you came to the card from one of Eavesy's own windows.
 #[cfg(target_os = "macos")]
 static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-const WIDTH: f64 = 380.0;
+/// The bar is 12 narrower: its own margin is part of the window.
+const WIDTH: f64 = 592.0;
 /// Where the card starts before it has measured itself.
-const HEIGHT: f64 = 260.0;
-const MIN_HEIGHT: f64 = 96.0;
+const HEIGHT: f64 = 240.0;
+const MIN_HEIGHT: f64 = 72.0;
 const MAX_HEIGHT: f64 = 560.0;
-/// From the edges of the work area (already below the menu bar).
-const MARGIN: f64 = 16.0;
+/// From the top and bottom of the work area (already below the menu bar).
+const MARGIN: f64 = 6.0;
 
 /// The height the card asked for, kept within reason and within the
 /// `room` left below its top edge on its screen.
@@ -40,7 +41,7 @@ fn room_below(window: &tauri::WebviewWindow) -> Option<f64> {
     Some(bottom - top - MARGIN)
 }
 
-/// Top right of the screen with the pointer, where you're looking, rather
+/// Top centre of the screen with the pointer, where you're looking, rather
 /// than the main display.
 #[cfg(target_os = "macos")]
 fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
@@ -54,7 +55,7 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     let area = monitor.work_area();
     let size = area.size.to_logical::<f64>(scale);
     let origin = area.position.to_logical::<f64>(scale);
-    let _ = window.set_position(tauri::LogicalPosition::new(origin.x + size.width - WIDTH - MARGIN, origin.y + MARGIN));
+    let _ = window.set_position(tauri::LogicalPosition::new(origin.x + ((size.width - WIDTH) / 2.0).max(0.0).round(), origin.y + MARGIN));
 }
 
 // tauri-nspanel's collection-behaviour type is marked deprecated; the HUD and
@@ -263,13 +264,13 @@ pub fn left(_app: &AppHandle) {}
 mod tests {
     #[test]
     fn heights_stay_on_screen() {
-        assert_eq!(super::clamp_height(10.0, None), 96.0);
+        assert_eq!(super::clamp_height(10.0, None), 72.0);
         assert_eq!(super::clamp_height(300.0, None), 300.0);
         assert_eq!(super::clamp_height(5000.0, None), 560.0);
-        assert_eq!(super::clamp_height(f64::NAN, None), 260.0);
+        assert_eq!(super::clamp_height(f64::NAN, None), 240.0);
         // A short screen keeps the card's bottom edge on it.
         assert_eq!(super::clamp_height(500.0, Some(400.0)), 400.0);
         assert_eq!(super::clamp_height(f64::NAN, Some(200.0)), 200.0);
-        assert_eq!(super::clamp_height(500.0, Some(20.0)), 96.0);
+        assert_eq!(super::clamp_height(500.0, Some(20.0)), 72.0);
     }
 }

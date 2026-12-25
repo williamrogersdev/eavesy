@@ -726,7 +726,18 @@
 .ev-onb-title { margin: 0 2px 6px; font: var(--ev-t-title); color: var(--ev-ink); }
 .ev-onb-lead { margin: 0 2px 16px; font: 400 13.5px/20px var(--ev-font-text); color: var(--ev-ink-2); }
 .ev-onb-lead .ev-kbd, .ev-onb-note .ev-kbd { vertical-align: 1px; }
+/* The first screen: Eavesy itself, big, with what it does. */
+.ev-onb[data-step='welcome'] .ev-onb-head { align-items: flex-start; margin-bottom: 14px; }
+.ev-onb[data-step='welcome'] .ev-steps { padding-top: 6px; }
+.ev-onb-promises { display: grid; gap: 14px; margin: 4px 2px 18px; padding: 0; list-style: none; }
+.ev-onb-promises li { display: flex; align-items: center; gap: 12px; font: 400 13px/18px var(--ev-font-text); color: var(--ev-ink-2); }
+.ev-onb-promises b { display: block; font: 650 13.5px/19px var(--ev-font-round); color: var(--ev-ink); }
+.ev-onb-promise-icon { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: var(--ev-r-ctl); background: var(--ev-brand-soft); color: var(--ev-ink); }
 .ev-onb-note { margin: 8px 2px 0; font: 500 12px/17px var(--ev-font-round); color: var(--ev-ink-3); }
+.ev-onb-note:empty { display: none; }
+.ev-onb-try ~ .ev-card { margin-top: 12px; }
+.ev-onb .ev-kb-row { display: flow-root; }
+.ev-onb .ev-kb-row .ev-shortcut-card { margin: 0 12px 12px; }
 .ev-onb-ok { display: inline-flex; align-items: center; gap: 5px; color: var(--ev-leaf); font-weight: 650; }
 .ev-onb-try {
   display: block; width: 100%; min-height: 76px; resize: none; padding: 10px 12px;

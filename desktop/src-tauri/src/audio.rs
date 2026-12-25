@@ -1760,6 +1760,8 @@ fn stop_capture_inner(
         // finds no capture always sees this one in flight.
         (session, Stopping::start(&session_id))
     };
+    // However it was stopped: the mic button, the shortcut, the pill or the engine.
+    crate::agents::mic_closed(&app);
     let Session {
         mut child,
         mut stdin,

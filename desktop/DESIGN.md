@@ -577,10 +577,26 @@ there is no extra manila mixing. Manila stays a highlight (the notch, step
 numbers, tags). All of it lives in `preferences.css`; coral stays for
 recording only.
 
-The sidebar switches between Capture, Dictation, Transcription, Dictionary,
-Shortcuts, Projects, Permissions and Account. Every change saves as it is made
-(the sidebar says so), so the header has a primary **Done** (`esc`) that
-closes the window; there is no Save button.
+The sidebar has five pages. A page with several sections shows them as tabs
+under its heading, **one section at a time**, and the heading's line says what
+the open one is for: Shortcuts; Recording (Capture, Meetings, Pill, Dictation,
+Transcription); Words (Dictionary, Prompts, Projects); AI and agents
+(Connections, Agent sessions, Assistant, Clean up); Account (Account,
+Permissions). Every change saves as it is made, and the sidebar says so: there
+is no Save button.
+
+What keeps a section easy to read:
+
+- One setting per row: a short name, one sentence that says what it does for
+  you, one control. No file names, protocol names or limits in that sentence.
+- A setting lives in one place. Don't repeat it, or its opposite, elsewhere.
+- What most people need comes first. Lists and options few people open go in a
+  `Fold` (a row with a count that opens in place). How something works goes in
+  a closed "How it works" under it.
+- Something waiting for an answer is never inside a fold.
+- One marigold button per card at most. In a list, every button is outlined.
+- In a narrow window a wide choice drops under its name; it never squeezes it.
+
 - **Dictation:** your default tone and "Write it as a prompt for AI agents",
   with a worked example (one sentence said aloud, and what is typed). Below,
   the projects that set their own style, each linking to its page. On the
@@ -590,7 +606,9 @@ closes the window; there is no Save button.
   Typing stops for good once you type in that spot or move the caret, and
   pauses while another field has the keyboard. A field Eavesy can't read back
   gets the words at the end, as usual.
-- **Transcription:** the languages you speak.
+- **Meetings:** recording calls automatically, Google Calendar, who captures a
+  call (this Mac, a notetaker or both), and the next day's meetings.
+- **Transcription:** the languages you speak, and the model that writes notes.
 - **Dictionary:** Words (vocabulary chips: type, paste a list, × to remove) and
   Replacements ("heard as → type instead": add one, **Add many** to paste a
   list, click a row to edit, × to remove with Undo). Fixes made to a
@@ -599,13 +617,40 @@ closes the window; there is no Save button.
   has About, "Picked automatically when you're in…" (the app or window title
   words, defaulting to its name), Words, and Dictation style, whose options read
   "Your default (…)" and show the same example.
+- **Assistant:** what it may do without asking, then its model (your own API
+  keys are folded: Claude is built in), how it talks, Memory, Rules, Activity.
 - **Permissions:** a one-line summary, then every macOS permission with its
-  state and Allow/Open Settings, then Connected (the Eavesy account), then Run
-  setup again. Nothing is hidden behind "everything is on".
+  state and Allow/Open Settings, then Run setup again. Nothing is hidden
+  behind "everything is on".
 
 Preserve drafts when switching sections. Show errors beside the affected
 controls. Use reduced-motion behavior. The capture panel and pill retain their
 geometry when Settings opens or closes.
+
+**The bar, while an agent needs you (`agents.tsx`, `bar.tsx`, 580 wide, top
+centre):** what a Claude Code or Codex session, or another agent, asks. It
+should feel like one sentence and its answers, not a form.
+
+- **Look:** white by day, near-black at night, neutral greys, 22px corners, one
+  solid round button. No brand colour, badges or boxes inside the box: it floats
+  over other people's apps. Coral only while the mic is open.
+- **One large sentence** says who wants what ("Claude wants to run a command");
+  a question is its own sentence. Above it, small: the session's name (folder,
+  branch and app in its tooltip) and how many more wait.
+- **Answers are full-width rows,** and one click answers. The first is filled
+  until you point at another. Several questions come one at a time. Rows can't
+  be pressed for the first 0.6s, so a click meant for the last thing never lands
+  on this one.
+- **The field at the foot** is always there when words can be an answer: type,
+  or press the mic, whose dictation goes here and not to the app you're in.
+  Return sends, ⇧Return starts a line. Permission is never given by voice, so
+  there the field only says what to do instead.
+- **Everything else waits behind ⋯:** Later, Say it again, Answer in the app. ×
+  takes it off the bar.
+- **What would run is always shown in full** under the sentence, scrolling when
+  it's long, or it can't be allowed here.
+- A speaker mark by the name says Eavesy said it aloud; the spoken line is
+  written out only when it says something the bar doesn't.
 
 **HUD (floating pill, one fixed size per phase).** A pill in its own colour
 (Settings → Pill), not vibrancy glass. Unless a colour is chosen it follows
@@ -838,7 +883,7 @@ the synced calendars (every connected account, merged by
   like a calendar popover: title, time, up to five people ("and 3 more"),
   the join link's host with **Join**, and the meeting's record switch,
   labelled **Record on this Mac**. It closes on Esc or a click elsewhere.
-  "All upcoming meetings" opens Settings → Connections, which uses the same
+  "All upcoming meetings" opens Settings → Meetings, which uses the same
   switch.
 - **Copy:** it only ever talks about recording on this Mac. Never suggest
   that anything joins the call for you. **Join** only opens the meeting's
@@ -917,16 +962,27 @@ line of lead, and the step's content. The footer always has the one primary
 action on the right and Back on the left. No speech bubble: the title and
 lead say it once.
 
-1. **Sign in** (`idle`, `thinking` while waiting): "Sign in to Eavesy", one
-   line on what the account gives, and a note that the same page creates an
-   account. [Sign in at eavesy.com]. There is no skip: the account is what
+1. **Sign in** (`idle`, `thinking` while waiting): the first screen introduces
+   Eavesy before it asks for anything. An 88px mascot, "Hi, I'm Eavesy", three
+   things it does, in words that need no explaining, and a note that the same
+   page creates an account. [Sign in at eavesy.com]. There is no skip: the account is what
    makes Eavesy useful, and a skip next to it is the button everyone presses.
    Waiting: "Approve this Mac in your browser", Cancel and "Waiting for you in
    the browser…". Once the browser approves, setup moves on by itself.
 2. **Permissions**: Microphone (required), Accessibility (paste at cursor),
-   Input Monitoring only when a shortcut uses `fn`. Each row has a status
-   disc, title, a one-line hint and Allow, which becomes Open Settings after a
-   denial. Rows update live; each grant plays a one-shot `happy`. Opening
+   Input Monitoring only when a shortcut uses `fn`. Anything else is asked for
+   when it's first used. A row is titled by what it lets Eavesy do ("Type and
+   click for you"), with macOS's name for it small beside that; Settings leads
+   with macOS's name. Each row has a status disc, a one-line hint and Allow,
+   which becomes Open Settings after a denial. One button is filled at a time:
+   the next one to press. While something is still off, the footer says "Skip
+   the rest".
+   macOS renamed the Accessibility list in 27.0 and 27.3 (`ControlList` in
+   permissions.rs), so its name is never written out in the UI. From 27.3 macOS
+   shows no prompt for it and takes no drag: Allow opens the list, and the card
+   beside System Settings numbers the clicks. Someone who picked "Choose Apps"
+   is told that's why Eavesy can't type everywhere, and how to undo it.
+   When a permission needs Eavesy to reopen, setup carries on from here. Rows update live; each grant plays a one-shot `happy`. Opening
    System Settings moves the panel aside and drops it to the normal window
    level while Settings is open, so it never covers the switch being turned
    on. Continue needs the microphone.
@@ -947,6 +1003,7 @@ lead say it once.
 | `Segmented<T>` | `value: T`, `onChange`, `options: {value: T, label: string, icon?}[]`, `size: 'sm' \| 'md'`. Well track, raised thumb that slides (240ms). |
 | `Menu` | `trigger: ReactNode`, `items: ({label, icon?, kbd?, onSelect, tone?: 'default' \| 'warn'} \| 'separator')[]`, `align: 'start' \| 'end'`. Raised, r12, e-2, 4px padding, 28px items, full keyboard nav. |
 | `Card` | `title?`, `children`, `inset?: boolean`. Settings groups only. |
+| `Fold` (settings rows) | `label`, `hint?`, `value?` (what's inside, like "3 notes"), `defaultOpen?`, `children`. A `<details>` row with a chevron. |
 | `Kbd` | `keys: string \| string[]` (e.g. `['⌘','⇧','Space']`), `size: 'sm' \| 'md'`, `tone?: 'well' \| 'hud'` |
 | `Chip` | `selected`, `onClick`, `count?`, `icon?` |
 | `Mascot` | `state: 'idle' \| 'listening' \| 'thinking' \| 'happy' \| 'confused' \| 'sleeping'`, `level?: number` (0–1), `size?: number` (default 64), `recording?: boolean` (red peak dot), `detail?: 'auto' \| 'full' \| 'mini'`, `title?: string` (when present: role img, otherwise aria-hidden). Implementation: `ui/mascot.tsx`. |
