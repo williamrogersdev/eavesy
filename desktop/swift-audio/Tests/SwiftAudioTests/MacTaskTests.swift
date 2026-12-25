@@ -87,6 +87,30 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(MacTask.site(nil), MacStanding.unknownPlace)
     }
 
+    @MainActor func testAPixelIsAPlaceOnScreen() {
+        let frame = CGRect(x: 100, y: 50, width: 2000, height: 1000)
+        XCTAssertEqual(MacPicture.point(x: 0, y: 0, width: 1000, height: 500, frame: frame), CGPoint(x: 101, y: 51))
+        XCTAssertEqual(MacPicture.point(x: 999, y: 499, width: 1000, height: 500, frame: frame), CGPoint(x: 2099, y: 1049))
+        for (x, y) in [(1000, 0), (0, 500), (-1, 0)] { XCTAssertNil(MacPicture.point(x: x, y: y, width: 1000, height: 500, frame: frame)) }
+        // A field at the window's top left is at the top of a picture that counts from the bottom.
+        XCTAssertEqual(MacPicture.pixels(CGRect(x: 100, y: 50, width: 200, height: 40), width: 1000, height: 500, frame: frame), CGRect(x: 0, y: 480, width: 100, height: 20))
+    }
+
+    @MainActor func testKeysTypeNothingAndCanBeAskedFor() {
+        XCTAssertEqual(MacKey.allCases.map(\.rawValue), ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"])
+        XCTAssertEqual(Set(MacKey.allCases.map(\.code)).count, MacKey.allCases.count)
+        // Each one asks, so its name can't read as moving around.
+        for key in MacKey.allCases { XCTAssertEqual(MacPolicy.step(press("the " + key.name, role: "key")), .ask, key.name) }
+    }
+
+    func testAWindowThatPays() {
+        var view = MacWindow(title: "Cart")
+        XCTAssertTrue(view.add(press("Next")))
+        XCTAssertFalse(view.canPay)
+        XCTAssertTrue(view.add(press("Pay now")))
+        XCTAssertTrue(view.canPay)
+    }
+
     func testMenuCommandsFollowTheSameRules() {
         func command(_ label: String) -> MacControl {
             var control = press(label, role: "AXMenuItem")
@@ -175,6 +199,9 @@ final class MacTaskTests: XCTestCase {
         XCTAssertThrowsError(try task.act(act))
         XCTAssertThrowsError(try task.refresh())
         XCTAssertThrowsError(try task.scroll(act))
+        XCTAssertThrowsError(try task.takePicture())
+        XCTAssertThrowsError(try task.click(act))
+        XCTAssertThrowsError(try task.press(act))
         XCTAssertEqual(task.state, .proposed)
         var how: String?
         task.onEnd = { how = $0 }

@@ -25,7 +25,7 @@ For a direct voice or text command, start with “In a background browser” or 
 
 On macOS, open **Settings → AI and agents → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex, Gemini CLI, Cursor or OpenClaw and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
 
-The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes eighteen tools. It cannot search recordings or files, approve actions or select saved profiles. It can ask to use one of your apps, and you decide each time (see [Your own Mac apps](#your-own-mac-apps)). The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
+The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes twenty-one tools. It cannot search recordings or files, approve actions or select saved profiles. It can ask to use one of your apps, and you decide each time (see [Your own Mac apps](#your-own-mac-apps)). The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
 
 If Eavesy moves, copy the setup again. For Claude Code and Gemini CLI the entry goes under `mcpServers` in `.mcp.json` and `~/.gemini/settings.json` respectively. Codex uses `~/.codex/config.toml`. For hosted clients such as ChatGPT, use the [cloud connection](cloud-browser.md) for public research. A remote connector cannot start an executable on your Mac.
 
@@ -73,9 +73,18 @@ Labels and link addresses decide this, so a link where neither says what it does
 
 No agent can have Terminal or another shell, a code editor, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
 
-For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar, without submenus or the Window menu; browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. Call `mac_stop` when done. A task has 100 steps.
+For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar, without submenus or the Window menu; browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. `mac_picture` adds a picture of the window to the next view, and `mac_click` clicks a pixel `x`, `y` in it. `mac_key` presses `return`, `escape`, `tab`, an arrow, `page_up` or `page_down`, in a field if you pass its `index`. Call `mac_stop` when done. A task has 100 steps.
 
-This needs Accessibility access for Eavesy. Apps that expose no accessibility tree, such as many games and canvas tools, can't be used this way.
+This needs Accessibility access for Eavesy. Pictures also need Screen Recording access and macOS 14.
+
+### When an app's text isn't enough
+
+Charts, canvases and some apps say nothing through accessibility. For those an agent can ask for a picture of the window, then click a spot in it.
+
+- You say yes to a picture, once or for the task. It shows only that window, but everything in it. Password fields, and fields labeled as secrets, are blacked out.
+- If the spot has a named control, Eavesy presses that by name under the rules above. If not, the card shows you the spot with a ring around it and asks.
+- A click like that, or a key, needs the app in front. Eavesy waits until you stop typing or moving the pointer, brings the app forward for that one step, then puts your app and pointer back.
+- In a window where something pays, clicks on spots with no name, and the Return key, stay with you.
 
 ## Compatibility research, December 2026
 

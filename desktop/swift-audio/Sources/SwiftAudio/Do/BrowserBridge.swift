@@ -50,6 +50,9 @@ struct BridgeRequest: Decodable {
     var find: String?
     var menus: Bool?
     var direction: String?
+    var x: Int?
+    var y: Int?
+    var key: String?
 }
 
 struct ClosedJobs {

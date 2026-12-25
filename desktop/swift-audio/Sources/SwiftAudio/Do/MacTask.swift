@@ -49,6 +49,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     @Published private(set) var note = ""
     /// What you said yes to for the rest of this task.
     @Published private(set) var allowed: Set<MacStanding> = []
+    /// Whether that includes pictures, and clicks on spots with no name.
+    @Published private(set) var allowsPictures = false
+    @Published private(set) var allowsSpots = false
+    /// The spot a click would land on, for the card.
+    @Published private(set) var spot: NSImage?
+    private(set) var picture: MacPicture?
     private(set) var window: MacWindow?
     private(set) var steps = 0
     private(set) var lastAsked = Date()
@@ -84,6 +90,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         case .proposed, .review: return true
         default: return false
         }
+    }
+
+    /// Everything you said yes to for the whole task, for the card.
+    var standing: [String] {
+        (allowsPictures ? ["pictures"] : []) + (allowsSpots ? ["clicks on spots with no name"] : [])
+            + allowed.map { $0.role == "key" ? $0.name : "“\($0.name)”" }.sorted()
     }
 
     var status: String {
@@ -128,6 +140,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         window = nil
         nodes = []
         allowed = []
+        picture = nil
+        spot = nil
         if let switchedOn = wokeTree, let app, !app.isTerminated {
             let root = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.5)
@@ -158,19 +172,53 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Moves a page of the window up or down. It presses nothing.
     func scroll(_ request: BridgeRequest) throws {
-        guard state == .ready, let window else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
-        guard access == .use else { throw DoError("The person only let you look at this app. Tell them what to do instead.") }
         guard let direction = request.direction, ["up", "down"].contains(direction) else { throw DoError("Scroll up or down.") }
-        guard request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
+        guard let window, request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
             throw DoError("That view is out of date. Read mac_status again.")
         }
+        let inPage = nodes.indices.filter { !window.controls[$0].place.isEmpty }
+        let edge = (direction == "down" ? inPage.last : inPage.first).map { nodes[$0] }
+        let around = request.index.map { nodes[$0] }
+        try step { task in try await task.move(down: direction == "down", from: around, edge: edge) }
+    }
+
+    func takePicture() throws {
+        guard state == .ready else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
+        guard #available(macOS 14.0, *) else { throw DoError("Pictures need macOS 14 or later.") }
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            throw DoError("Ask the person to turn on Eavesy in System Settings → Privacy & Security → Screen Recording, then try again.")
+        }
+        run { task in try await task.shoot() }
+    }
+
+    func click(_ request: BridgeRequest) throws {
+        guard let picture, let window, request.revision == window.revision else { throw DoError("Take a picture first with mac_picture, and click in that one.") }
+        guard let x = request.x, let y = request.y,
+              let point = MacPicture.point(x: x, y: y, width: picture.image.width, height: picture.image.height, frame: picture.frame) else { throw DoError("That's outside the picture.") }
+        try step { task in try await task.click(point, spot: picture.spot(x: x, y: y), in: picture.frame, canPay: window.canPay) }
+    }
+
+    func press(_ request: BridgeRequest) throws {
+        guard let window, request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
+            throw DoError("That view is out of date. Read mac_status again.")
+        }
+        guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
+        let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
+        guard field.map({ $0.control.kind == .fill }) ?? true else { throw DoError("Pass the index of a field, or none.") }
+        guard key != .enter || !window.canPay else { throw DoError("Something in this window pays, so Return stays with the person.") }
+        try step { task in try await task.press(key, in: field) }
+    }
+
+    /// Uses up the view and one of the task's steps.
+    private func step(_ body: @escaping @MainActor (MacTask) async throws -> Void) throws {
+        guard state == .ready else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
+        guard access == .use else { throw DoError("The person only let you look at this app. Tell them what to do instead.") }
         guard steps < Self.maxSteps else { throw DoError("This task has used its \(Self.maxSteps) steps. Stop it and ask again if you need more.") }
         steps += 1
-        let shown = nodes
-        let inPage = shown.indices.filter { !window.controls[$0].place.isEmpty }
-        let edge = direction == "down" ? inPage.last : inPage.first
-        self.window = nil
-        run { task in try await task.move(down: direction == "down", from: request.index.map { shown[$0] }, edge: edge.map { shown[$0] }) }
+        window = nil
+        picture = nil
+        run(body)
     }
 
     func act(_ request: BridgeRequest) throws {
@@ -301,6 +349,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func show(_ view: MacWindow, _ found: [AXUIElement], of front: AXUIElement, _ range: MacRange) {
         window = view
+        picture = nil
         nodes = found
         source = front
         self.range = range
@@ -446,7 +495,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         control.place = Self.site(of: node)
         if MacPolicy.step(control) == .ask, !MacStanding.covers(control, in: allowed) {
             let standing = MacStanding(control)
-            let place = control.place.isEmpty || control.place == MacStanding.unknownPlace ? "" : " on " + control.place
+            let place = Self.on(control.place)
             let step = value.map { "Replace the text in “\(control.name)”\(place):\n\(Self.shortened(control.value))\n\nWith:\n\($0)" } ?? "Press “\(control.name)”\(place)"
             let every = standing.map { _ in value == nil ? "“\(control.name)”" + place : "any new text in “\(control.name)”" + place }
             if try await approve(step, every: every) == .task, let standing { allowed.insert(standing) }
@@ -495,6 +544,137 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         note = "Scrolled \(down ? "down" : "up")."
         try await Task.sleep(for: .milliseconds(500))
+        try await look()
+    }
+
+    private static func on(_ place: String) -> String { place.isEmpty || place == MacStanding.unknownPlace ? "" : " on " + place }
+
+    // MARK: Pictures, clicks and keys
+
+    @available(macOS 14.0, *)
+    private func shoot() async throws {
+        if !allowsPictures {
+            let title = MacPolicy.plain(string(try currentWindow(), "AXTitle"), limit: 100)
+            let which = title.isEmpty ? "the window" : "“\(title)”"
+            if try await approve("Send a picture of \(which). It shows everything in that window, private or not.", every: "pictures of the window in front in \(name)") == .task { allowsPictures = true }
+        }
+        try await look()
+        guard let source, let app, let frame = Self.frame(source) else { throw DoError("\(name) has no window to take a picture of.") }
+        let taken = try await MacPicture.take(of: app.processIdentifier, title: string(source, "AXTitle"), frame: frame, hiding: secretFrames(in: source))
+        try Task.checkCancellation()
+        guard CFEqual(try currentWindow(), source), Self.frame(source) == frame else { throw DoError("The window changed while the picture was taken. Try again.") }
+        picture = taken
+    }
+
+    /// Where password fields and fields labelled as secrets are.
+    private func secretFrames(in front: AXUIElement) async throws -> [CGRect] {
+        var frames: [CGRect] = []
+        var stack = [front]
+        var seen = 0
+        let deadline = Date().addingTimeInterval(10)
+        while let node = stack.popLast() {
+            seen += 1
+            if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
+            guard seen <= 12_500, Date() < deadline else { throw DoError("This window is too big for Eavesy to check for secrets, so it took no picture. Use find to read it instead.") }
+            if Self.isSecretField(node) { if let frame = Self.frame(node) { frames.append(frame) }; continue }
+            stack.append(contentsOf: ["AXVisibleRows", "AXChildren"].lazy.compactMap { attribute(node, $0) as? [AXUIElement] }.first { !$0.isEmpty } ?? [])
+        }
+        return frames
+    }
+
+    private static func isSecretField(_ node: AXUIElement) -> Bool {
+        if string(node, "AXSubrole") == "AXSecureTextField" { return true }
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(string(node, "AXRole")) else { return false }
+        let title = element(node, "AXTitleUIElement").map { string($0, "AXValue") + " " + string($0, "AXTitle") } ?? ""
+        return MacPolicy.isSecret((["AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp", "AXIdentifier", "AXDOMIdentifier"].map { string(node, $0) } + [title]).joined(separator: " "))
+    }
+
+    private static func frame(_ node: AXUIElement) -> CGRect? {
+        var point = CGPoint.zero, size = CGSize.zero
+        guard let position = attribute(node, "AXPosition"), let extent = attribute(node, "AXSize"),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(extent) == AXValueGetTypeID(),
+              AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(extent as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    private func hit(_ point: CGPoint) throws -> AXUIElement {
+        guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
+        var found: AXUIElement?
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found) == .success, let found else { throw DoError("Nothing in \(name) is at that spot.") }
+        return found
+    }
+
+    /// Presses what's at a spot by name when it has one, under the usual rules.
+    /// Only a spot with no control behind it takes a real click, and you see
+    /// where it lands first.
+    private func click(_ point: CGPoint, spot: NSImage?, in frame: CGRect, canPay: Bool) async throws {
+        let target = try hit(point)
+        var next: AXUIElement? = target
+        var text = ""
+        for _ in 0..<8 {
+            guard let here = next else { break }
+            let role = string(here, "AXRole")
+            guard !Self.isSecretField(here) else { throw DoError("That's a field for a secret. Ask the person to fill it in.") }
+            if ["AXWindow", "AXWebArea"].contains(role) { break }
+            if let control = Self.control(here, role: role) {
+                guard control.kind == .press else { throw DoError("That's the field “\(control.name)”. Type into it with mac_act.") }
+                guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+                return try await perform(control, here, value: nil)
+            }
+            if text.isEmpty { text = ["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "" }
+            next = element(here, "AXParent")
+        }
+        guard !canPay else { throw DoError("Something in this window pays, so a click on a spot with no name stays with the person.") }
+        var control = MacControl(kind: .press, role: "spot", subrole: "", label: MacPolicy.plain(text, limit: 100), value: "")
+        control.place = Self.site(of: target)
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        let named = !control.label.isEmpty
+        // On a page, a spot with no name could be anything the site put there.
+        let anySpot = !named && control.place.isEmpty && !opensPages
+        let standing = named ? MacStanding(control) : nil
+        if !(anySpot && allowsSpots), !(standing.map(allowed.contains) ?? false) {
+            self.spot = spot
+            defer { self.spot = nil }
+            let every = anySpot ? "every click on a spot with no name in \(name)" : standing.map { _ in "“\(control.name)”" + Self.on(control.place) }
+            let what = named ? "Click “\(control.name)”" : "Click the marked spot"
+            if try await approve("\(what)\(Self.on(control.place)). \(name) comes to the front for a moment.", every: every) == .task {
+                if let standing { allowed.insert(standing) } else if anySpot { allowsSpots = true }
+            }
+        }
+        guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
+            throw DoError("The window changed, so nothing was done. Take a new picture.")
+        }
+        try await MacFront.click(point, app: app, window: source)
+        note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
+        Self.log("agent.pressed")
+        try await Task.sleep(for: .milliseconds(500))
+        try await look()
+    }
+
+    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
+        let place = field.map { Self.site(of: $0.node) } ?? ""
+        let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
+        var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
+        control.place = place
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        // Return with no field presses whatever button is ready, a different one each time.
+        let standing = key == .enter && field == nil ? nil : MacStanding(control)
+        if !(standing.map(allowed.contains) ?? false) {
+            let step = "Press \(what)\(Self.on(place)). \(name) comes to the front for a moment."
+            if try await approve(step, every: standing.map { _ in what + Self.on(place) }) == .task, let standing { allowed.insert(standing) }
+        }
+        guard let app, let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        if let field {
+            guard Self.site(of: field.node) == place, var now = Self.control(field.node, role: string(field.node, "AXRole")) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+            now.place = field.control.place
+            guard now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
+        }
+        try await MacFront.press(key, app: app, window: source, into: field?.node)
+        note = "Pressed \(what). Check the view for what it did."
+        Self.log("agent.pressed")
+        try await Task.sleep(for: .milliseconds(700))
         try await look()
     }
 
@@ -643,6 +823,9 @@ extension DoWindow {
         case "mac_status", "mac_wait": break
         case "mac_look": try task.refresh(MacRange(part: request.part, find: request.find, menus: request.menus))
         case "mac_scroll": try task.scroll(request)
+        case "mac_picture": try task.takePicture()
+        case "mac_click": try task.click(request)
+        case "mac_key": try task.press(request)
         case "mac_act": try task.act(request)
         case "mac_stop":
             task.end("stopped")
@@ -653,6 +836,7 @@ extension DoWindow {
         if let access = task.access { result["access"] = access.rawValue }
         if !task.note.isEmpty { result["note"] = task.note }
         if task.state == .ready, let access = task.access, let window = task.window { result["untrustedWindow"] = window.result(access, allowed: task.allowed) }
+        if task.state == .ready, let picture = task.picture { result["untrustedPicture"] = picture.result }
         return result
     }
 
@@ -724,6 +908,10 @@ struct MacTaskRow: View {
                     words(step)
                     ScrollView { words(step) }
                 }.frame(maxHeight: 180)
+                if let spot = task.spot {
+                    Image(nsImage: spot).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Where the click lands")
+                }
                 if let every { small("Yes for this task covers \(every) until it ends.").fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 6) {
                     Button("Stop task") { task.end("stopped by the person") }
@@ -739,7 +927,7 @@ struct MacTaskRow: View {
                     Button("Stop") { task.end("stopped by the person") }
                 }
                 small(task.goal).lineLimit(2)
-                if !task.allowed.isEmpty { small("You said yes for this task to " + task.allowed.map { "“\($0.name)”" }.sorted().joined(separator: ", ") + ".").lineLimit(3) }
+                if !task.standing.isEmpty { small("You said yes for this task to " + task.standing.joined(separator: ", ") + ".").lineLimit(3) }
                 if !task.note.isEmpty { small(task.note).lineLimit(3) }
             }
         }

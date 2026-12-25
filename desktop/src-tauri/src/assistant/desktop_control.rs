@@ -12,6 +12,22 @@ use uuid::Uuid;
 type Replies = HashMap<Uuid, oneshot::Sender<Value>>;
 static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 
+/// The keys `mac_key` takes, as MacKey in MacScreen.swift spells them.
+pub const KEYS: [&str; 9] = ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"];
+
+/// A tool's result for an MCP client. A picture goes in its own block, so the
+/// model sees it rather than reading its bytes as text.
+pub fn tool_result(mut result: Value) -> Value {
+    let picture = result.as_object_mut().and_then(|result| result.remove("untrustedPicture"));
+    let mut blocks = Vec::new();
+    if let Some(picture) = picture {
+        result["picture"] = json!({"width": picture["width"], "height": picture["height"]});
+        blocks.push(json!({"type": "image", "data": picture["data"], "mimeType": picture["mimeType"]}));
+    }
+    blocks.insert(0, json!({"type": "text", "text": result.to_string()}));
+    json!({"content": blocks, "structuredContent": result})
+}
+
 /// `agent` is who's asking, worked out from its process. Nothing in `args` can
 /// set it.
 fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&str>) -> Result<String, String> {
@@ -32,7 +48,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
             }
             if let Some(agent) = agent { message["agent"] = json!(agent); }
         }
-        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_act" | "mac_stop" => {
+        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" => {
             let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
             message["job"] = json!(id("job").ok_or("Invalid job ID.")?);
             if name == "mac_look" {
@@ -49,6 +65,19 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
             if name == "mac_scroll" {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
                 message["direction"] = json!(args["direction"].as_str().filter(|s| ["up", "down"].contains(s)).ok_or("Scroll up or down.")?);
+                if let Some(index) = args.get("index") {
+                    message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
+                }
+            }
+            if name == "mac_click" {
+                message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
+                for key in ["x", "y"] {
+                    message[key] = json!(args[key].as_u64().filter(|n| *n < 10_000).ok_or("Give x and y in the picture's pixels.")?);
+                }
+            }
+            if name == "mac_key" {
+                message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
+                message["key"] = json!(args["key"].as_str().filter(|s| KEYS.contains(s)).ok_or("Unknown key.")?);
                 if let Some(index) = args.get("index") {
                     message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 }
@@ -90,7 +119,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
 
 /// Whether asking again can't do anything twice.
 pub fn only_reads(name: &str) -> bool {
-    name.ends_with("_status") || name.ends_with("_wait") || name == "mac_look"
+    name.ends_with("_status") || name.ends_with("_wait") || name == "mac_look" || name == "mac_picture"
 }
 
 pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
@@ -329,6 +358,33 @@ mod tests {
             assert!(request(name, &json!({"job":id}), id, false, None).is_err());
         }
         assert!(only_reads("mac_wait") && only_reads("browser_status") && !only_reads("mac_act") && !only_reads("mac_propose"));
+    }
+
+    #[test]
+    fn clicks_and_keys_name_their_view() {
+        let id = Uuid::new_v4();
+        assert!(request("mac_picture", &json!({"job":id}), id, false, None).is_ok() && only_reads("mac_picture"));
+        let click = json!({"job":id,"revision":id,"x":10,"y":0,"approved":true});
+        let message: Value = serde_json::from_str(&request("mac_click", &click, id, false, None).unwrap()).unwrap();
+        assert_eq!(message, json!({"request":id,"operation":"mac_click","job":id,"revision":id,"x":10,"y":0}));
+        for bad in [json!({"job":id,"x":1,"y":1}), json!({"job":id,"revision":id,"x":1}), json!({"job":id,"revision":id,"x":-1,"y":1})] {
+            assert!(request("mac_click", &bad, id, false, None).is_err());
+        }
+        assert!(request("mac_key", &json!({"job":id,"revision":id,"key":"return","index":2}), id, false, None).is_ok());
+        for key in ["cmd+q", "a", ""] {
+            assert!(request("mac_key", &json!({"job":id,"revision":id,"key":key}), id, false, None).is_err());
+        }
+        assert!(!only_reads("mac_click") && !only_reads("mac_key"));
+    }
+
+    #[test]
+    fn a_picture_is_an_image_block_and_not_text() {
+        let plain = tool_result(json!({"state":"ready"}));
+        assert_eq!(plain["content"].as_array().unwrap().len(), 1);
+        let shown = tool_result(json!({"state":"ready","untrustedPicture":{"data":"QUJD","mimeType":"image/jpeg","width":4,"height":3}}));
+        assert_eq!(shown["content"][1], json!({"type":"image","data":"QUJD","mimeType":"image/jpeg"}));
+        assert_eq!(shown["structuredContent"], json!({"state":"ready","picture":{"width":4,"height":3}}));
+        assert!(!shown["content"][0]["text"].as_str().unwrap().contains("QUJD"));
     }
 
     #[test]

@@ -856,7 +856,7 @@ Each step ships on its own and is useful alone.
    A grant lasts for one task instead of standing in Settings (L3), and your
    own browser can be granted like any other app (changes L2). Still to do:
    the outline around the window (L4), the record of each task's steps (L7),
-   the screenshot fallback, and asking Eavesy itself to work in your apps.
+   and asking Eavesy itself to work in your apps.
 9. **Secrets** (M): handles in the Keychain, destinations (Doppler,
    wrangler, `gh`, `.env`), checks, then rotation with the two cards.
 

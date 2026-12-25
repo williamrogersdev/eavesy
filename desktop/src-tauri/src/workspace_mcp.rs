@@ -16,6 +16,8 @@ mod caller;
 
 pub(crate) const PREFIX: &str = "workspace/1 ";
 const LIMIT: u64 = 128 * 1024;
+/// A reply can carry a picture of a window.
+const REPLY_LIMIT: u64 = 4 * 1024 * 1024;
 const UNCERTAIN: &str = "Submission uncertain. Do not resubmit. Check the Do menu.";
 const INVALID: &str = "Incomplete or invalid workspace request. No task was sent.";
 const _: () = assert!(agents::protocol::MAX_LINE > LIMIT as usize + PREFIX.len());
@@ -170,7 +172,7 @@ fn forward(call: &Call) -> Reply {
     }
     writeln!(stream, "{PREFIX}{encoded}").map_err(|_| uncertain)?;
     let mut line = String::new();
-    BufReader::new(stream.take(LIMIT))
+    BufReader::new(stream.take(REPLY_LIMIT))
         .read_line(&mut line)
         .map_err(|_| uncertain)?;
     serde_json::from_str::<Reply>(&line).map_err(|_| uncertain)?
@@ -205,9 +207,7 @@ fn rpc(message: Value, send: impl FnOnce(&Call) -> Result<Value, String>) -> Opt
                 return error(-32602, "Unknown workspace tool.");
             };
             match send(&call) {
-                Ok(result) => {
-                    json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result})
-                }
+                Ok(result) => desktop_control::tool_result(result),
                 Err(text) => json!({"isError":true,"content":[{"type":"text","text":text}]}),
             }
         }
@@ -261,7 +261,7 @@ mod tests {
     fn narrow_connection_is_opt_in_and_has_no_host_tools() {
         assert!(!settings::Settings::default().workspace_stdio);
         let list = rpc(json!({"id":1,"method":"tools/list"}), |_| panic!()).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 18);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
         for name in [
             "open_app",
             "open_file",
