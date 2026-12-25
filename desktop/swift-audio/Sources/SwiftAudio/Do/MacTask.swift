@@ -60,8 +60,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     var onEnd: ((String) -> Void)?
     /// Told when you give it the app, before it opens it.
     var onAllow: (() -> Void)?
-    /// Another agent had the app and went quiet.
-    var takesOver = false
+    /// Another agent, quiet when this one asked, has the app until you allow this.
+    @Published var takesOver = false
 
     init(app wanted: String, goal: String, id: UUID) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
@@ -478,15 +478,16 @@ extension DoWindow {
             }
             if holding != nil {
                 task.onAllow = { [weak self] in
-                    // Whichever has it by now: the quiet one may have gone on since.
+                    // The card says so, whether or not that agent has gone on since.
                     self?.macTasks.filter { $0.name == task.name && $0.id != task.id }.forEach { $0.end("given to another agent") }
                 }
                 task.takesOver = true
             }
             task.onChange = { [weak self] in self?.updateStatus() }
-            task.onEnd = { [weak self, id = task.id] how in
+            task.onEnd = { [weak self, id = task.id, name = task.name] how in
                 self?.closedJobs.record(id, how)
                 self?.macTasks.removeAll { $0.id == id }
+                self?.macTasks.filter { $0.name == name }.forEach { $0.takesOver = false }
                 self?.updateStatus()
             }
             macTasks.append(task)
@@ -570,7 +571,7 @@ struct MacTaskRow: View {
                 Text(verbatim: "It says: " + task.goal).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 small("Look lets it read the window. Use also lets it move around and type, and it asks you before anything that sends, saves or deletes. It lasts for this task only.")
                     .fixedSize(horizontal: false, vertical: true)
-                if task.takesOver { small("Another agent had \(task.name) and went quiet. Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
+                if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
                 if !task.note.isEmpty { Text(verbatim: task.note).foregroundStyle(Coat.marigold).fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 6) {
                     Button("Don't allow") { task.end("declined") }

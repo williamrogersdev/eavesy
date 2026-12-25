@@ -91,9 +91,12 @@ const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question:
 
 /** Its name, and whose session it is when another one has the same name. */
 const nameOf = (item: Item, items: Item[]) =>
-  item.origin?.agent && items.some((other) => other.id !== item.id && other.name === item.name && other.origin?.agent !== item.origin.agent)
+  item.origin?.agent && items.some((other) => other.id !== item.id && other.name === item.name && other.origin?.agent && other.origin.agent !== item.origin?.agent)
     ? `${item.name} (${item.origin.agent === 'codex' ? 'Codex' : 'Claude'})`
     : item.name;
+
+/** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
+const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
 
 /** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
 const plain = (line: string) => line.trim().replace(/\.+$/, '');
@@ -128,6 +131,7 @@ function Agents() {
   const [busy, setBusy] = useState(false);
   const shownId = useRef<number | null>(null);
   const shownDraft = useRef<string | null>(null);
+  const typed = useRef(new Map<number, { over: string; text: string }>());
   const card = useRef<HTMLDivElement>(null);
   const { items, saying } = state;
   const head = items[0] ?? null;
@@ -146,7 +150,10 @@ function Agents() {
     if (head?.id === shownId.current && (head?.draft ?? null) === shownDraft.current) return;
     shownId.current = head?.id ?? null;
     shownDraft.current = head?.draft ?? null;
-    setDraft(head?.draft ?? head?.suggestion ?? '');
+    // Something more urgent may have come in front while you were typing.
+    for (const id of typed.current.keys()) if (!items.some((item) => item.id === id)) typed.current.delete(id);
+    const mine = head && typed.current.get(head.id);
+    setDraft(mine && mine.over === given(head) ? mine.text : given(head));
     setNote(null);
   }, [head?.id, head?.suggestion, head?.draft]);
 
@@ -212,10 +219,10 @@ function Agents() {
   };
 
   return (
-    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${head.name}: ${KIND_LABEL[head.kind]}`}>
+    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${nameOf(head, items)}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
         <span className="ag-kind" data-kind={head.kind}>{KIND_LABEL[head.kind]}</span>
-        <span className="ag-name" title={head.name}>{nameOf(head, items)}</span>
+        <span className="ag-name" title={nameOf(head, items)}>{nameOf(head, items)}</span>
         <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
         {head.origin?.app && (
           <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
@@ -238,8 +245,11 @@ function Agents() {
           placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
           rows={3}
           maxLength={20000}
-          {...cardField(head.id)}
-          onChange={(event) => setDraft(event.target.value)}
+          {...cardField(head.id, draft === given(head))}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            typed.current.set(head.id, { over: given(head), text: event.target.value });
+          }}
           onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' && !request ? (

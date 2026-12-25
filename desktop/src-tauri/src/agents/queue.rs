@@ -229,6 +229,13 @@ impl Queue {
         }
     }
 
+    /// You clicked into a finished item's reply and left it as it was, so it can leave again.
+    pub fn left_untouched(&mut self, id: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id && item.kind == Kind::Finished) {
+            item.typing = false;
+        }
+    }
+
     /// The session stopped waiting. Returns true when the item was held.
     pub fn unhold(&mut self, id: u64) -> bool {
         match self.items.iter_mut().find(|item| item.id == id) {
@@ -374,6 +381,21 @@ mod tests {
         assert!(!queue.leave(typed) && queue.get(typed).is_some());
         assert!(queue.start_lingering().is_empty(), "until you send it or put it away");
         assert!(!queue.leave(left), "gone already");
+        queue.left_untouched(typed);
+        assert_eq!(queue.start_lingering(), [typed], "you changed nothing, so it gets its time again");
+        assert!(queue.leave(typed));
+    }
+
+    #[test]
+    fn a_finished_item_waits_for_your_yes_to_a_dictated_reply() {
+        let mut queue = Queue::default();
+        let id = ready(&mut queue, "s", Kind::Finished, false, 1);
+        queue.start_lingering();
+        queue.set_draft(id, "Ship it.".into());
+        assert!(!queue.leave(id));
+        queue.decline(id);
+        assert_eq!(queue.start_lingering(), [id]);
+        assert!(queue.leave(id));
     }
 
     #[test]

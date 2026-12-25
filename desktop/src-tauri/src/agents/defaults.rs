@@ -481,12 +481,17 @@ mod tests {
     fn earlier_instructions_can_be_updated_or_removed() {
         for c in &CLIENTS {
             let skill = c.guide.ends_with("SKILL.md");
-            let (config, rules, _) = edit(c, "/app", "", "", true).unwrap();
+            let (config, _, _) = edit(c, "/app", "", "", true).unwrap();
             for earlier in EARLIER_RULES {
                 assert_ne!(earlier, RULES);
-                let old = marker(earlier, skill, true, true);
-                assert_eq!(edit(c, "/app", &config, &old, true).unwrap(), (config.clone(), rules.clone(), true));
-                assert_eq!(edit(c, "/app", &config, &old, false).unwrap().1, "");
+                // Which servers are Eavesy's own to remove carries over.
+                for (local, cloud) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let old = marker(earlier, skill, local, cloud);
+                    let new = marker(RULES, skill, local, cloud);
+                    assert_eq!(edit(c, "/app", &config, &old, true).unwrap(), (config.clone(), new, true));
+                    let (left, guide, _) = edit(c, "/app", &config, &old, false).unwrap();
+                    assert_eq!((left.contains(LOCAL), left.contains(CLOUD), guide.as_str()), (!local, !cloud, ""));
+                }
             }
         }
     }

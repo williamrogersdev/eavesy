@@ -855,10 +855,15 @@ pub fn agents_edit(app: AppHandle, id: u64) {
     card::take_keys(&app);
 }
 
-/// You left the reply: the keyboard goes back to the app you were in.
+/// You left the reply: the keyboard goes back to the app you were in. `untouched`
+/// names an item you clicked into without changing its reply.
 #[tauri::command]
-pub fn agents_edit_done(app: AppHandle) {
+pub fn agents_edit_done(app: AppHandle, untouched: Option<u64>) {
     card::give_keys_back(&app);
+    if let Some(id) = untouched {
+        with_queue(|queue| queue.left_untouched(id));
+        linger_finished(&app);
+    }
 }
 
 /// A dictation is starting: whether it answers the card (voice.rs). Call it
