@@ -16,9 +16,8 @@ struct MacStanding: Hashable {
     init?(_ control: MacControl) {
         guard control.kind == .press, MacPolicy.step(control) == .ask, control.place != Self.unknownPlace,
               !MacPolicy.acts(control.address), !MacPolicy.namesPaying(control.name),
-              !Self.matches(control.name, Self.eachTime), !Self.matches(control.name, Self.eachTimeElsewhere),
-              !Self.leadsToPaying(control.name), !Self.matches(control.name, Self.unread),
-              !Self.vague.contains(control.label.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)) else { return nil }
+              !Self.asksEachTime(control.name),
+              !Self.leadsToPaying(control.name), !Self.isUnread(control.name), !Self.isVague(control.label) else { return nil }
         role = control.role
         name = control.name
         place = control.place
@@ -38,6 +37,15 @@ struct MacStanding: Hashable {
     static func covers(_ control: MacControl, in allowed: Set<MacStanding>) -> Bool {
         MacStanding(control).map(allowed.contains) ?? false
     }
+
+    /// Whether a name says it can't be undone or hands out access.
+    static func asksEachTime(_ name: String) -> Bool { matches(name, eachTime) || matches(name, eachTimeElsewhere) }
+
+    /// Whether a name is in a script none of the lists here have words in.
+    static func isUnread(_ name: String) -> Bool { matches(name, unread) }
+
+    /// Whether many different dialogs share this name.
+    static func isVague(_ label: String) -> Bool { vague.contains(label.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)) }
 
     /// Whether a name is about a payment, bill or order, though it doesn't pay.
     static func leadsToPaying(_ name: String) -> Bool { matches(name, money) || matches(name, moneyElsewhere) }

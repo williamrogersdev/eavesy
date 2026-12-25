@@ -64,11 +64,33 @@ Eavesy itself can work in your apps too. Click **Do it** on the bar and say some
 
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A bar appears at the top of the screen without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 
+- **Yes, for this task** lets it read that app's front window, move around and type.
+- **Full access, and never ask again** gives that agent every app, from now on (see [How much each agent may do](#how-much-each-agent-may-do)).
 - **Only let it look** lets it read the text in that app's front window. If text isn't enough, it can ask you for a picture of the window.
-- **Yes, for this task** also lets it move around and type.
-- **Don't allow** ends the request.
+- **No** ends the request.
 
-Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. Once an agent has been quiet for a minute, another can ask for the same app; the card says so, and allowing it ends the first task. While it lasts, the bar shows what it's doing, with a Stop button, and the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+A yes for the task covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. Once an agent has been quiet for a minute, another can ask for the same app; the card says so, and allowing it ends the first task. While it lasts, the bar shows what it's doing, with a Stop button, and the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+
+### How much each agent may do
+
+You choose this once for each agent, and it stays until you change it.
+
+| Level | What it does without asking | What it asks for |
+| --- | --- | --- |
+| Ask first, where every agent starts | The steps marked "goes ahead" below | Each app, and each step that changes something |
+| Ask before big steps | Uses any app | Sending, deleting, sharing or paying, and any app that runs commands, holds secrets or changes the Mac |
+| Full access | Everything, in every app: mail, messages, browsers, Terminal, System Settings, password managers and payments | Nothing |
+
+- Eavesy knows an agent by the code signature of the program that connects, so an update keeps your choice and another program can't use its name. An agent that runs through Node, Python, a shell or an editor's extensions has no signature of its own, so its choice lasts until it quits. The bar uses an agent's name only when its maker signed it; for anything else it shows the program's file name and who signed it. A signature doesn't say who started the program: anything on your Mac that can run that agent with its own instructions gets the same access.
+- Your choices are kept in the part of Keychain that only Eavesy's signed app can open. No agent's tools can read or change them. A build you make yourself has no access to it, so it forgets them when it quits. Giving an agent more takes your own click, or your fingerprint or password.
+- **Stop** ends everything that agent is doing in your apps. Its next request asks first, whatever its level.
+- No agent can use Eavesy itself, at any level. That would let it press its own yes, or keep you from pressing Stop. The same goes for macOS's own questions, such as whether an app may use your files: a yes there lets other programs in.
+- **Ask before big steps** goes by names. It also asks about clicks on things with no name, or a name in a script it can't check, which you can allow for the task, and about OK, Confirm and the like when something in the window pays.
+- Nothing is read or done while the Mac is locked. If macOS asks for a password, Touch ID or a permission, the bar says it needs you.
+- Activity lists which agent did what kind of step in which app, never what was on screen.
+- With full access an agent sees password fields, keys and pictures without anything blacked out. A password already in a field shows as dots, and a key Eavesy is moving for an agent stays hidden from it.
+
+The rest of this section is about **Ask first**.
 
 | Step | What happens |
 | --- | --- |
@@ -83,9 +105,9 @@ When Eavesy asks about a step, **Yes** covers that step. **Yes, and don't ask ag
 
 Labels and link addresses decide this, so a link where neither says what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
 
-No agent can have Terminal or another shell, a code editor, a virtual machine or remote desktop, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
+An agent at this level can't have Terminal or another shell, a code editor, a virtual machine or remote desktop, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
 
-For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. `value` fills a field. `select` selects words in it that are there once, so a press after it, such as Bold, is for those. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar that work right now, without submenus or the Window menu. macOS turns many of them off while another app is in front. Browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. `mac_picture` adds a picture of the window to the next view, and `mac_click` clicks a pixel `x`, `y` in it. With `how` set to `double` or `right` it's that kind of click. A right-click's note lists the menu it opened; right-click there again with `item` to choose one. `mac_type` clicks a spot and types `text` there, for places that aren't a field, and `mac_drag` drags from `x`, `y` to `to_x`, `to_y`. `mac_key` presses `return`, `escape`, `tab`, `delete`, an arrow, `page_up`, `page_down`, `home` or `end`, in a field if you pass its `index`. With `with`, it's a shortcut, such as `z` with `command`. `mac_point` shows the person a step that's theirs. Call `mac_stop` when done. A task has 100 steps.
+For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. `value` fills a field. `select` selects words in it that are there once, so a press after it, such as Bold, is for those. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar that work right now, without submenus or the Window menu. macOS turns many of them off while another app is in front. Browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. `mac_picture` adds a picture of the window to the next view, and `mac_click` clicks a pixel `x`, `y` in it. With `how` set to `double` or `right` it's that kind of click. A right-click's note lists the menu it opened; right-click there again with `item` to choose one. `mac_type` clicks a spot and types `text` there, for places that aren't a field, and `mac_drag` drags from `x`, `y` to `to_x`, `to_y`. `mac_key` presses `return`, `escape`, `tab`, `delete`, an arrow, `page_up`, `page_down`, `home` or `end`, in a field if you pass its `index`. With `with`, it's a shortcut, such as `z` with `command`. `mac_point` shows the person a step that's theirs. Call `mac_stop` when done. A task has 100 steps at this level, and no limit at the others.
 
 This needs Accessibility access for Eavesy. Pictures also need Screen Recording access and macOS 14.
 
@@ -100,13 +122,13 @@ Some steps are yours: signing in, a code from your phone, paying, or anything yo
 
 ### Passwords and keys
 
-An agent never gets a password or key. Password fields, and keys told by their shape, are listed for it by name only, blacked out in pictures and shown as `[hidden]` in text. Telling keys by shape is a best effort: a short or unusual one shown as plain text can get through.
+Without full access, an agent never gets a password or key. Password fields, and keys told by their shape, are listed for it by name only, blacked out in pictures and shown as `[hidden]` in text. Telling keys by shape is a best effort: a short or unusual one shown as plain text can get through.
 
-When a task needs one moved, such as an Anthropic API key into a Cloudflare variable, an agent on this Mac can ask Eavesy to do it. You get a card that says which one, from where and into which field on which site, and you say yes every time. Eavesy keeps the value in memory until the task ends. It never goes on the clipboard, into a file or a log. For a password field, the app comes to the front for a moment while Eavesy types it in. Agents in the cloud can't do this; they point instead.
+When a task needs one moved, such as an Anthropic API key into a Cloudflare variable, an agent on this Mac can ask Eavesy to do it. You get a card that says which one, from where and into which field on which site, and you say yes every time, unless that agent has full access. Eavesy keeps the value in memory until the task ends. It never goes on the clipboard, into a file or a log. For a password field, the app comes to the front for a moment while Eavesy types it in. Agents in the cloud can't do this; they point instead.
 
-It can't read a password field, which macOS keeps to itself, or a password manager, which no agent may use. For those the agent points and you copy.
+It can't read a password field, which macOS keeps to itself, or a password manager, which only an agent with more access may use. For those the agent points and you copy.
 
-To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy, but Eavesy's clipboard history keeps nothing you copy while an arrow asks you to copy something. The arrow goes away with your first copy, and later ones are kept as usual.
+To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. An agent with full access can still read and type one itself. What you copy yourself is on the clipboard, like anything else you copy, but Eavesy's clipboard history keeps nothing you copy while an arrow asks you to copy something. The arrow goes away with your first copy, and later ones are kept as usual.
 
 For agents: `untrustedWindow` lists `secrets` with `index`, `kind` (`field` or `value`), `label` and `filled`. `mac_point` takes `revision`, a `note` of up to 140 characters, one of `index`, `secret` or `x` and `y`, and `until` (`press`, `filled`, `copied` or `done`). The state is `pointing` until the person is done. `mac_secret_copy` takes `revision` and `secret` and returns `held`. `mac_secret_paste` takes `held` and the field's `secret` or `index`. The two can be in different app tasks of the same agent, while both are open.
 
@@ -114,7 +136,7 @@ For agents: `untrustedWindow` lists `secrets` with `index`, `kind` (`field` or `
 
 Charts, canvases and some apps say nothing through accessibility. For those an agent can ask for a picture of the window, then click a spot in it.
 
-- You say yes to a picture, once or for the task. It shows only that window, but everything in it. Password fields, and fields labeled as secrets, are blacked out.
+- You say yes to a picture, once or for the task. It shows only that window, but everything in it. Password fields, and fields labeled as secrets, are blacked out unless the agent has full access.
 - If the spot has a named control, Eavesy presses that by name under the rules above. If not, the card shows you the spot with a ring around it and asks, every time if it has no name at all.
 - A click like that, or a key, needs the app in front. Eavesy waits until you stop typing or moving the pointer, brings the app forward for that one step, then puts your app and pointer back.
 - Double-clicks, right-clicks and drags follow the same rules, and a yes to one kind of click isn't a yes to another. Choosing from a right-click menu asks by the item's name. Typing at a spot shows you the text and the spot each time.

@@ -77,7 +77,7 @@ struct MacShortcut: Equatable {
     let key: String
     let held: Set<String>
 
-    init(key: String?, with: [String]) throws {
+    init(key: String?, with: [String], anywhere: Bool = false) throws {
         held = Set(with)
         guard let key, held.count == with.count, held.isSubset(of: Self.modifiers), held.contains("command") || held.contains("control") else {
             throw DoError("A shortcut holds command or control, and maybe shift or option.")
@@ -87,7 +87,7 @@ struct MacShortcut: Equatable {
         }
         self.key = key.lowercased()
         // These hide the app or leave it, or can lose what isn't saved, whatever a menu calls them.
-        guard !["q", "w", "h", "m"].contains(self.key) else { throw DoError("No shortcut quits, closes, hides or minimizes. To close a tab or window, press its own button.") }
+        guard anywhere || !["q", "w", "h", "m"].contains(self.key) else { throw DoError("No shortcut quits, closes, hides or minimizes. To close a tab or window, press its own button.") }
     }
 
     /// As Apple writes it, such as ⇧⌘K.

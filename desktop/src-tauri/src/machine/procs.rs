@@ -180,6 +180,26 @@ pub fn parse_procargs(buf: &[u8]) -> Option<AgentTag> {
     tagged.then_some(tag)
 }
 
+/// Whether a `KERN_PROCARGS2` buffer has one of these, set to anything. It looks at the
+/// arguments too: an empty one can make the environment seem to start somewhere else.
+pub fn sets_any(buf: &[u8], keys: &[&str]) -> Option<bool> {
+    Some(buf.get(4..)?.split(|byte| *byte == 0).skip(1).any(|var| keys.iter().any(|key| var.strip_prefix(key.as_bytes()).is_some_and(|rest| rest.len() > 1 && rest[0] == b'='))))
+}
+
+/// Whether a running process was started with one of these set, or none if that can't be
+/// read.
+pub fn started_with(pid: u32, keys: &[&str]) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        sets_any(&sys::procargs(pid).ok()?, keys)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (pid, keys);
+        None
+    }
+}
+
 /// What the sessions poll last read from a process's environment, so the
 /// badge, which reads every process every few seconds, reads each one's
 /// environment (`KERN_PROCARGS2`, often tens of KB) once a minute rather than
@@ -341,6 +361,10 @@ mod sys {
     /// The session tag in `pid`'s environment: `Ok(None)` if it has none,
     /// `Err` if the environment couldn't be read.
     fn tag(pid: u32) -> Result<Option<AgentTag>, ()> {
+        Ok(parse_procargs(&procargs(pid)?))
+    }
+
+    pub fn procargs(pid: u32) -> Result<Vec<u8>, ()> {
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
         let mut size: libc::size_t = 0;
         if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 || size == 0 {
@@ -351,7 +375,7 @@ mod sys {
             return Err(());
         }
         buf.truncate(size);
-        Ok(parse_procargs(&buf))
+        Ok(buf)
     }
 }
 
@@ -442,6 +466,16 @@ mod tests {
 
     fn claude(pid: u32, started_us: u64) -> Proc {
         proc(pid, 1, started_us, "/Users/w/Library/Application Support/Claude/claude-code/2.1/claude.app/Contents/MacOS/claude", None)
+    }
+
+    #[test]
+    fn a_script_runner_cant_hide_behind_empty_strings() {
+        let buf = |rest: &[u8]| [&1i32.to_ne_bytes()[..], b"/Applications/X\0\0\0", rest].concat();
+        let keys = ["ELECTRON_RUN_AS_NODE"];
+        assert_eq!(sets_any(&buf(b"X\0HOME=/Users/me\0ELECTRON_RUN_AS_NODE=1\0"), &keys), Some(true));
+        assert_eq!(sets_any(&buf(b"\0\0ELECTRON_RUN_AS_NODE=1\0"), &keys), Some(true));
+        assert_eq!(sets_any(&buf(b"X\0ELECTRON_RUN_AS_NODE=\0ELECTRON_RUN_AS_NODES=1\0"), &keys), Some(false));
+        assert_eq!(sets_any(b"", &keys), None);
     }
 
     #[test]

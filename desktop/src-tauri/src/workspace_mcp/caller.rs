@@ -1,8 +1,9 @@
 //! Which agent is behind a local request, from its processes. What it says
-//! about itself isn't used: a card must not repeat a made-up name. It's still
-//! only a hint. A program of yours can sit at any path, so nothing is allowed
-//! because of this name, and the card asks whoever it is.
+//! about itself isn't used: a card must not repeat a made-up name. The name is that of the
+//! program agent_level.rs goes by, never of one further up: a script an agent runs isn't
+//! the agent. The folder can come from further up, and is only a hint.
 use crate::machine::procs::{self, Proc};
+use crate::agent_level::{kind, Trust};
 use std::path::Path;
 
 /// The client starts Eavesy's connection itself, perhaps through a shell or a
@@ -16,11 +17,20 @@ pub struct Caller {
     pub folder: Option<String>,
     /// It asks from the cloud (mac_link.rs), so it has no process here.
     pub cloud: bool,
+    /// How much you let it do, if Eavesy can tell which program it is.
+    pub trust: Option<Trust>,
+}
+
+impl Caller {
+    /// Whoever is behind this connection, by the name of the program that was identified.
+    pub(super) fn new(pid: u32, name: Option<String>) -> Self {
+        Self { name: name.unwrap_or_else(|| "A local agent".into()), folder: find(pid).and_then(|agent| agent.folder), cloud: false, trust: None }
+    }
 }
 
 /// "Claude Code" in "eavesy", or none if none of the processes is an agent
 /// Eavesy knows.
-pub(super) fn find(pid: u32) -> Option<Caller> {
+fn find(pid: u32) -> Option<Caller> {
     describe(pid, procs::read_one)
 }
 
@@ -31,23 +41,11 @@ fn describe(pid: u32, read: impl Fn(u32) -> Option<Proc>) -> Option<Caller> {
         if let Some(kind) = kind(&proc) {
             // An app runs in / or the home folder, which says nothing.
             let folder = kind.1.then(|| proc.cwd.as_deref().and_then(folder)).flatten();
-            return Some(Caller { name: kind.0.to_owned(), folder, cloud: false });
+            return Some(Caller { name: kind.0.to_owned(), folder, cloud: false, trust: None });
         }
         next = proc.ppid;
     }
     None
-}
-
-/// Its name, and whether it works in a project's folder.
-fn kind(proc: &Proc) -> Option<(&'static str, bool)> {
-    if let Some(kind) = procs::cli_agent_kind(proc) {
-        return Some((kind, true));
-    }
-    // Claude Code's own installer names the program after its version.
-    if proc.exe.contains("/claude/versions/") {
-        return Some(("Claude Code", true));
-    }
-    procs::desktop_ai_app(&proc.exe).map(|(name, _, _)| (name, false))
 }
 
 fn folder(cwd: &str) -> Option<String> {
@@ -72,7 +70,7 @@ mod tests {
     }
 
     fn caller(name: &str, folder: Option<&str>) -> Option<Caller> {
-        Some(Caller { name: name.into(), folder: folder.map(Into::into), cloud: false })
+        Some(Caller { name: name.into(), folder: folder.map(Into::into), cloud: false, trust: None })
     }
 
     #[test]

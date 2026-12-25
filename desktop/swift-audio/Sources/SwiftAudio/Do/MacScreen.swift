@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import LocalAuthentication
 import ScreenCaptureKit
 
 /// A picture of one window, with secret fields blacked out, that an agent can
@@ -250,15 +251,16 @@ enum MacKey: String, CaseIterable {
     }
 
     /// Clicks a spot and types there. `ready` looks at where the cursor went, before
-    /// anything is typed and again before each piece.
-    static func type(_ text: String, at point: CGPoint, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void, ready: () throws -> Void) async throws {
+    /// anything is typed and again before each piece. `anywhere` is for an agent with
+    /// full access, which may type passwords too.
+    static func type(_ text: String, at point: CGPoint, anywhere: Bool = false, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void, ready: () throws -> Void) async throws {
         try await with(app, window, spare: spare) {
-            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
+            guard anywhere || !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
             try tap(point, times: 1, app: app, still: still)
             try await Task.sleep(for: .milliseconds(200))
             func check() throws {
                 try Task.checkCancellation()
-                guard app.isActive, !IsSecureEventInputEnabled() else { throw DoError("Something else came forward, so the rest wasn't typed. Check the view.") }
+                guard app.isActive, anywhere || !IsSecureEventInputEnabled() else { throw DoError("Something else came forward, so the rest wasn't typed. Check the view.") }
                 try ready()
             }
             for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
@@ -288,13 +290,14 @@ enum MacKey: String, CaseIterable {
         }
     }
 
-    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, focusing field: AXUIElement? = nil, still: () async throws -> Void) async throws {
-        guard shortcut.worksInPages, let code = code(for: shortcut.key) else { throw DoError("That shortcut isn't available here.") }
+    static func press(_ shortcut: MacShortcut, anywhere: Bool = false, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, focusing field: AXUIElement? = nil, still: () async throws -> Void) async throws {
+        guard anywhere || shortcut.worksInPages, let code = code(for: shortcut.key) else { throw DoError("That shortcut isn't available here.") }
         try await with(app, window, focusing: field, spare: spare) {
-            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
+            guard anywhere || !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
             try await still()
-            guard app.isActive, !IsSecureEventInputEnabled() else { throw DoError("Another app came forward, so no key was pressed.") }
-            try key(code, holding: .maskCommand, to: app)
+            guard app.isActive, anywhere || !IsSecureEventInputEnabled() else { throw DoError("Another app came forward, so no key was pressed.") }
+            let flags: [String: CGEventFlags] = ["command": .maskCommand, "shift": .maskShift, "option": .maskAlternate, "control": .maskControl]
+            try key(code, holding: CGEventFlags(shortcut.held.compactMap { flags[$0] }), to: app)
         }
     }
 
@@ -306,7 +309,7 @@ enum MacKey: String, CaseIterable {
 
     /// Where a letter is on your keyboard while Command is down. It moves between layouts.
     private static func code(for key: String) -> CGKeyCode? {
-        if key == "return" { return MacKey.enter.code }
+        if let named = MacKey(rawValue: key) { return named.code }
         guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
@@ -359,12 +362,12 @@ enum MacKey: String, CaseIterable {
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.
-    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, holding text: String? = nil, spare: AXUIElement?) async throws -> Bool {
+    static func press(_ key: MacKey, anywhere: Bool = false, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, holding text: String? = nil, spare: AXUIElement?) async throws -> Bool {
         var secret = false
         // Named fields get the cursor before the app comes forward: with a password field
         // focused, macOS would keep the keyboard there from that moment.
         try await with(app, window, focusing: field, spare: spare) {
-            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
+            guard anywhere || !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
             if let field {
                 AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
                 usleep(80_000)
@@ -375,7 +378,7 @@ enum MacKey: String, CaseIterable {
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
             let start = focus(in: app)
-            if let start, MacTask.isSecretField(start) { throw MacTask.inSecret }
+            if !anywhere, let start, MacTask.isSecretField(start) { throw MacTask.inSecret }
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
                 event.flags = []
@@ -494,6 +497,7 @@ enum MacKey: String, CaseIterable {
         if came {
             do {
                 try Task.checkCancellation()
+                try MacGuard.checkLock()
                 try await body()
             } catch { failure = error }
             // The app has to take it before it goes back.
@@ -574,5 +578,63 @@ enum MacBlock {
 
     static func error(_ name: String) -> DoError {
         DoError("macOS isn't letting Eavesy use \(name). To allow it, open \(place), then add \(name) under Eavesy.")
+    }
+}
+
+/// macOS's own prompts for a password, Touch ID or a permission. It takes the answer
+/// only from you, so Eavesy says so rather than trying.
+enum MacGuard {
+    private static let owners: Set<String> = ["SecurityAgent", "coreauthd", "coreautha", "LocalAuthenticationRemoteService", "UserNotificationCenter", "universalAccessAuthWarn"]
+
+    static var isAsking: Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { owners.contains($0[kCGWindowOwnerName as String] as? String ?? "") }
+    }
+
+    static var isLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// Asked again right before anything is read or done: a step can wait minutes first.
+    static func checkLock() throws {
+        guard !isLocked else { throw DoError("The Mac is locked, so nothing was done. Ask the person to unlock it.") }
+    }
+}
+
+/// A window with a yes in it.
+class PersonPanel: NSPanel {
+    override func sendEvent(_ event: NSEvent) { Person.handle(event) { super.sendEvent($0) } }
+}
+
+/// Makes sure a yes came from you. A program that can click could press a button too, but
+/// what it posts carries its process number, and your mouse and keyboard have none.
+@MainActor enum Person {
+    /// The click or key one of Eavesy's windows is handling right now. NSApp.currentEvent
+    /// won't do: it keeps the last one, so a press through accessibility could pass as it.
+    private static var handling: NSEvent?
+
+    static func handle(_ event: NSEvent, _ pass: (NSEvent) -> Void) {
+        let before = handling
+        handling = event
+        defer { handling = before }
+        pass(event)
+    }
+
+    /// VoiceOver and other helpers press buttons without either, so those are asked for a
+    /// fingerprint or password instead.
+    static func confirm(_ reason: String, then act: @escaping @MainActor () -> Void) {
+        if let event = handling, [.leftMouseUp, .leftMouseDown, .keyDown].contains(event.type),
+           let source = event.cgEvent, source.getIntegerValueField(.eventSourceUnixProcessID) == 0 { return act() }
+        Task { if await authenticate(reason) { act() } }
+    }
+
+    static func authenticate(_ reason: String) async -> Bool {
+        (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
+    }
+
+    /// For Settings: ends with 0 only if it was you.
+    nonisolated static func run(_ reason: String) -> Never {
+        Task { @MainActor in exit(await authenticate(reason) ? 0 : 1) }
+        dispatchMain()
     }
 }

@@ -1,6 +1,7 @@
 // Windows builds compile the Mac-only helpers without calling them until each one is ported.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports, unused_mut, unused_variables))]
 
+mod agent_level;
 mod agent_open;
 mod agents;
 mod assistant;
@@ -145,6 +146,10 @@ pub fn run() {
         .manage(audio::Captures::default())
         .invoke_handler(tauri::generate_handler![
             audio::start_capture,
+            #[cfg(target_os = "macos")]
+            agent_level::agent_levels,
+            #[cfg(target_os = "macos")]
+            agent_level::set_agent_level,
             live_transcript::live_transcript,
             commands::set_live_captions,
             commands::set_snapshots,

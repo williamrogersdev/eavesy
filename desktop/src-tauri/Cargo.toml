@@ -71,7 +71,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "18ffb9a201fbf6fedfaa382fd4b92315ea30ab1a" }
-security-framework = "3"
+security-framework = { version = "3", features = ["OSX_10_15"] }
+core-foundation = "0.10"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSError", "NSURL"] }

@@ -80,7 +80,7 @@ import SwiftUI
     @Published var planning = false
     @Published var original = ""
     var planningJob: Task<Void, Never>?
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 610, height: 610),
+    let panel: NSPanel = PersonPanel(contentRect: NSRect(x: 0, y: 0, width: 610, height: 610),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     var controller: Controller?
 
