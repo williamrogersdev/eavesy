@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, ne } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { pid } from '../db/ids';
 import * as schema from '../db/schema';
@@ -25,6 +25,8 @@ type Db = DrizzleD1Database<typeof schema>;
 export const OAUTH_CODE_TTL_MS = 60 * 1_000;
 export const OAUTH_ACCESS_TOKEN_TTL_MS = 60 * 60 * 1_000;
 export const OAUTH_REFRESH_TOKEN_TTL_MS = MCP_TOKEN_TTL_MS;
+/** How long after a rotation the spent refresh token may still be the app's own retry. */
+const REFRESH_RETRY_MS = 60 * 1_000;
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 100;
 
@@ -422,10 +424,11 @@ export interface TokenResponse {
   scope: string;
 }
 
-function newTokens(now: number) {
+/** A refresh token names its connection, so one that was already used can be traced to it (`refresh`). */
+function newTokens(now: number, connectionId: string) {
   return {
     accessToken: `nt_${randomHex(32)}`,
-    refreshToken: `rt_${randomHex(32)}`,
+    refreshToken: `rt_${connectionId}.${randomHex(32)}`,
     expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_MS,
     refreshExpiresAt: now + OAUTH_REFRESH_TOKEN_TTL_MS,
   };
@@ -478,8 +481,8 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   if (!client) return oauthError('invalid_client');
 
   const scopes = parseMcpScopes(row.scopesJson);
-  const tokens = newTokens(now);
   const id = pid('mcp');
+  const tokens = newTokens(now, id);
   await db.insert(schema.mcpTokens).values({
     id,
     userId: row.userId,
@@ -524,19 +527,27 @@ async function refresh(db: Db, form: URLSearchParams, now: number): Promise<Toke
   if (!refreshToken || !clientId) return oauthError('invalid_request', 'refresh_token and client_id are required');
 
   const refreshHash = await sha256Hex(refreshToken);
+  const current = (
+    await db
+      .select({ id: schema.mcpTokens.id, scopesJson: schema.mcpTokens.scopesJson })
+      .from(schema.mcpTokens)
+      .where(eq(schema.mcpTokens.refreshHash, refreshHash))
+      .limit(1)
+  )[0];
+  if (!current) {
+    await endReplayed(db, refreshToken, clientId, now);
+    return oauthError('invalid_grant', 'the refresh token is invalid, expired or revoked');
+  }
   const requested = form.get('scope');
   if (requested !== null) {
     // Checked before rotating, so a bad scope doesn't cost the client its refresh token.
-    const current = (
-      await db.select().from(schema.mcpTokens).where(eq(schema.mcpTokens.refreshHash, refreshHash)).limit(1)
-    )[0];
     const asked = parseScopeParam(requested);
-    if (current && (!asked || asked.some((scope) => !parseMcpScopes(current.scopesJson).includes(scope)))) {
+    if (!asked || asked.some((scope) => !parseMcpScopes(current.scopesJson).includes(scope))) {
       return oauthError('invalid_scope', 'a refresh cannot add scopes');
     }
   }
 
-  const tokens = newTokens(now);
+  const tokens = newTokens(now, current.id);
   // Rotate in one statement: the old refresh token stops working the moment a new one exists.
   const rotated = await db
     .update(schema.mcpTokens)
@@ -559,6 +570,29 @@ async function refresh(db: Db, form: URLSearchParams, now: number): Promise<Toke
   if (!row) return oauthError('invalid_grant', 'the refresh token is invalid, expired or revoked');
   const scopes = parseMcpScopes(row.scopesJson);
   return tokenResponse(tokens, scopes);
+}
+
+/**
+ * A refresh token works once, so one that comes back after its connection moved on means two parties
+ * hold it, and there's no telling which is the user's app: the connection ends, and the app connects
+ * again (RFC 9700 §4.14.2). Not right after a rotation, when it is the app itself, asking twice at once
+ * or retrying an answer it lost.
+ */
+async function endReplayed(db: Db, refreshToken: string, clientId: string, now: number): Promise<void> {
+  const connectionId = /^rt_(mcp_[0-9A-Z]{26})\.[0-9a-f]{64}$/.exec(refreshToken)?.[1];
+  if (!connectionId) return;
+  await db
+    .update(schema.mcpTokens)
+    .set({ revokedAt: now })
+    .where(
+      and(
+        eq(schema.mcpTokens.id, connectionId),
+        eq(schema.mcpTokens.clientId, clientId),
+        isNull(schema.mcpTokens.revokedAt),
+        // An access token is issued with each rotation, so its expiry dates the last one.
+        lte(schema.mcpTokens.expiresAt, now - REFRESH_RETRY_MS + OAUTH_ACCESS_TOKEN_TTL_MS),
+      ),
+    );
 }
 
 // --- Metadata --------------------------------------------------------------
