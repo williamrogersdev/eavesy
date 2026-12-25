@@ -616,7 +616,9 @@ private final class CardPanel: NSPanel {
     private var keeper: Task<Void, Never>?
 
     init() {
-        panel.level = .floating
+        // With the Claude and Codex card (card.rs), above notifications: one over a
+        // button would take the click meant for it. They stay in Notification Center.
+        panel.level = .statusBar
         // The scroll bar takes its colour from here, not from the card.
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
