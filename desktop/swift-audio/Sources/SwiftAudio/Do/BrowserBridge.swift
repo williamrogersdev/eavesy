@@ -46,6 +46,8 @@ struct BridgeRequest: Decodable {
     var goal: String?
     /// Set by Eavesy from the process that asked, never by the agent.
     var agent: String?
+    /// The project folder that process works in.
+    var folder: String?
     var part: Int?
     var find: String?
     var menus: Bool?

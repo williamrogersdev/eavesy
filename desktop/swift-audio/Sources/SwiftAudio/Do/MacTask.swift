@@ -45,6 +45,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     let goal: String
     /// Who's asking, as its process says, never as it says itself.
     let agent: String
+    /// The project folder it works in, to tell two sessions of one agent apart.
+    let folder: String?
     private let url: URL
     private let bundle: String
     @Published private(set) var state = State.proposed
@@ -76,7 +78,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID, agent: String? = nil) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
@@ -86,6 +88,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         self.goal = shown
         let asking = MacPolicy.plain(agent ?? "", limit: 60)
         self.agent = asking.isEmpty ? "A local agent" : asking
+        let place = MacPolicy.plain(folder ?? "", limit: 40)
+        self.folder = place.isEmpty ? nil : place
         self.url = url
         self.bundle = bundle ?? ""
         name = url.deletingPathExtension().lastPathComponent
@@ -849,7 +853,7 @@ extension DoWindow {
             guard let app = request.app, let goal = request.goal else { throw DoError("Name an app and say what you need it for.") }
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
-            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent)
+            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -951,19 +955,21 @@ struct MacTaskRow: View {
             switch task.state {
             case .proposed:
                 title("\(task.agent) wants to use \(task.name)")
+                place
                 Text(verbatim: "It says: " + task.goal).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 small("Look lets it read the window. Use also lets it move around and type, and it asks you before anything that sends, saves or deletes. It lasts for this task only.")
                     .fixedSize(horizontal: false, vertical: true)
                 if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
                 if !task.note.isEmpty { Text(verbatim: task.note).foregroundStyle(Coat.marigold).fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 6) {
-                    Button("Don't allow") { task.end("declined") }
-                    Spacer(minLength: 0)
                     Button("Look only") { task.allow(.look) }.disabled(!armed)
+                    Spacer(minLength: 0)
+                    Button("Don't allow") { task.end("declined") }
                     Button("Let it use \(task.name)") { task.allow(.use) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
                 }
             case .review(let step, let every):
-                title("\(task.agent) asks, in \(task.name)")
+                title("\(task.agent) wants to do this in \(task.name)")
+                place
                 // As tall as the step, until it needs to scroll.
                 ViewThatFits(in: .vertical) {
                     words(step)
@@ -976,9 +982,9 @@ struct MacTaskRow: View {
                 if let every { small("Yes for this task covers \(every) until it ends.").fixedSize(horizontal: false, vertical: true) }
                 HStack(spacing: 6) {
                     Button("Stop task") { task.end("stopped by the person") }
+                    if every != nil { Button("Yes for this task") { task.answer(.task) }.disabled(!armed) }
                     Spacer(minLength: 0)
                     Button("No") { task.answer(.no) }
-                    if every != nil { Button("Yes for this task") { task.answer(.task) }.disabled(!armed) }
                     Button("Yes, once") { task.answer(.once) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
                 }
             case .opening, .ready, .working:
@@ -1005,6 +1011,10 @@ struct MacTaskRow: View {
 
     private func title(_ text: String) -> some View {
         Text(verbatim: text).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var place: some View {
+        if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
     }
 
     private func small(_ text: String) -> some View {

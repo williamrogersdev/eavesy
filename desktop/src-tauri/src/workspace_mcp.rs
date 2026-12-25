@@ -13,6 +13,7 @@ use std::{
 use tokio::io::AsyncWriteExt;
 
 mod caller;
+pub(crate) use caller::Caller;
 
 pub(crate) const PREFIX: &str = "workspace/1 ";
 const LIMIT: u64 = 128 * 1024;
@@ -60,7 +61,7 @@ pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, 
     let reply: Reply = match authorized(line, settings::load(app).workspace_stdio) {
         Ok(call) => {
             // Only a request for an app shows who's asking.
-            let agent = stream.peer_cred().ok().and_then(|peer| peer.pid()).filter(|_| call.name == "mac_propose").and_then(|pid| caller::name(pid as u32));
+            let agent = stream.peer_cred().ok().and_then(|peer| peer.pid()).filter(|_| call.name == "mac_propose").and_then(|pid| caller::find(pid as u32));
             let result = desktop_control::browser_for(app, &call.name, &call.arguments, agent).await;
             if let (Ok(reply), Ok(peer)) = (&result, stream.peer_cred()) {
                 track(app, &call, reply, peer.pid());

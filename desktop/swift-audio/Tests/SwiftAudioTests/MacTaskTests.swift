@@ -197,6 +197,8 @@ final class MacTaskTests: XCTestCase {
         let task = try MacTask(app: "calculator", goal: "Add\u{202e} two\nnumbers", id: UUID())
         XCTAssertEqual(task.name, "Calculator")
         XCTAssertEqual(task.agent, "A local agent")
+        XCTAssertNil(task.folder)
+        XCTAssertEqual(try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: "Codex", folder: "site\n").folder, "site")
         XCTAssertEqual(try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: "Codex in\u{202e} site").agent, "Codex in site")
         XCTAssertEqual(task.goal, "Add two numbers")
         XCTAssertEqual(task.status, "awaiting_user")

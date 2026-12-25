@@ -9,20 +9,27 @@ use std::path::Path;
 /// launcher, so the agent is a few parents up at most.
 const FURTHEST: usize = 8;
 
-/// "Claude Code in eavesy", or nil if none of the processes is an agent
+/// An agent, and the name of the project folder it works in.
+#[derive(Debug, PartialEq)]
+pub struct Caller {
+    pub name: String,
+    pub folder: Option<String>,
+}
+
+/// "Claude Code" in "eavesy", or none if none of the processes is an agent
 /// Eavesy knows.
-pub(super) fn name(pid: u32) -> Option<String> {
+pub(super) fn find(pid: u32) -> Option<Caller> {
     describe(pid, procs::read_one)
 }
 
-fn describe(pid: u32, read: impl Fn(u32) -> Option<Proc>) -> Option<String> {
+fn describe(pid: u32, read: impl Fn(u32) -> Option<Proc>) -> Option<Caller> {
     let mut next = pid;
     for _ in 0..FURTHEST {
         let proc = read(next).filter(|proc| proc.pid > 1)?;
         if let Some(kind) = kind(&proc) {
             // An app runs in / or the home folder, which says nothing.
             let folder = kind.1.then(|| proc.cwd.as_deref().and_then(folder)).flatten();
-            return Some(folder.map_or_else(|| kind.0.to_owned(), |folder| format!("{} in {folder}", kind.0)));
+            return Some(Caller { name: kind.0.to_owned(), folder });
         }
         next = proc.ppid;
     }
@@ -62,16 +69,20 @@ mod tests {
         move |pid| procs.iter().find(|proc| proc.pid == pid).cloned()
     }
 
+    fn caller(name: &str, folder: Option<&str>) -> Option<Caller> {
+        Some(Caller { name: name.into(), folder: folder.map(Into::into) })
+    }
+
     #[test]
     fn finds_the_agent_above_the_connection() {
         let eavesy = "/Applications/Eavesy.app/Contents/MacOS/eavesy";
         let repo = "/Users/me/Developer/site";
         let cli = read(&[(30, 20, eavesy, repo), (20, 10, "/bin/zsh", repo), (10, 5, "/opt/homebrew/bin/codex", repo), (5, 1, "/Applications/Claude.app/Contents/MacOS/Claude", "/")]);
-        assert_eq!(describe(30, cli).as_deref(), Some("Codex in site"));
+        assert_eq!(describe(30, cli), caller("Codex", Some("site")));
         let installed = read(&[(30, 10, eavesy, repo), (10, 1, "/Users/me/.local/share/claude/versions/2.1.300", repo)]);
-        assert_eq!(describe(30, installed).as_deref(), Some("Claude Code in site"));
+        assert_eq!(describe(30, installed), caller("Claude Code", Some("site")));
         let app = read(&[(30, 10, eavesy, "/"), (10, 1, "/Applications/Claude.app/Contents/MacOS/Claude", "/")]);
-        assert_eq!(describe(30, app).as_deref(), Some("Claude"));
+        assert_eq!(describe(30, app), caller("Claude", None));
     }
 
     #[test]

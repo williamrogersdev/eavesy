@@ -1,5 +1,6 @@
 //! The native menu opens Do. MCP can queue workspace proposals for local
 //! review, query their status or stop them. Only the native UI can approve.
+use crate::workspace_mcp::Caller;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -30,7 +31,7 @@ pub fn tool_result(mut result: Value) -> Value {
 
 /// `agent` is who's asking, worked out from its process. Nothing in `args` can
 /// set it.
-fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&str>) -> Result<String, String> {
+fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&Caller>) -> Result<String, String> {
     let mut message = json!({"request":request_id,"operation":name});
     match name {
         "browser_propose" | "virtual_mac_propose" => {
@@ -46,7 +47,10 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 let text = args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= limit);
                 message[key] = json!(text.ok_or_else(|| format!("Provide {key}, up to {limit} characters."))?);
             }
-            if let Some(agent) = agent { message["agent"] = json!(agent); }
+            if let Some(agent) = agent {
+                message["agent"] = json!(agent.name);
+                if let Some(folder) = &agent.folder { message["folder"] = json!(folder); }
+            }
         }
         "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" => {
             let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
@@ -127,7 +131,7 @@ pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value,
 }
 
 /// The same, for a program on this Mac whose process Eavesy could look up.
-pub async fn browser_for(app: &AppHandle, name: &str, args: &Value, agent: Option<String>) -> Result<Value, String> {
+pub async fn browser_for(app: &AppHandle, name: &str, args: &Value, agent: Option<Caller>) -> Result<Value, String> {
     dispatch(app, name, args, false, agent).await
 }
 
@@ -135,9 +139,9 @@ pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> R
     dispatch(app, name, args, true, None).await
 }
 
-async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool, agent: Option<String>) -> Result<Value, String> {
+async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool, agent: Option<Caller>) -> Result<Value, String> {
     let id = Uuid::new_v4();
-    let line = request(name, args, id, assistant, agent.as_deref())?;
+    let line = request(name, args, id, assistant, agent.as_ref())?;
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -337,10 +341,13 @@ mod tests {
         }
         assert!(request("mac_wait", &json!({"job":id}), id, false, None).is_err());
         // Who's asking comes from its process, never from what it sends.
-        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy"});
-        let sent = |agent| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
+        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work"});
+        let sent = |agent: Option<&Caller>| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
         assert!(sent(None).get("agent").is_none());
-        assert_eq!(sent(Some("Codex in eavesy"))["agent"], "Codex in eavesy");
+        assert!(sent(None).get("folder").is_none());
+        let codex = Caller { name: "Codex".into(), folder: Some("eavesy".into()) };
+        let codex = sent(Some(&codex));
+        assert_eq!((&codex["agent"], &codex["folder"]), (&json!("Codex"), &json!("eavesy")));
         let look = json!({"job":id,"part":2,"find":" Invoices ","menus":false,"access":"use"});
         let message: Value = serde_json::from_str(&request("mac_look", &look, id, false, None).unwrap()).unwrap();
         assert_eq!(message, json!({"request":id,"operation":"mac_look","job":id,"part":2,"find":"Invoices","menus":false}));
