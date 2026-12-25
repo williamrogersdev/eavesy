@@ -1243,7 +1243,7 @@ function WorkspaceAccess({ command, enabled, onChange }: {
     <Section title="Agent workspaces">
       <AgentDefaults enabled={enabled} onChange={onChange} />
       <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
-        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, check progress and request a stop. In Do, choose what to share and whether agents can request follow-up actions." />
+        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, ask to use one of your apps, check progress and request a stop. You decide on each one." />
       {enabled && (
         <Row label="Manual setup" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
           <div className="flex items-center gap-2">

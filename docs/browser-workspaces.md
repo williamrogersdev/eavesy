@@ -25,7 +25,7 @@ For a direct voice or text command, start with “In a background browser” or 
 
 On macOS, open **Settings → AI and agents → Connections → Agent workspaces** and turn on **Workspace access**. Choose Claude, Codex, Gemini CLI, Cursor or OpenClaw and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
 
-The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes eleven tools. It cannot search recordings or files, launch a host app, approve actions or select saved profiles. The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
+The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes seventeen tools. It cannot search recordings or files, approve actions or select saved profiles. It can ask to use one of your apps, and you decide each time (see [Your own Mac apps](#your-own-mac-apps)). The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
 
 If Eavesy moves, copy the setup again. For Claude Code and Gemini CLI the entry goes under `mcpServers` in `.mcp.json` and `~/.gemini/settings.json` respectively. Codex uses `~/.codex/config.toml`. For hosted clients such as ChatGPT, use the [cloud connection](cloud-browser.md) for public research. A remote connector cannot start an executable on your Mac.
 
@@ -50,10 +50,35 @@ A saved Agent 1–4 profile on macOS 14 or later keeps its own WebKit data betwe
 See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routing, events and examples.
 
 
+## Your own Mac apps
+
+An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A card appears at the top right without taking your keyboard. It names the app and what the agent says it needs.
+
+- **Look Only** lets it read the text in that app's front window.
+- **Let It Use** also lets it move around and type.
+- **Don't Allow** ends the request.
+
+Your choice covers that app and that task. It ends when the agent finishes, when you press **Stop**, or after 15 minutes without a word from the agent. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+
+| Step | What happens |
+| --- | --- |
+| Follow a link, switch tabs, open a menu, go back, type in an empty field | It goes ahead |
+| Any other button, or replacing text that's already there | You say yes to that one step |
+| Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
+| Pay, buy, check out | Never. You do it yourself |
+
+The labels decide this, so a link whose text doesn't say what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
+
+No agent can have Terminal or another shell, a code editor, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
+
+For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. Each revision is good for one action. Call `mac_look` if something was still loading, and `mac_stop` when done. A task has 100 steps.
+
+This needs Accessibility access for Eavesy. Apps that expose no accessibility tree, such as many games and canvas tools, can't be used this way.
+
 ## Compatibility research, December 2026
 
 - [Skydive](https://learn.chatgpt.com/docs/features/skydive) uses the Mac screen and supports continuous voice steering. [ChatGPT Computer Use](https://learn.chatgpt.com/docs/computer-use) separately supports scoped Mac background tasks. No documented mechanism was identified to redirect Skydive input to another browser.
-- [Claude Cowork](https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork) supports background Mac windows and permission for full-screen control. Eavesy keeps native actions out of the background browser executor.
+- [Claude Cowork](https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork) supports background Mac windows and permission for full-screen control. Eavesy keeps native actions out of the background browser executor and asks for each app on its own card.
 - [Gemini auto browse](https://support.google.com/gemini/answer/16821166?hl=en) identifies task tabs and offers takeover. Its remote browser illustrates why device-independent execution requires a separate worker.
 - [ChatGPT custom MCP](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) requires remote connectivity or a supported tunnel. [Codex and Claude Code](https://developers.openai.com/learn/docs-mcp) and [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/) support MCP configuration. These are integration routes. Client-specific end-to-end tests are still needed.
 

@@ -17,6 +17,9 @@ import SwiftUI
     @Published var profile = "Private"
     @Published var jobs: [BrowserJob] = []
     @Published var proposals: [BrowserProposal] = []
+    @Published var macTasks: [MacTask] = []
+    var idleWatch: Task<Void, Never>?
+    private lazy var macPrompt = MacPrompt()
     var waiters: [UUID: BridgeRequest] = [:]
     var closedJobs = ClosedJobs()
     private var status: NSStatusItem?
@@ -25,7 +28,9 @@ import SwiftUI
 
     func updateStatus() {
         flushChanges()
-        if jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
+        let asking = macTasks.first { $0.needsYou }
+        macPrompt.show(panel.isVisible ? nil : asking)
+        if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil
             return
@@ -37,9 +42,13 @@ import SwiftUI
         }
         let active = jobs.filter { !$0.gate.completed }
         let count = active.count + (guests.active == nil ? 0 : 1)
-        let review = jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
-        status?.button?.title = review ? "Do • Review" : count == 0 ? "Do ✓" : "Do · " + String(count)
-        status?.button?.toolTip = (jobs.map { $0.profile + " · " + $0.summary } + (guests.active == nil ? [] : [virtualMac.status])).joined(separator: "\n")
+        let using = macTasks.first { !$0.needsYou }.map { "Using " + $0.name }
+        let review = asking != nil || jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
+        status?.button?.title = review ? "Do • Review" : using ?? (count == 0 ? "Do ✓" : "Do · " + String(count))
+        let apps: [String] = macTasks.map { "Agent · " + $0.name + " · " + $0.goal }
+        let browsers: [String] = jobs.map { $0.profile + " · " + $0.summary }
+        let guest: [String] = guests.active == nil ? [] : [virtualMac.status]
+        status?.button?.toolTip = (apps + browsers + guest).joined(separator: "\n")
     }
 
     func start(_ plan: DoWorkflow, proposal: BrowserProposal? = nil, agentProfile: String = "Private", shareHost: String? = nil) throws {
@@ -118,6 +127,7 @@ import SwiftUI
             Task { @MainActor in
                 owner.controller?.cancel()
                 for job in owner.jobs where !job.gate.completed { job.stop() }
+                for task in owner.macTasks { task.end("stopped") }
                 await owner.virtualMac.shutdown()
                 exit(0)
             }
@@ -136,6 +146,7 @@ import SwiftUI
         if let controller { controller.cancel(); return }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        updateStatus()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -143,7 +154,9 @@ import SwiftUI
         listening = false
         planningJob?.cancel()
         planning = false
-        if jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil && !virtualMac.running { exit(0) }
+        if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil && !virtualMac.running { exit(0) }
+        // The panel still counts as visible here. What waits for you moves to the prompt once it's gone.
+        DispatchQueue.main.async { [weak self] in self?.updateStatus() }
     }
 
     func speak() {
@@ -284,6 +297,9 @@ private struct DoView: View {
             if !owner.message.isEmpty { Text(owner.message).lineLimit(3).textSelection(.enabled) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                ForEach(owner.macTasks) { task in
+                    MacTaskRow(task: task)
+                }
                 ForEach(owner.guests.pending) { draft in
                     GuestProposalRow(owner: owner, vm: owner.virtualMac, draft: draft)
                 }
