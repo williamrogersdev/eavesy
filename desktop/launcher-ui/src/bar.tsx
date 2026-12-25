@@ -10,7 +10,8 @@ export function useArmed(key: string | number | null): boolean {
   const [armed, setArmed] = useState<string | number | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setArmed(key), ARM_MS);
-    return () => clearTimeout(timer);
+    // Forgotten on the way out, so coming back to a question waits again.
+    return () => { clearTimeout(timer); setArmed(null); };
   }, [key]);
   return armed === key;
 }

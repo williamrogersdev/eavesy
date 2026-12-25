@@ -910,7 +910,9 @@ pub fn agents_talk(app: AppHandle, window: tauri::WebviewWindow, id: u64) -> Res
     }
     // You're saying it, not typing it.
     with_queue(|queue| queue.left_untouched(id));
-    *TALK_PRESSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((id, std::time::Instant::now()));
+    // A press that stops one leaves nothing for the next dictation to answer.
+    let starts = !crate::dictate::capture_busy(&app);
+    *TALK_PRESSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = starts.then(|| (id, std::time::Instant::now()));
     crate::dictate::toggle(&app);
     Ok(())
 }

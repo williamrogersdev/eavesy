@@ -257,7 +257,7 @@ function Agents() {
         )}
         <span className="ag-gap" />
         <button type="button" className="ag-icon" title="More" aria-label="More" aria-expanded={more} onClick={() => setMore(!more)}><MoreHorizontal size={17} /></button>
-        <button type="button" className="ag-icon" title={dismissHint} aria-label="Dismiss" onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={17} /></button>
+        <button type="button" className="ag-icon" title={dismissHint} aria-label="Dismiss" aria-description={dismissHint} onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={17} /></button>
       </div>
       {more && (
         <div className="ag-more">

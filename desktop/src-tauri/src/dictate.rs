@@ -100,7 +100,7 @@ pub fn reset_key() {
     *press() = Press::default();
 }
 
-#[cfg(target_os = "macos")]
+/// Whether something is recording or about to: the next press stops it.
 pub fn capture_busy(app: &AppHandle) -> bool {
     let (active, starting) = active_session(app);
     active.is_some() || starting
