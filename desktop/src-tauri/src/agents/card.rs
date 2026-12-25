@@ -233,7 +233,7 @@ fn release(app: &AppHandle, moved_on: bool) {
         return;
     }
     crate::key_window::hand_back();
-    crate::app_menu::return_focus();
+    crate::app_menu::return_focus(app);
 }
 
 /// The keyboard is another Eavesy window's now, and so is handing it back.

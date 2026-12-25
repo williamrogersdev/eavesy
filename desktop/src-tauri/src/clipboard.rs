@@ -783,6 +783,8 @@ impl PartialEq for Request {
 }
 
 static GATE: crate::lazy_panel::Gate<Request> = crate::lazy_panel::Gate::new();
+/// Whether you were in one of Eavesy's own windows when the panel opened.
+static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `toggle`: a shortcut press, which cancels the same open still waiting.
 fn show_on_main(app: &AppHandle, view: View, toggle: bool) {
@@ -807,22 +809,26 @@ fn show_on_main(app: &AppHandle, view: View, toggle: bool) {
 
 fn present(app: &AppHandle, window: &tauri::WebviewWindow, Request { view, target }: Request) {
     let was_visible = is_visible(app);
-    if !was_visible { place(app, window); }
+    if !was_visible {
+        place(app, window);
+        FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
+    }
     imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "clipboard:opened", serde_json::json!({ "view": view, "target": target, "fresh": !was_visible }));
 }
 
 /// Closes the panel and hands the keyboard back to the app it opened over,
-/// unless Eavesy's own panel is what took it.
+/// unless that was Eavesy's own window.
 fn hide_on_main(app: &AppHandle) {
     GATE.dismissed();
     if !is_visible(app) { return; }
     crate::frame::remember(app, LABEL);
+    let stays = crate::panel::keeps_keyboard(app, FROM_EAVESY.load(std::sync::atomic::Ordering::SeqCst));
+    #[cfg(target_os = "macos")]
+    if !stays { crate::key_window::hand_back(); }
     imp::hide(app);
-    if !crate::panel::is_visible(app) {
-        crate::app_menu::return_focus();
-    }
+    if !stays { crate::app_menu::return_focus(app); }
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {

@@ -1391,7 +1391,7 @@ pub fn editor_settling() -> bool {
 
 fn release_editor_on_main(app: &AppHandle) {
     if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) {
-        crate::app_menu::return_focus();
+        crate::app_menu::return_focus(app);
         mark_released();
     }
 }

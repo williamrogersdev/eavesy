@@ -57,7 +57,16 @@ final class PermissionGuideTests: XCTestCase {
         let settings = CGRect(x: 0, y: 0, width: 250, height: 944)
         let narrowVisible = CGRect(x: 0, y: 0, width: 600, height: 944)
         let origin = PermissionGuide.origin(card: card, settings: settings, visible: narrowVisible)
-        XCTAssertEqual(origin, CGPoint(x: 12, y: 12))
+        XCTAssertEqual(origin, CGPoint(x: 600 - card.width - 12, y: 12))
+    }
+
+    func testKeepsClearOfASheetsButtonsOnASmallScreen() {
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 743)
+        let sheet = CGRect(x: 287, y: 30, width: 450, height: 420)
+        let steps = CGSize(width: 340, height: 260)
+        let card = CGRect(origin: PermissionGuide.origin(card: steps, settings: sheet, visible: small), size: steps)
+        XCTAssertTrue(card.intersection(sheet).isEmpty)
+        XCTAssertTrue(small.contains(card))
     }
 
     func testConvertsCoreGraphicsBoundsToCocoa() {

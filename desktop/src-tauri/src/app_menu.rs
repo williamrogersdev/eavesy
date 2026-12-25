@@ -214,6 +214,7 @@ pub fn present(app: &AppHandle) {
         let _ = crate::panel::hide(app);
     }
     KEEP_FOCUS.store(false, std::sync::atomic::Ordering::SeqCst);
+    ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     imp::activate_app();
 }
 
@@ -229,18 +230,59 @@ pub fn activate() {
 
 /// [`activate`], for the reply card itself. Main thread only.
 pub fn activate_for_card() {
+    ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     imp::remember_frontmost();
     imp::activate_app();
 }
 
 /// Hands focus back to the app that was in front before [`activate`], if Eavesy is still the
 /// active app (when the user clicked another app, that app is already in front). Main thread only.
-pub fn return_focus() {
+pub fn return_focus(app: &AppHandle) {
     // You may have gone straight to the reply card, which hands focus back itself.
     if KEEP_FOCUS.load(std::sync::atomic::Ordering::SeqCst) || crate::agents::card::has_keys() {
         return;
     }
-    imp::return_focus();
+    if let Some(pid) = imp::return_focus() {
+        make_sure(app, pid);
+    }
+}
+
+/// Counts [`activate`]s, so a hand-back knows when Eavesy was asked for again.
+static ACTIVATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long after a hand-back to look whether macOS did it.
+const RETURN_CHECKS_MS: [u64; 3] = [120, 250, 500];
+
+/// macOS may ignore a request to bring an app forward, as it once did for every button pressed
+/// after typing in the reply card. Eavesy was then in front with none of its windows holding the
+/// keyboard, and typing went nowhere. Asks again while that is so.
+fn make_sure(app: &AppHandle, pid: i32) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let asked = ACTIVATIONS.load(SeqCst);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for wait in RETURN_CHECKS_MS {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let (done, answer) = std::sync::mpsc::channel();
+            let main = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let stuck = ACTIVATIONS.load(SeqCst) == asked && imp::is_active() && !holds_keyboard(&main);
+                if stuck {
+                    tracing::warn!("macOS left Eavesy in front; asking for the app before it again");
+                    imp::bring_forward(pid);
+                }
+                let _ = done.send(stuck);
+            });
+            if !answer.recv().unwrap_or(false) {
+                return;
+            }
+        }
+    });
+}
+
+/// Whether one of Eavesy's windows has the keyboard.
+fn holds_keyboard(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.webview_windows().values().any(|window| window.is_focused().unwrap_or(false))
 }
 
 /// The app in front right now (pid and name), unless it is Eavesy.
@@ -340,11 +382,17 @@ mod imp {
         }
     }
 
-    pub fn return_focus() {
+    /// The app asked to come forward, if there was one to ask.
+    pub fn return_focus() -> Option<i32> {
         let pid = PREVIOUS.swap(0, Ordering::SeqCst);
         if pid <= 0 || !is_active() {
-            return;
+            return None;
         }
+        bring_forward(pid);
+        Some(pid)
+    }
+
+    pub fn bring_forward(pid: i32) {
         unsafe {
             let previous: id =
                 msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
@@ -411,7 +459,10 @@ mod imp {
         crate::linux::windows::eavesy_in_front()
     }
     /// The window manager hands the keyboard back once Eavesy's window is gone.
-    pub fn return_focus() {}
+    pub fn return_focus() -> Option<i32> {
+        None
+    }
+    pub fn bring_forward(_pid: i32) {}
     pub fn hide_full_screen_item() {}
     pub fn order_front_about_panel(_version: &str) {}
 }
@@ -426,7 +477,10 @@ mod imp {
     pub fn is_active() -> bool {
         false
     }
-    pub fn return_focus() {}
+    pub fn return_focus() -> Option<i32> {
+        None
+    }
+    pub fn bring_forward(_pid: i32) {}
     pub fn hide_full_screen_item() {}
     pub fn order_front_about_panel(_version: &str) {}
 }

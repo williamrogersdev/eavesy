@@ -248,6 +248,9 @@ fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
     crate::frame::restore(app, window, area, (x, y, SIZE.0, SIZE.1));
 }
 
+/// Whether you were in one of Eavesy's own windows when search opened.
+static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
@@ -255,6 +258,7 @@ fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let was_visible = is_visible(app);
     if !was_visible {
         place(app, &window);
+        FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
     }
     imp::show(app, &window);
     crate::app_menu::activate();
@@ -267,9 +271,16 @@ fn hide_on_main(app: &AppHandle, restore_focus: bool) {
         return;
     }
     crate::frame::remember(app, LABEL);
+    let returns = restore_focus
+        && !crate::clipboard::is_visible(app)
+        && !crate::panel::keeps_keyboard(app, FROM_EAVESY.load(std::sync::atomic::Ordering::SeqCst));
+    #[cfg(target_os = "macos")]
+    if returns {
+        crate::key_window::hand_back();
+    }
     imp::hide(app);
-    if restore_focus && !crate::panel::is_visible(app) && !crate::clipboard::is_visible(app) {
-        crate::app_menu::return_focus();
+    if returns {
+        crate::app_menu::return_focus(app);
     }
 }
 

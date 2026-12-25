@@ -95,8 +95,8 @@ enum PermissionGuide {
     // MARK: Placement
 
     /// Where the card goes, in Cocoa screen coordinates (origin bottom-left): under the Settings
-    /// window's right edge when there's room, else beside it on the right, else inside its
-    /// bottom-right corner.
+    /// window's right edge when there's room, else beside it on the right, else in the corner of
+    /// the screen where it covers the least of it. The window can be a sheet whose buttons you need.
     static func origin(card: CGSize, settings: CGRect, visible: CGRect, gap: CGFloat = 12) -> CGPoint {
         let alignedRight = min(max(settings.maxX - card.width, visible.minX + gap), visible.maxX - card.width - gap)
         let below = settings.minY - gap - card.height
@@ -107,8 +107,14 @@ enum PermissionGuide {
         if right + card.width <= visible.maxX - gap {
             return CGPoint(x: right, y: max(settings.minY, visible.minY + gap))
         }
-        let insideRight = min(max(settings.maxX - card.width - gap, visible.minX + gap), visible.maxX - card.width - gap)
-        return CGPoint(x: insideRight, y: max(settings.minY + gap, visible.minY + gap))
+        let left = visible.minX + gap, far = max(left, visible.maxX - card.width - gap)
+        let bottom = visible.minY + gap, top = max(bottom, visible.maxY - card.height - gap)
+        let corners = [CGPoint(x: far, y: bottom), CGPoint(x: far, y: top), CGPoint(x: left, y: bottom), CGPoint(x: left, y: top)]
+        func covered(_ corner: CGPoint) -> CGFloat {
+            let shared = CGRect(origin: corner, size: card).intersection(settings)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        return corners.min { covered($0) < covered($1) } ?? corners[0]
     }
 
     /// Converts a CoreGraphics window bound (origin top-left of the main display) to Cocoa.
@@ -152,6 +158,7 @@ private final class GuideController {
     private var content: GuideView?
     private var timer: Timer?
     private var lastSettings: CGRect?
+    private var placed: CGPoint?
     private var seenSettings = false
     private var missingSince: Date?
     private let started = Date()
@@ -213,9 +220,12 @@ private final class GuideController {
         let center = CGPoint(x: settings.midX, y: settings.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? settings
-        let origin = PermissionGuide.origin(card: panel.frame.size, settings: settings, visible: visible)
         let firstShow = !panel.isVisible
-        panel.setFrameOrigin(origin)
+        // Once you've dragged the card somewhere, it stays there.
+        if placed == nil || panel.frame.origin == placed {
+            panel.setFrameOrigin(PermissionGuide.origin(card: panel.frame.size, settings: settings, visible: visible))
+            placed = panel.frame.origin
+        }
         if firstShow {
             panel.alphaValue = 0
             panel.orderFrontRegardless()
@@ -294,7 +304,10 @@ private final class GuideView: NSVisualEffectView {
         hint.isHidden = !byDrag
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
-        for label in [title, detail, hint] { label.preferredMaxLayoutWidth = 260 }
+        for label in [title, detail, hint] {
+            label.preferredMaxLayoutWidth = 260
+            label.isSelectable = false // A press on the words moves the card.
+        }
 
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
                              target: nil, action: nil)
@@ -363,6 +376,8 @@ private final class GuideView: NSVisualEffectView {
     }
 
     override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
