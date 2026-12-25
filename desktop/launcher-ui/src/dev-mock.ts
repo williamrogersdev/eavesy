@@ -269,7 +269,7 @@ export function installDevMock(): void {
   if (params.has('setup')) installSetupMock(results);
   const listeners = new Map<string, Handler[]>();
   const emit = (event: string, payload: unknown = null) => listeners.get(event)?.forEach((handler) => handler({ payload }));
-  const hotkeys = mockHotkeys(settings, params.get('fn') === 'ready');
+  const hotkeys = { ...mockHotkeys(settings, params.get('fn') === 'ready'), ...mockAgentSetup() };
   (window as unknown as { __evMock: unknown }).__evMock = { reviewVoice: (draft: unknown) => emit('launcher:screen-context', draft), fnTap: () => emit('hotkeys:fn-tap'), refreshHistory: () => emit('recordings:updated'), opened: () => emit('launcher:opened'), get copiedText() { return copiedText; } };
   window.__TAURI__ = {
     core: {
@@ -383,6 +383,29 @@ function mockHotkeys(settings: Bindings, fnReady: boolean): Record<string, (args
     machine_open_worktree: () => Promise.resolve(null),
     machine_open_pr: () => Promise.resolve(null),
     machine_clean: ({ worktrees }) => Promise.resolve((worktrees as string[]).map((path) => ({ target: path, ok: true, message: null, restore: `git -C '/Users/w/Developer/eavesy' worktree add '${path}' 'some-branch'` }))),
+  };
+}
+
+/** Settings → Connections: the agents found on this Mac and the switch for them. */
+function mockAgentSetup(): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
+  const info = {
+    running: true, address: '127.0.0.1:47631', url: 'http://127.0.0.1:47631/mock', token: 'mock',
+    workspaceCommand: '/Applications/Eavesy.app/Contents/MacOS/eavesy', workspaceEnabled: false,
+  };
+  const agents = [
+    { id: 'codex', configured: false, ready: false, problem: null },
+    { id: 'claude', configured: true, ready: true, problem: null },
+    { id: 'claude-app', configured: false, ready: false, problem: null },
+  ];
+  return {
+    get_local_mcp_info: () => Promise.resolve({ ...info }),
+    set_workspace_stdio: ({ enabled }) => { info.workspaceEnabled = enabled === true; return Promise.resolve(null); },
+    agent_defaults: ({ action, clients }) => {
+      for (const agent of agents) {
+        if (action !== 'status' && (clients as string[]).includes(agent.id)) agent.configured = agent.ready = action === 'enable';
+      }
+      return Promise.resolve(agents.map((agent) => ({ ...agent })));
+    },
   };
 }
 

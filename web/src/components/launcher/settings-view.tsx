@@ -1161,88 +1161,118 @@ const agentNames: Record<AgentDefault['id'],string> = {
   codex: 'Codex', claude: 'Claude Code', 'claude-app': 'Claude app', gemini: 'Gemini CLI', cursor: 'Cursor', openclaw: 'OpenClaw',
 };
 
-function AgentDefaults({enabled,onChange}:{enabled:boolean; onChange:(value:boolean)=>void}) {
-  const [detected,setDetected] = useState<AgentDefault[]>([]);
-  const [busy,setBusy] = useState(false);
-  const [message,setMessage] = useState('');
-  const [expanded,setExpanded] = useState(false);
-  const run = useCallback(async (action:'status'|'enable'|'remove', clients:string[] = [])=>{
-    setBusy(true);
-    try {
-      const result=await configureAgents(action,clients);
-      setDetected(result);
-      const warning=result.some(item=>item.problem);
-      if(warning)setExpanded(true);
-      if(action==='enable' && !enabled && result.some(item=>clients.includes(item.id) && item.ready)){
-        try {
-          await setWorkspaceStdio(true);
-          onChange(true);
-        } catch {
-          setMessage('Agent files installed. Check Workspace access below and turn it on for local tasks.');
-          return;
-        }
-      }
-      setMessage(warning?'Check the agent settings below.':action==='enable'?clients.every(id=>id==='claude-app')?'Quit and reopen Claude to use it.':'Restart your agent and sign in to the library when prompted.':action==='remove'?'Settings removed. Restart that agent. Revoke its library access separately.':'');
-    } catch {setMessage('Could not finish setup. Refresh and check Workspace access.');}
-    finally {
-      if(action!=='status') {
-        await configureAgents('status',[]).then(setDetected).catch(()=>{});
-      }
-      setBusy(false);
-    }
-  },[enabled,onChange]);
-  useEffect(()=>{
-    let active=true;
-    void configureAgents('status',[]).then(items=>{if(active)setDetected(items);}).catch(()=>{if(active)setMessage('Automatic setup is unavailable in this build.');});
-    return ()=>{active=false;};
-  },[]);
-  const pending=detected.filter(item=>!item.ready&&!item.problem);
-  const names=detected.map(item=>agentNames[item.id]).join(', ');
-  return <>
-    <Row label="Use Eavesy automatically" hint={names ? names+'. Close these clients before setup to avoid concurrent edits. Adds library and background tools, enables Workspace access and installs reusable instructions for your Mac account.' : 'Detect Codex, Claude Code, the Claude app, Gemini CLI, Cursor and OpenClaw settings on this Mac.'}>
-      <div className="flex flex-wrap items-center justify-end gap-1">
-        {pending.length>0 && <Button variant="primary" size="sm" disabled={busy} onClick={()=>void run('enable', pending.map(item=>item.id))}>
-          {pending.length>1?'Enable all':'Enable '+agentNames[pending[0].id]}
-        </Button>}
-        {!!detected.length && <Button size="sm" disabled={busy} onClick={()=>setExpanded(!expanded)}>{expanded?'Hide':'Manage'}</Button>}
-        <Button size="sm" disabled={busy} onClick={()=>void run('status')}>Refresh</Button>
-      </div>
-    </Row>
-    {expanded && detected.map(item=><Row key={item.id} label={agentNames[item.id]} hint={item.problem ?? (item.ready?item.id==='claude-app'?'Setup installed. For notes and memory, add the Eavesy connector in Claude.':'Setup installed. Sign in from the agent for notes and memory.':item.configured?'Setup incomplete':'Available on this Mac')}>
-      <div className="flex items-center gap-1">
-        {!item.ready&&!item.problem&&<Button size="sm" disabled={busy} onClick={()=>void run('enable',[item.id])}>{item.configured?'Repair':'Enable'}</Button>}
-        {item.configured&&<Button size="sm" disabled={busy} onClick={()=>void run('remove',[item.id])}>Remove</Button>}
-      </div>
-    </Row>)}
-    {message&&<p role="status" className="ev-set-hint">{message}</p>}
-    <Row label="Notes and shared memory" hint="Choose when each connected agent recalls context or saves decisions. Review recent tool calls and connect ChatGPT.">
-      <Button variant="outline" size="sm" onClick={()=>void openWebApp('/integrations')}>Manage memory</Button>
-    </Row>
-  </>;
+/** Where an agent's setup stands, in a word or two, and what its button does. */
+function agentState(agent: AgentDefault, allowed: boolean): { hint: string; action: 'enable' | 'remove' | null; label: string } {
+  if (agent.problem) return { hint: agent.problem, action: agent.configured ? 'remove' : null, label: 'Remove' };
+  if (agent.ready) {
+    // One set up by hand is ready without being Eavesy's to remove.
+    return { hint: allowed ? 'Ready' : 'Added, but Workspace access is off', action: agent.configured ? 'remove' : null, label: 'Remove' };
+  }
+  return agent.configured ? { hint: 'Needs a repair', action: 'enable', label: 'Repair' } : { hint: 'Not set up', action: 'enable', label: 'Set up' };
 }
 
-function WorkspaceAccess({ command, enabled, onChange }: {
-  command: string;
-  enabled: boolean;
-  onChange: (enabled: boolean) => void;
-}) {
-  const [client, setClient] = useState<WorkspaceClient>('claude');
+/** The agents found on this Mac, one row each, and what they need to work with Eavesy. */
+function AgentSetup({ active, allowed, onAllowed }: { active: boolean; allowed: boolean; onAllowed: (allowed: boolean) => void }) {
+  const [agents, setAgents] = useState<AgentDefault[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<WorkspaceClient | null>(null);
-  const [error, setError] = useState('');
-  const change = async (next: boolean) => {
+  const [message, setMessage] = useState('');
+  const [turnOnError, setTurnOnError] = useState('');
+
+  // Setup can change outside Eavesy, so it's read again each time you come back.
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    const read = () => void configureAgents('status', [])
+      .then((found) => { if (live) setAgents(found); })
+      .catch(() => { if (live) setMessage('Couldn’t look for agents. Reopen Settings to try again.'); });
+    read();
+    window.addEventListener('focus', read);
+    return () => { live = false; window.removeEventListener('focus', read); };
+  }, [active]);
+
+  const run = async (action: 'enable' | 'remove', ids: AgentDefault['id'][]) => {
     setBusy(true);
-    setError('');
-    setCopied(null);
+    setMessage('');
     try {
-      await setWorkspaceStdio(next);
-      onChange(next);
+      const result = await configureAgents(action, ids);
+      setAgents(result);
+      const done = result.filter((agent) => ids.includes(agent.id) && !agent.problem);
+      if (action === 'enable' && done.length && !allowed) {
+        await setWorkspaceStdio(true);
+        onAllowed(true);
+      }
+      const names = new Intl.ListFormat('en').format(done.map((agent) => (agent.id === 'claude-app' ? 'the Claude app' : agentNames[agent.id])));
+      if (names && action === 'remove') setMessage(`Removed from ${names}. Restart it to finish.`);
+      else if (names) {
+        // Claude's app reaches your notes through its own connector instead.
+        const signIn = done.some((agent) => agent.id !== 'claude-app') ? ' Sign in when it asks, so it can use your notes.' : '';
+        setMessage(`Quit and reopen ${names}.${signIn}`);
+      }
     } catch {
-      setError('Couldn’t save workspace access. Try the switch again.');
+      setMessage(action === 'enable' ? 'Setup didn’t finish. Try again.' : 'Couldn’t remove it. Try again.');
+      await configureAgents('status', []).then(setAgents).catch(() => {});
     } finally {
       setBusy(false);
     }
   };
+
+  const turnOn = async () => {
+    setBusy(true);
+    setTurnOnError('');
+    setMessage('');
+    try {
+      await setWorkspaceStdio(true);
+      onAllowed(true);
+    } catch {
+      setTurnOnError('Couldn’t turn on workspace access. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pending = (agents ?? []).filter((agent) => !agent.ready && !agent.problem);
+  // Set up, yet nothing they ask for would get through.
+  const blocked = !allowed && !pending.length && !!agents?.some((agent) => agent.ready);
+  const about = agents?.length === 0
+    ? 'No agents found on this Mac. Eavesy works with Claude, Codex, Gemini CLI, Cursor and OpenClaw.'
+    : blocked
+      ? 'Workspace access is off, so they can’t ask for a browser or your apps.'
+      : pending.length
+        ? 'They get a browser, your apps and your notes. Quit an agent before you set it up.'
+        : 'They get a browser, your apps and your notes, and ask you first.';
+  return (
+    <>
+      <Row
+        label="Use Eavesy in your agents"
+        hint={<span role="status">{(blocked ? turnOnError : message) || about}</span>}
+      >
+        {pending.length > 1 && (
+          <Button variant="primary" size="sm" disabled={busy} onClick={() => void run('enable', pending.map((agent) => agent.id))}>Set up all</Button>
+        )}
+        {blocked && <Button variant="primary" size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on</Button>}
+      </Row>
+      {agents?.map((agent) => {
+        const { hint, action, label } = agentState(agent, allowed);
+        return (
+          <Row key={agent.id} label={agentNames[agent.id]} hint={hint}>
+            {action && (
+              <Button variant={action === 'remove' ? 'ghost' : pending.length > 1 ? 'outline' : 'primary'} size="sm" disabled={busy}
+                aria-label={`${label} ${agentNames[agent.id]}`} onClick={() => void run(action, [agent.id])}>
+                {label}
+              </Button>
+            )}
+          </Row>
+        );
+      })}
+    </>
+  );
+}
+
+/** Copies a setup for an agent Eavesy can't set up itself. */
+function ManualSetup({ command }: { command: string }) {
+  const [client, setClient] = useState<WorkspaceClient>('claude');
+  const [copied, setCopied] = useState<WorkspaceClient | null>(null);
+  const [error, setError] = useState('');
   const copy = async () => {
     setError('');
     let config: string;
@@ -1261,21 +1291,40 @@ function WorkspaceAccess({ command, enabled, onChange }: {
     }
   };
   return (
-    <Section title="Agent workspaces">
-      <AgentDefaults enabled={enabled} onChange={onChange} />
-      <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
-        hint="Local apps under your Mac account can propose browser and virtual Mac tasks, ask to use one of your apps, check progress and request a stop. You decide on each one." />
-      {enabled && (
-        <Row label="Manual setup" hint={workspaceDestinations[client] + ' Keep Eavesy open.'}>
-          <div className="flex items-center gap-2">
-            <Select label="Agent" value={client} onChange={setClient}
-              options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }, { value: 'cursor', label: 'Cursor' }, { value: 'openclaw', label: 'OpenClaw' }]} />
-            <Button variant="outline" size="sm" onClick={() => void copy()}>{copied === client ? 'Copied' : 'Copy setup'}</Button>
-          </div>
-        </Row>
-      )}
+    <>
+      <Row label="Set up by hand" hint={workspaceDestinations[client]}>
+        <div className="flex items-center gap-2">
+          <Select label="Agent" value={client} onChange={setClient}
+            options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini CLI' }, { value: 'cursor', label: 'Cursor' }, { value: 'openclaw', label: 'OpenClaw' }]} />
+          <Button variant="outline" size="sm" onClick={() => void copy()}>{copied === client ? 'Copied' : 'Copy setup'}</Button>
+        </div>
+      </Row>
       {error && <p role="alert" className="ev-set-hint">{error}</p>}
-    </Section>
+    </>
+  );
+}
+
+function WorkspaceAccess({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const change = async (next: boolean) => {
+    setBusy(true);
+    setError('');
+    try {
+      await setWorkspaceStdio(next);
+      onChange(next);
+    } catch {
+      setError('Couldn’t save workspace access. Try the switch again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Switch label="Workspace access" checked={enabled} disabled={busy} onCheckedChange={(next) => void change(next)}
+        hint="Lets agents on this Mac ask for a browser, a virtual Mac or one of your apps." />
+      {error && <p role="alert" className="ev-set-hint">{error}</p>}
+    </>
   );
 }
 
@@ -1325,40 +1374,48 @@ function LocalMcpCard({ active }: { active: boolean }) {
 
   const failed = loaded && (!info || !info.running);
 
+  const setAllowed = (workspaceEnabled: boolean) => setInfo((prev) => prev && { ...prev, workspaceEnabled });
+  const allowed = !!info?.workspaceEnabled;
   return (
-    <>
-    {info?.workspaceCommand && (
-      <WorkspaceAccess command={info.workspaceCommand} enabled={!!info.workspaceEnabled}
-        onChange={(workspaceEnabled) => setInfo((prev) => prev && { ...prev, workspaceEnabled })} />
-    )}
-    <Section title="Local Spotlight MCP">
-      <Row
-        label={
-          info?.running
-            ? `Running on ${info.address}`
-            : failed
-              ? 'Local MCP server not running'
-              : 'Starting local MCP server…'
-        }
-        hint="This separate connection can search files and recordings, open apps and request tasks. The URL and JSON include a private token."
-      >
-        <div className="flex items-center gap-2">
-          <StatusDisc status={info?.running ? 'granted' : 'pending'} />
-          {failed ? (
-            <Button variant="outline" size="sm" onClick={refresh}>Retry</Button>
-          ) : (
+    <Section title="Agents on this Mac">
+      {info?.workspaceCommand && (
+        <>
+          <AgentSetup active={active} allowed={allowed} onAllowed={setAllowed} />
+          <Row label="Memory" hint="Choose when each agent looks things up or saves a note.">
+            <Button variant="outline" size="sm" onClick={() => void openWebApp('/integrations')}>Manage</Button>
+          </Row>
+        </>
+      )}
+      <details className="ev-conn-about">
+        <summary>Advanced</summary>
+        <div className="ev-set-body">
+          {info?.workspaceCommand && (
             <>
-              <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
-                {copied === 'url' ? 'Copied URL' : 'Copy URL'}
-              </Button>
-              <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
-                {copied === 'json' ? 'Copied JSON' : 'Copy MCP JSON'}
-              </Button>
+              <WorkspaceAccess enabled={allowed} onChange={setAllowed} />
+              {allowed && <ManualSetup command={info.workspaceCommand} />}
             </>
           )}
+          <Row
+            label="Local MCP server"
+            hint={failed ? 'Not running.' : info?.running ? `On ${info.address}. It can also search your files and open apps, so keep its private token to yourself.` : 'Starting.'}
+          >
+            <div className="flex items-center gap-2">
+              {failed ? (
+                <Button variant="outline" size="sm" onClick={refresh}>Retry</Button>
+              ) : (
+                <>
+                  <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('url')}>
+                    {copied === 'url' ? 'Copied' : 'Copy URL'}
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={!info} onClick={() => copy('json')}>
+                    {copied === 'json' ? 'Copied' : 'Copy setup'}
+                  </Button>
+                </>
+              )}
+            </div>
+          </Row>
         </div>
-      </Row>
+      </details>
     </Section>
-    </>
   );
 }
