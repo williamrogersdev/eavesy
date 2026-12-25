@@ -122,6 +122,15 @@ jobs:
           cd ../mcp
           bun install --frozen-lockfile
 
+      - name: Write placeholder env for the build
+        # Same values as ci.yml. This build is only checked, never deployed;
+        # deploy.yml writes the real ones.
+        run: |
+          {
+            echo "VITE_CLERK_PUBLISHABLE_KEY=pk_test_cGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA"
+            echo "VITE_APP_URL=https://eavesy.com"
+          } > web/.env.production
+
       - name: Verify web and Worker code
         run: |
           cd web
