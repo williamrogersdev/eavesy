@@ -1,50 +1,115 @@
 //! Adds Eavesy's hooks to Claude Code's user settings (`~/.claude/settings.json`)
-//! when you turn on talking with your sessions, and takes them out when you
-//! turn it off. Your other settings and hooks are left as they are. The hook
-//! command points at this app, so it's rewritten when the app moves.
+//! and to Codex's hooks file (`~/.codex/hooks.json`), which share a format, when
+//! you turn on talking with your sessions, and takes them out when you turn it
+//! off. Your other settings and hooks are left as they are. The hook command
+//! points at this app, so it's rewritten when the app moves.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use super::protocol::Agent;
+
 /// Every hook command Eavesy writes has this in it, which is how it finds its own.
 const MARK: &str = "--agent-hook";
-const EVENTS: [(&str, &str); 7] = [
-    ("Stop", "stop"),
-    ("Notification", "notification"),
-    ("UserPromptSubmit", "prompt"),
-    // Runs beside Claude's own prompt, so waiting here never holds Claude up.
-    ("PermissionRequest", "permission"),
-    // Only to take a request off the card once you've answered it in Claude.
-    ("PostToolUse", "tool_done"),
-    ("PostToolUseFailure", "tool_done"),
-    ("SessionEnd", "end"),
-];
-/// Seconds Claude Code waits for a hook that doesn't hold.
+/// The hooks one agent gets.
+pub struct Hooks {
+    agent: Agent,
+    /// Its name for each event, and Eavesy's.
+    events: &'static [(&'static str, &'static str)],
+}
+
+pub const CLAUDE: Hooks = Hooks {
+    agent: Agent::Claude,
+    events: &[
+        ("Stop", "stop"),
+        ("Notification", "notification"),
+        ("UserPromptSubmit", "prompt"),
+        // Runs beside Claude's own prompt, so waiting here never holds Claude up.
+        ("PermissionRequest", "permission"),
+        // Only to take a request off the card once you've answered it in Claude.
+        ("PostToolUse", "tool_done"),
+        ("PostToolUseFailure", "tool_done"),
+        ("SessionEnd", "end"),
+    ],
+};
+/// Codex skips a hook until you trust it, and asks again whenever the hook or
+/// its place in the file changes, so nothing here depends on a setting.
+pub const CODEX: Hooks = Hooks {
+    agent: Agent::Codex,
+    events: &[
+        ("Stop", "stop"),
+        ("UserPromptSubmit", "prompt"),
+        // Runs before Codex's own prompt, which waits for it (mod.rs `CODEX_HOLD`).
+        ("PermissionRequest", "permission"),
+        ("PostToolUse", "tool_done"),
+        // You pressed Esc: whatever it was asking is over. Codex 0.180.0 sends
+        // `"hook_event_name":"Interrupt"` then.
+        ("Interrupt", "end"),
+        ("SessionEnd", "end"),
+    ],
+};
+
+impl Hooks {
+    fn entry(&self, exe: &str, event: &str, hold_secs: u32) -> Value {
+        let mut hook = json!({ "type": "command", "command": command(exe, event) });
+        match self.agent {
+            Agent::Claude => {
+                hook["timeout"] = json!(match event {
+                    "stop" => u64::from(hold_secs) + 30,
+                    "permission" => super::REQUEST_HOLD.as_secs() + 30,
+                    _ => QUICK_TIMEOUT,
+                });
+            }
+            Agent::Codex => {
+                hook["command"] = json!(format!("{} codex", command(exe, event)));
+                hook["timeout"] = json!(match event {
+                    "stop" | "permission" => super::CODEX_HOLD.as_secs() + 30,
+                    // The most Codex gives its own closing hooks.
+                    "end" => 3,
+                    _ => QUICK_TIMEOUT,
+                });
+                match event {
+                    "stop" => hook["statusMessage"] = json!("Eavesy can send your reply (Esc to go on here)"),
+                    "permission" => hook["statusMessage"] = json!(format!("Answer in Eavesy, or here in {} seconds", super::CODEX_HOLD.as_secs())),
+                    _ => {}
+                }
+            }
+        }
+        json!({ "hooks": [hook] })
+    }
+}
+
+/// Seconds an agent waits for a hook that doesn't hold.
 const QUICK_TIMEOUT: u64 = 5;
 
 pub fn settings_file() -> Option<PathBuf> {
     Some(dirs::home_dir()?.join(".claude").join("settings.json"))
 }
 
-/// Writes the hooks for `exe`, with the Stop hook allowed to wait `hold_secs`.
-pub fn install(file: &Path, exe: &Path, hold_secs: u32) -> Result<(), String> {
-    update(file, |current| with_hooks(current, &exe.to_string_lossy(), hold_secs))
+/// The hooks file Codex reads beside its `config.toml`.
+pub fn codex_file() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".codex").join("hooks.json"))
 }
 
-pub fn uninstall(file: &Path) -> Result<(), String> {
+/// Writes the hooks for `exe`, with the Stop hook allowed to wait `hold_secs`.
+pub fn install(hooks: &Hooks, file: &Path, exe: &Path, hold_secs: u32) -> Result<(), String> {
+    update(hooks, file, |current| with_hooks(hooks, current, &exe.to_string_lossy(), hold_secs))
+}
+
+pub fn uninstall(hooks: &Hooks, file: &Path) -> Result<(), String> {
     if !file.exists() {
         return Ok(());
     }
-    update(file, without_hooks)
+    update(hooks, file, |current| without_hooks(hooks, current))
 }
 
 /// Reads, changes and writes the file. If Claude Code wrote it in the
 /// meantime, the change is made again on top of its version instead.
-fn update(file: &Path, change: impl Fn(Value) -> Value) -> Result<(), String> {
+fn update(hooks: &Hooks, file: &Path, change: impl Fn(Value) -> Value) -> Result<(), String> {
     for _ in 0..3 {
         let current = read(file)?;
-        check_shape(file, &current)?;
+        check_shape(hooks, file, &current)?;
         let next = change(current.clone());
         if next == current || write(file, &current, &next)? {
             return Ok(());
@@ -55,22 +120,22 @@ fn update(file: &Path, change: impl Fn(Value) -> Value) -> Result<(), String> {
 
 /// Whether the file already has Eavesy's hooks for exactly this app and hold.
 #[cfg(test)]
-fn installed(file: &Path, exe: &Path, hold_secs: u32) -> bool {
-    read(file).map(|current| with_hooks(current.clone(), &exe.to_string_lossy(), hold_secs) == current).unwrap_or(false)
+fn installed(hooks: &Hooks, file: &Path, exe: &Path, hold_secs: u32) -> bool {
+    read(file).map(|current| with_hooks(hooks, current.clone(), &exe.to_string_lossy(), hold_secs) == current).unwrap_or(false)
 }
 
 /// Settings that aren't an object, or whose `hooks` isn't one, are left alone
 /// rather than replaced: Eavesy only rewrites a file it understands.
-fn check_shape(file: &Path, settings: &Value) -> Result<(), String> {
+fn check_shape(wanted: &Hooks, file: &Path, settings: &Value) -> Result<(), String> {
     let hooks_ok = match settings.get("hooks") {
         None => true,
-        Some(Value::Object(hooks)) => EVENTS.iter().all(|(name, _)| hooks.get(*name).is_none_or(Value::is_array)),
+        Some(Value::Object(hooks)) => wanted.events.iter().all(|(name, _)| hooks.get(*name).is_none_or(Value::is_array)),
         Some(_) => false,
     };
     if settings.is_object() && hooks_ok {
         Ok(())
     } else {
-        Err(format!("{} isn't laid out the way Claude Code expects, so Eavesy left it alone.", file.display()))
+        Err(format!("{} isn't laid out the way hooks should be, so Eavesy left it alone.", file.display()))
     }
 }
 
@@ -78,22 +143,20 @@ fn command(exe: &str, event: &str) -> String {
     format!("'{}' {MARK} {event}", exe.replace('\'', r"'\''"))
 }
 
-pub fn with_hooks(settings: Value, exe: &str, hold_secs: u32) -> Value {
-    let mut settings = without_hooks(settings);
+pub fn with_hooks(wanted: &Hooks, settings: Value, exe: &str, hold_secs: u32) -> Value {
+    if up_to_date(wanted, &settings, exe, hold_secs) {
+        return settings;
+    }
+    let mut settings = without_hooks(wanted, settings);
     let root = settings.as_object_mut().expect("without_hooks returns an object");
     let hooks = root.entry("hooks").or_insert_with(|| json!({}));
     if !hooks.is_object() {
         *hooks = json!({});
     }
     let hooks = hooks.as_object_mut().expect("just made an object");
-    for (name, event) in EVENTS {
-        let timeout = match event {
-            "stop" => u64::from(hold_secs) + 30,
-            "permission" => super::REQUEST_HOLD.as_secs() + 30,
-            _ => QUICK_TIMEOUT,
-        };
-        let entry = json!({ "hooks": [{ "type": "command", "command": command(exe, event), "timeout": timeout }] });
-        match hooks.entry(name).or_insert_with(|| json!([])) {
+    for (name, event) in wanted.events {
+        let entry = wanted.entry(exe, event, hold_secs);
+        match hooks.entry(*name).or_insert_with(|| json!([])) {
             Value::Array(list) => list.push(entry),
             other => *other = json!([entry]),
         }
@@ -101,15 +164,26 @@ pub fn with_hooks(settings: Value, exe: &str, hold_secs: u32) -> Value {
     settings
 }
 
-pub fn without_hooks(settings: Value) -> Value {
+/// Whether every hook is already there once, as it should be. They're then
+/// left where they are, along with anything you put beside them: moving one
+/// makes Codex ask you to trust it, and yours around it, again.
+fn up_to_date(wanted: &Hooks, settings: &Value, exe: &str, hold_secs: u32) -> bool {
+    wanted.events.iter().all(|(name, event)| {
+        let entries = settings["hooks"][*name].as_array().into_iter().flatten();
+        let ours: Vec<&Value> = entries.filter_map(|entry| entry["hooks"].as_array()).flatten().filter(|hook| is_ours(hook)).collect();
+        matches!(ours.as_slice(), [one] if **one == wanted.entry(exe, event, hold_secs)["hooks"][0])
+    })
+}
+
+pub fn without_hooks(wanted: &Hooks, settings: Value) -> Value {
     let mut root = match settings {
         Value::Object(map) => map,
         _ => Map::new(),
     };
     if let Some(Value::Object(hooks)) = root.get_mut("hooks") {
         let mut touched = false;
-        for (name, _) in EVENTS {
-            let Some(Value::Array(list)) = hooks.get_mut(name) else { continue };
+        for (name, _) in wanted.events {
+            let Some(Value::Array(list)) = hooks.get_mut(*name) else { continue };
             let before = list.len();
             // Only entries that held one of Eavesy's hooks are pruned; yours stay as they are.
             list.retain_mut(|entry| {
@@ -120,7 +194,7 @@ pub fn without_hooks(settings: Value) -> Value {
             });
             if list.is_empty() && before > 0 {
                 touched = true;
-                hooks.remove(name);
+                hooks.remove(*name);
             }
         }
         if hooks.is_empty() && touched {
@@ -183,7 +257,7 @@ mod tests {
             "model": "opus",
             "hooks": { "Stop": [{ "matcher": "", "hooks": [{ "type": "command", "command": "afplay done.aiff" }] }] }
         });
-        let out = with_hooks(mine, EXE, 300);
+        let out = with_hooks(&CLAUDE, mine, EXE, 300);
         assert_eq!(out["model"], "opus");
         let stop = out["hooks"]["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 2);
@@ -195,8 +269,8 @@ mod tests {
 
     #[test]
     fn installing_twice_or_from_a_moved_app_leaves_one_copy() {
-        let once = with_hooks(json!({}), "/old/eavesy", 300);
-        let twice = with_hooks(once, EXE, 120);
+        let once = with_hooks(&CLAUDE, json!({}), "/old/eavesy", 300);
+        let twice = with_hooks(&CLAUDE, once, EXE, 120);
         let stop = twice["hooks"]["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 1);
         assert_eq!(stop[0]["hooks"][0]["command"], format!("'{EXE}' --agent-hook stop"));
@@ -206,16 +280,16 @@ mod tests {
     #[test]
     fn uninstalling_takes_out_only_eavesy() {
         let mine = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "afplay done.aiff" }] }] }, "env": {} });
-        let back = without_hooks(with_hooks(mine.clone(), EXE, 300));
+        let back = without_hooks(&CLAUDE, with_hooks(&CLAUDE, mine.clone(), EXE, 300));
         assert_eq!(back, mine);
-        assert_eq!(without_hooks(with_hooks(json!({}), EXE, 300)), json!({}));
+        assert_eq!(without_hooks(&CLAUDE, with_hooks(&CLAUDE, json!({}), EXE, 300)), json!({}));
     }
 
     #[test]
     fn your_empty_entries_are_left_alone() {
         let mine = json!({ "hooks": { "Stop": [{ "matcher": "x", "hooks": [] }], "PreToolUse": [] } });
-        assert_eq!(without_hooks(with_hooks(mine.clone(), EXE, 300)), mine);
-        assert_eq!(without_hooks(json!({ "hooks": {} })), json!({ "hooks": {} }));
+        assert_eq!(without_hooks(&CLAUDE, with_hooks(&CLAUDE, mine.clone(), EXE, 300)), mine);
+        assert_eq!(without_hooks(&CLAUDE, json!({ "hooks": {} })), json!({ "hooks": {} }));
     }
 
     #[test]
@@ -225,11 +299,30 @@ mod tests {
         for odd in [r#"[1, 2]"#, r#"{"hooks": "none"}"#, r#"{"hooks": {"Stop": "afplay"}}"#] {
             let file = dir.join("settings.json");
             std::fs::write(&file, odd).unwrap();
-            assert!(install(&file, Path::new(EXE), 300).is_err());
-            assert!(uninstall(&file).is_err());
+            assert!(install(&CLAUDE, &file, Path::new(EXE), 300).is_err());
+            assert!(uninstall(&CLAUDE, &file).is_err());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), odd);
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn codex_hooks_stay_put_once_trusted() {
+        let mine = json!({ "hooks": { "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "mine.sh" }] }] } });
+        let mut out = with_hooks(&CODEX, mine.clone(), EXE, 300);
+        let hook = out["hooks"]["PermissionRequest"][1]["hooks"][0].clone();
+        assert_eq!(hook["command"], format!("'{EXE}' --agent-hook permission codex"));
+        assert_eq!(hook["timeout"], 90);
+        assert!(out["hooks"].get("Notification").is_none());
+        assert_eq!(out["hooks"]["Interrupt"][0]["hooks"][0]["timeout"], 3);
+        assert_eq!(without_hooks(&CODEX, out.clone()), mine);
+        // You add one after it, and pick another hold in Eavesy: nothing moves.
+        out["hooks"]["PermissionRequest"].as_array_mut().unwrap().push(json!({ "hooks": [{ "type": "command", "command": "later.sh" }] }));
+        assert_eq!(with_hooks(&CODEX, out.clone(), EXE, 60), out);
+        assert_ne!(with_hooks(&CODEX, out.clone(), "/moved/eavesy", 60), out);
+        // Nor when you put one of yours in Eavesy's own entry.
+        out["hooks"]["Stop"][0]["hooks"].as_array_mut().unwrap().push(json!({ "type": "command", "command": "beside.sh" }));
+        assert_eq!(with_hooks(&CODEX, out.clone(), EXE, 60), out);
     }
 
     #[test]
@@ -240,9 +333,9 @@ mod tests {
         let link = dir.join("settings.json");
         std::fs::write(&target, "{}").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        install(&link, Path::new(EXE), 300).unwrap();
+        install(&CLAUDE, &link, Path::new(EXE), 300).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-        assert!(installed(&target, Path::new(EXE), 300));
+        assert!(installed(&CLAUDE, &target, Path::new(EXE), 300));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -267,13 +360,13 @@ mod tests {
     fn the_file_round_trips_and_bad_json_is_left_alone() {
         let dir = std::env::temp_dir().join(format!("eavesy-install-{}", uuid::Uuid::new_v4().simple()));
         let file = dir.join("settings.json");
-        install(&file, Path::new(EXE), 300).unwrap();
-        assert!(installed(&file, Path::new(EXE), 300));
-        assert!(!installed(&file, Path::new(EXE), 60));
-        uninstall(&file).unwrap();
+        install(&CLAUDE, &file, Path::new(EXE), 300).unwrap();
+        assert!(installed(&CLAUDE, &file, Path::new(EXE), 300));
+        assert!(!installed(&CLAUDE, &file, Path::new(EXE), 60));
+        uninstall(&CLAUDE, &file).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "{}");
         std::fs::write(&file, "{ not json").unwrap();
-        assert!(install(&file, Path::new(EXE), 300).is_err());
+        assert!(install(&CLAUDE, &file, Path::new(EXE), 300).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(dir);
     }

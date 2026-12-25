@@ -1,4 +1,4 @@
-//! `Eavesy --agent-hook <event>`: the command Claude Code
+//! `Eavesy --agent-hook <event> [codex]`: the command Claude Code
 //! runs for its hooks. It runs before Tauri starts (no window, no telemetry,
 //! no single-instance check), hands the event to the running app over the
 //! agents socket, and for a held stop or a request waits for your answer.
@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::protocol::{self, Answer, Event, HookMessage};
+use super::protocol::{self, Agent, Answer, Event, HookMessage};
 use super::request;
 
 const CONNECT_BUDGET: Duration = Duration::from_millis(250);
@@ -41,22 +41,29 @@ pub fn maybe_run() -> bool {
         Some("end") => Event::End,
         _ => return true,
     };
+    let agent = if args.get(at + 2).map(String::as_str) == Some("codex") { Agent::Codex } else { Agent::Claude };
     let mut input = Vec::new();
     let _ = std::io::stdin().take(protocol::MAX_LINE as u64).read_to_end(&mut input);
     let Some(socket) = super::socket_path() else { return true };
     let env = |key: &str| std::env::var(key).ok();
     let attended = env("EAVESY_NO_HOLD").as_deref() != Some("1")
-        && protocol::attended(env("CLAUDE_CODE_SESSION_ATTENDED").as_deref(), env("CLAUDE_CODE_ENTRYPOINT").as_deref());
+        && match agent {
+            Agent::Claude => protocol::attended(env("CLAUDE_CODE_SESSION_ATTENDED").as_deref(), env("CLAUDE_CODE_ENTRYPOINT").as_deref()),
+            Agent::Codex => codex_attended(&input),
+        };
     // A `claude -p` that a desktop session runs inherits that session's app and id.
-    let host_session_id = if attended { env("CLAUDE_CODE_HOST_SESSION_ID") } else { None };
-    let Some(mut message) = message(event, &input, attended, host_session_id) else {
+    let host_session_id = if attended && agent == Agent::Claude { env("CLAUDE_CODE_HOST_SESSION_ID") } else { None };
+    let Some(mut message) = message(agent, event, &input, attended, host_session_id) else {
         return true;
     };
-    if attended {
+    // Looking for the daemon starts a process, so only for what goes on the card.
+    let known_app = || agent == Agent::Claude || (matches!(event, Event::Stop | Event::Permission) && !in_codex_daemon());
+    if attended && known_app() {
         message.host_app = super::host::from_env(env("__CFBundleIdentifier").as_deref(), env("TERM_PROGRAM").as_deref());
     }
     // Only a held stop is ended by typing in Claude: its own prompt for a request stays open.
-    let transcript = if event == Event::Stop { transcript_path(&input) } else { None };
+    // Codex logs what you type only once the hook ends, so the app holds it more briefly instead.
+    let transcript = if event == Event::Stop && agent == Agent::Claude { transcript_path(&input) } else { None };
     let printed = match deliver(&socket, &message, transcript.as_deref()) {
         Some(Answer::Reply { text }) if event == Event::Stop => Some(protocol::block_output(&text)),
         Some(Answer::Decide { decision }) if event == Event::Permission => serde_json::from_slice(&input).ok().and_then(|input| request::output(&input, &decision)),
@@ -69,7 +76,7 @@ pub fn maybe_run() -> bool {
 }
 
 /// The hook's stdin as the app wants it, or None when it isn't a hook payload.
-pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Option<String>) -> Option<HookMessage> {
+pub fn message(agent: Agent, event: Event, input: &[u8], attended: bool, host_session_id: Option<String>) -> Option<HookMessage> {
     let value: Value = match serde_json::from_slice(input) {
         Ok(value) => value,
         // A tool's output can be past the read cap; what names the call comes before it.
@@ -78,6 +85,10 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
     };
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
     let session_id = text("session_id").filter(|id| !id.is_empty())?;
+    // What a Codex session tells its subagent comes as a prompt in that session, but you typed nothing.
+    if agent == Agent::Codex && event == Event::Prompt && text("agent_id").is_some_and(|id| !id.is_empty()) {
+        return None;
+    }
     let (message, prompt) = match event {
         Event::Stop => (text("last_assistant_message").map(|m| protocol::tail(&m, protocol::MAX_MESSAGE_CHARS)), None),
         Event::Notification => (text("message").map(|m| protocol::head(&m, protocol::MAX_PROMPT_CHARS)), None),
@@ -86,6 +97,7 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
     };
     Some(HookMessage {
         v: protocol::VERSION,
+        agent,
         event,
         session_id,
         cwd: text("cwd"),
@@ -96,7 +108,7 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
         host_session_id: host_session_id.filter(|id| !id.is_empty()),
         host_app: None,
         request: if event == Event::Permission { request::read(&value) } else { None },
-        tool_key: if matches!(event, Event::Permission | Event::ToolDone) { request::key(&value) } else { None },
+        tool_key: if matches!(event, Event::Permission | Event::ToolDone) { request::key(agent, &value) } else { None },
     })
 }
 
@@ -126,6 +138,54 @@ fn transcript_path(input: &[u8]) -> Option<PathBuf> {
     let value: Value = serde_json::from_slice(input).ok()?;
     let path = PathBuf::from(value.get("transcript_path")?.as_str()?);
     path.is_absolute().then_some(path)
+}
+
+/// Codex can run your terminal sessions in one background process. Its hooks
+/// then carry the environment of whichever terminal started that process, so
+/// they can't say which app a session is in.
+fn in_codex_daemon() -> bool {
+    #[cfg(unix)]
+    {
+        let listed = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,command="]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+        listed.is_ok_and(|listed| runs_under(&String::from_utf8_lossy(&listed.stdout), std::os::unix::process::parent_id(), "app-server-daemon"))
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Whether process `pid`, or one it was started from, has `name` in its command.
+/// `listing` has a pid, its parent's pid and its command on each line. All of them
+/// are looked at because some shells stay between Codex and the hook.
+#[cfg(unix)]
+fn runs_under(listing: &str, mut pid: u32, name: &str) -> bool {
+    let mut processes: std::collections::HashMap<u32, (u32, &str)> = listing
+        .lines()
+        .filter_map(|line| {
+            let (id, rest) = line.trim_start().split_once(char::is_whitespace)?;
+            let (parent, command) = rest.trim_start().split_once(char::is_whitespace)?;
+            Some((id.parse().ok()?, (parent.parse().ok()?, command)))
+        })
+        .collect();
+    // Taken out as it goes, so a loop in the list ends.
+    while let Some((parent, command)) = processes.remove(&pid) {
+        if command.contains(name) {
+            return true;
+        }
+        pid = parent;
+    }
+    false
+}
+
+/// Whether someone is at the Codex session this hook's input names.
+fn codex_attended(input: &[u8]) -> bool {
+    transcript_path(input).and_then(|path| first_line(&path)).is_some_and(|line| protocol::codex_attended(&line))
+}
+
+/// A Codex session log's first line, which describes the session.
+fn first_line(path: &Path) -> Option<String> {
+    let mut line = String::new();
+    BufReader::new(std::fs::File::open(path).ok()?).take(protocol::MAX_LINE as u64).read_line(&mut line).ok()?;
+    Some(line)
 }
 
 /// Sends the event, and if the app holds it, waits for your answer. None means
@@ -233,7 +293,7 @@ mod tests {
     const ROOMY: Duration = Duration::from_secs(5);
 
     fn stop_message() -> HookMessage {
-        message(Event::Stop, br#"{"session_id":"s1","cwd":"/tmp/p","last_assistant_message":"Ship it?"}"#, true, None).unwrap()
+        message(Agent::Claude, Event::Stop, br#"{"session_id":"s1","cwd":"/tmp/p","last_assistant_message":"Ship it?"}"#, true, None).unwrap()
     }
 
     fn temp_socket(name: &str) -> std::path::PathBuf {
@@ -250,17 +310,17 @@ mod tests {
         assert_eq!(m.session_id, "s1");
         assert_eq!(m.message.as_deref(), Some("Ship it?"));
         assert!(m.attended);
-        assert!(message(Event::Stop, b"not json", true, None).is_none());
-        assert!(message(Event::Stop, br#"{"session_id":""}"#, true, None).is_none());
-        let prompt = message(Event::Prompt, br#"{"session_id":"s1","prompt":"fix it"}"#, false, Some("local_1".into())).unwrap();
+        assert!(message(Agent::Claude, Event::Stop, b"not json", true, None).is_none());
+        assert!(message(Agent::Claude, Event::Stop, br#"{"session_id":""}"#, true, None).is_none());
+        let prompt = message(Agent::Claude, Event::Prompt, br#"{"session_id":"s1","prompt":"fix it"}"#, false, Some("local_1".into())).unwrap();
         assert_eq!(prompt.prompt.as_deref(), Some("fix it"));
         assert_eq!(prompt.host_session_id.as_deref(), Some("local_1"));
-        let cut = message(Event::ToolDone, br#"{"session_id":"s2","tool_response":"aaaa"#, false, None).unwrap();
+        let cut = message(Agent::Claude, Event::ToolDone, br#"{"session_id":"s2","tool_response":"aaaa"#, false, None).unwrap();
         assert_eq!(cut.session_id, "s2");
         assert_eq!(cut.tool_key, None);
-        let cut = message(Event::ToolDone, br#"{"session_id":"s2","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"aaaa"#, false, None).unwrap();
-        assert_eq!(cut.tool_key, request::key(&serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), "the call is still named");
-        assert!(message(Event::Stop, br#"{"session_id":"s2","last_assistant_message":"aa"#, false, None).is_none());
+        let cut = message(Agent::Claude, Event::ToolDone, br#"{"session_id":"s2","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"aaaa"#, false, None).unwrap();
+        assert_eq!(cut.tool_key, request::key(Agent::Claude, &serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), "the call is still named");
+        assert!(message(Agent::Claude, Event::Stop, br#"{"session_id":"s2","last_assistant_message":"aa"#, false, None).is_none());
     }
 
     #[test]
@@ -313,9 +373,9 @@ mod tests {
     #[test]
     fn a_request_carries_what_it_asks_and_returns_your_decision() {
         let input = request::tests::bash();
-        let asked = message(Event::Permission, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
+        let asked = message(Agent::Claude, Event::Permission, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
         assert_eq!(asked.request.as_ref().unwrap().detail, "npm test");
-        let done = message(Event::ToolDone, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
+        let done = message(Agent::Claude, Event::ToolDone, &serde_json::to_vec(&input).unwrap(), true, None).unwrap();
         assert!(done.tool_key.is_some() && done.tool_key == asked.tool_key && done.request.is_none());
         let path = temp_socket("decide");
         let decision = Answer::Decide { decision: request::Decision::Allow { rule: Some(0) } };
@@ -384,5 +444,47 @@ mod tests {
         assert_eq!(transcript_path(br#"{"transcript_path":"/a/b.jsonl"}"#), Some(PathBuf::from("/a/b.jsonl")));
         assert_eq!(transcript_path(br#"{"transcript_path":"b.jsonl"}"#), None);
         assert_eq!(transcript_path(b"{}"), None);
+    }
+
+    #[test]
+    fn pressing_esc_in_codex_ends_what_it_asked() {
+        // As sent by Codex 0.180.0, to the hook installed for "Interrupt".
+        let esc = br#"{"session_id":"s1","turn_id":"t1","transcript_path":"/tmp/s1.jsonl","cwd":"/tmp/p","hook_event_name":"Interrupt","model":"gpt-5.5","permission_mode":"default"}"#;
+        let ended = message(Agent::Codex, Event::End, esc, true, None).unwrap();
+        assert_eq!((ended.event, ended.session_id.as_str()), (Event::End, "s1"));
+    }
+
+    #[test]
+    fn a_task_for_a_subagent_is_not_something_you_typed() {
+        // As sent by Codex 0.180.0.
+        let task = br#"{"session_id":"s1","agent_id":"a1","agent_type":"default","hook_event_name":"UserPromptSubmit","prompt":"look into it"}"#;
+        assert!(message(Agent::Codex, Event::Prompt, task, true, None).is_none());
+        assert!(message(Agent::Codex, Event::Prompt, br#"{"session_id":"s1","prompt":"hi"}"#, true, None).is_some());
+        assert!(message(Agent::Claude, Event::Prompt, task, true, None).is_some());
+        let asks = br#"{"session_id":"s1","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        assert!(message(Agent::Codex, Event::Permission, asks, true, None).unwrap().request.is_some());
+    }
+
+    #[test]
+    fn a_codex_session_is_attended_by_what_its_log_says() {
+        let log = std::env::temp_dir().join(format!("eavesy-codex-{}.jsonl", uuid::Uuid::new_v4().simple()));
+        let input = serde_json::json!({ "session_id": "s1", "transcript_path": log }).to_string();
+        assert!(!codex_attended(input.as_bytes()), "no log yet");
+        std::fs::write(&log, "{\"payload\":{\"source\":\"cli\"}}\n{\"payload\":{\"source\":\"exec\"}}\n").unwrap();
+        assert!(codex_attended(input.as_bytes()));
+        std::fs::write(&log, "{\"payload\":{\"source\":\"exec\"}}\n").unwrap();
+        assert!(!codex_attended(input.as_bytes()));
+        assert!(!codex_attended(br#"{"session_id":"s1"}"#), "no log named");
+        let _ = std::fs::remove_file(log);
+    }
+
+    #[test]
+    fn the_codex_daemon_is_found_past_a_shell() {
+        let listing = "    1     0 /sbin/launchd\n   40     1 /opt/codex app-server-daemon --listen\n   41    40 /bin/zsh -lc hook\n   50     1 codex\n   51    50 /bin/zsh -lc hook\n   60    61 a\n   61    60 b\n";
+        assert!(runs_under(listing, 40, "app-server-daemon"));
+        assert!(runs_under(listing, 41, "app-server-daemon"));
+        assert!(!runs_under(listing, 51, "app-server-daemon"));
+        assert!(!runs_under(listing, 60, "app-server-daemon"), "a loop ends");
+        assert!(!runs_under("", 41, "app-server-daemon"));
     }
 }

@@ -12,7 +12,7 @@ pub fn name(session_id: &str, cwd: Option<&str>, others: &[(String, String)]) ->
         .and_then(Path::file_name)
         .map(|name| speakable(&name.to_string_lossy()))
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "a Claude session".to_string());
+        .unwrap_or_else(|| "a session".to_string());
     let clash = others.iter().any(|(id, other)| id != session_id && (other == &folder || other.starts_with(&format!("{folder} on "))));
     if !clash {
         return folder;
@@ -61,7 +61,7 @@ mod tests {
     #[test]
     fn a_lone_session_is_its_folder() {
         assert_eq!(name("a", Some("/Users/me/Developer/eavesy-public"), &[]), "eavesy public");
-        assert_eq!(name("a", None, &[]), "a Claude session");
+        assert_eq!(name("a", None, &[]), "a session");
     }
 
     #[test]
