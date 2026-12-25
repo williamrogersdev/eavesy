@@ -302,10 +302,21 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             wokeTree = "AXEnhancedUserInterface"
         }
-        for _ in 0..<50 {
-            if frontWindow(root) != nil { return }
+        var tries = 50
+        while tries > 0 {
+            if frontWindow(root) != nil {
+                note = ""
+                return
+            }
+            // macOS may be asking you about this app right now, so it gets a minute.
+            if note.isEmpty, MacBlock.blocks(root) {
+                note = "macOS hasn't let Eavesy use \(name) yet. If it asks, allow it."
+                tries = 300
+            }
+            tries -= 1
             try await Task.sleep(for: .milliseconds(200))
         }
+        if MacBlock.blocks(root) { throw MacBlock.error(name) }
         throw DoError("\(name) has no open window. Ask the person to open one.")
     }
 
@@ -318,7 +329,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 came = true
                 // Right after an app comes forward macOS can say yes and do nothing,
                 // so this asks again until it's done.
-                AXUIElementSetAttributeValue(AXUIElementCreateApplication(front.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
+                let root = AXUIElementCreateApplication(front.processIdentifier)
+                if AXUIElementSetAttributeValue(root, "AXFrontmost" as CFString, kCFBooleanTrue) == .apiDisabled { front.activate() }
             } else if came {
                 return
             }
@@ -326,10 +338,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
     }
 
+    /// Or macOS is keeping it from Eavesy, which opening it again wouldn't change.
     private func hasWindow(_ app: NSRunningApplication) -> Bool {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        return frontWindow(root) != nil
+        return frontWindow(root) != nil || MacBlock.blocks(root)
     }
 
     private func frontWindow(_ root: AXUIElement) -> AXUIElement? {
@@ -340,7 +353,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        guard let front = frontWindow(root) else { throw DoError("\(name) has no open window. Ask the person to open one.") }
+        guard let front = frontWindow(root) else {
+            if MacBlock.blocks(root) { throw MacBlock.error(name) }
+            throw DoError("\(name) has no open window. Ask the person to open one.")
+        }
         return front
     }
 

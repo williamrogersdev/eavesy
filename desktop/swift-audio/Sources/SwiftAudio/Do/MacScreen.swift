@@ -186,13 +186,39 @@ enum MacKey: String, CaseIterable {
     }
 
     private static func bringForward(_ app: NSRunningApplication) {
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
+        // The app to go back to may be one macOS keeps from Eavesy.
+        if AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue) == .apiDisabled { app.activate() }
     }
 
     private static func owner(of point: CGPoint) -> pid_t? {
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return nil }
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return frontOwner(of: point) }
         var pid: pid_t = 0
         return AXUIElementGetPid(hit, &pid) == .success ? pid : nil
+    }
+
+    /// Whose window is on top there. Asking accessibility about the whole
+    /// screen can fail when macOS allows Eavesy only some apps.
+    private static func frontOwner(of point: CGPoint) -> pid_t? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let top = windows.first { window in
+            guard let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.contains(point) && (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }
+        return top?[kCGWindowOwnerPID as String] as? pid_t
+    }
+}
+
+/// Since macOS 27.3 you can allow Eavesy some apps and not others, or have
+/// macOS ask you the first time. `AXIsProcessTrusted` says yes either way, and
+/// a call to an app that isn't allowed comes back as `apiDisabled`.
+enum MacBlock {
+    static func blocks(_ root: AXUIElement) -> Bool {
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(root, "AXRole" as CFString, &role) == .apiDisabled
+    }
+
+    static func error(_ name: String) -> DoError {
+        DoError("macOS isn't letting Eavesy use \(name). To allow it, open System Settings → Privacy & Security → System & App Protection Override, then add \(name) under Eavesy.")
     }
 }
