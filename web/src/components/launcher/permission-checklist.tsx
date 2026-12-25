@@ -11,7 +11,10 @@ type Need = 'required' | 'recommended' | 'optional' | 'not-needed';
 
 interface PermissionSpec {
   kind: SetupPermissionKind;
+  /** What macOS calls it. */
   label: string;
+  /** What it lets Eavesy do. Setup leads with this: the macOS names mean little the first time. */
+  does: string;
   hint: string;
   /** Shown once macOS won't ask again, so only System Settings helps. */
   settingsHint: string;
@@ -28,6 +31,14 @@ const TAG: Record<Need, string | null> = {
   'not-needed': 'not needed',
 };
 
+/** macOS 27.3's list for apps that type and click for you (Rust `ControlList::ProtectionOverride`). */
+const OVERRIDE = 'System & App Protection Override';
+
+/** What this Mac calls the permission to type and click in other apps. */
+export function controlListName(permissions: Permissions | null): string {
+  return permissions?.controlList || 'Accessibility';
+}
+
 /**
  * Whether a shortcut is the fn key on its own, which needs Input Monitoring.
  * fn held with a key ("Fn+Space", shown "fn Space") doesn't: it needs Accessibility instead.
@@ -40,12 +51,13 @@ export function usesFnKey(...accelerators: string[]): boolean {
  * `speechRequired`: signed out, the Mac's own recognizer is the only way dictation gets typed
  * (the cloud fallback needs an account), so setup can't call Speech Recognition optional.
  */
-export function permissionSpecs(fnInUse: boolean, speechRequired = false): PermissionSpec[] {
+export function permissionSpecs(fnInUse: boolean, speechRequired = false, controlList = 'Accessibility'): PermissionSpec[] {
   return [
     {
       kind: 'mic',
       label: 'Microphone',
-      hint: 'Lets Eavesy hear you while you talk. It only listens while its ears are up.',
+      does: 'Hear you talk',
+      hint: 'Eavesy always shows when it’s listening.',
       settingsHint: 'Turn on Eavesy under Microphone in System Settings. This list updates on its own.',
       pane: 'microphone',
       need: 'required',
@@ -53,6 +65,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false): Permi
     {
       kind: 'speech',
       label: 'Speech Recognition',
+      does: 'Turn speech into text',
       hint: speechRequired
         ? 'Turns your words into text on this Mac, so dictation works without an account.'
         : 'Shows live captions and pastes the moment you stop talking.',
@@ -62,15 +75,21 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false): Permi
     },
     {
       kind: 'accessibility',
-      label: 'Accessibility',
-      hint: 'Lets Eavesy type the transcript where your cursor is.',
-      settingsHint: 'Turn on Eavesy under Accessibility in System Settings. This list updates on its own.',
+      label: controlList,
+      does: 'Type and click for you',
+      hint: controlList === OVERRIDE
+        ? 'Puts your words where your cursor is. macOS shows five red warnings first, as it does for any app that types for you.'
+        : 'Puts your words where your cursor is.',
+      settingsHint: controlList === OVERRIDE
+        ? 'Follow the steps on the card next to System Settings. This list updates on its own.'
+        : `Turn on Eavesy under ${controlList} in System Settings. This list updates on its own.`,
       pane: 'accessibility',
       need: 'recommended',
     },
     {
       kind: 'inputMonitoring',
       label: 'Input Monitoring',
+      does: 'Notice the fn key',
       hint: fnInUse ? 'Lets the fn key start dictation.' : 'Only needed if you use fn as a shortcut.',
       settingsHint: 'Turn on Eavesy under Input Monitoring in System Settings, then reopen Eavesy.',
       pane: 'input_monitoring',
@@ -80,6 +99,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false): Permi
     {
       kind: 'notifications',
       label: 'Notifications',
+      does: 'Tell you when things finish',
       hint: 'Tells you when sign-in finishes or an update is ready.',
       settingsHint: 'Turn on notifications for Eavesy in System Settings → Notifications.',
       pane: 'notifications',
@@ -88,6 +108,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false): Permi
     {
       kind: 'screen',
       label: 'Screen Recording',
+      does: 'Record calls and your screen',
       hint: 'Needed to record meetings: it is how Eavesy hears the other people on a call. Also for screenshots and screen videos.',
       settingsHint: 'Turn on Eavesy under Screen & System Audio Recording, then reopen Eavesy.',
       pane: 'screen',
@@ -116,6 +137,11 @@ export function setupSpeechRefused(permissions: Permissions | null, paired: bool
 export function isGranted(permissions: Permissions | null, kind: SetupPermissionKind): boolean | undefined {
   if (!permissions) return undefined;
   return permissions[kind] ?? false;
+}
+
+/** On, but only in the apps chosen in System Settings: words can't be typed anywhere else. */
+export function isLimited(permissions: Permissions | null, kind: SetupPermissionKind): boolean {
+  return permissions?.status?.[kind] === 'limited';
 }
 
 /** Same answers from macOS, so there's nothing new to render. */
@@ -183,7 +209,7 @@ export function permissionRowState({ permissions, kind, relaunch, checking, aske
   return {
     granted,
     disc: checking ? 'checking' : granted ? 'granted' : denied ? 'denied' : 'pending',
-    inSettings: denied || asked,
+    inSettings: denied || asked || isLimited(permissions, kind),
     showRelaunch: relaunch && (newlyGranted || (asked && !granted)),
   };
 }
@@ -192,6 +218,8 @@ export function PermissionChecklistRow({
   spec,
   permissions,
   checking,
+  setup = false,
+  next = spec.need === 'required',
   onRequest,
   onOpenSettings,
   onRelaunch,
@@ -199,6 +227,9 @@ export function PermissionChecklistRow({
   spec: PermissionSpec;
   permissions: Permissions | null;
   checking: boolean;
+  setup?: boolean;
+  /** The one to do now: its button is the filled one. */
+  next?: boolean;
   onRequest: (kind: SetupPermissionKind) => Promise<boolean>;
   onOpenSettings: (pane: PrivacyPane) => void;
   onRelaunch: () => void;
@@ -212,7 +243,8 @@ export function PermissionChecklistRow({
   const { disc: status, inSettings, showRelaunch } = permissionRowState({
     permissions, kind: spec.kind, relaunch: !!spec.relaunch, checking, asked, grantedAtStart,
   });
-  const tag = TAG[spec.need];
+  const limited = isLimited(permissions, spec.kind);
+  const tag = [setup && spec.label, TAG[spec.need]].filter(Boolean).join(', ');
 
   const act = () => {
     if (inSettings) {
@@ -231,12 +263,14 @@ export function PermissionChecklistRow({
       <StatusDisc status={status} />
       <div className="min-w-0">
         <div className="ev-perm-title">
-          {spec.label}
+          {setup ? spec.does : spec.label}
           {tag && <span className="ev-perm-tag">{tag}</span>}
         </div>
         <p className="ev-perm-hint">
           {showRelaunch && granted
             ? 'On. macOS applies this after Eavesy reopens.'
+            : limited
+              ? 'On for some apps only. Remove Eavesy from the list and add it again, this time with Override System Protections.'
             : inSettings && !granted
               ? spec.settingsHint
               : spec.hint}
@@ -252,7 +286,7 @@ export function PermissionChecklistRow({
           !showRelaunch && <span className="ev-perm-on">On</span>
         ) : (
           <Button
-            variant={spec.need === 'required' ? 'primary' : 'outline'}
+            variant={next ? 'primary' : 'outline'}
             size="sm"
             disabled={checking || granted === undefined}
             onClick={act}
@@ -275,6 +309,7 @@ export function PermissionChecklist({
   checking,
   fnInUse,
   speechRequired = false,
+  setup = false,
   only,
   onRequest,
   onOpenSettings,
@@ -285,14 +320,17 @@ export function PermissionChecklist({
   fnInUse: boolean;
   /** Setup while signed out: see `permissionSpecs`. */
   speechRequired?: boolean;
+  /** First run: rows say what each one does, and only the next one to allow has a filled button. */
+  setup?: boolean;
   /** Limit to these kinds, in this order. */
   only?: SetupPermissionKind[];
   onRequest: (kind: SetupPermissionKind) => Promise<boolean>;
   onOpenSettings: (pane: PrivacyPane) => void;
   onRelaunch: () => void;
 }) {
-  const specs = permissionSpecs(fnInUse, speechRequired);
+  const specs = permissionSpecs(fnInUse, speechRequired, controlListName(permissions));
   const rows = only ? only.flatMap((kind) => specs.filter((spec) => spec.kind === kind)) : specs;
+  const next = setup ? rows.find((spec) => isGranted(permissions, spec.kind) === false && !(spec.need === 'required' && answered(permissions, spec.kind)))?.kind : undefined;
   return (
     <>
       {rows.map((spec) => (
@@ -301,6 +339,8 @@ export function PermissionChecklist({
           spec={spec}
           permissions={permissions}
           checking={checking === spec.kind}
+          setup={setup}
+          next={setup ? next === spec.kind : undefined}
           onRequest={onRequest}
           onOpenSettings={onOpenSettings}
           onRelaunch={onRelaunch}

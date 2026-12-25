@@ -142,7 +142,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       if (live) setDetails([
         'Setup and diagnostics · ' + (info?.version ?? 'Eavesy'),
         permissions?.mic ? '✓ Microphone allowed' : 'Check Microphone in Permissions to record.',
-        permissions?.accessibility ? '✓ Accessibility allowed' : 'Check Accessibility for automatic paste on Mac.',
+        permissions?.accessibility ? '✓ Pasting allowed' : 'Eavesy can’t paste for you yet: allow it in Settings, Permissions.',
         permissions?.speech ? '✓ Speech recognition allowed' : 'Check Speech Recognition for live captions on Mac.',
         Object.keys(failures).length ? 'Shortcut registration failed for ' + Object.keys(failures).join(', ') + '. Open Test shortcuts.'
           : Object.values(conflicts).some(Boolean) ? 'Check possible shortcut conflicts in Settings.' : '✓ No known shortcut conflicts',

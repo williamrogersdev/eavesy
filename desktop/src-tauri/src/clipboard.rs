@@ -702,7 +702,12 @@ fn deliver(app: &AppHandle, paste: bool) -> &'static str {
         Err(error) => {
             use tauri_plugin_notification::NotificationExt;
             eprintln!("clipboard: {error}");
-            let _ = app.notification().builder().title("Copied, not pasted").body(crate::wording::per_os("Allow Eavesy in System Settings → Privacy & Security → Accessibility to paste for you. It's on your clipboard: press ⌘V.", "It's on your clipboard: press Ctrl+V. To have Eavesy paste for you, agree when your desktop asks.")).show();
+            let body = if cfg!(target_os = "linux") {
+                "It's on your clipboard: press Ctrl+V. To have Eavesy paste for you, agree when your desktop asks.".to_string()
+            } else {
+                format!("It's on your clipboard: press ⌘V. To have Eavesy paste for you, allow it in {}.", crate::permissions::ControlList::current().path())
+            };
+            let _ = app.notification().builder().title("Copied, not pasted").body(body).show();
             "copied"
         }
     }

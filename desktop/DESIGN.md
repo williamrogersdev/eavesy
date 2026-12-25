@@ -947,16 +947,27 @@ line of lead, and the step's content. The footer always has the one primary
 action on the right and Back on the left. No speech bubble: the title and
 lead say it once.
 
-1. **Sign in** (`idle`, `thinking` while waiting): "Sign in to Eavesy", one
-   line on what the account gives, and a note that the same page creates an
-   account. [Sign in at eavesy.com]. There is no skip: the account is what
+1. **Sign in** (`idle`, `thinking` while waiting): the first screen introduces
+   Eavesy before it asks for anything. An 88px mascot, "Hi, I'm Eavesy", three
+   things it does, in words that need no explaining, and a note that the same
+   page creates an account. [Sign in at eavesy.com]. There is no skip: the account is what
    makes Eavesy useful, and a skip next to it is the button everyone presses.
    Waiting: "Approve this Mac in your browser", Cancel and "Waiting for you in
    the browser…". Once the browser approves, setup moves on by itself.
 2. **Permissions**: Microphone (required), Accessibility (paste at cursor),
-   Input Monitoring only when a shortcut uses `fn`. Each row has a status
-   disc, title, a one-line hint and Allow, which becomes Open Settings after a
-   denial. Rows update live; each grant plays a one-shot `happy`. Opening
+   Input Monitoring only when a shortcut uses `fn`. Anything else is asked for
+   when it's first used. A row is titled by what it lets Eavesy do ("Type and
+   click for you"), with macOS's name for it small beside that; Settings leads
+   with macOS's name. Each row has a status disc, a one-line hint and Allow,
+   which becomes Open Settings after a denial. One button is filled at a time:
+   the next one to press. While something is still off, the footer says "Skip
+   the rest".
+   macOS renamed the Accessibility list in 27.0 and 27.3 (`ControlList` in
+   permissions.rs), so its name is never written out in the UI. From 27.3 macOS
+   shows no prompt for it and takes no drag: Allow opens the list, and the card
+   beside System Settings numbers the clicks. Someone who picked "Choose Apps"
+   is told that's why Eavesy can't type everywhere, and how to undo it.
+   When a permission needs Eavesy to reopen, setup carries on from here. Rows update live; each grant plays a one-shot `happy`. Opening
    System Settings moves the panel aside and drops it to the normal window
    level while Settings is open, so it never covers the switch being turned
    on. Continue needs the microphone.
