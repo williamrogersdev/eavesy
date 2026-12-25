@@ -230,6 +230,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let mut pipe = child.stdin.take().ok_or("Do input unavailable")?;
     let result = send_line(&mut pipe, line);
+    let app = app.clone();
     let generation = Uuid::new_v4();
     if result.is_ok() {
         *panel = Some(Panel { generation, pipe });
@@ -258,6 +259,8 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                             let _ = tx.send(reply);
                         }
                     }
+                } else if event == "access" {
+                    crate::permissions::request_accessibility(app.clone());
                 } else if event == "typed" {
                     super::log(
                         actor,

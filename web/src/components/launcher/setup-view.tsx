@@ -221,7 +221,7 @@ export function SetupView({
           ) : listening ? (
             <span className="ev-onb-hearing"><span className="ev-onb-rec" aria-hidden />{hearing ? <bdi>{hearing}</bdi> : 'Listening…'}</span>
           ) : pasteOn ? null : (
-            <>Accessibility is off, so press <Kbd keys="⌘V" /> to paste.</>
+            <>Eavesy can’t paste for you yet, so press <Kbd keys="⌘V" /> to paste.</>
           )}
         </p>
         <div className="ev-card">

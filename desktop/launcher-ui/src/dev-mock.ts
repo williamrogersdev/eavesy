@@ -298,11 +298,16 @@ export function installDevMock(): void {
 function installSetupMock(results: Record<string, unknown>): void {
   const kinds = ['mic', 'speech', 'screen', 'accessibility', 'inputMonitoring', 'notifications'] as const;
   const granted = new Set<string>();
+  const query = new URLSearchParams(location.search);
+  // ?macos=27.3 names the list as that macOS does; &limited has Eavesy in it for chosen apps only.
+  const controlList = query.get('macos') === '27.3' ? 'System & App Protection Override' : 'Accessibility';
+  const limited = query.has('limited');
   let paired = false;
   const permissions = () => ({
     ...Object.fromEntries(kinds.map((kind) => [kind, granted.has(kind)])),
     micAsked: granted.has('mic'),
-    status: Object.fromEntries(kinds.map((kind) => [kind, granted.has(kind) ? 'granted' : kind === 'screen' || kind === 'accessibility' ? 'notGranted' : 'notDetermined'])),
+    controlList,
+    status: Object.fromEntries(kinds.map((kind) => [kind, granted.has(kind) ? 'granted' : limited && kind === 'accessibility' ? 'limited' : kind === 'screen' || kind === 'accessibility' ? 'notGranted' : 'notDetermined'])),
   });
   const grant = (kind: (typeof kinds)[number], value: unknown = permissions) => () => {
     granted.add(kind);

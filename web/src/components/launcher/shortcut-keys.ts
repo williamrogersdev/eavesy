@@ -114,7 +114,7 @@ export function hotkeyErrorText(error: HotkeyError, accelerator: string): string
     case 'inputMonitoring':
       return 'fn needs Input Monitoring for Eavesy.';
     case 'accessibility':
-      return `${keysText(accelerator) || 'fn with a key'} needs Accessibility for Eavesy.`;
+      return `${keysText(accelerator) || 'fn with a key'} works once Eavesy may type and click for you. Allow it under Permissions.`;
     case 'invalid':
       return error.message;
   }
