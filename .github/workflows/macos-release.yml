@@ -351,6 +351,23 @@ jobs:
       signed: true
     secrets: inherit
 
+  # Signing runs beside the checks, so a candidate can be signed while a check
+  # fails. A release can't: the draft release below needs both checks.
+  red-candidate:
+    name: Do not hand out this candidate
+    needs: [prepare, verify-web, verify-rust]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && needs.prepare.result == 'success' && (needs.verify-web.result != 'success' || needs.verify-rust.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mark the run
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          echo "## Do not hand out eavesy-macos-$VERSION from this run: a check did not pass" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The checks did not pass, so eavesy-macos-$VERSION from this run is not a good candidate"
+          exit 1
+
   github-release:
     name: Create draft GitHub Release
     needs: [prepare, verify-web, verify-rust, build, linux]
