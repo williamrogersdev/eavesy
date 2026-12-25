@@ -58,7 +58,14 @@ struct BridgeRequest: Decodable {
     var direction: String?
     var x: Int?
     var y: Int?
+    var toX: Int?
+    var toY: Int?
     var key: String?
+    /// Keys held down with that one.
+    var with: [String]?
+    /// How to click, and the item to choose from a right-click menu.
+    var how: String?
+    var item: String?
 }
 
 struct ClosedJobs {

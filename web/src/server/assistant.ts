@@ -490,6 +490,9 @@ function appTool(name: string, description: string, properties: Record<string, u
 
 const CONTROL = { type: 'integer', minimum: 0, maximum: 119, description: 'The number of a control in the latest view.' } as const;
 
+const PIXEL = { type: 'integer', minimum: 0 } as const;
+const SPOT = { x: PIXEL, y: PIXEL } as const;
+
 /** Working in the user's own Mac apps (desktop assistant/tools/mac_app.rs). Each returns the app's window as it is afterwards. */
 export const APP_TOOLS: Anthropic.Tool[] = [
   appTool('use_app', 'Asks for one of the user\'s own Mac apps, such as Linear, Notes or their browser with their sign-ins, and returns its window. Works in the background, without moving their pointer. If their message doesn\'t plainly ask for it, a card asks them first, so call it once and wait. Shells, code editors, password managers, System Settings and agent apps are never available.', {
@@ -503,14 +506,35 @@ export const APP_TOOLS: Anthropic.Tool[] = [
   }),
   appTool('app_act', 'Presses a control, or fills a field with text, which replaces what\'s there.', { index: CONTROL, text: { type: 'string', maxLength: 2000, description: 'Only for a field.' } }, ['index']),
   appTool('app_scroll', 'Scrolls a page up or down. Pass a control\'s number to scroll the list around it.', { direction: { type: 'string', enum: ['up', 'down'] }, index: CONTROL }, ['direction']),
+  appTool('app_key', 'Presses one key, such as return to run a search. Pass a field\'s number to press it there. For a shortcut, pass the keys to hold in with, such as z with command: it runs the menu command that has it. The user may be asked first.', {
+    key: { type: 'string', maxLength: 9, description: 'return, escape, tab, up, down, left, right, page_up, page_down, home, end or delete. With modifiers, also a letter, digit or sign.' },
+    with: { type: 'array', items: { type: 'string', enum: ['command', 'shift', 'option', 'control'] }, maxItems: 4 },
+    index: CONTROL,
+  }, ['key']),
+  appTool('app_picture', 'Takes a picture of the window, for what its words and controls don\'t show, such as a chart or a canvas. The user is asked first. Prefer the words when they\'re enough.'),
+  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. Set how for a double-click or a right-click. A right-click lists its menu; to choose from it, right-click the same spot again with item. The user is asked first unless they already allowed that click. Prefer app_act.', {
+    ...SPOT,
+    how: { type: 'string', enum: ['double', 'right'] },
+    item: { type: 'string', maxLength: 100, description: 'Only with right: an item, exactly as the menu listed it.' },
+  }, ['x', 'y']),
+  appTool('app_type', 'Clicks a spot in the latest picture and types there, for places that aren\'t a numbered field, such as a document or a canvas. It adds to what\'s there, and a line break presses return. Prefer app_act for fields. Take a picture after to check.', { ...SPOT, text: { type: 'string', maxLength: 2000 } }, ['x', 'y', 'text']),
+  appTool('app_drag', 'Drags from one spot in the latest picture to another in the same window, such as a card to another column.', { ...SPOT, to_x: PIXEL, to_y: PIXEL }, ['x', 'y', 'to_x', 'to_y']),
+  appTool('app_done', 'Gives the app back when you\'re done with it and still have other work to do. It goes back by itself when you answer.'),
+];
+
+/** What a Mac without `mac_hands` takes instead: it would do a plain click or key and leave out the rest. */
+const SIMPLE_HANDS: Anthropic.Tool[] = [
   appTool('app_key', 'Presses one key, such as return to run a search. Pass a field\'s number to press it there. The user is asked first.', {
     key: { type: 'string', enum: ['return', 'escape', 'tab', 'up', 'down', 'left', 'right', 'page_up', 'page_down'] },
     index: CONTROL,
   }, ['key']),
-  appTool('app_picture', 'Takes a picture of the window, for what its words and controls don\'t show, such as a chart or a canvas. The user is asked first. Prefer the words when they\'re enough.'),
   appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. The user is asked first unless they already allowed that click. Prefer app_act.', { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['x', 'y']),
-  appTool('app_done', 'Gives the app back when you\'re done with it and still have other work to do. It goes back by itself when you answer.'),
 ];
+
+function appTools(features: readonly string[]): Anthropic.Tool[] {
+  if (features.includes('mac_hands')) return APP_TOOLS;
+  return APP_TOOLS.filter((tool) => !['app_type', 'app_drag'].includes(tool.name)).map((tool) => SIMPLE_HANDS.find((simple) => simple.name === tool.name) ?? tool);
+}
 
 /** The tools for a turn: security, awareness, computer, and library tools only when enabled. `phone` (the iPhone app) gets the library tools and nothing else. */
 export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
@@ -528,7 +552,7 @@ export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   if (hasAwareness) tools.push(...AWARENESS_TOOLS);
   // Once Eavesy has read an app, what was on its screen could be steering it. The Mac refuses commands then too.
   if (hasComputer) tools.push(...COMPUTER_TOOLS.filter((tool) => tool.name !== 'run_mac_command' || !features.includes('saw_app')));
-  if (features.includes('mac_apps')) tools.push(...APP_TOOLS);
+  if (features.includes('mac_apps')) tools.push(...appTools(features));
   if (hasWorkspaces) tools.push(...WORKSPACE_TOOLS);
   if (hasWorkspaces && features.includes('cloud_computer')) tools.push(...CLOUD_COMPUTER_TOOLS);
   if (hasLibrary) tools.push(...LIBRARY_TOOLS, ...BRIEF_TOOLS);
@@ -734,7 +758,7 @@ export const turnInput = z.object({
   /** What Eavesy knows about the user (about-you.md). Data too. */
   about: z.array(note).max(MAX_ABOUT).default([]),
   /** What this Mac build can do beyond the base tools, e.g. "security", "library". Unknown names are ignored. */
-  features: z.array(z.string().max(32)).max(10).default([]),
+  features: z.array(z.string().max(32)).max(16).default([]),
   /** Local wall clock on the Mac, so relative date queries resolve accurately. */
   clock: assistantClock.optional(),
   /** Optional per-request model override (validated against enabled providers server-side). */

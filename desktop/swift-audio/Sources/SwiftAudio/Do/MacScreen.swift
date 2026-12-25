@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ScreenCaptureKit
 
 /// A picture of one window, with secret fields blacked out, that an agent can
@@ -28,18 +29,28 @@ struct MacPicture {
         ["data": jpeg.base64EncodedString(), "mimeType": "image/jpeg", "width": image.width, "height": image.height]
     }
 
-    /// The part around a pixel with a ring on it, for the card.
-    func spot(x: Int, y: Int) -> NSImage? {
-        let size = CGSize(width: min(356, image.width), height: min(150, image.height))
-        let left = min(max(0, CGFloat(x) - size.width / 2), CGFloat(image.width) - size.width).rounded()
-        let top = min(max(0, CGFloat(y) - size.height / 2), CGFloat(image.height) - size.height).rounded()
+    /// The part around a pixel with a ring on it, for the card. For a drag, the part
+    /// with both ends and a line from one to the other.
+    func spot(_ from: CGPoint, to end: CGPoint? = nil) -> NSImage? {
+        let ends = [from, end ?? from]
+        let across = ends.map(\.x), down = ends.map(\.y)
+        let size = CGSize(width: min(max(356, across.max()! - across.min()! + 60), CGFloat(image.width)).rounded(.down),
+                          height: min(max(150, down.max()! - down.min()! + 60), CGFloat(image.height)).rounded(.down))
+        let left = min(max(0, (across[0] + across[1] - size.width) / 2), CGFloat(image.width) - size.width).rounded(.down)
+        let top = min(max(0, (down[0] + down[1] - size.height) / 2), CGFloat(image.height) - size.height).rounded(.down)
         guard let part = image.cropping(to: CGRect(origin: CGPoint(x: left, y: top), size: size)), let canvas = Self.canvas(Int(size.width), Int(size.height)) else { return nil }
         canvas.draw(part, in: CGRect(origin: .zero, size: size))
-        let ring = CGRect(x: CGFloat(x) - left - 11, y: size.height - (CGFloat(y) - top) - 11, width: 22, height: 22)
+        let marks = (end == nil ? [from] : ends).map { CGPoint(x: $0.x - left, y: size.height - ($0.y - top)) }
         for (width, color) in [(6, CGColor(gray: 0, alpha: 0.7)), (3, CGColor(red: 226 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1))] as [(CGFloat, CGColor)] {
             canvas.setStrokeColor(color)
+            canvas.setFillColor(color)
             canvas.setLineWidth(width)
-            canvas.strokeEllipse(in: ring)
+            canvas.strokeEllipse(in: CGRect(x: marks[0].x - 11, y: marks[0].y - 11, width: 22, height: 22))
+            guard marks.count == 2 else { continue }
+            canvas.strokeLineSegments(between: marks)
+            // The end is a filled dot, so you can tell which way it goes.
+            let dot = 5 + width / 2
+            canvas.fillEllipse(in: CGRect(x: marks[1].x - dot, y: marks[1].y - dot, width: dot * 2, height: dot * 2))
         }
         return canvas.makeImage().map { NSImage(cgImage: $0, size: size) }
     }
@@ -80,7 +91,7 @@ struct MacPicture {
 
 /// Keys an agent can ask to press. None of them types anything.
 enum MacKey: String, CaseIterable {
-    case enter = "return", escape, tab, up, down, left, right, pageUp = "page_up", pageDown = "page_down"
+    case enter = "return", escape, tab, up, down, left, right, pageUp = "page_up", pageDown = "page_down", home, end, delete
 
     var code: CGKeyCode {
         switch self {
@@ -93,6 +104,9 @@ enum MacKey: String, CaseIterable {
         case .right: return 124
         case .pageUp: return 116
         case .pageDown: return 121
+        case .home: return 115
+        case .end: return 119
+        case .delete: return 51
         }
     }
 
@@ -104,6 +118,7 @@ enum MacKey: String, CaseIterable {
         case .up, .down, .left, .right: return rawValue.capitalized + " arrow key"
         case .pageUp: return "Page Up key"
         case .pageDown: return "Page Down key"
+        case .home, .end, .delete: return rawValue.capitalized + " key"
         }
     }
 }
@@ -112,16 +127,178 @@ enum MacKey: String, CaseIterable {
 /// to the app in front, so the agent's app comes forward for that one step and
 /// yours comes back after it.
 @MainActor enum MacFront {
-    static func click(_ point: CGPoint, app: NSRunningApplication, window: AXUIElement) async throws {
-        try await with(app, window) {
-            guard owner(of: point) == app.processIdentifier else { throw DoError("Something else is in front of that spot, so nothing was clicked.") }
-            for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-                guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { throw DoError("The click couldn't be made.") }
-                event.flags = []
-                if kind != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
-                event.post(tap: .cghidEventTap)
-                usleep(30_000)
+    /// `still` says no if what's at the spot isn't what you were shown. It runs once the
+    /// app is in front, right before the button goes down.
+    static func click(_ point: CGPoint, twice: Bool = false, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void) async throws {
+        try await with(app, window, spare: spare) {
+            try tap(point, times: twice ? 2 : 1, app: app, still: still)
+        }
+    }
+
+    private static func tap(_ point: CGPoint, times: Int, app: NSRunningApplication, still: () throws -> Void) throws {
+        try mouse(.mouseMoved, at: point)
+        for click in 1...times {
+            // The first click can open something over the spot.
+            guard owner(of: point) == app.processIdentifier else {
+                throw DoError(click == 1 ? "Something else is in front of that spot, so nothing was clicked." : "Something came up over that spot after the first click, so the second wasn't made.")
             }
+            if click == 1 { try still() }
+            try mouse(.leftMouseDown, at: point, click: click)
+            try mouse(.leftMouseUp, at: point, click: click)
+        }
+    }
+
+    private static func mouse(_ kind: CGEventType, at point: CGPoint, click: Int = 0) throws {
+        let button: CGMouseButton = [.rightMouseDown, .rightMouseUp].contains(kind) ? .right : .left
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: button) else { throw DoError("The click couldn't be made.") }
+        event.flags = []
+        if click > 0 { event.setIntegerValueField(.mouseEventClickState, value: Int64(click)) }
+        event.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+
+    /// Drags from one spot to another. If something else has come up at the end, it goes
+    /// back and lets go where it began.
+    static func drag(_ start: CGPoint, to end: CGPoint, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void) async throws {
+        try await with(app, window, spare: spare) {
+            try mouse(.mouseMoved, at: start)
+            guard owner(of: start) == app.processIdentifier, owner(of: end) == app.processIdentifier else { throw DoError("Something else is in front of one of those spots, so nothing was dragged.") }
+            try still()
+            try mouse(.leftMouseDown, at: start, click: 1)
+            // From here the button is down, so nothing may leave before it's up again.
+            // Stop makes each wait return at once.
+            try? await Task.sleep(for: .milliseconds(150))
+            let steps = 20
+            for step in 1...steps where !Task.isCancelled {
+                let part = CGFloat(step) / CGFloat(steps)
+                try? mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part), click: 1)
+                await Task.yield()
+            }
+            // What takes a drop needs a moment to notice.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, app.isActive, owner(of: end) == app.processIdentifier else {
+                try? mouse(.leftMouseDragged, at: start, click: 1)
+                try? mouse(.leftMouseUp, at: start, click: 1)
+                throw DoError("Something came up over the spot to drop it on, so it was let go where it began. Check the view.")
+            }
+            try mouse(.leftMouseUp, at: end, click: 1)
+        }
+    }
+
+    /// Opens the menu at a spot, hands it over while it's open, and closes it again.
+    /// `read` gets nil if no menu came up that Eavesy can read.
+    static func menu(at point: CGPoint, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void, read: (AXUIElement?) throws -> Void) async throws {
+        try await with(app, window, spare: spare) {
+            try mouse(.mouseMoved, at: point)
+            guard owner(of: point) == app.processIdentifier else { throw DoError("Something else is in front of that spot, so nothing was clicked.") }
+            try still()
+            try mouse(.rightMouseDown, at: point, click: 1)
+            try mouse(.rightMouseUp, at: point, click: 1)
+            var menu: AXUIElement?
+            for _ in 0..<10 where menu == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+                menu = openMenu(near: point, in: app)
+            }
+            defer { if let menu { AXUIElementPerformAction(menu, kAXCancelAction as CFString) } }
+            try Task.checkCancellation()
+            try read(menu)
+        }
+    }
+
+    /// Apps say in different ways which menu is open.
+    private static func openMenu(near point: CGPoint, in app: NSRunningApplication) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        func value(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
+            var found: CFTypeRef?
+            return AXUIElementCopyAttributeValue(node, key as CFString, &found) == .success ? found : nil
+        }
+        func node(_ value: CFTypeRef?) -> AXUIElement? {
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        if let menu = (value(root, "AXChildren") as? [AXUIElement])?.first(where: { value($0, "AXRole") as? String == "AXMenu" }) { return menu }
+        var starts = [node(value(root, "AXFocusedUIElement"))]
+        for offset in [CGPoint.zero, CGPoint(x: 8, y: 8), CGPoint(x: 8, y: -8), CGPoint(x: -8, y: 8), CGPoint(x: -8, y: -8)] {
+            var hit: AXUIElement?
+            AXUIElementCopyElementAtPosition(root, Float(point.x + offset.x), Float(point.y + offset.y), &hit)
+            starts.append(hit)
+        }
+        for start in starts {
+            var next = start
+            for _ in 0..<12 {
+                guard let here = next else { break }
+                if value(here, "AXRole") as? String == "AXMenu" { return here }
+                if let menu = node(value(here, "AXShownMenuUIElement")) { return menu }
+                next = node(value(here, "AXParent"))
+            }
+        }
+        return nil
+    }
+
+    /// Clicks a spot and types there. `ready` looks at where the cursor went, before
+    /// anything is typed and again before each piece.
+    static func type(_ text: String, at point: CGPoint, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void, ready: () throws -> Void) async throws {
+        try await with(app, window, spare: spare) {
+            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
+            try tap(point, times: 1, app: app, still: still)
+            try await Task.sleep(for: .milliseconds(200))
+            func check() throws {
+                try Task.checkCancellation()
+                guard app.isActive, !IsSecureEventInputEnabled() else { throw DoError("Something else came forward, so the rest wasn't typed. Check the view.") }
+                try ready()
+            }
+            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 {
+                    try check()
+                    try key(MacKey.enter.code, to: app)
+                }
+                for part in MacGesture.chunks(line) {
+                    try check()
+                    try key(0, typing: part, to: app)
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+    }
+
+    static let secureInput = "macOS is keeping the keyboard for a password somewhere, so nothing was done. Ask the person to finish there first."
+
+    /// Goes to this app alone, so it can't set off a shortcut that works everywhere.
+    private static func key(_ code: CGKeyCode, holding flags: CGEventFlags = [], typing text: String? = nil, to app: NSRunningApplication) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
+            event.flags = flags
+            if let text { event.keyboardSetUnicodeString(stringLength: text.utf16.count, unicodeString: Array(text.utf16)) }
+            event.postToPid(app.processIdentifier)
+            usleep(5_000)
+        }
+    }
+
+    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void) async throws {
+        guard shortcut.worksInPages, let code = code(for: shortcut.key) else { throw DoError("That shortcut isn't available here.") }
+        try await with(app, window, spare: spare) {
+            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
+            guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
+            try still()
+            try key(code, holding: .maskCommand, to: app)
+        }
+    }
+
+    /// Where a letter is on your keyboard while Command is down. It moves between layouts.
+    private static func code(for key: String) -> CGKeyCode? {
+        if key == "return" { return MacKey.enter.code }
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { bytes -> CGKeyCode? in
+            guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+            return (0..<50).first { code in
+                var dead: UInt32 = 0, length = 0
+                var characters = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8) & 0xFF, UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, characters.count, &length, &characters)
+                return status == noErr && String(utf16CodeUnits: characters, count: length).lowercased() == key
+            }.map { CGKeyCode($0) }
         }
     }
 
@@ -132,7 +309,8 @@ enum MacKey: String, CaseIterable {
         var secret = false
         // Named fields get the cursor before the app comes forward: with a password field
         // focused, macOS would keep the keyboard there from that moment.
-        try await with(app, window, focusing: field) {
+        try await with(app, window, focusing: field, spare: spare) {
+            guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
             if let field {
                 AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
                 usleep(80_000)
@@ -176,7 +354,8 @@ enum MacKey: String, CaseIterable {
         AXUIElementSetAttributeValue(secret, "AXFocused" as CFString, kCFBooleanFalse)
     }
 
-    private static func with(_ app: NSRunningApplication, _ window: AXUIElement, focusing field: AXUIElement? = nil, _ body: () throws -> Void) async throws {
+    /// `spare` is a text field to go to if the cursor ends up in one for a secret.
+    private static func with(_ app: NSRunningApplication, _ window: AXUIElement, focusing field: AXUIElement? = nil, spare: AXUIElement?, _ body: () async throws -> Void) async throws {
         try await waitForAPause()
         if let field { AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue) }
         let before = NSWorkspace.shared.frontmostApplication
@@ -193,10 +372,12 @@ enum MacKey: String, CaseIterable {
         if came {
             do {
                 try Task.checkCancellation()
-                try body()
+                try await body()
             } catch { failure = error }
             // The app has to take it before it goes back.
             try? await Task.sleep(for: .milliseconds(300))
+            // A click can end in a field for a secret too, even one that failed.
+            if before != app, let now = focus(in: app), MacTask.isSecretField(now) { leave(now, for: [spare]) }
         }
         if let pointer { CGWarpMouseCursorPosition(pointer) }
         if let before, before != app, !before.isTerminated {

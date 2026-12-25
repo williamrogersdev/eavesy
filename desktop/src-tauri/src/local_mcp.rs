@@ -546,8 +546,10 @@ pub(crate) fn workspace_tools() -> Vec<Value> {
         ("mac_scroll", "Scroll the app's window a page up or down, from the latest untrustedWindow by revision. Pass the index of a control to scroll the list around it. Use it when a list loads more as you scroll. Then use mac_wait."),
         ("mac_act", "Press or fill one control from the latest untrustedWindow by revision and index. Supply value only to fill; it replaces what's there. Controls marked needsApproval wait for the user, who can say yes once or for the whole task, and personOnly ones are theirs to do. Never send secrets. Then use mac_wait and check the new view. Never repeat an uncertain action."),
         ("mac_picture", "Get a picture of the app's window, for what its text and controls don't show, such as a chart or a canvas. Works with Look too. The user says yes first. Then use mac_wait; the picture comes with the new view. Prefer untrustedWindow when it's enough."),
-        ("mac_click", "Click a spot in the latest picture by its pixel x and y, for something that isn't in controls. Eavesy presses a named control there under the usual rules, or shows the user the spot and asks. Prefer mac_act. Then use mac_wait. Never repeat an uncertain click."),
-        ("mac_key", "Press one key in the app, such as return to submit a search. Pass the index of a field to press it there. The user says yes, once or for the whole task. Then use mac_wait."),
+        ("mac_click", "Click a spot in the latest picture by its pixel x and y, for something that isn't in controls. Set how to double or right for those clicks. A right-click's note lists the menu; to choose from it, right-click the same spot again with item. Prefer mac_act. Then use mac_wait. Never repeat an uncertain click."),
+        ("mac_type", "Click a spot in the latest picture and type there, for places that aren't a field in controls, such as a document or a canvas. It adds to what's there, and a line break presses return. Prefer mac_act for fields. Never send secrets. Then use mac_wait and take a picture to check."),
+        ("mac_drag", "Drag from one spot in the latest picture to another in the same window, such as a card to another column. Then use mac_wait."),
+        ("mac_key", "Press one key in the app, such as return to submit a search. Pass the index of a field to press it there. For a shortcut, pass the keys to hold in with, such as key z with command: Eavesy runs the menu command that has it. Then use mac_wait."),
         ("mac_stop", "Withdraw the request or give the app back. Do this as soon as you're done. Cannot undo actions."),
     ] {
         let id = json!({"type":"string","format":"uuid"});
@@ -557,8 +559,10 @@ pub(crate) fn workspace_tools() -> Vec<Value> {
             "mac_act" => (json!({"job":id,"revision":id,"index":{"type":"integer","minimum":0,"maximum":119},"value":{"type":"string","maxLength":2000}}), json!(["job","revision","index"])),
             "mac_look" => (json!({"job":id,"part":{"type":"integer","minimum":1,"maximum":5},"find":{"type":"string","maxLength":100},"menus":{"type":"boolean"}}), json!(["job"])),
             "mac_scroll" => (json!({"job":id,"revision":id,"direction":{"type":"string","enum":["up","down"]},"index":{"type":"integer","minimum":0,"maximum":119}}), json!(["job","revision","direction"])),
-            "mac_click" => (json!({"job":id,"revision":id,"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0}}), json!(["job","revision","x","y"])),
-            "mac_key" => (json!({"job":id,"revision":id,"key":{"type":"string","enum":crate::assistant::desktop_control::KEYS},"index":{"type":"integer","minimum":0,"maximum":119}}), json!(["job","revision","key"])),
+            "mac_click" => (json!({"job":id,"revision":id,"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"how":{"type":"string","enum":["double","right"]},"item":{"type":"string","maxLength":100}}), json!(["job","revision","x","y"])),
+            "mac_type" => (json!({"job":id,"revision":id,"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"text":{"type":"string","maxLength":2000}}), json!(["job","revision","x","y","text"])),
+            "mac_drag" => (json!({"job":id,"revision":id,"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"to_x":{"type":"integer","minimum":0},"to_y":{"type":"integer","minimum":0}}), json!(["job","revision","x","y","to_x","to_y"])),
+            "mac_key" => (json!({"job":id,"revision":id,"key":{"type":"string","maxLength":9,"description":format!("One of {}. With modifiers, also a letter, digit or sign.", crate::assistant::desktop_control::KEYS.join(", "))},"with":{"type":"array","items":{"type":"string","enum":crate::assistant::desktop_control::MODIFIERS},"maxItems":4},"index":{"type":"integer","minimum":0,"maximum":119}}), json!(["job","revision","key"])),
             _ => (json!({"job":id}), json!(["job"])),
         };
         let mut annotations = json!({"readOnlyHint":crate::assistant::desktop_control::only_reads(name)});
@@ -601,6 +605,8 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, S
         | "mac_scroll"
         | "mac_picture"
         | "mac_click"
+        | "mac_type"
+        | "mac_drag"
         | "mac_key"
         | "mac_act"
         | "mac_stop" => crate::assistant::desktop_control::browser(app, name, args).await,

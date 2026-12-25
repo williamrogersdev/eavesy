@@ -45,6 +45,8 @@ const TOOL_LABELS: Record<string, string> = {
   app_key: 'Pressed a key',
   app_picture: 'Took a picture',
   app_click: 'Clicked',
+  app_type: 'Typed',
+  app_drag: 'Dragged',
   app_done: 'Gave it back',
   // The names the action core logs to Activity.
   'machine.overview': 'Looked at this Mac',

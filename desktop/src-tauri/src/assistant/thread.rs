@@ -540,7 +540,7 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
 }
 
 /// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, library lookup, and notes in the vault.
-const FEATURES: &[&str] = &["security", "awareness", "computer", "library", "vault", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer", #[cfg(target_os = "macos")] "mac_apps"];
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library", "vault", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer", #[cfg(target_os = "macos")] "mac_apps", #[cfg(target_os = "macos")] "mac_hands"];
 /// Sent as well once Eavesy has read one of your apps: commands aren't offered after that.
 const SAW_APP: &str = "saw_app";
 /// Sent while you're still talking, so Eavesy starts on what's clear and waits for the rest.

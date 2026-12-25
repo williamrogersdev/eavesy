@@ -145,9 +145,16 @@ describe('runTurn', () => {
     const names = (features: string[]) => toolsFor(features).map((tool) => tool.name);
     const apps = APP_TOOLS.map((tool) => tool.name);
     expect(names(['computer']).filter((name) => apps.includes(name))).toEqual([]);
-    expect(names(['computer', 'mac_apps'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
-    expect(names(['computer', 'mac_apps', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
+    expect(names(['computer', 'mac_apps', 'mac_hands'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
+    expect(names(['computer', 'mac_apps', 'mac_hands', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
     expect(names(['computer', 'mac_apps', 'saw_app'])).not.toContain('run_mac_command');
+    // An older Mac app would turn a right-click into a click and a shortcut into a key.
+    const older = toolsFor(['computer', 'mac_apps']).filter((tool) => apps.includes(tool.name));
+    expect(older.map((tool) => tool.name)).toEqual(apps.filter((name) => !['app_type', 'app_drag'].includes(name)));
+    expect(JSON.stringify(older)).not.toMatch(/"how"|"item"|"with"/);
+    // Everything a Mac can send at once (thread.rs FEATURES, and the two it adds).
+    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_hands', 'saw_app', 'listening'];
+    expect(turnInput.safeParse({ features: all, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] }).success).toBe(true);
     const ready = systemPrompt(undefined, undefined, ['computer', 'mac_apps']);
     const after = systemPrompt(undefined, undefined, ['computer', 'mac_apps', 'saw_app']);
     expect(ready).toContain('run_mac_command');

@@ -115,7 +115,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Everything you said yes to for the whole task, for the card.
     var standing: [String] {
-        (allowsPictures ? ["pictures"] : []) + allowed.map { $0.role == "key" ? $0.name : "“\($0.name)”" }.sorted()
+        (allowsPictures ? ["pictures"] : []) + allowed.map(\.phrase).sorted()
     }
 
     var isQuiet: Bool { Self.isQuiet(state, for: Date().timeIntervalSince(lastAsked)) }
@@ -221,16 +221,37 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         run { task in try await task.shoot() }
     }
 
-    func click(_ request: BridgeRequest) throws {
-        guard let picture, let revision = window?.revision, request.revision == revision else { throw DoError("Take a picture first with mac_picture, and click in that one.") }
-        guard let x = request.x, let y = request.y,
-              let point = MacPicture.point(x: x, y: y, width: picture.image.width, height: picture.image.height, frame: picture.frame) else { throw DoError("That's outside the picture.") }
-        try step { task in try await task.click(point, spot: picture.spot(x: x, y: y), in: picture.frame) }
+    func click(_ request: BridgeRequest) throws { try gesture(request, .init(how: request.how, item: request.item)) }
+
+    func typeAt(_ request: BridgeRequest) throws { try gesture(request, .typing(request.value)) }
+
+    private func gesture(_ request: BridgeRequest, _ gesture: MacGesture) throws {
+        let (picture, spot, point) = try place(request, x: request.x, y: request.y)
+        try step { task in try await task.click(point, gesture, spot: picture.spot(spot), in: picture.frame) }
+    }
+
+    func drag(_ request: BridgeRequest) throws {
+        let (picture, from, start) = try place(request, x: request.x, y: request.y)
+        let (_, to, end) = try place(request, x: request.toX, y: request.toY)
+        guard from != to else { throw DoError("Drag to another spot. To click, use mac_click.") }
+        try step { task in try await task.drag(start, to: end, spot: picture.spot(from, to: to), in: picture.frame) }
+    }
+
+    /// A pixel in the latest picture, and where that is on screen.
+    private func place(_ request: BridgeRequest, x: Int?, y: Int?) throws -> (MacPicture, CGPoint, CGPoint) {
+        guard let picture, let revision = window?.revision, request.revision == revision else { throw DoError("Take a picture first with mac_picture, and use that one.") }
+        guard let x, let y, let point = MacPicture.point(x: x, y: y, width: picture.image.width, height: picture.image.height, frame: picture.frame) else { throw DoError("That's outside the picture.") }
+        return (picture, CGPoint(x: x, y: y), point)
     }
 
     func press(_ request: BridgeRequest) throws {
         guard let window, request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
             throw DoError("That view is out of date. Read mac_status again.")
+        }
+        if let with = request.with, !with.isEmpty {
+            let shortcut = try MacShortcut(key: request.key, with: with)
+            guard request.index == nil else { throw DoError("A shortcut works on the whole window. Leave out index.") }
+            return try step { task in try await task.press(shortcut) }
         }
         guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
         let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
@@ -669,6 +690,14 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return (inSecret, spare)
     }
 
+    /// The text field to go to if a step leaves the cursor in one for a secret. No
+    /// step starts while it's in one.
+    private func spareField(in front: AXUIElement) async throws -> AXUIElement? {
+        let fields = try await cursor(in: front)
+        guard !fields.inSecret else { throw Self.inSecret }
+        return fields.spare
+    }
+
     static func isPlainField(_ node: AXUIElement) -> Bool {
         ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(string(node, "AXRole")) && !isSecretField(node)
     }
@@ -734,51 +763,197 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return found
     }
 
-    /// Presses what's at a spot by name when it has one, under the usual rules.
-    /// Only a spot with no control behind it takes a real click, and you see
-    /// where it lands first.
-    private func click(_ point: CGPoint, spot: NSImage?, in frame: CGRect) async throws {
-        let target = try hit(point)
-        var next: AXUIElement? = target
+    /// What a spot shows: the control there, or else the words.
+    private struct Target {
+        let node: AXUIElement
+        var control: MacControl?
+        var holder: AXUIElement?
         var text = ""
+        var place = ""
+        var name: String { control?.name ?? text }
+
+        func matches(_ other: Target) -> Bool {
+            CFEqual(node, other.node) && control == other.control && text == other.text && place == other.place
+        }
+    }
+
+    private func target(at point: CGPoint) throws -> Target {
+        let node = try hit(point)
+        var found = Target(node: node, place: Self.site(of: node))
+        var next: AXUIElement? = node
         for _ in 0..<8 {
             guard let here = next else { break }
             let role = string(here, "AXRole")
             guard !Self.isSecretField(here) else { throw DoError("That's a field for a secret. Ask the person to fill it in.") }
             if ["AXWindow", "AXWebArea"].contains(role) { break }
-            if let control = Self.control(here, role: role) {
-                guard control.kind == .press else { throw DoError("That's the field “\(control.name)”. Type into it with mac_act.") }
+            if var control = Self.control(here, role: role) {
+                control.place = found.place
                 guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
-                return try await perform(control, here, value: nil)
+                found.control = control
+                found.holder = here
+                return found
             }
-            if text.isEmpty { text = ["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "" }
+            if found.text.isEmpty { found.text = MacPolicy.plain(["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "", limit: 100) }
             next = element(here, "AXParent")
         }
+        return found
+    }
+
+    /// The window an element is in.
+    private static func window(of node: AXUIElement) -> AXUIElement? {
+        var next: AXUIElement? = node
+        for _ in 0..<100 {
+            guard let here = next else { return nil }
+            if string(here, "AXRole") == "AXWindow" { return here }
+            next = element(here, "AXWindow") ?? element(here, "AXParent")
+        }
+        return nil
+    }
+
+    /// Makes sure a spot is in the window, and is what it was when you were asked.
+    private func same(_ was: Target, at point: CGPoint, in frame: CGRect) throws {
+        guard let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, try target(at: point).matches(was) else {
+            throw DoError("The window changed, so nothing was done. Take a new picture.")
+        }
+    }
+
+    /// Presses what's at a spot by name when it has one and a plain click will do,
+    /// under the usual rules. Anything else takes the real pointer, and you see where
+    /// it lands first.
+    private func click(_ point: CGPoint, _ gesture: MacGesture, spot: NSImage?, in frame: CGRect) async throws {
+        let there = try target(at: point)
+        if let control = there.control, let holder = there.holder {
+            if case .type = gesture {
+                throw DoError(control.kind == .fill ? "That's the field “\(control.name)”. Type into it with mac_act." : "That's “\(control.name)”, which doesn't take text.")
+            }
+            if gesture == .click {
+                guard control.kind == .press else { throw DoError("That's the field “\(control.name)”. Type into it with mac_act.") }
+                return try await perform(control, holder, value: nil)
+            }
+        }
         guard let front = source else { throw DoError("The window changed, so nothing was done. Take a new picture.") }
-        let click = "a click on a spot that isn't a control"
-        let near = try await nearPaying(in: front, click)
-        var control = MacControl(kind: .press, role: "spot", subrole: "", label: MacPolicy.plain(text, limit: 100), value: "")
-        control.place = Self.site(of: target)
-        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
-        let named = !control.label.isEmpty
-        // A spot with no name could be anything, so you see each one.
-        let standing = named && !near ? MacStanding(control) : nil
+        let what = "a \(gesture.verb.lowercased()) on a spot that isn't a control"
+        var near = false
+        if there.control == nil { near = try await nearPaying(in: front, what) }
+
+        let named = !there.name.isEmpty
+        let on = named ? "“\(there.name)”" : "the marked spot"
+        var asked = MacControl(kind: .press, role: gesture.role, subrole: "", label: there.name, value: "", address: there.control?.address)
+        var step = "\(gesture.verb) \(on)"
+        // A spot with no name could be anything, so you see each one. So could a
+        // place to type that no field describes.
+        var repeats = named && !near
+        switch gesture {
+        case .click, .double: break
+        case .type(let text):
+            repeats = false
+            step += "\(Self.on(there.place)) and type:\n\(text)"
+        case .right(nil): step = "Open the right-click menu on \(on)"
+        case .right(let item?):
+            step = "Choose “\(item)” in the right-click menu on \(on)"
+            // Judged by the item, and good only for that item on this thing.
+            asked = MacControl(kind: .press, role: "AXMenuItem", subrole: "", label: item, value: "", menu: "Right-click " + on)
+        }
+        asked.place = there.place
+        guard MacPolicy.step(asked) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        if case .type = gesture { step += "\n\n" } else { step += Self.on(there.place) + ". " }
+        let standing = repeats ? MacStanding(asked) : nil
         if !(standing.map(allowed.contains) ?? false) {
             self.spot = spot
             defer { self.spot = nil }
-            let every = standing.map { _ in "“\(control.name)”" + Self.on(control.place) }
-            let what = named ? "Click “\(control.name)”" : "Click the marked spot"
-            if try await approve("\(what)\(Self.on(control.place)). \(name) comes to the front for a moment.", every: every) == .task, let standing { allowed.insert(standing) }
+            if try await approve("\(step)\(name) comes to the front for a moment.", every: standing.map { $0.phrase + Self.on(there.place) }) == .task, let standing { allowed.insert(standing) }
             // The window may have changed while you decided.
-            _ = try await nearPaying(in: front, click)
+            if there.control == nil { _ = try await nearPaying(in: front, what) }
         }
-        guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
-            throw DoError("The window changed, so nothing was done. Take a new picture.")
+        guard let app, let source else { throw DoError("The window changed, so nothing was done. Take a new picture.") }
+        try same(there, at: point, in: frame)
+        let spare = try await spareField(in: source)
+        let still = { try self.same(there, at: point, in: frame) }
+        switch gesture {
+        case .click, .double:
+            try await MacFront.click(point, twice: gesture == .double, app: app, window: source, spare: spare, still: still)
+            wentWell = true
+            note = "\(gesture == .double ? "Double-clicked" : "Clicked")\(named ? " " + on : ""). Check the view for what it did."
+            log("pressed")
+        case .type(let text):
+            try await MacFront.type(text, at: point, app: app, window: source, spare: spare, still: still) { try self.checkCursor(on: there.place) }
+            wentWell = true
+            note = "Typed at that spot. Take a picture to check it."
+            log("typed")
+        case .right(let item):
+            try await MacFront.menu(at: point, app: app, window: source, spare: spare, still: still) { menu in note = try self.choose(item, from: menu) }
+            log("pressed")
         }
-        guard try await !cursor(in: source).inSecret else { throw Self.inSecret }
-        try await MacFront.click(point, app: app, window: source)
+        try await Task.sleep(for: .milliseconds(500))
+        try await look()
+    }
+
+    /// Reads a menu that's open, or presses the one item in it that you agreed to.
+    private func choose(_ item: String?, from menu: AXUIElement?) throws -> String {
+        guard let menu else {
+            guard item == nil else { throw DoError("No menu came up that Eavesy can read, so nothing was chosen. Check the view.") }
+            return "Right-clicked, but no menu came up that Eavesy can read. The page may have its own: check the view."
+        }
+        let items = (attribute(menu, "AXChildren") as? [AXUIElement] ?? []).prefix(100).compactMap { node -> (node: AXUIElement, control: MacControl)? in
+            guard (attribute(node, "AXChildren") as? [AXUIElement])?.isEmpty != false, let control = Self.control(node, role: string(node, "AXRole")), !MacPolicy.isSecret(control.label) else { return nil }
+            return (node, control)
+        }
+        guard let item else {
+            guard !items.isEmpty else { return "The right-click menu has nothing Eavesy can choose." }
+            wentWell = true
+            return "The right-click menu has: " + items.prefix(40).map { "“\($0.control.label)”" }.joined(separator: ", ") + ". To choose one, right-click there again with item."
+        }
+        let wanted = items.filter { $0.control.label == item }
+        guard wanted.count == 1 else { throw DoError(wanted.isEmpty ? "“\(item)” isn't in that menu, so nothing was chosen." : "That menu has more than one “\(item)”, so nothing was chosen.") }
+        let status = AXUIElementPerformAction(wanted[0].node, kAXPressAction as CFString)
+        guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
+        wentWell = status == .success
+        return "Chose “\(item)”. Check the view for what it did."
+    }
+
+    /// Where keys go now has to be this app's window, on the same site, and not a
+    /// place for a secret.
+    private func checkCursor(on place: String) throws {
+        guard let app, let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so typing stopped. Check the view.") }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        // A canvas may not say it has the cursor.
+        guard let cursor = element(root, "AXFocusedUIElement") else { return }
+        guard !Self.isSecretField(cursor) else { throw DoError("The cursor is in a field for a secret. Ask the person to fill it in.") }
+        guard Self.site(of: cursor) == place else { throw DoError("The cursor went somewhere else, so typing stopped. Check the view.") }
+    }
+
+    private func drag(_ start: CGPoint, to end: CGPoint, spot: NSImage?, in frame: CGRect) async throws {
+        guard let front = source else { throw DoError("The window changed, so nothing was done. Take a new picture.") }
+        let from = try target(at: start), onto = try target(at: end)
+        for end in [from, onto] {
+            guard let holder = Self.window(of: end.node), CFEqual(holder, front) else { throw DoError("Both ends of a drag have to be in the window in the picture.") }
+        }
+        let near = try await nearPaying(in: front, "a drag")
+        let named = !from.name.isEmpty && !onto.name.isEmpty
+        var asked = MacControl(kind: .press, role: "drag", subrole: "", label: "\(from.name) → \(onto.name)", value: "")
+        // Between two sites, a yes to one can't speak for the other.
+        asked.place = from.place == onto.place ? from.place : MacStanding.unknownPlace
+        guard MacPolicy.step(asked) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        let standing = named && !near ? MacStanding(asked) : nil
+        if !(standing.map(allowed.contains) ?? false) {
+            self.spot = spot
+            defer { self.spot = nil }
+            let what = from.name.isEmpty ? "Drag from the ring" : "Drag “\(from.name)”"
+            let to = onto.name.isEmpty ? "to the dot" : "onto “\(onto.name)”"
+            if try await approve("\(what) \(to)\(Self.on(from.place)). \(name) comes to the front for a moment.", every: standing.map { $0.phrase + Self.on(from.place) }) == .task, let standing { allowed.insert(standing) }
+            _ = try await nearPaying(in: front, "a drag")
+        }
+        guard let app else { throw DoError("\(name) quit.") }
+        let still = {
+            try self.same(from, at: start, in: frame)
+            try self.same(onto, at: end, in: frame)
+        }
+        let spare = try await spareField(in: front)
+        try still()
+        try await MacFront.drag(start, to: end, app: app, window: front, spare: spare, still: still)
         wentWell = true
-        note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
+        note = "Dragged. Check the view for what it did."
         log("pressed")
         try await Task.sleep(for: .milliseconds(500))
         try await look()
@@ -787,6 +962,71 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// What the agent is called when its program can't be told.
     static let unnamed = "A local agent"
     static let unnamedCloud = "A cloud agent"
+
+    /// Presses the menu command a shortcut stands for, by its name. The few that pages
+    /// take without a menu are pressed as keys, and only go to this app.
+    private func press(_ shortcut: MacShortcut) async throws {
+        if let (control, node) = try await command(shortcut) { return try await perform(control, node, value: nil) }
+        guard shortcut.worksInPages else { throw DoError("No menu in \(name) has \(shortcut.name), so nothing was pressed. Use a control or a menu command instead.") }
+        guard let app, let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard let cursor = element(root, "AXFocusedUIElement") else { throw DoError("Eavesy can't tell where the cursor is, so nothing was pressed. Click there first.") }
+        guard !Self.isSecretField(cursor) else { throw DoError("The cursor is in a field for a secret. Ask the person to do this.") }
+        var control = MacControl(kind: .press, role: "key", subrole: "", label: shortcut.name, value: "")
+        control.place = Self.site(of: cursor)
+        // This one sends, in most places that take it.
+        let sends = shortcut.key == "return"
+        if sends { _ = try await nearPaying(in: front, shortcut.name) }
+        let standing = sends ? nil : MacStanding(control)
+        if !(standing.map(allowed.contains) ?? false) {
+            let step = "Press \(shortcut.name)\(sends ? ", which often sends what's written" : "")\(Self.on(control.place)). \(name) comes to the front for a moment."
+            if try await approve(step, every: standing.map { $0.phrase + Self.on(control.place) }) == .task, let standing { allowed.insert(standing) }
+            if sends { _ = try await nearPaying(in: front, shortcut.name) }
+        }
+        try await MacFront.press(shortcut, app: app, window: front, spare: try await spareField(in: front)) {
+            guard CFEqual(try self.currentWindow(), front), let now = element(root, "AXFocusedUIElement"), CFEqual(now, cursor), Self.site(of: now) == control.place else {
+                throw DoError("The cursor moved, so nothing was pressed. Look at the new view.")
+            }
+        }
+        wentWell = true
+        note = "Pressed \(shortcut.name). Check the view for what it did."
+        log("pressed")
+        try await Task.sleep(for: .milliseconds(700))
+        try await look()
+    }
+
+    /// The menu command with this shortcut. The Apple menu and the app's own come first
+    /// and are left out: they quit, hide and run other apps' services. So is the one
+    /// that lists windows.
+    private func command(_ shortcut: MacShortcut) async throws -> (MacControl, AXUIElement)? {
+        guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard let bar = element(root, "AXMenuBar"), let menus = attribute(bar, "AXChildren") as? [AXUIElement] else { return nil }
+        var stack = menus.dropFirst(2).reversed().compactMap { menu -> (node: AXUIElement, path: String)? in
+            let title = MacPolicy.plain(string(menu, "AXTitle"), limit: 60)
+            return title.isEmpty || Self.listsWindows(title) ? nil : (menu, title)
+        }
+        var seen = 0
+        while let (node, path) = stack.popLast() {
+            seen += 1
+            if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
+            guard seen <= 3000 else { break }
+            if string(node, "AXRole") == "AXMenuItem", let modifiers = attribute(node, "AXMenuItemCmdModifiers") as? Int,
+               shortcut.matches(character: string(node, "AXMenuItemCmdChar"), code: attribute(node, "AXMenuItemCmdVirtualKey") as? Int, modifiers: modifiers),
+               var control = Self.control(node, role: "AXMenuItem") {
+                control.menu = path
+                return (control, node)
+            }
+            for child in (attribute(node, "AXChildren") as? [AXUIElement] ?? []).reversed() {
+                // A menu inside this one is named by the item that opens it.
+                let title = string(node, "AXRole") == "AXMenuItem" ? MacPolicy.plain(string(node, "AXTitle"), limit: 60) : ""
+                stack.append((child, title.isEmpty ? path : path + " → " + title))
+            }
+        }
+        return nil
+    }
 
     private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
         let place = field.map { Self.site(of: $0.node) } ?? ""
@@ -797,7 +1037,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         // Return with no field presses whatever button is ready, a different one each time.
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let near = key == .enter ? try await nearPaying(in: front, "Return") : false
-        let standing = near || (key == .enter && field == nil) ? nil : MacStanding(control)
+        // Delete can take away whatever is selected.
+        let standing = near || key == .delete || (key == .enter && field == nil) ? nil : MacStanding(control)
         if !(standing.map(allowed.contains) ?? false) {
             let step = "Press \(what)\(Self.on(place)). \(name) comes to the front for a moment."
             if try await approve(step, every: standing.map { _ in what + Self.on(place) }) == .task, let standing { allowed.insert(standing) }
@@ -1012,6 +1253,8 @@ extension DoWindow {
         case "mac_scroll": try task.scroll(request)
         case "mac_picture": try task.takePicture()
         case "mac_click": try task.click(request)
+        case "mac_type": try task.typeAt(request)
+        case "mac_drag": try task.drag(request)
         case "mac_key": try task.press(request)
         case "mac_act": try task.act(request)
         case "mac_stop":

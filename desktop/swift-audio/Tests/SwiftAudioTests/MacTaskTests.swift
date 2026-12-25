@@ -105,7 +105,7 @@ final class MacTaskTests: XCTestCase {
     }
 
     @MainActor func testKeysTypeNothingAndCanBeAskedFor() {
-        XCTAssertEqual(MacKey.allCases.map(\.rawValue), ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"])
+        XCTAssertEqual(MacKey.allCases.map(\.rawValue), ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down", "home", "end", "delete"])
         XCTAssertEqual(Set(MacKey.allCases.map(\.code)).count, MacKey.allCases.count)
         // Each one asks, so its name can't read as moving around.
         for key in MacKey.allCases { XCTAssertEqual(MacPolicy.step(press("the " + key.name, role: "key")), .ask, key.name) }
@@ -127,6 +127,53 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(MacPolicy.step(command("Export…")), .ask)
         XCTAssertEqual(MacPolicy.step(command("Zoom In")), .run)
         XCTAssertNil(MacStanding(command("Delete")))
+    }
+
+    func testAShortcutIsAMenuCommand() throws {
+        let undo = try MacShortcut(key: "z", with: ["command"]), redo = try MacShortcut(key: "Z", with: ["shift", "command"])
+        XCTAssertTrue(undo.matches(character: "Z", code: nil, modifiers: 0))
+        XCTAssertFalse(undo.matches(character: "Z", code: nil, modifiers: 1))
+        XCTAssertTrue(redo.matches(character: "Z", code: nil, modifiers: 1))
+        XCTAssertFalse(redo.matches(character: "", code: nil, modifiers: 1))
+        XCTAssertEqual([undo.name, redo.name], ["⌘Z", "⇧⌘Z"])
+        XCTAssertTrue(try MacShortcut(key: "f", with: ["control", "command"]).matches(character: "F", code: nil, modifiers: 4))
+        XCTAssertTrue(try MacShortcut(key: "k", with: ["control"]).matches(character: "K", code: nil, modifiers: 12))
+        XCTAssertTrue(try MacShortcut(key: "delete", with: ["command"]).matches(character: "", code: 51, modifiers: 0))
+    }
+
+    func testShortcutsThatLeaveTheAppAreRefused() {
+        for key in ["q", "Q", "h", "m", "tab", "space", " ", "escape", "f3", "é", "", "ab"] { XCTAssertThrowsError(try MacShortcut(key: key, with: ["command"]), key) }
+        for with in [[], ["shift"], ["option"], ["shift", "option"], ["fn", "command"], ["command", "command"]] { XCTAssertThrowsError(try MacShortcut(key: "k", with: with), with.joined()) }
+        XCTAssertThrowsError(try MacShortcut(key: nil, with: ["command"]))
+        // Only these are ever pressed as keys, and only with Command alone.
+        for key in ["b", "i", "u", "k", "return"] { XCTAssertTrue(try MacShortcut(key: key, with: ["command"]).worksInPages, key) }
+        for (key, with) in [("a", ["command"]), ("v", ["command"]), ("w", ["command"]), ("delete", ["command"]), ("4", ["shift", "command"]), ("k", ["shift", "command"]), ("return", ["control"])] {
+            XCTAssertFalse(try MacShortcut(key: key, with: with).worksInPages, key)
+        }
+    }
+
+    func testAYesToOneKindOfClickIsNotAYesToAnother() throws {
+        let kinds = try [MacGesture(how: nil, item: nil), MacGesture(how: "double", item: nil), MacGesture(how: "right", item: nil)]
+        let asked = kinds.map { MacControl(kind: .press, role: $0.role, subrole: "", label: "Q3 plan", value: "") }
+        XCTAssertEqual(Set(asked.compactMap(MacStanding.init)).count, 3)
+        XCTAssertEqual(asked.compactMap { MacStanding($0)?.phrase }, ["“Q3 plan”", "double-clicking “Q3 plan”", "the right-click menu on “Q3 plan”"])
+        func item(_ label: String, on name: String) -> MacControl { MacControl(kind: .press, role: "AXMenuItem", subrole: "", label: label, value: "", menu: "Right-click “\(name)”") }
+        let allowed: Set = [try XCTUnwrap(MacStanding(item("Rename", on: "Q3 plan")))]
+        XCTAssertTrue(MacStanding.covers(item("Rename", on: "Q3 plan"), in: allowed))
+        for other in [item("Rename", on: "Q4 plan"), item("Duplicate", on: "Q3 plan"), item("Move to Trash", on: "Q3 plan")] { XCTAssertFalse(MacStanding.covers(other, in: allowed), other.name) }
+        XCTAssertNil(MacStanding(item("Move to Trash", on: "Q3 plan")))
+        for (how, item) in [("triple", nil), ("double", "Rename"), (nil, "Rename"), ("right", ""), ("right", " Rename"), ("right", "Re\u{200B}name")] as [(String?, String?)] {
+            XCTAssertThrowsError(try MacGesture(how: how, item: item))
+        }
+    }
+
+    func testTypingAtASpotIsPlainText() throws {
+        XCTAssertEqual(try MacGesture.typing("Hi 👋🏽\nthere"), .type("Hi 👋🏽\nthere"))
+        for text in [nil, "", "a\tb", "a\u{1B}b", "a\u{7F}", "a\r", "a\u{F700}", "a\u{202E}b", String(repeating: "a", count: 2001)] { XCTAssertThrowsError(try MacGesture.typing(text)) }
+        let family = "👨‍👩‍👧‍👦", line = String(repeating: "ab" + family, count: 5)
+        XCTAssertEqual(MacGesture.chunks(line).joined(), line)
+        XCTAssertTrue(MacGesture.chunks(line).allSatisfy { $0.utf16.count <= 20 })
+        XCTAssertEqual(MacGesture.chunks(""), [])
     }
 
     func testReadingFurther() throws {
