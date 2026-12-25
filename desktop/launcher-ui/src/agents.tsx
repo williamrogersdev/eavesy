@@ -131,6 +131,7 @@ function Agents() {
   const [busy, setBusy] = useState(false);
   const shownId = useRef<number | null>(null);
   const shownDraft = useRef<string | null>(null);
+  const untouched = useRef<number | null>(null);
   const typed = useRef(new Map<number, { over: string; text: string }>());
   const card = useRef<HTMLDivElement>(null);
   const { items, saying } = state;
@@ -167,8 +168,10 @@ function Agents() {
   // and a field that goes away while you're in it sends no blur.
   useEffect(() => () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    giveKeysBack();
+    giveKeysBack(untouched.current);
   }, [headId]);
+  // Set after the cleanup above has run, so that still sees the session you were on.
+  useEffect(() => { untouched.current = head && draft === given(head) ? head.id : null; });
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;

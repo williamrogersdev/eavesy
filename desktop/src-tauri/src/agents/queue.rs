@@ -229,9 +229,10 @@ impl Queue {
         }
     }
 
-    /// You clicked into a finished item's reply and left it as it was, so it can leave again.
+    /// You clicked into a reply and left it as it was: a finished item can leave again,
+    /// and a question can be answered by voice again.
     pub fn left_untouched(&mut self, id: u64) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.id == id && item.kind == Kind::Finished) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.typing = false;
         }
     }
