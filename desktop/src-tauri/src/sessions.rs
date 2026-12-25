@@ -666,6 +666,7 @@ mod tests {
             declined: false,
             received_at: 10,
             origin: queue::Origin {
+                agent: Default::default(),
                 cwd: Some("~/Developer/eavesy".into()),
                 branch: Some("main".into()),
                 app: Some("Ghostty".into()),

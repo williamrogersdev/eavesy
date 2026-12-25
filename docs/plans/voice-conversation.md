@@ -230,6 +230,22 @@ Claude answer `BANANA` in the same session. The input had
     the socket can't. Text too long to show whole can only be denied here, and
     control or text-reordering characters are spelled out. Mode switches and
     `ExitPlanMode` stay in Claude's own prompt.
+- **Codex sessions too** (its own switch, off by default). Codex reads the same
+  hook format from `~/.codex/hooks.json`; the hook command ends in `codex`.
+  Checked against Codex CLI 0.180.0:
+  - Codex shows its own prompt, and reads what you type, only after the hook
+    ends. So a request or a reply waits on the card for at most 60 seconds, and
+    "Ask me there" hands the prompt back at once.
+  - Codex skips a hook until you trust it, keyed by its place in the file and a
+    hash of its definition. The entries therefore don't depend on any setting,
+    and are left where they are when they're already right.
+  - The hook's environment doesn't show whether anyone is there. The first line
+    of the session's log does: `codex exec` says `"source":"exec"` and never
+    waits. Sessions run by Codex's background process carry another terminal's
+    environment, so their card doesn't name an app.
+  - `updatedInput` and `updatedPermissions` are refused, so there is no "always
+    allow", and Codex's own multiple-choice questions don't reach the hook.
+  - Not checked: the Codex desktop app and editor extension.
 - An end-to-end run of real `claude -p` through the hook and a stand-in app
   continued with the reply in the same session. The Code tab is still
   unverified.
