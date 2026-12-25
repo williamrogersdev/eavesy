@@ -26,6 +26,7 @@ macOS capture ──device token──► web session API ──► R2 audio
   summary, embeds the meeting, and performs scheduled cleanup.
 - `workers/mcp/` is a stateless Streamable HTTP MCP server. Read-only tokens are
   created and revoked in Settings; every lookup is scoped to the token's user.
+  Agents share work through it ([shared tasks](shared-tasks.md)).
 - `mobile/` is a native SwiftUI iPhone app: record, note, picture, screenshot.
   It pairs like the Mac (as `platform: "ios"`), keeps an on-disk outbox, and
   syncs through the same device-token routes (`mobile/README.md`).

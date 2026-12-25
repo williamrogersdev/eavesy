@@ -130,6 +130,9 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `get_action_items` | List action items by status (`open`, `completed`, `all`), `owner`, `project`, one recording (`meeting_id`) or recordings `since` a date. |
 | `list_projects` | List your projects and the ones your team shares. |
 | `get_account_info` | Show which Eavesy account and connection the agent is using, its access, and when it expires. Useful when results look like they come from the wrong account. |
+| `resume_work` | Find the task an agent was on after its context was reset, with the status, decisions, limits, next steps and linked notes. See [agents working together](/docs/context-for-agents#let-agents-work-together). |
+| `list_shared_tasks`, `get_shared_task` | List the work your agents share, or read one task with its history, optionally waiting for news. |
+| `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Needs write access. |
 | `send_to_human` | Show a message on your Mac and read a one-sentence version aloud. Needs *Claude chat and ChatGPT* turned on in the Mac app. |
 | `ask_human` | Ask you a question on your Mac and wait (2 minutes by default) for the answer you type. Returns `mac_offline` at once when no Mac is listening. |
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |

@@ -27,10 +27,14 @@ What the user asked for: $ARGUMENTS
      true), use `update_note` on that note. Otherwise save a new one.
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
+   - For another agent, or a later session, to carry on the work: a shared task
+     (`create_shared_task`, or `update_shared_task` with `handoff` on the one
+     you hold), with `decisions`, `constraints` and `next_steps` filled in.
+     The next agent finds it with `resume_work`.
    - If no destination was requested, leave the draft in chat and ask where it should go.
 3. Tell the user where it went: the note's title, or that it is in their
    Drop inbox.
 
-Both tools need write access. If the call is refused as read-only, show the
+These tools need write access. If the call is refused as read-only, show the
 handoff in the chat instead and tell the user they can grant write access by
 connecting Eavesy again.

@@ -97,6 +97,8 @@ export const ACCOUNT_TABLES = [
   'folders',
   'prompt_templates',
   'saved_prompts',
+  'agent_task_entries',
+  'agent_tasks',
   'agent_messages',
   'agent_feedback',
   'agent_listeners',

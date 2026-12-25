@@ -240,6 +240,9 @@ describe('MCP scopes', () => {
       'report_feedback',
       'sign_out',
       'find_freight_companies',
+      'resume_work',
+      'list_shared_tasks',
+      'get_shared_task',
     ]);
     expect(tools.every((tool) => tool.scope === undefined)).toBe(true);
   });
@@ -261,6 +264,9 @@ describe('MCP scopes', () => {
       'update_action_item',
       'set_project',
       'rename',
+      'create_shared_task',
+      'claim_shared_task',
+      'update_shared_task',
     ]);
     const refused = (await rpc(token, 'tools/call', { name: 'recent_meetings', arguments: {} })).result;
     expect(refused?.isError).toBe(true);
@@ -270,7 +276,7 @@ describe('MCP scopes', () => {
   it('treat an unreadable scopes value as read-only', async () => {
     const { token } = await mint(['write']);
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = 'oops'`).run();
-    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(14);
+    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(17);
   });
 });
 
@@ -328,7 +334,7 @@ describe('MCP account tools', () => {
     expect((await callJson(first.token, 'sign_out')).status).toBe('signed_out');
     const after = await call('https://mcp.eavesy.com/', { authorization: `Bearer ${first.token}` });
     expect(after.status).toBe(401);
-    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(14);
+    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(17);
   });
 });
 
@@ -1565,7 +1571,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.6.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.7.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 
