@@ -937,89 +937,62 @@ extension DoWindow {
 
 // MARK: - Your side
 
-/// The look of Eavesy's cards that float over other apps: the HUD's dark coat
-/// and marigold (`--ev-hud*` and `--ev-manila` in tokens.css), in light mode too.
-private enum Coat {
-    static let fill = Color(red: 22 / 255, green: 19 / 255, blue: 18 / 255).opacity(0.97)
-    static let ink = Color(red: 246 / 255, green: 239 / 255, blue: 228 / 255)
-    static let quiet = ink.opacity(0.62)
-    static let line = Color(red: 1, green: 240 / 255, blue: 220 / 255).opacity(0.14)
-    static let marigold = Color(red: 226 / 255, green: 184 / 255, blue: 102 / 255)
-    static let onMarigold = Color(red: 43 / 255, green: 29 / 255, blue: 5 / 255)
+/// The bar at the top of the screen: plain and neutral, white or near-black with
+/// your Mac. The card for Claude and Codex (agents.tsx) looks the same.
+private enum Bar {
+    static let corner: CGFloat = 26
+    static let fill = shade(light: 1, dark: 0.11)
+    static let row = shade(light: 0.94, dark: 0.2)
+    static let hover = shade(light: 0.9, dark: 0.26)
+    static let line = shade(light: 0.88, dark: 0.24)
+    static let ink = shade(light: 0.07, dark: 0.96)
+    static let quiet = shade(light: 0.42, dark: 0.66)
+
+    private static func shade(light: CGFloat, dark: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light, alpha: 1) })
+    }
 }
 
-private struct CardButton: ButtonStyle {
-    var primary = false
+/// One answer, as wide as the bar.
+private struct ChoiceRow: ButtonStyle {
+    var first = false
     @Environment(\.isEnabled) private var enabled
+    @State private var over = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12)).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
-            .foregroundStyle(primary ? Coat.onMarigold : Coat.ink)
-            .background(primary ? Coat.marigold : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Coat.line, lineWidth: primary ? 0 : 1) }
+        configuration.label.font(.system(size: 15)).lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
+            .background(over || configuration.isPressed ? Bar.hover : first ? Bar.row : .clear, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+            .opacity(enabled ? 1 : 0.45)
+            .onHover { over = $0 && enabled }
+    }
+}
+
+private struct StopButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 8)
+            .background(configuration.isPressed ? Bar.hover : Bar.row, in: Capsule()).contentShape(Capsule())
     }
 }
 
 struct MacTaskRow: View {
     @ObservedObject var task: MacTask
-    /// A card can come up right where you were about to click, so its yes
-    /// waits a moment each time it asks something new.
+    /// It can come up right where you were about to click, so a yes waits a
+    /// moment each time it asks something new.
     @State private var armed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
             switch task.state {
-            case .proposed:
-                title("\(task.agent) wants to use \(task.name)")
-                place
-                Text(verbatim: "It says: " + task.goal).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                small("Look lets it read the window. Use also lets it move around and type, and it asks you before anything that sends, saves or deletes. It lasts for this task only.")
-                    .fixedSize(horizontal: false, vertical: true)
-                if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
-                if !task.note.isEmpty { Text(verbatim: task.note).foregroundStyle(Coat.marigold).fixedSize(horizontal: false, vertical: true) }
-                HStack(spacing: 6) {
-                    Button("Look only") { task.allow(.look) }.disabled(!armed)
-                    Spacer(minLength: 0)
-                    Button("Don't allow") { task.end("declined") }
-                    Button("Let it use \(task.name)") { task.allow(.use) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
-                }
-            case .review(let step, let every):
-                title("\(task.agent) wants to do this in \(task.name)")
-                place
-                // As tall as the step, until it needs to scroll.
-                ViewThatFits(in: .vertical) {
-                    words(step)
-                    ScrollView { words(step) }
-                }.frame(maxHeight: 180)
-                if let spot = task.spot {
-                    Image(nsImage: spot).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
-                        .accessibilityLabel("Where the click lands")
-                }
-                if let every { small("Yes for this task covers \(every) until it ends.").fixedSize(horizontal: false, vertical: true) }
-                HStack(spacing: 6) {
-                    Button("Stop task") { task.end("stopped by the person") }
-                    if every != nil { Button("Yes for this task") { task.answer(.task) }.disabled(!armed) }
-                    Spacer(minLength: 0)
-                    Button("No") { task.answer(.no) }
-                    Button("Yes, once") { task.answer(.once) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
-                }
-            case .opening, .ready, .working:
-                HStack {
-                    title(task.access == .look ? "\(task.agent) can look at \(task.name)" : "\(task.agent) is using \(task.name)")
-                    Spacer(minLength: 0)
-                    Button("Stop") { task.end("stopped by the person") }
-                }
-                small(task.goal).lineLimit(2)
-                if !task.standing.isEmpty { small("You said yes for this task to " + task.standing.joined(separator: ", ") + ".").lineLimit(3) }
-                if !task.note.isEmpty { small(task.note).lineLimit(3) }
+            case .proposed: proposed
+            case .review(let step, let every): review(step, every: every)
+            case .opening, .ready, .working: working
             }
         }
-        .font(.system(size: 13)).buttonStyle(CardButton()).foregroundStyle(Coat.ink).padding(12)
-        .background(Coat.fill, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Coat.line) }
-        .environment(\.colorScheme, .dark)
+        .foregroundStyle(Bar.ink)
+        .background(Bar.fill, in: RoundedRectangle(cornerRadius: Bar.corner))
+        .overlay { RoundedRectangle(cornerRadius: Bar.corner).strokeBorder(Bar.line) }
         .task(id: task.state) {
             armed = false
             try? await Task.sleep(for: .milliseconds(800))
@@ -1027,20 +1000,78 @@ struct MacTaskRow: View {
         }
     }
 
-    private func title(_ text: String) -> some View {
-        Text(verbatim: text).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+    private var proposed: some View {
+        question("Let \(task.agent) use \(task.name)?") {
+            Text(verbatim: task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
+            if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
+            if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
+        } choices: {
+            Button("Yes, for this task") { task.allow(.use) }.buttonStyle(ChoiceRow(first: true)).disabled(!armed)
+            Button("Only let it look") { task.allow(.look) }.disabled(!armed)
+            Button("No") { task.end("declined") }
+        }
+        .help("It moves around and types by itself, and asks before anything that sends, saves or deletes.")
     }
 
-    @ViewBuilder private var place: some View {
-        if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
+    private func review(_ step: String, every: String?) -> some View {
+        question("\(task.agent) wants to do this in \(task.name)") {
+            // As tall as the step, until it needs to scroll.
+            ViewThatFits(in: .vertical) {
+                words(step)
+                ScrollView { words(step) }
+            }.frame(maxHeight: 180)
+            if let spot = task.spot {
+                Image(nsImage: spot).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Where the click lands")
+            }
+        } choices: {
+            Button("Yes") { task.answer(.once) }.buttonStyle(ChoiceRow(first: true)).disabled(!armed)
+            if let every {
+                Button("Yes, and don't ask again for \(every) in this task") { task.answer(.task) }.disabled(!armed)
+                    .help("Covers \(every) until this task ends.")
+            }
+            Button("No") { task.answer(.no) }
+            Button("Stop the task") { task.end("stopped by the person") }
+        }
+    }
+
+    private var working: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: task.goal).font(.system(size: 16, weight: .medium)).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            Text(verbatim: task.agent).font(.system(size: 16)).foregroundStyle(Bar.quiet).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
+            Button("Stop") { task.end("stopped by the person") }.buttonStyle(StopButton())
+        }
+        .padding(.leading, 22).padding(.trailing, 10).padding(.vertical, 9)
+        .help(detail)
+    }
+
+    /// What it has and what you said yes to, for when you point at it.
+    private var detail: String {
+        [task.access == .look ? "Can look at \(task.name)." : "Using \(task.name).",
+         task.standing.isEmpty ? "" : "You said yes for this task to \(task.standing.joined(separator: ", ")).",
+         task.note].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func question(_ title: String, @ViewBuilder about: () -> some View, @ViewBuilder choices: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: title).font(.system(size: 19, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                about()
+            }.padding(.horizontal, 14)
+            VStack(spacing: 2) { choices() }.buttonStyle(ChoiceRow())
+        }
+        .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func small(_ text: String) -> some View {
-        Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Coat.quiet)
+        Text(verbatim: text).font(.system(size: 13)).foregroundStyle(Bar.quiet).fixedSize(horizontal: false, vertical: true)
     }
 
     private func words(_ step: String) -> some View {
-        Text(verbatim: step).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        Text(verbatim: step).font(.system(size: 14)).foregroundStyle(Bar.quiet).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1050,22 +1081,22 @@ private final class CardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-/// Shows what needs your answer over whatever you're doing, without taking
-/// the keyboard from it.
+/// Shows what an agent is doing in your apps, and what needs your answer, over
+/// whatever you're doing and without taking the keyboard from it.
 @MainActor final class MacPrompt {
-    private static let width: CGFloat = 380
-    private static let margin: CGFloat = 16
-    private let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: MacPrompt.width, height: 200),
+    private static let margin: CGFloat = 10
+    /// The widest one of Eavesy's own cards gets. The launcher is wider.
+    private static let widest: CGFloat = 620
+    private let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 56),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var shown: UUID?
+    private var asking = false
     private var keeper: Task<Void, Never>?
 
     init() {
         // With the Claude and Codex card (card.rs), above notifications: one over a
         // button would take the click meant for it. They stay in Notification Center.
         panel.level = .statusBar
-        // The scroll bar takes its colour from here, not from the card.
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -1082,9 +1113,10 @@ private final class CardPanel: NSPanel {
             panel.orderOut(nil)
             return
         }
-        guard shown != task.id || !panel.isVisible else { return }
+        guard shown != task.id || asking != task.needsYou || !panel.isVisible else { return }
         shown = task.id
-        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: Self.width))
+        asking = task.needsYou
+        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: asking ? 600 : 500))
         // Grows with a note, like the one about Accessibility access.
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
@@ -1102,7 +1134,7 @@ private final class CardPanel: NSPanel {
         }
     }
 
-    /// Top right, below the card for Claude and Codex when that's up: both can
+    /// Top centre, below the card for Claude and Codex when that's up: both can
     /// ask at once, and one must not hide the other.
     private func place(in area: NSRect?) {
         guard let area else { return }
@@ -1111,12 +1143,12 @@ private final class CardPanel: NSPanel {
     }
 
     static func origin(for size: NSSize, in area: NSRect, around others: [NSRect]) -> NSPoint {
-        var frame = NSRect(x: area.maxX - size.width - margin, y: area.maxY - size.height - margin, width: size.width, height: size.height)
-        for other in others.sorted(by: { $0.maxY > $1.maxY }) where other.intersects(frame) { frame.origin.y = other.minY - size.height - 4 }
+        var frame = NSRect(x: (area.midX - size.width / 2).rounded(), y: area.maxY - size.height - margin, width: size.width, height: size.height)
+        for other in others.sorted(by: { $0.maxY > $1.maxY }) where other.intersects(frame) { frame.origin.y = other.minY - size.height - margin }
         guard frame.minY < area.minY else { return frame.origin }
         // No room below: beside them instead.
-        let left = others.filter { $0.maxX > area.maxX - size.width - margin }.map(\.minX).min() ?? area.maxX
-        return NSPoint(x: max(area.minX, left - size.width - 4), y: area.maxY - size.height - margin)
+        let right = others.filter { $0.minX < frame.maxX && $0.maxX > frame.minX }.map(\.maxX).max() ?? area.minX
+        return NSPoint(x: min(area.maxX - size.width, right + margin), y: area.maxY - size.height - margin)
     }
 
     /// Where the Eavesy app that started this has its floating cards, in screen
@@ -1128,7 +1160,7 @@ private final class CardPanel: NSPanel {
             guard window[kCGWindowOwnerPID as String] as? pid_t == getppid(), window[kCGWindowLayer as String] as? Int ?? 0 > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
                   // A card, not the launcher or something laid over the whole screen.
-                  frame.width <= 420 else { return nil }
+                  frame.width <= widest else { return nil }
             return NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
         }
     }

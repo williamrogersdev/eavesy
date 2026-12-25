@@ -52,13 +52,13 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 ## Your own Mac apps
 
-An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A card appears at the top right without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
+An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A bar appears at the top of the screen without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 
-- **Look only** lets it read the text in that app's front window. If text isn't enough, it can ask you for a picture of the window.
-- **Let it use** also lets it move around and type.
+- **Only let it look** lets it read the text in that app's front window. If text isn't enough, it can ask you for a picture of the window.
+- **Yes, for this task** also lets it move around and type.
 - **Don't allow** ends the request.
 
-Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. Once an agent has been quiet for a minute, another can ask for the same app; the card says so, and allowing it ends the first task. While it lasts, the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
+Your choice covers that app and that task. It ends when the agent finishes or quits, when you press **Stop**, or after 15 minutes without a word from the agent. Once an agent has been quiet for a minute, another can ask for the same app; the card says so, and allowing it ends the first task. While it lasts, the bar shows what it's doing, with a Stop button, and the menu bar says “Using Linear”. Eavesy works through the app's accessibility tree, so your pointer and the app in front stay where they are. If you're using the same app, it waits.
 
 | Step | What happens |
 | --- | --- |
@@ -67,7 +67,7 @@ Your choice covers that app and that task. It ends when the agent finishes or qu
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
 | A control that says pay, buy or check out | Never. You do it yourself |
 
-When Eavesy asks about a step, **Yes, once** covers that step. **Yes for this task** also covers the same control on the same site, or in the same app, until the task ends, so a job you already agreed to doesn't stop at every save. The card says exactly what it covers. Eavesy doesn't offer it for replacing text that's already there, for deleting, giving access, sharing, merging and the like, for anything named after a payment, bill or order, or for buttons such as OK whose name doesn't say what they do.
+When Eavesy asks about a step, **Yes** covers that step. **Yes, and don't ask again** also covers the same control on the same site, or in the same app, until the task ends, so a job you already agreed to doesn't stop at every save. The row says exactly what it covers. Eavesy doesn't offer it for replacing text that's already there, for deleting, giving access, sharing, merging and the like, for anything named after a payment, bill or order, or for buttons such as OK whose name doesn't say what they do.
 
 Labels and link addresses decide this, so a link where neither says what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
 
