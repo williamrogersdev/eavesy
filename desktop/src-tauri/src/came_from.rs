@@ -43,9 +43,18 @@ pub fn keeps_keyboard(app: &AppHandle, closing: &str) -> bool {
     windows.iter().any(|window| window.label != closing && window.visible && window.focused) || still_open(&windows, closing)
 }
 
-/// Whether the window you came from is still open.
-pub fn is_open(app: &AppHandle) -> bool {
-    still_open(&windows(app), "")
+/// Gives the keyboard to the window you came from, for a panel that stays open after you're done
+/// typing in it. False when that window isn't open. Does nothing once you're in another app.
+pub fn go_back(app: &AppHandle) -> bool {
+    let windows = windows(app);
+    let came_from = *CAME_FROM.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(label) = came_from.filter(|_| still_open(&windows, "")) else { return false };
+    if crate::app_menu::is_active() {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_focus();
+        }
+    }
+    true
 }
 
 /// Hides a panel. When the keyboard `returns` to the app behind, no other Eavesy panel may take it on the way.

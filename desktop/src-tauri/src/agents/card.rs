@@ -226,7 +226,7 @@ fn in_another_window(app: &AppHandle) -> bool {
 #[cfg(target_os = "macos")]
 fn release(app: &AppHandle, moved_on: bool) {
     use std::sync::atomic::Ordering::SeqCst;
-    if !TYPING.swap(false, SeqCst) || moved_on || crate::came_from::is_open(app) {
+    if !TYPING.swap(false, SeqCst) || moved_on || crate::came_from::go_back(app) {
         return;
     }
     crate::key_window::hand_back();

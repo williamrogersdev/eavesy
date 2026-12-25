@@ -66,6 +66,13 @@ final class PermissionGuideTests: XCTestCase {
         XCTAssertEqual(origin, CGPoint(x: settings.minX - 12 - card.width, y: settings.minY))
     }
 
+    func testStaysOnScreenBesideAWindowNearTheTop() {
+        let short = CGRect(x: 0, y: 0, width: 1024, height: 400)
+        let settings = CGRect(x: 0, y: 200, width: 500, height: 200)
+        let origin = PermissionGuide.origin(card: CGSize(width: 340, height: 260), settings: settings, visible: short)
+        XCTAssertEqual(origin, CGPoint(x: 512, y: 128))
+    }
+
     func testKeepsClearOfASheetsButtonsOnASmallScreen() {
         let small = CGRect(x: 0, y: 0, width: 1024, height: 743)
         let sheet = CGRect(x: 287, y: 30, width: 450, height: 420)

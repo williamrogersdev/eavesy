@@ -103,13 +103,14 @@ enum PermissionGuide {
         if below >= visible.minY + gap {
             return CGPoint(x: alignedRight, y: below)
         }
+        let level = max(visible.minY + gap, min(settings.minY, visible.maxY - card.height - gap))
         let right = settings.maxX + gap
         if right + card.width <= visible.maxX - gap {
-            return CGPoint(x: right, y: max(settings.minY, visible.minY + gap))
+            return CGPoint(x: right, y: level)
         }
         let beside = settings.minX - gap - card.width
         if beside >= visible.minX + gap {
-            return CGPoint(x: beside, y: max(settings.minY, visible.minY + gap))
+            return CGPoint(x: beside, y: level)
         }
         let left = visible.minX + gap, far = max(left, visible.maxX - card.width - gap)
         let bottom = visible.minY + gap, top = max(bottom, visible.maxY - card.height - gap)
