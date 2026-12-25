@@ -1028,11 +1028,11 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                     onCheckedChange={toggleAgents}
                     disabled={!settings || agentsBusy}
                     label="Tell me when a Claude Code session finishes or needs you"
-                    hint="A card at the top right names the session (its folder, branch and app) and what it needs, and suggests a reply. Nothing is sent until you press Send or say “send it”."
+                    hint="A card at the top right names the session (its folder, branch and app) and what it needs, and suggests a reply. When it asks to use a tool or asks you a question, you can answer on the card. Nothing is sent until you press a button or say “send it”."
                   />
                   <details className="ev-conn-about">
                     <summary>How it works</summary>
-                    <p className="ev-set-hint">Eavesy adds hooks to Claude Code on this Mac. Right after it reads out a question, your next dictation (started while it’s talking or up to 30 seconds after) answers that question instead of typing into your app: say “send it”, “later” or “dismiss”, or say your own reply and Eavesy reads it back before sending. Approvals always need a click. When you’re signed in, each session’s last message and your prompt go to Eavesy’s cloud, where Anthropic’s Claude writes the summary and suggestion.</p>
+                    <p className="ev-set-hint">Eavesy adds hooks to Claude Code on this Mac. Right after it reads out a question, your next dictation (started while it’s talking or up to 30 seconds after) answers that question instead of typing into your app: say “send it”, “later” or “dismiss”, or say your own reply and Eavesy reads it back before sending. When Claude asks to use a tool, the card shows exactly what it would do, with Allow once, Deny, and Claude’s own “always allow” rule when it offers one. Only a click on the card allows a tool, never your voice, and Claude’s own prompt stays open, so you can answer in either place. What it asks to run stays on this Mac. When you’re signed in, each session’s last message and your prompt go to Eavesy’s cloud, where Anthropic’s Claude writes the summary and suggestion.</p>
                   </details>
                   {agentsOn && (
                     <div className="mt-3">
