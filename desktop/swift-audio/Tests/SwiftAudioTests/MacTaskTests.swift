@@ -67,7 +67,9 @@ final class MacTaskTests: XCTestCase {
 
     func testSomeStepsAskEveryTime() {
         for control in [press("Delete issue"), press("Allow"), press("Merge pull request"), press("Löschen"), press("削除"), press("OK"), press("Continue…"), press("→"),
-                        press("Next", role: "AXLink", to: "https://example.com/logout"), field("Text field", value: "Keep me")] {
+                        press("Open", role: "AXLink", to: "https://example.com/logout"), field("Title", value: "Keep me"),
+                        press("Payment"), press("Proceed to payment"), press("Billing"), press("Invoice"), press("Review order"), press("Rechnung"),
+                        press("Continuar"), press("Weiter"), press("続行"), press("确定"), press("확인"), press("Удалить")] {
             XCTAssertEqual(MacPolicy.step(control), .ask, control.label)
             XCTAssertNil(MacStanding(control), control.label)
         }
@@ -77,7 +79,8 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNotNil(MacStanding(lost))
         lost.place = MacStanding.unknownPlace
         XCTAssertNil(MacStanding(lost))
-        XCTAssertNotNil(MacStanding(field("Title", value: "Old")))
+        // The address is all that rules out the link above.
+        XCTAssertNotNil(MacStanding(press("Open", role: "AXLink", to: "https://example.com/list#")))
     }
 
     @MainActor func testAYesBelongsToASite() {

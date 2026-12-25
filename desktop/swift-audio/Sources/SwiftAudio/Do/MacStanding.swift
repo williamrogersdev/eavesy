@@ -1,9 +1,8 @@
 import Foundation
 
-/// A step you said yes to for the rest of one task: the same control, on the
+/// A press you said yes to for the rest of one task: the same control, on the
 /// same site or in the same app. It ends with the task.
 struct MacStanding: Hashable {
-    let kind: MacControl.Kind
     let role: String
     let name: String
     let place: String
@@ -11,15 +10,16 @@ struct MacStanding: Hashable {
     /// Stands for a control's place when Eavesy can't tell which site it's on.
     static let unknownPlace = "?"
 
-    /// Nil where one yes can't speak for the next: a step that can't be undone
-    /// or hands out access, and a control whose name doesn't say what it does.
+    /// Nil where one yes can't speak for the next: typing over what a field
+    /// holds, a step that can't be undone, hands out access or leads to paying,
+    /// and a control whose name doesn't say what it does.
     init?(_ control: MacControl) {
-        guard MacPolicy.step(control) == .ask, control.place != Self.unknownPlace,
+        guard control.kind == .press, MacPolicy.step(control) == .ask, control.place != Self.unknownPlace,
               !MacPolicy.acts(control.address),
               control.name.range(of: Self.eachTime, options: [.regularExpression, .caseInsensitive]) == nil,
               control.name.range(of: Self.eachTimeElsewhere, options: [.regularExpression, .caseInsensitive]) == nil,
+              control.name.range(of: Self.unread, options: .regularExpression) == nil,
               !Self.vague.contains(control.label.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)) else { return nil }
-        kind = control.kind
         role = control.role
         name = control.name
         place = control.place
@@ -29,11 +29,24 @@ struct MacStanding: Hashable {
         MacStanding(control).map(allowed.contains) ?? false
     }
 
-    private static let eachTime = #"\b(delete|remove|erase|discard|trash|empty|clear|revoke|reset|restore|overwrite|quit|uninstall|install|allow|approve|authori[sz]e|grant|accept|agree|invite|share|transfer|merge|deploy|log ?out|sign ?out|unsubscribe|cancel (plan|subscription|order))\b"#
-    private static let eachTimeElsewhere = #"\b(löschen|entfernen|erlauben|zulassen|supprimer|autoriser|eliminar|borrar|permitir|excluir|apagar|elimina|consenti|verwijderen|toestaan)\b|削除|許可|删除|允许|삭제|허용"#
+    private static let eachTime = #"\b(delete|remove|erase|discard|trash|empty|clear|revoke|reset|restore|overwrite|quit|uninstall|install|allow|approve|authori[sz]e|grant|accept|agree|invite|share|transfer|merge|deploy|log ?out|sign ?out|unsubscribe|payments?|billing|invoices?|orders?|subscri(be|ptions?)|upgrade|refund|cancel (plan|subscription|order))\b"#
+    private static let eachTimeElsewhere = #"\b(löschen|entfernen|erlauben|zulassen|supprimer|autoriser|eliminar|borrar|permitir|excluir|apagar|elimina|consenti|verwijderen|toestaan|teilen|einladen|zurücksetzen|abmelden|partager|inviter|réinitialiser|déconnexion|compartir|invitar|restablecer|compartilhar|convidar|condividi|invita|delen|uitnodigen|zahlungen|zahlung|zahlungsart|rechnung|bestellung|bestellen|paiement|facturation|facture|commander|commande|pago|facturación|factura|pedido|pagamento|fatura|fattura|ordine|betaling|factuur|bestelling)\b|削除|許可|共有|招待|支払|請求|注文|リセット|ログアウト|删除|允许|分享|共享|邀请|支付|付款|账单|订单|重置|退出|삭제|허용|공유|초대|결제|청구|주문|재설정|로그아웃"#
+    /// A letter from a script none of these lists have words in.
+    private static let unread = #"[^\p{Latin}\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Common}\p{Inherited}]"#
     /// Names many different dialogs share, and the one Eavesy gives a field
     /// that has none.
-    private static let vague: Set<String> = ["", "ok", "okay", "yes", "no", "continue", "confirm", "proceed", "done", "apply", "next", "finish", "text field", "submit"]
+    private static let vague: Set<String> = [
+        "", "ok", "okay", "yes", "no", "continue", "confirm", "proceed", "done", "apply", "next", "finish", "submit", "got it", "start", "go", "text field",
+        "ja", "nein", "weiter", "fortfahren", "bestätigen", "fertig", "übernehmen", "anwenden", "absenden",
+        "oui", "non", "continuer", "confirmer", "valider", "terminer", "terminé", "appliquer", "suivant",
+        "sí", "si", "continuar", "confirmar", "aceptar", "listo", "hecho", "aplicar", "siguiente", "finalizar",
+        "sim", "não", "concluir", "concluído", "avançar", "próximo", "seguinte", "aceitar",
+        "sì", "continua", "conferma", "fine", "fatto", "applica", "avanti", "accetta",
+        "nee", "doorgaan", "bevestigen", "gereed", "klaar", "toepassen", "volgende",
+        "はい", "いいえ", "確定", "確認", "続行", "続ける", "完了", "適用", "次へ", "実行",
+        "是", "否", "好", "确定", "确认", "继续", "完成", "应用", "下一步", "繼續", "套用", "提交",
+        "예", "네", "아니요", "확인", "계속", "완료", "적용", "다음", "제출",
+    ]
 }
 
 /// Which stretch of a window an agent wants to read.

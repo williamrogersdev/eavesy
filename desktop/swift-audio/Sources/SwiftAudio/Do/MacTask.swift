@@ -497,7 +497,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let standing = MacStanding(control)
             let place = Self.on(control.place)
             let step = value.map { "Replace the text in “\(control.name)”\(place):\n\(Self.shortened(control.value))\n\nWith:\n\($0)" } ?? "Press “\(control.name)”\(place)"
-            let every = standing.map { _ in value == nil ? "“\(control.name)”" + place : "any new text in “\(control.name)”" + place }
+            let every = standing.map { _ in "“\(control.name)”" + place }
             if try await approve(step, every: every) == .task, let standing { allowed.insert(standing) }
         }
         try await waitWhileYouWork()

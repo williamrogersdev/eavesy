@@ -1,5 +1,7 @@
 //! Which agent is behind a local request, from its processes. What it says
-//! about itself isn't used: a card must not repeat a made-up name.
+//! about itself isn't used: a card must not repeat a made-up name. It's still
+//! only a hint. A program of yours can sit at any path, so nothing is allowed
+//! because of this name, and the card asks whoever it is.
 use crate::machine::procs::{self, Proc};
 use std::path::Path;
 

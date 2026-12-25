@@ -67,7 +67,7 @@ Your choice covers that app and that task. It ends when the agent finishes or qu
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
 | A control that says pay, buy or check out | Never. You do it yourself |
 
-When Eavesy asks about a step, **Yes, once** covers that step. **Yes for this task** also covers the same control on the same site, or in the same app, until the task ends, so a job you already agreed to doesn't stop at every save. The card says exactly what it covers. Eavesy doesn't offer it for deleting, giving access, sharing, merging and the like, or for buttons such as OK whose name doesn't say what they do.
+When Eavesy asks about a step, **Yes, once** covers that step. **Yes for this task** also covers the same control on the same site, or in the same app, until the task ends, so a job you already agreed to doesn't stop at every save. The card says exactly what it covers. Eavesy doesn't offer it for replacing text that's already there, for deleting, giving access, sharing, merging and the like, for anything named after a payment, bill or order, or for buttons such as OK whose name doesn't say what they do.
 
 Labels and link addresses decide this, so a link where neither says what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
 
