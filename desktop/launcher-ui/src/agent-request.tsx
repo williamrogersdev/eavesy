@@ -199,8 +199,8 @@ function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyPr
     <>
       <div ref={list} className="ag-questions">
         {questions.map((question, at) => (
-          <fieldset key={question.question} className="ag-question">
-            <legend>{question.question}{question.multiSelect && <span className="ag-note"> Pick any</span>}</legend>
+          <div key={question.question} className="ag-question" role="group" aria-label={question.question}>
+            <p className="ag-question-title">{question.question}{question.multiSelect && <span className="ag-note"> Pick any</span>}</p>
             {question.options.map((option) => (
               <label key={option.label} className="ag-option">
                 <input
@@ -222,7 +222,7 @@ function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyPr
               onChange={(event) => write(at, event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); }}
             />
-          </fieldset>
+          </div>
         ))}
       </div>
       {scrolls && <p className="ag-note">Scroll to see every choice.</p>}

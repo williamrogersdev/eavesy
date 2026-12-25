@@ -130,6 +130,11 @@ struct Panel {
 }
 static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
 
+/// Whether Do is running, with any tasks agents have there.
+pub fn running() -> bool {
+    PANEL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 pub fn show(app: &AppHandle) {
     if crate::panel::is_visible(app) {
         let _ = crate::panel::hide(app);

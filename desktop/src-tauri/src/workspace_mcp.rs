@@ -4,8 +4,10 @@ use crate::{agents, assistant::desktop_control, local_mcp, settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 use tokio::io::AsyncWriteExt;
@@ -16,8 +18,8 @@ const UNCERTAIN: &str = "Submission uncertain. Do not resubmit. Check the Do men
 const INVALID: &str = "Incomplete or invalid workspace request. No task was sent.";
 const _: () = assert!(agents::protocol::MAX_LINE > LIMIT as usize + PREFIX.len());
 type Reply = Result<Value, String>;
-static TOOLS: std::sync::LazyLock<Vec<Value>> =
-    std::sync::LazyLock::new(local_mcp::workspace_tools);
+static TOOLS: LazyLock<Vec<Value>> =
+    LazyLock::new(local_mcp::workspace_tools);
 const UNAVAILABLE: &str =
     "Open Eavesy on this Mac and turn on Workspace access in Settings → Connections.";
 
@@ -54,6 +56,9 @@ pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, 
     let reply: Reply = match authorized(line, settings::load(app).workspace_stdio) {
         Ok(call) => {
             let result = desktop_control::browser(app, &call.name, &call.arguments).await;
+            if let (Ok(reply), Ok(peer)) = (&result, stream.peer_cred()) {
+                track(app, &call, reply, peer.pid());
+            }
             // Withhold page data after revocation, including replies from a
             // sleeping waiter. A dispatched input may already have landed.
             if settings::load(app).workspace_stdio {
@@ -69,6 +74,71 @@ pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, 
     if let Ok(mut bytes) = serde_json::to_vec(&reply) {
         bytes.push(b'\n');
         let _ = tokio::time::timeout(Duration::from_secs(2), stream.write_all(&bytes)).await;
+    }
+}
+
+/// The apps each agent asked for and hasn't stopped, by the process that asked.
+/// They end with it, however it ends: nobody else can use them, and each keeps
+/// the app from other agents until it does.
+static AGENT_APPS: LazyLock<Mutex<HashMap<i32, Vec<Value>>>> = LazyLock::new(Default::default);
+
+fn track(app: &tauri::AppHandle, call: &Call, reply: &Value, agent: Option<i32>) {
+    let Some(agent) = agent else { return };
+    let mut agents = AGENT_APPS.lock().unwrap_or_else(|e| e.into_inner());
+    if call.name == "mac_stop" {
+        if let Some(jobs) = agents.get_mut(&agent) {
+            jobs.retain(|job| *job != call.arguments["job"]);
+        }
+        return;
+    }
+    let Some(job) = reply.get("job").filter(|_| call.name == "mac_propose") else { return };
+    if let Some(jobs) = agents.get_mut(&agent) {
+        jobs.push(job.clone());
+        return;
+    }
+    agents.insert(agent, vec![job.clone()]);
+    drop(agents);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let gone = exited(agent);
+        let jobs = AGENT_APPS.lock().unwrap_or_else(|e| e.into_inner()).remove(&agent).unwrap_or_default();
+        if !gone {
+            tracing::warn!("could not watch an agent's process; its apps end when it goes quiet");
+            return;
+        }
+        for job in jobs {
+            // Without Do running, its tasks are gone already.
+            if desktop_control::running() {
+                let _ = tauri::async_runtime::block_on(desktop_control::browser(&app, "mac_stop", &json!({"job": job})));
+            }
+        }
+    });
+}
+
+/// Waits until the process ends. False if it can't be watched.
+fn exited(pid: i32) -> bool {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let queue = match unsafe { libc::kqueue() } {
+        -1 => return false,
+        queue => unsafe { OwnedFd::from_raw_fd(queue) },
+    };
+    let mut event = libc::kevent {
+        ident: pid as usize,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    let watch = event;
+    loop {
+        match unsafe { libc::kevent(queue.as_raw_fd(), &watch, 1, &mut event, 1, std::ptr::null()) } {
+            -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
+            1 if event.flags & libc::EV_ERROR == 0 => return true,
+            // It ended before the watch began.
+            1 => return event.data == libc::ESRCH as isize,
+            _ => return false,
+        }
     }
 }
 
@@ -149,34 +219,11 @@ pub fn maybe_run() -> bool {
     {
         return false;
     }
-    serve(io::stdin().lock(), io::stdout().lock(), forward);
+    serve(io::stdin().lock(), io::stdout().lock());
     true
 }
 
-/// The apps this agent asked for and hasn't stopped. They end with it: nobody
-/// else can use them, and each keeps the app from other agents until it does.
-#[derive(Default)]
-struct Apps(Vec<Value>);
-
-impl Apps {
-    fn note(&mut self, call: &Call, reply: &Reply) {
-        let Ok(reply) = reply else { return };
-        if call.name == "mac_propose" {
-            self.0.extend(reply.get("job").cloned());
-        } else if call.name == "mac_stop" {
-            self.0.retain(|job| *job != call.arguments["job"]);
-        }
-    }
-
-    fn stop(self, send: impl Fn(&Call) -> Reply) {
-        for job in self.0 {
-            let _ = send(&Call { name: "mac_stop".into(), arguments: json!({"job": job}) });
-        }
-    }
-}
-
-fn serve(mut input: impl BufRead, mut out: impl Write, send: impl Fn(&Call) -> Reply) {
-    let mut apps = Apps::default();
+fn serve(mut input: impl BufRead, mut out: impl Write) {
     loop {
         let mut line = Vec::new();
         if !matches!((&mut input).take(LIMIT).read_until(b'\n', &mut line), Ok(n) if n > 0) {
@@ -189,11 +236,7 @@ fn serve(mut input: impl BufRead, mut out: impl Write, send: impl Fn(&Call) -> R
             Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":INVALID}}))
         } else {
             match serde_json::from_slice(&line) {
-                Ok(value) => rpc(value, |call| {
-                    let reply = send(call);
-                    apps.note(call, &reply);
-                    reply
-                }),
+                Ok(value) => rpc(value, forward),
                 Err(_) => Some(
                     json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Invalid JSON."}}),
                 ),
@@ -205,7 +248,6 @@ fn serve(mut input: impl BufRead, mut out: impl Write, send: impl Fn(&Call) -> R
             }
         }
     }
-    apps.stop(send);
 }
 
 #[cfg(test)]
@@ -255,23 +297,17 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_apps_end_with_it() {
-        let ask = |name: &str, arguments: Value| format!("{}\n", json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
-        let input = ask("mac_propose", json!({"app":"Notes"}))
-            + &ask("mac_propose", json!({"app":"Mail"}))
-            + &ask("mac_propose", json!({"app":"Terminal"}))
-            + &ask("browser_propose", json!({"steps":"Visit www.python.org"}))
-            + &ask("mac_stop", json!({"job":"Notes"}));
-        let sent = std::cell::RefCell::new(Vec::new());
-        serve(input.as_bytes(), io::sink(), |call| {
-            sent.borrow_mut().push(format!("{} {}", call.name, call.arguments["job"]));
-            match call.arguments["app"].as_str() {
-                Some("Terminal") => Err("No agent gets Terminal.".into()),
-                app => Ok(json!({"job": app.unwrap_or("other")})),
-            }
-        });
-        // Notes was stopped and Terminal was never given.
-        assert_eq!(sent.borrow()[4..], ["mac_stop \"Notes\"", "mac_stop \"Mail\""]);
+    fn an_agent_is_gone_once_its_process_ends() {
+        let mut agent = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let pid = agent.id() as i32;
+        let watcher = std::thread::spawn(move || exited(pid));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!watcher.is_finished());
+        // Killed, so it gets to clean up nothing itself.
+        agent.kill().unwrap();
+        assert!(watcher.join().unwrap());
+        agent.wait().unwrap();
+        assert!(exited(pid));
     }
 
     #[test]
@@ -279,7 +315,7 @@ mod tests {
         let mut input = vec![b'x'; LIMIT as usize + 1];
         input.extend_from_slice(b"\n{\"id\":11}\n{\"id\":12,\"method\":\"ping\"}\n");
         let mut out = Vec::new();
-        serve(&input[..], &mut out, |_| panic!());
+        serve(&input[..], &mut out);
         let replies: Vec<Value> = out
             .lines()
             .map(|line| serde_json::from_str(&line.unwrap()).unwrap())

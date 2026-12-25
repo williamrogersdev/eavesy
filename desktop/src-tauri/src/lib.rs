@@ -33,6 +33,8 @@ mod frame;
 mod front_window;
 mod shortcut_conflicts;
 mod hotkeys;
+#[cfg(target_os = "macos")]
+mod key_window;
 mod hud;
 mod imports;
 mod install_location;

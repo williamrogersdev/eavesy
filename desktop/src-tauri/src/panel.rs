@@ -310,6 +310,7 @@ mod imp {
         let panel = window
             .to_panel()
             .map_err(|e| format!("failed to convert window to NSPanel: {e}"))?;
+        crate::key_window::guard(&panel);
 
         panel.set_style_mask(NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL | NS_WINDOW_STYLE_MASK_RESIZABLE);
         super::restore_size(app);
@@ -347,6 +348,7 @@ mod imp {
             .map_err(|e| format!("panel not found: {e:?}"))?;
         let was_visible = panel.is_visible();
         if !was_visible { set_alpha(window, 0.0, false); }
+        crate::key_window::take();
         panel.show();
         panel.make_key_window();
         crate::app_menu::activate();

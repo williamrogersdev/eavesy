@@ -1390,8 +1390,7 @@ pub fn editor_settling() -> bool {
 }
 
 fn release_editor_on_main(app: &AppHandle) {
-    // You may have gone straight from here to the reply card, which gives it back itself.
-    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) && !crate::agents::card::has_keys() {
+    if begin_release(&EDITOR_ACTIVE, &RELEASED_AT) && !crate::panel::is_visible(app) {
         crate::app_menu::return_focus();
         mark_released();
     }
@@ -1458,6 +1457,7 @@ mod imp {
     use tauri_nspanel::{cocoa::appkit::NSWindowCollectionBehavior, ManagerExt, WebviewWindowExt};
 
     pub fn focus_editor(app: &AppHandle) {
+        crate::key_window::take();
         if let Ok(panel) = app.get_webview_panel("hud") {
             panel.make_key_window();
         }
@@ -1570,6 +1570,7 @@ mod imp {
             let _ = window.show();
             return;
         };
+        crate::key_window::guard(&panel);
         // No native glass: the pill draws itself, so its corners and the
         // window's always agree.
         panel.set_style_mask(NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL);

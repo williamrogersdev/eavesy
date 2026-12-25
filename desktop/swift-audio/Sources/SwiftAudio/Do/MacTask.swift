@@ -185,11 +185,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // Opening an app that's running can bring it forward, whatever the options say.
             opened = running
         } else {
+            let front = NSWorkspace.shared.frontmostApplication
             let options = NSWorkspace.OpenConfiguration()
             options.activates = false
             options.addsToRecentItems = false
             opened = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
             try Task.checkCancellation()
+            if let front, front != opened { try await keepInFront(front, over: opened) }
         }
         guard opened.bundleIdentifier == bundle else { throw DoError("A different app opened.") }
         app = opened
@@ -209,6 +211,18 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             try await Task.sleep(for: .milliseconds(200))
         }
         throw DoError("\(name) has no open window. Ask the person to open one.")
+    }
+
+    /// Some apps, like Chrome, come forward by themselves as they start. Puts
+    /// the app you were in back, once: after that it's you who switched.
+    private func keepInFront(_ front: NSRunningApplication, over opened: NSRunningApplication) async throws {
+        for _ in 0..<30 {
+            if opened.isActive {
+                AXUIElementSetAttributeValue(AXUIElementCreateApplication(front.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func hasWindow(_ app: NSRunningApplication) -> Bool {
@@ -291,7 +305,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// What an agent can do with this element, if anything.
     private static func control(_ node: AXUIElement, role: String) -> MacControl? {
-        let fields = ["AXTextField", "AXTextArea", "AXComboBox"]
+        var fields = ["AXTextField", "AXTextArea", "AXComboBox"]
+        // Chrome's number fields. Elsewhere it's a pair of arrows with no text.
+        if role == "AXIncrementor", isInPage(node) { fields.append(role) }
         guard fields.contains(role) || pressable.contains(role), attribute(node, "AXEnabled") as? Bool != false else { return nil }
         var label = ["AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"].lazy.map { string(node, $0) }.first { !$0.isEmpty } ?? ""
         if label.isEmpty, let title = element(node, "AXTitleUIElement") {
@@ -304,7 +320,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let hints = [label, string(node, "AXIdentifier"), string(node, "AXDOMIdentifier"), string(node, "AXHelp"), string(node, "AXPlaceholderValue")]
             guard !MacPolicy.isSecret(hints.joined(separator: " ")) else { return nil }
             if label.isEmpty { label = subrole == "AXSearchField" ? "Search" : "Text field" }
-            return MacControl(kind: .fill, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(string(node, "AXValue"), limit: valueLimit))
+            return MacControl(kind: .fill, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(text(node), limit: valueLimit))
         }
         var actions: CFArray?
         guard AXUIElementCopyActionNames(node, &actions) == .success, (actions as? [String])?.contains(kAXPressAction) == true else { return nil }
@@ -314,6 +330,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let value = (attribute(node, "AXValue") as? NSNumber).map { $0.intValue == 0 ? "off" : "on" } ?? string(node, "AXValue")
         return MacControl(kind: .press, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(value, limit: 100),
                           address: role == "AXLink" ? attribute(node, "AXURL") as? URL : nil)
+    }
+
+    /// What a field holds. A number field can answer with a number.
+    private static func text(_ node: AXUIElement) -> String {
+        (attribute(node, "AXValue") as? NSNumber)?.stringValue ?? string(node, "AXValue")
     }
 
     private static let pressable: Set<String> = [
@@ -352,7 +373,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Puts the text in the field and reads it back. False if the field ended up
     /// with something else, as one that formats what you type does.
     private func type(_ value: String, into node: AXUIElement) async throws -> Bool {
-        let before = string(node, "AXValue")
+        let before = Self.text(node)
         if Self.isInPage(node) {
             // Safari puts the text wherever the page's own cursor is and calls that
             // a success, so the cursor goes in this field first. Selecting does that
@@ -369,8 +390,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, value as CFString) == .success else {
             throw DoError("\(name) didn't take the text.")
         }
-        if try await settles({ string(node, "AXValue") == value }) { return true }
-        guard string(node, "AXValue") != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
+        if try await settles({ Self.text(node) == value }) { return true }
+        guard Self.text(node) != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
         return false
     }
 
