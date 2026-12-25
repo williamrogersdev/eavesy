@@ -103,7 +103,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard state == .proposed else { return }
         guard AXIsProcessTrusted() else {
             AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            note = "Turn on Eavesy in System Settings → Privacy & Security → Accessibility, then choose again."
+            note = "Turn on Eavesy in System Settings → Privacy & Security → \(PermissionGuide.controlList), then choose again."
             return
         }
         onAllow?()

@@ -279,7 +279,7 @@ impl HotkeyError {
                 None => format!("Your {name} shortcut ({keys}) is in use by another app."),
             },
             HotkeyError::InputMonitoring => format!("Your {name} shortcut (fn) needs Input Monitoring for Eavesy."),
-            HotkeyError::Accessibility => format!("Your {name} shortcut ({keys}) needs Accessibility for Eavesy."),
+            HotkeyError::Accessibility => format!("Your {name} shortcut ({keys}) needs {} for Eavesy.", crate::permissions::ControlList::current().name()),
             HotkeyError::Invalid { message } => format!("Your {name} shortcut ({keys}) couldn't be set: {message}"),
         }
     }
@@ -294,7 +294,7 @@ impl std::fmt::Display for HotkeyError {
                 None => f.write_str("Another app is using that shortcut."),
             },
             HotkeyError::InputMonitoring => f.write_str("fn needs Input Monitoring. Allow Eavesy in Privacy & Security, then relaunch."),
-            HotkeyError::Accessibility => f.write_str("fn with a key needs Accessibility. Allow Eavesy in Privacy & Security."),
+            HotkeyError::Accessibility => write!(f, "fn with a key needs {}. Allow Eavesy in Privacy & Security.", crate::permissions::ControlList::current().name()),
             HotkeyError::Invalid { message } => f.write_str(message),
         }
     }

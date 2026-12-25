@@ -2,7 +2,7 @@ import { applyD1Migrations } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route as TeamRoute } from '../../src/routes/api/team';
 import { Route as InvitesRoute } from '../../src/routes/api/team/invites';
-import { handler, insertUser, resetTables, testEnv } from './support';
+import { handler, holdClock, insertUser, resetTables, testEnv } from './support';
 
 const actor = vi.hoisted(() => ({ userId: 'user_ada' }));
 vi.mock('../../src/server/auth', () => ({
@@ -86,6 +86,7 @@ describe('team invitation email outcomes', () => {
 
 describe('team invitation email limits', () => {
   it('stops a burst of invitations before it sends more email', async () => {
+    holdClock();
     const fetchMock = vi.fn(async () => Response.json({ id: 'email_1' }));
     vi.stubGlobal('fetch', fetchMock);
     const statuses: number[] = [];

@@ -6,7 +6,7 @@ import { liveTranscriptStream } from '../../src/server/live-transcript';
 import { CURSOR_OVERLAP_MS } from '../../src/server/transcript-delta';
 import { Route as transcriptRoute } from '../../src/routes/api/meetings/$id/transcript';
 import { Route as sessionTranscriptRoute } from '../../src/routes/api/sessions/$id/transcript';
-import { handler, insertMeeting, insertUser, resetTables, testEnv } from './support';
+import { handler, holdClock, insertMeeting, insertUser, resetTables, testEnv } from './support';
 
 const actor = vi.hoisted(() => ({ userId: 'user_live' as string | null }));
 vi.mock('../../src/server/device-auth', () => ({
@@ -126,6 +126,7 @@ describe('transcript since a cursor', () => {
   });
 
   it('limits how often one user can poll or reconnect', async () => {
+    holdClock();
     const statuses: number[] = [];
     for (let i = 0; i < 61; i++) {
       const response = await get({

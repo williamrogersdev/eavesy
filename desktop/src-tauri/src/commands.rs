@@ -184,11 +184,10 @@ pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool,
             eprintln!("paste: {error}");
             // The words stay on the clipboard for ⌘V: nothing is put back.
             restore().cancel();
-            let message = crate::wording::per_os(
-                "Couldn't paste automatically. Grant Accessibility to Eavesy in System Settings → Privacy & Security → Accessibility. The text is on your clipboard — press ⌘V to paste it now.",
-                "Couldn't paste automatically. The text is on your clipboard: press Ctrl+V to paste it now.",
-            )
-            .to_string();
+            let message = format!(
+                "The text is on your clipboard: press ⌘V to paste it. To have Eavesy paste for you, allow it in {}.",
+                crate::permissions::ControlList::current().path()
+            );
             let _ = app
                 .notification()
                 .builder()
@@ -1327,6 +1326,9 @@ pub fn open_privacy_settings(app: AppHandle, pane: String) -> Result<(), String>
             format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")
         }
     };
+    if pane == "accessibility" {
+        crate::permissions::list_as_recently_requested();
+    }
     app.shell().open(url, None).map_err(|e| e.to_string())?;
     crate::permission_guide::show(&app, &pane);
     crate::make_room::after_opening_settings(&app);

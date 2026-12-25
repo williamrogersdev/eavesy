@@ -600,7 +600,7 @@ export function ShortcutRow({
 
       {isFnChord(value) && !recording && shortcuts.fn?.accessibility === false ? (
         <div className="ev-kb-inline-bar" data-tone="warn">
-          <span>{keysText(value)} requires Accessibility permission</span>
+          <span>Eavesy needs permission to use {keysText(value)}</span>
           <Button
             variant="outline"
             size="sm"

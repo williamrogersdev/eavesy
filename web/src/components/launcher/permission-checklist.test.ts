@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PermissionStatus, Permissions } from '@/lib/desktop/bridge';
-import { answered, needsPermissionPoll, permissionRowState, permissionSpecs, samePermissions, setupPermissionsReady, setupSpeechRefused, usesFnKey } from './permission-checklist';
+import { answered, controlListName, isLimited, needsPermissionPoll, permissionRowState, permissionSpecs, samePermissions, setupPermissionsReady, setupSpeechRefused, usesFnKey } from './permission-checklist';
 
 function perms(over: Partial<Permissions> = {}, status: Partial<Record<keyof NonNullable<Permissions['status']>, PermissionStatus>> = {}): Permissions {
   return {
@@ -143,5 +143,23 @@ describe('needsPermissionPoll', () => {
   test('keeps checking while a shown row is off, or before the first answer', () => {
     expect(needsPermissionPoll(perms({ ...all, screen: false }), false)).toBe(true);
     expect(needsPermissionPoll(null, false)).toBe(true);
+  });
+});
+
+describe('typing and clicking in other apps', () => {
+  const spec = (controlList?: string) => permissionSpecs(false, false, controlList).find((s) => s.kind === 'accessibility');
+  test('is named as this macOS names it', () => {
+    expect(controlListName(perms())).toBe('Accessibility');
+    expect(controlListName(perms({ controlList: 'System & App Protection Override' }))).toBe('System & App Protection Override');
+    expect(spec()?.settingsHint).toContain('Turn on Eavesy under Accessibility');
+    // macOS 27.3 has no switch to turn on for a new app: a card lists the clicks.
+    expect(spec('System & App Protection Override')?.settingsHint).toContain('card next to System Settings');
+    expect(spec('System & App Protection Override')?.hint).toContain('five red warnings');
+  });
+  test('on for chosen apps only is not granted, and only System Settings can change it', () => {
+    const limited = perms({}, { accessibility: 'limited' });
+    expect(isLimited(limited, 'accessibility')).toBe(true);
+    expect(row({ kind: 'accessibility', permissions: limited })).toMatchObject({ granted: false, inSettings: true });
+    expect(needsPermissionPoll(limited, false)).toBe(true);
   });
 });
