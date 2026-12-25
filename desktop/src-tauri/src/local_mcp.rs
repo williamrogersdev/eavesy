@@ -448,7 +448,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "open_file",
-            "description": "Open a document (text, code, PDF, Office, web page, image, audio or video) with its default app, or reveal any file or folder in Finder. Folders, apps, scripts, installers and other types are only revealed, never opened: the result then has opened: false and revealed: true, and the user opens it themselves.",
+            "description": "Open a document (text, code, PDF, Office, image, audio or video) with its default app, or reveal any file or folder in Finder. Folders, apps, scripts, installers, web pages and other types are only revealed, never opened: the result then has opened: false and revealed: true, and the user opens it themselves.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

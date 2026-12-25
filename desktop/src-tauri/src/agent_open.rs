@@ -12,16 +12,17 @@ use crate::spotlight;
 
 /// Documents an app shows or edits. Scripts, apps, installers, disk images,
 /// archives, shortcuts, links and Office's macro-enabled types (docm, xlsm,
-/// pptm) are left out, as is any type not listed here.
+/// pptm) are left out, as is any type not listed here. So are web pages, SVG and
+/// XML: they open in a browser, which runs the scripts in them.
 const DOCUMENTS: &[&str] = &[
     // Text and data.
-    "txt", "text", "md", "markdown", "rst", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "xml", "diff", "patch",
+    "txt", "text", "md", "markdown", "rst", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "diff", "patch",
     // Source code no app runs when you open it.
     "c", "h", "cc", "cpp", "hpp", "m", "mm", "swift", "rs", "go", "java", "kt", "ts", "tsx", "jsx", "css", "scss", "sql",
     // Documents.
-    "pdf", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key", "epub", "html", "htm",
+    "pdf", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key", "epub",
     // Pictures, sound and video.
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "mp3", "m4a", "wav", "aac", "flac", "aiff", "ogg", "mp4", "mov", "m4v", "webm", "mkv", "srt", "vtt",
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "mp3", "m4a", "wav", "aac", "flac", "aiff", "ogg", "mp4", "mov", "m4v", "webm", "mkv", "srt", "vtt",
 ];
 
 /// Documents that can also be saved as a folder macOS shows as one file.
@@ -69,9 +70,10 @@ pub fn open(app: &AppHandle, path: &str, reveal: bool) -> Result<(Opened, PathBu
     Ok((Opened::Revealed, real))
 }
 
-/// Opens the file in the app for its type, by naming that app: if something
-/// else takes the file's place after the check, that app is handed it, and
-/// macOS doesn't pick another way to open it. False when no app opened it.
+/// Opens the file in the app for its type, by naming that app. `open` takes a
+/// path, so the file could still be replaced after the check. Then the named
+/// app is handed whatever is there: it's never run or opened another way.
+/// False when no app opened it.
 #[cfg(target_os = "macos")]
 fn open_document(app: &AppHandle, path: &str, extension: &str) -> Result<bool, String> {
     let Some(reader) = reader_for(extension) else { return Ok(false) };
@@ -139,12 +141,12 @@ mod tests {
             std::fs::write(&path, "x").unwrap();
             path
         };
-        for name in ["notes.md", "Report.PDF", "photo.heic", "main.rs", "page.html"] {
+        for name in ["notes.md", "Report.PDF", "photo.heic", "main.rs", "data.json"] {
             assert!(document_type(&file(name)).is_some(), "{name}");
         }
         for name in [
             "run.command", "run.tool", "run.sh", "run.py", "run.rb", "run.terminal", "run.scpt", "run.applescript", "run.jar", "setup.pkg", "disk.dmg", "a.zip", "a.webloc", "a.inetloc",
-            "a.fileloc", "a.shortcut", "a.mobileconfig", "a.workflow", "sheet.xlsm", "notes.md.command", "no-extension", ".md", "a.desktop",
+            "a.fileloc", "a.shortcut", "a.mobileconfig", "a.workflow", "sheet.xlsm", "page.html", "page.htm", "drawing.svg", "data.xml", "notes.md.command", "no-extension", ".md", "a.desktop",
         ] {
             assert_eq!(document_type(&file(name)), None, "{name}");
         }
