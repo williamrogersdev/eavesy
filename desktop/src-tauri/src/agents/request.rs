@@ -126,8 +126,10 @@ pub fn read(input: &Value) -> Option<Request> {
     }
     if tool == ASK {
         let questions: Vec<Question> = serde_json::from_value(args.get("questions")?.clone()).ok()?;
-        let first = questions.first()?;
-        let summary = visible(&one_line(&first.question));
+        let summary = one_line(&questions.first()?.question);
+        if !answerable(&questions) {
+            return None;
+        }
         return Some(Request { tool: tool.into(), summary, detail: String::new(), note: None, cut: false, rules: Vec::new(), questions });
     }
     let text = |key: &str| args.get(key).and_then(Value::as_str);
@@ -150,6 +152,23 @@ pub fn read(input: &Value) -> Option<Request> {
         rules: rules(input).iter().map(|update| rule_label(update)).collect(),
         questions: Vec::new(),
     })
+}
+
+/// Whether the card can show these questions as they are. Your answer goes back
+/// under the question's own text, so text that hides characters can't be
+/// spelled out here, and two questions with the same text can't be told apart.
+/// Claude's own prompt takes those, and ones too long to read on a card.
+fn answerable(questions: &[Question]) -> bool {
+    let texts = || {
+        questions.iter().flat_map(|question| {
+            let options = question.options.iter().flat_map(|option| [&option.label, &option.description]);
+            [&question.question, &question.header].into_iter().chain(options)
+        })
+    };
+    let distinct: std::collections::BTreeSet<&str> = questions.iter().map(|question| question.question.as_str()).collect();
+    distinct.len() == questions.len()
+        && texts().all(|text| visible(text) == *text)
+        && texts().map(|text| text.chars().count()).sum::<usize>() <= MAX_DETAIL_CHARS
 }
 
 fn change(args: &Value) -> String {
@@ -341,8 +360,9 @@ pub(super) mod tests {
     fn words_never_allow_a_tool_and_allowing_never_skips_a_question() {
         assert_eq!(read(&bash()).unwrap().answers_from("yes, allow it"), Err("Allow or deny it on the card."));
         let mut several = ask();
-        let first = several["tool_input"]["questions"][0].clone();
-        several["tool_input"]["questions"].as_array_mut().unwrap().push(first);
+        let mut second = several["tool_input"]["questions"][0].clone();
+        second["question"] = json!("Which checks?");
+        several["tool_input"]["questions"].as_array_mut().unwrap().push(second);
         let several = read(&several).unwrap();
         assert!(several.answers_from("Flag").is_err());
         assert_eq!(several.spoken_choices().as_deref(), Some("2 questions, on the card"));
@@ -365,6 +385,20 @@ pub(super) mod tests {
         let mut sneaky = bash();
         sneaky["tool_input"]["command"] = json!("echo ok\r\u{202e}rm -rf ~\u{200b}\n\tls");
         assert_eq!(read(&sneaky).unwrap().detail, "echo ok\\u{d}\\u{202e}rm -rf ~\\u{200b}\n\tls");
+    }
+
+    #[test]
+    fn questions_the_card_cant_show_faithfully_stay_in_claude() {
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut input = ask();
+            change(&mut input["tool_input"]["questions"]);
+            read(&input)
+        };
+        assert!(with(&|_| {}).is_some());
+        assert_eq!(with(&|questions| questions[0]["options"][0]["label"] = json!("No\u{202e}galf")), None);
+        assert_eq!(with(&|questions| questions[0]["options"][0]["description"] = json!("a\u{200b}b")), None);
+        assert_eq!(with(&|questions| questions[0]["question"] = json!("x".repeat(MAX_DETAIL_CHARS + 1))), None);
+        assert_eq!(with(&|questions| *questions = json!([questions[0], questions[0]])), None, "the same question twice");
     }
 
     #[test]

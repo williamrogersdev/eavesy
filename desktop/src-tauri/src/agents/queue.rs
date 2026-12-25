@@ -118,6 +118,11 @@ impl Queue {
         self.put_away.contains(session_id) || self.items.iter().any(|item| item.session_id == session_id && item.request.is_some())
     }
 
+    /// The session is asking for something new, so the next reminder counts.
+    pub fn asks_again(&mut self, session_id: &str) {
+        self.put_away.remove(session_id);
+    }
+
     pub fn put_away(&mut self, session_id: &str) {
         self.put_away.insert(session_id.to_string());
     }
@@ -230,13 +235,13 @@ impl Queue {
 
     /// Takes off what the session asked once the tool it asked about has run:
     /// the request for that very call, and an approval Eavesy only knows of by
-    /// Claude's reminder. A call it can't name (`None`) counts for them all.
+    /// Claude's reminder. A call it can't name (`None`) leaves requests waiting.
     pub fn clear_approval(&mut self, session_id: &str, tool_key: Option<&str>) -> Vec<Item> {
         self.put_away.remove(session_id);
         self.take(|item| {
             item.session_id == session_id
                 && match &item.request {
-                    Some(_) => tool_key.is_none() || item.tool_key.as_deref() == tool_key,
+                    Some(_) => tool_key.is_some() && item.tool_key.as_deref() == tool_key,
                     None => item.kind == Kind::Approval,
                 }
         })
@@ -370,6 +375,7 @@ mod tests {
         assert_eq!(speech(queue.get(question).unwrap(), 0), "s: Ship behind a flag? No flag, or Flag.");
 
         assert!(queue.clear_approval("s", Some("another call")).is_empty());
+        assert!(queue.clear_approval("s", None).is_empty(), "a call it can't name");
         assert_eq!(queue.clear_approval("s", runs_key.as_deref()).len(), 1);
         assert!(queue.get(question).is_some());
         assert_eq!(queue.remove_session("s").len(), 1);
@@ -385,7 +391,7 @@ mod tests {
         queue.remove(id);
         queue.put_away("s");
         assert!(queue.knows_request("s"), "you put it away");
-        queue.clear_approval("s", None);
+        queue.asks_again("s");
         assert!(!queue.knows_request("s"), "the next one is new");
     }
 

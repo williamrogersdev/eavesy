@@ -72,8 +72,8 @@ pub fn maybe_run() -> bool {
 pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Option<String>) -> Option<HookMessage> {
     let value: Value = match serde_json::from_slice(input) {
         Ok(value) => value,
-        // A tool's output can be past the read cap; only the session id is needed.
-        Err(_) if event == Event::ToolDone => serde_json::json!({ "session_id": leading_session_id(input)? }),
+        // A tool's output can be past the read cap; what names the call comes before it.
+        Err(_) if event == Event::ToolDone => leading_fields(input),
         Err(_) => return None,
     };
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
@@ -100,14 +100,26 @@ pub fn message(event: Event, input: &[u8], attended: bool, host_session_id: Opti
     })
 }
 
-/// Claude Code writes `session_id` first, so it's found even in cut-off input.
-fn leading_session_id(input: &[u8]) -> Option<String> {
-    const KEY: &[u8] = br#""session_id":""#;
-    let start = input.windows(KEY.len()).position(|window| window == KEY)? + KEY.len();
-    let rest = &input[start..];
-    let end = rest.iter().position(|&byte| byte == b'"')?;
-    let id = std::str::from_utf8(&rest[..end]).ok()?;
-    (!id.is_empty() && id.len() <= 128).then(|| id.to_string())
+/// The top-level fields that are whole in cut-off input. Claude Code writes the
+/// session and the tool's input before its output.
+fn leading_fields(input: &[u8]) -> Value {
+    struct Fields<'a>(&'a mut serde_json::Map<String, Value>);
+    impl<'de> serde::de::Visitor<'de> for Fields<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a hook payload")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some((key, value)) = map.next_entry()? {
+                self.0.insert(key, value);
+            }
+            Ok(())
+        }
+    }
+    let mut fields = serde_json::Map::new();
+    // The error is the cut itself; the fields before it are kept.
+    let _ = serde::Deserializer::deserialize_map(&mut serde_json::Deserializer::from_slice(input), Fields(&mut fields));
+    Value::Object(fields)
 }
 
 fn transcript_path(input: &[u8]) -> Option<PathBuf> {
@@ -245,6 +257,9 @@ mod tests {
         assert_eq!(prompt.host_session_id.as_deref(), Some("local_1"));
         let cut = message(Event::ToolDone, br#"{"session_id":"s2","tool_response":"aaaa"#, false, None).unwrap();
         assert_eq!(cut.session_id, "s2");
+        assert_eq!(cut.tool_key, None);
+        let cut = message(Event::ToolDone, br#"{"session_id":"s2","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"aaaa"#, false, None).unwrap();
+        assert_eq!(cut.tool_key, request::key(&serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), "the call is still named");
         assert!(message(Event::Stop, br#"{"session_id":"s2","last_assistant_message":"aa"#, false, None).is_none());
     }
 

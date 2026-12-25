@@ -42,6 +42,8 @@ interface Props {
   request: Request;
   /** An answer you dictated. */
   draft: string | null;
+  /** “Send it” would send that answer. */
+  sendable: boolean;
 }
 
 /**
@@ -49,7 +51,7 @@ interface Props {
  * pick answers to its questions. Give it a `key` per item, so nothing typed or
  * picked for one request carries over to the next.
  */
-export function RequestCard({ id, sessionId, app, request, draft }: Props) {
+export function RequestCard({ id, sessionId, app, request, draft, sendable }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +73,7 @@ export function RequestCard({ id, sessionId, app, request, draft }: Props) {
   const Body = request.questions.length > 0 ? Questions : Permission;
   return (
     <>
-      <Body id={id} app={app} request={request} draft={draft} busy={busy} decide={decide} aside={aside} />
+      <Body id={id} app={app} request={request} draft={draft} sendable={sendable} busy={busy} decide={decide} aside={aside} />
       {error && <p className="ag-note" role="alert">{error}</p>}
     </>
   );
@@ -98,6 +100,7 @@ interface BodyProps {
   app: string;
   request: Request;
   draft: string | null;
+  sendable: boolean;
   busy: boolean;
   decide: (decision: Decision) => void;
   aside: React.ReactNode;
@@ -146,7 +149,7 @@ function Permission({ app, request, busy, decide, aside }: BodyProps) {
   );
 }
 
-function Questions({ id, request, draft, busy, decide, aside }: BodyProps) {
+function Questions({ id, request, draft, sendable, busy, decide, aside }: BodyProps) {
   const { questions } = request;
   const [list, scrolls] = useScrolls<HTMLDivElement>();
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
@@ -154,9 +157,10 @@ function Questions({ id, request, draft, busy, decide, aside }: BodyProps) {
   // Dictated answers only ever go to a single question (request.rs `answers_from`).
   useEffect(() => {
     if (draft === null || questions.length !== 1) return;
-    setPicked([[]]);
+    if (!questions[0].multiSelect) setPicked([[]]);
     setOwn([draft]);
-  }, [draft, questions.length]);
+    // Only a new dictation fills the box: the questions never change for one request.
+  }, [draft]);
 
   const put = <T,>(list: T[], at: number, value: T) => list.map((old, index) => (index === at ? value : old));
   const pick = (at: number, label: string, on: boolean) => {
@@ -209,6 +213,7 @@ function Questions({ id, request, draft, busy, decide, aside }: BodyProps) {
         ))}
       </div>
       {scrolls && <p className="ag-note">Scroll to see every choice.</p>}
+      {sendable && own[0] === draft && !picked[0].length && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
       <div className="ag-actions">
         {aside}
         <button type="button" className="ag-btn" data-primary disabled={busy || !ready} onClick={send}><Send size={13} strokeWidth={1.75} />Send</button>

@@ -225,7 +225,7 @@ function Agents() {
       {remote && canReply && <p className="ag-note">Your answer goes back to {head.name} as text. It never approves anything.</p>}
       {canReply && head.draft && !head.typing && !head.declined && !note && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
       {note && <p className="ag-note">{note}</p>}
-      {request && <RequestCard key={head.id} id={head.id} sessionId={head.session_id} app={head.origin?.app ?? 'Claude'} request={request} draft={head.draft} />}
+      {request && <RequestCard key={head.id} id={head.id} sessionId={head.session_id} app={head.origin?.app ?? 'Claude'} request={request} draft={head.draft} sendable={!!head.draft && !head.typing && !head.declined} />}
       {!request && <div className="ag-actions">
         <button type="button" className="ag-btn" onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={13} strokeWidth={1.75} />{head.held && !remote ? 'Let it stop' : 'Dismiss'}</button>
         {head.kind !== 'finished' && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}><Clock size={13} strokeWidth={1.75} />Later</button>}

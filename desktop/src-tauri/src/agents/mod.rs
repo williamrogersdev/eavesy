@@ -278,6 +278,7 @@ async fn handle(app: AppHandle, stream: UnixStream) {
         }
         // Without anyone at the session there is no prompt to answer either.
         Event::Permission => {
+            with_queue(|queue| queue.asks_again(&message.session_id));
             let request = message.request.clone().filter(|_| message.attended);
             if !write(&mut stream, &Answer::Ack { hold: request.is_some() }).await {
                 return;
@@ -747,10 +748,13 @@ pub fn agents_decide(app: AppHandle, window: tauri::WebviewWindow, id: u64, sess
 const GONE: &str = "That request isn't waiting any more.";
 
 fn decide(id: u64, request: &request::Request, decision: Decision) -> Result<(), String> {
-    if let Decision::Deny { message: Some(message) } = &decision {
-        if message.chars().count() > protocol::MAX_REPLY_CHARS {
-            return Err(format!("That's too long to send. Keep it under {} characters.", protocol::MAX_REPLY_CHARS));
-        }
+    let written = match &decision {
+        Decision::Allow { .. } => 0,
+        Decision::Deny { message } => message.as_deref().map_or(0, |message| message.chars().count()),
+        Decision::Answers { answers } => answers.values().map(|answer| answer.chars().count()).sum(),
+    };
+    if written > protocol::MAX_REPLY_CHARS {
+        return Err(format!("That's too long to send. Keep it under {} characters.", protocol::MAX_REPLY_CHARS));
     }
     if let Some(why) = request.refuses(&decision) {
         return Err(why.into());
@@ -1107,6 +1111,7 @@ mod tests {
         let id = u64::MAX;
         with_holds(|holds| holds.insert(id, tx));
         assert!(decide(id, &request, Decision::Allow { rule: Some(5) }).is_err());
+        assert!(decide(id, &request, Decision::Deny { message: Some("x".repeat(protocol::MAX_REPLY_CHARS + 1)) }).is_err());
         assert!(rx.try_recv().is_err(), "a decision that doesn't fit leaves the hook waiting");
         assert_eq!(decide(id, &request, Decision::Allow { rule: None }), Ok(()));
         assert_eq!(rx.try_recv(), Ok(Answer::Decide { decision: Decision::Allow { rule: None } }));
