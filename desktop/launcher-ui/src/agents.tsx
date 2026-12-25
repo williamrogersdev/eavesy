@@ -89,6 +89,15 @@ if (preview) document.body.style.background = new URLSearchParams(location.searc
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
 
+/** Its name, and whose session it is when another one has the same name. */
+const nameOf = (item: Item, items: Item[]) =>
+  item.origin?.agent && items.some((other) => other.id !== item.id && other.name === item.name && other.origin?.agent && other.origin.agent !== item.origin?.agent)
+    ? `${item.name} (${item.origin.agent === 'codex' ? 'Codex' : 'Claude'})`
+    : item.name;
+
+/** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
+const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
+
 /** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
 const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
@@ -122,6 +131,8 @@ function Agents() {
   const [busy, setBusy] = useState(false);
   const shownId = useRef<number | null>(null);
   const shownDraft = useRef<string | null>(null);
+  const untouched = useRef<number | null>(null);
+  const typed = useRef(new Map<number, { over: string; text: string }>());
   const card = useRef<HTMLDivElement>(null);
   const { items, saying } = state;
   const head = items[0] ?? null;
@@ -140,7 +151,10 @@ function Agents() {
     if (head?.id === shownId.current && (head?.draft ?? null) === shownDraft.current) return;
     shownId.current = head?.id ?? null;
     shownDraft.current = head?.draft ?? null;
-    setDraft(head?.draft ?? head?.suggestion ?? '');
+    // Something more urgent may have come in front while you were typing.
+    for (const id of typed.current.keys()) if (!items.some((item) => item.id === id)) typed.current.delete(id);
+    const mine = head && typed.current.get(head.id);
+    setDraft(mine && mine.over === given(head) ? mine.text : given(head));
     setNote(null);
   }, [head?.id, head?.suggestion, head?.draft]);
 
@@ -154,8 +168,10 @@ function Agents() {
   // and a field that goes away while you're in it sends no blur.
   useEffect(() => () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    giveKeysBack();
+    giveKeysBack(untouched.current);
   }, [headId]);
+  // Set after the cleanup above has run, so that still sees the session you were on.
+  useEffect(() => { untouched.current = head && draft === given(head) ? head.id : null; });
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
@@ -206,10 +222,10 @@ function Agents() {
   };
 
   return (
-    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${head.name}: ${KIND_LABEL[head.kind]}`}>
+    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${nameOf(head, items)}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
         <span className="ag-kind" data-kind={head.kind}>{KIND_LABEL[head.kind]}</span>
-        <span className="ag-name" title={head.name}>{head.name}</span>
+        <span className="ag-name" title={nameOf(head, items)}>{nameOf(head, items)}</span>
         <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
         {head.origin?.app && (
           <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
@@ -232,8 +248,11 @@ function Agents() {
           placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
           rows={3}
           maxLength={20000}
-          {...cardField(head.id)}
-          onChange={(event) => setDraft(event.target.value)}
+          {...cardField(head.id, draft === given(head))}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            typed.current.set(head.id, { over: given(head), text: event.target.value });
+          }}
           onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
       ) : head.kind === 'approval' && !request ? (
@@ -272,7 +291,7 @@ function Agents() {
                   onClick={() => open(item)}
                 >
                   <span className="ag-dot" data-kind={item.kind} aria-label={KIND_LABEL[item.kind]} />
-                  <span className="ag-other-name">{item.name}</span>
+                  <span className="ag-other-name">{nameOf(item, items)}</span>
                   <span className="ag-other-summary">{item.summary}</span>
                   {item.origin?.app && <span className="ag-other-app">{item.origin.app}</span>}
                 </button>
