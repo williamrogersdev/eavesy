@@ -158,9 +158,12 @@ pub fn hide(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || {
         use tauri_nspanel::ManagerExt;
         if let Ok(panel) = handle.get_webview_panel(LABEL) {
-            // macOS now looks for another window to give the keyboard to.
-            crate::key_window::hand_back();
-            panel.order_out(None);
+            // Asked for on every event with nothing to show, too.
+            if panel.is_visible() {
+                // macOS now looks for another window to give the keyboard to.
+                crate::key_window::hand_back();
+                panel.order_out(None);
+            }
         }
         release(&handle);
     });
