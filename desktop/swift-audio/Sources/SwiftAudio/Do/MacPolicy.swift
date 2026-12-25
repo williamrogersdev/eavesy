@@ -14,9 +14,8 @@ struct MacControl: Equatable {
     let subrole: String
     let label: String
     let value: String
-    /// A link with an address of its own. One without runs whatever the page
-    /// wired to it, so it counts as a button.
-    var opensPage = false
+    /// Where a link goes. The agent isn't told.
+    var address: URL?
 }
 
 enum MacStep: Equatable {
@@ -62,7 +61,7 @@ enum MacPolicy {
         }
         if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
         switch (control.role, control.subrole) {
-        case ("AXLink", _): return control.opensPage || navigating.contains(control.label.lowercased()) ? .run : .ask
+        case ("AXLink", _): return onlyOpens(control.address) || navigating.contains(control.label.lowercased()) ? .run : .ask
         case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
         default: return navigating.contains(control.label.lowercased()) ? .run : .ask
         }
@@ -76,6 +75,7 @@ enum MacPolicy {
     // The same in other languages, for links. An unknown button asks in any of them.
     private static let payingElsewhere = #"\b(kaufen|bezahlen|zahlungspflichtig|zur kasse|acheter|passer (la )?commande|comprar|pagar|finalizar compra|acquista|paga ora|kopen|betalen|afrekenen)\b|購入|支払|注文を確定|购买|支付|付款|结账|구매|결제"#
     private static let committingElsewhere = #"\b(löschen|entfernen|senden|abschicken|abmelden|ausloggen|speichern|bestätigen|veröffentlichen|supprimer|envoyer|payer|publier|enregistrer|déconnecter|déconnexion|confirmer|eliminar|borrar|enviar|publicar|guardar|cerrar sesión|confirmar|excluir|apagar|salvar|sair|elimina|invia|pubblica|salva|esci|conferma|verwijderen|verzenden|opslaan|uitloggen|afmelden)\b|削除|送信|保存|公開|ログアウト|删除|发送|发布|退出|삭제|보내기|저장|로그아웃"#
+    private static let acting = #"(?<![a-z])(pay|buy|purchase|check[-_]?out|donate|add|delete|remove|destroy|erase|discard|trash|archive|log[-_]?(out|off)|sign[-_]?(out|off)|send|submit|publish|share|invite|confirm|accept|agree|approve|allow|authori[sz]e|grant|enable|disable|activate|deactivate|install|uninstall|merge|deploy|transfer|subscribe|unsubscribe|revoke|reset|restore|cancel)(?![a-z])"#
     private static let secret = #"password|passcode|passphrase|\bpin\b|credit|card number|cvv|cvc|security code|verification code|one.time|\botp\b|2fa|secret|private key|api.?key|access.?token|recovery code"#
     private static let navigating: Set<String> = [
         "back", "forward", "go back", "go forward", "next", "previous", "home", "up", "reload", "refresh", "reload this page",
@@ -84,10 +84,13 @@ enum MacPolicy {
         "expand", "collapse", "expand all", "collapse all", "search", "find", "filter", "sort", "zoom in", "zoom out", "details", "menu",
     ]
 
-    /// Whether following a link only opens what's at its address.
-    static func opensPage(_ url: URL?) -> Bool {
-        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
-        return !url.absoluteString.hasSuffix("#")
+    /// Whether following a link just opens a page. One without an address of its
+    /// own runs whatever the page wired to it. One to /logout or /cart/add does
+    /// something, whatever its text says and in whatever language.
+    static func onlyOpens(_ url: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !url.absoluteString.hasSuffix("#") else { return false }
+        let place = [url.path, url.query ?? "", url.fragment ?? ""].joined(separator: " ")
+        return !matches(place.removingPercentEncoding ?? place, acting)
     }
 
     private static func matches(_ text: String, _ pattern: String) -> Bool {

@@ -63,11 +63,11 @@ Your choice covers that app and that task. It ends when the agent finishes, when
 | Step | What happens |
 | --- | --- |
 | Follow a link to another page, switch tabs, open a menu, go back, type in an empty field | It goes ahead |
-| Any other button, a link that acts as one, or replacing text that's already there | You say yes to that one step |
+| Any other button, a link that acts as one or goes to an address such as `/logout` or `/checkout`, or replacing text that's already there | You say yes to that one step |
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
-| Pay, buy, check out | Never. You do it yourself |
+| A control that says pay, buy or check out | Never. You do it yourself |
 
-The labels decide this, so a link whose text doesn't say what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
+Labels and link addresses decide this, so a link where neither says what it does can get through. Only let an agent use apps where a wrong click is something you can live with.
 
 No agent can have Terminal or another shell, a code editor, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
 

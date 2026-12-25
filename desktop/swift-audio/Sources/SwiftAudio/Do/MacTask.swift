@@ -280,7 +280,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         // A checkbox's value is a number, a pop-up's is its choice.
         let value = (attribute(node, "AXValue") as? NSNumber).map { $0.intValue == 0 ? "off" : "on" } ?? string(node, "AXValue")
         return MacControl(kind: .press, role: role, subrole: subrole, label: MacPolicy.plain(label, limit: 100), value: MacPolicy.plain(value, limit: 100),
-                          opensPage: role == "AXLink" && MacPolicy.opensPage(attribute(node, "AXURL") as? URL))
+                          address: role == "AXLink" ? attribute(node, "AXURL") as? URL : nil)
     }
 
     private static let pressable: Set<String> = [
