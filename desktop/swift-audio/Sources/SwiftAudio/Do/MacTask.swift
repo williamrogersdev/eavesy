@@ -940,39 +940,43 @@ extension DoWindow {
 /// The bar at the top of the screen: plain and neutral, white or near-black with
 /// your Mac. The card for Claude and Codex (agents.tsx) looks the same.
 private enum Bar {
-    static let corner: CGFloat = 26
-    static let fill = shade(light: 1, dark: 0.11)
-    static let row = shade(light: 0.94, dark: 0.2)
-    static let hover = shade(light: 0.9, dark: 0.26)
-    static let line = shade(light: 0.88, dark: 0.24)
-    static let ink = shade(light: 0.07, dark: 0.96)
-    static let quiet = shade(light: 0.42, dark: 0.66)
+    static let corner: CGFloat = 22
+    static let fill = shade(0xFFFFFF, 0x1C1D20)
+    static let row = shade(0xF0F1F3, 0x2B2D31)
+    static let line = shade(0xE6E8EB, 0x303237)
+    static let ink = shade(0x101114, 0xF5F6F7)
+    static let quiet = shade(0x60666F, 0xA3A8B1)
 
-    private static func shade(light: CGFloat, dark: CGFloat) -> Color {
-        Color(nsColor: NSColor(name: nil) { NSColor(white: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light, alpha: 1) })
+    private static func shade(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) {
+            let rgb = $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+        })
     }
 }
 
-/// One answer, as wide as the bar.
+/// One answer, as wide as the bar. The first is filled until you point at another.
 private struct ChoiceRow: ButtonStyle {
-    var first = false
+    let index: Int
+    @Binding var over: Int?
     @Environment(\.isEnabled) private var enabled
-    @State private var over = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 15)).lineLimit(1).truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
-            .background(over || configuration.isPressed ? Bar.hover : first ? Bar.row : .clear, in: RoundedRectangle(cornerRadius: 12))
+        configuration.label.font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 9)
+            .background((over ?? 0) == index ? Bar.row : .clear, in: RoundedRectangle(cornerRadius: 11))
             .contentShape(Rectangle())
-            .opacity(enabled ? 1 : 0.45)
-            .onHover { over = $0 && enabled }
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
+            .onHover { inside in
+                if inside { over = index } else if over == index { over = nil }
+            }
     }
 }
 
 private struct StopButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 8)
-            .background(configuration.isPressed ? Bar.hover : Bar.row, in: Capsule()).contentShape(Capsule())
+            .background(Bar.row, in: Capsule()).contentShape(Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -981,6 +985,8 @@ struct MacTaskRow: View {
     /// It can come up right where you were about to click, so a yes waits a
     /// moment each time it asks something new.
     @State private var armed = false
+    /// The row you're pointing at.
+    @State private var over: Int?
 
     var body: some View {
         Group {
@@ -995,6 +1001,7 @@ struct MacTaskRow: View {
         .overlay { RoundedRectangle(cornerRadius: Bar.corner).strokeBorder(Bar.line) }
         .task(id: task.state) {
             armed = false
+            over = nil
             try? await Task.sleep(for: .milliseconds(800))
             if !Task.isCancelled { armed = true }
         }
@@ -1007,9 +1014,9 @@ struct MacTaskRow: View {
             if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
             if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
         } choices: {
-            Button("Yes, for this task") { task.allow(.use) }.buttonStyle(ChoiceRow(first: true)).disabled(!armed)
-            Button("Only let it look") { task.allow(.look) }.disabled(!armed)
-            Button("No") { task.end("declined") }
+            Button("Yes, for this task") { task.allow(.use) }.buttonStyle(row(0)).disabled(!armed)
+            Button("Only let it look") { task.allow(.look) }.buttonStyle(row(1)).disabled(!armed)
+            Button("No") { task.end("declined") }.buttonStyle(row(2))
         }
         .help("It moves around and types by itself, and asks before anything that sends, saves or deletes.")
     }
@@ -1026,13 +1033,13 @@ struct MacTaskRow: View {
                     .accessibilityLabel("Where the click lands")
             }
         } choices: {
-            Button("Yes") { task.answer(.once) }.buttonStyle(ChoiceRow(first: true)).disabled(!armed)
+            Button("Yes") { task.answer(.once) }.buttonStyle(row(0)).disabled(!armed)
             if let every {
-                Button("Yes, and don't ask again for \(every) in this task") { task.answer(.task) }.disabled(!armed)
+                Button("Yes, and don't ask again for \(every) in this task") { task.answer(.task) }.buttonStyle(row(1)).disabled(!armed)
                     .help("Covers \(every) until this task ends.")
             }
-            Button("No") { task.answer(.no) }
-            Button("Stop the task") { task.end("stopped by the person") }
+            Button("No") { task.answer(.no) }.buttonStyle(row(2))
+            Button("Stop the task") { task.end("stopped by the person") }.buttonStyle(row(3))
         }
     }
 
@@ -1057,14 +1064,16 @@ struct MacTaskRow: View {
     private func question(_ title: String, @ViewBuilder about: () -> some View, @ViewBuilder choices: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: title).font(.system(size: 19, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: title).font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 about()
-            }.padding(.horizontal, 14)
-            VStack(spacing: 2) { choices() }.buttonStyle(ChoiceRow())
+            }.padding(.horizontal, 12)
+            VStack(spacing: 2) { choices() }
         }
         .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private func row(_ index: Int) -> ChoiceRow { ChoiceRow(index: index, over: $over) }
 
     private func small(_ text: String) -> some View {
         Text(verbatim: text).font(.system(size: 13)).foregroundStyle(Bar.quiet).fixedSize(horizontal: false, vertical: true)
@@ -1084,7 +1093,7 @@ private final class CardPanel: NSPanel {
 /// Shows what an agent is doing in your apps, and what needs your answer, over
 /// whatever you're doing and without taking the keyboard from it.
 @MainActor final class MacPrompt {
-    private static let margin: CGFloat = 10
+    private static let margin: CGFloat = 6
     /// The widest one of Eavesy's own cards gets. The launcher is wider.
     private static let widest: CGFloat = 620
     private let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 56),
@@ -1116,7 +1125,7 @@ private final class CardPanel: NSPanel {
         guard shown != task.id || asking != task.needsYou || !panel.isVisible else { return }
         shown = task.id
         asking = task.needsYou
-        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: asking ? 600 : 500))
+        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: asking ? 580 : 500))
         // Grows with a note, like the one about Accessibility access.
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
