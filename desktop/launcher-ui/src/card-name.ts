@@ -42,8 +42,9 @@ export function repeatsCard(line: string, item: { name: string; summary: string 
   if (intro === undefined || !line.startsWith(said, intro.length)) return false;
   const rest = line.slice(intro.length + said.length).replace(/^\./, '').trim();
   if (!rest) return true;
-  // The choices of a single question, as agents/request.rs `spoken_choices` reads them out.
+  // A question's choices, or how many questions, as agents/request.rs `spoken_choices` reads them out.
   const questions = item.request?.questions ?? [];
-  if (questions.length) return questions.length === 1 && rest === `${(questions[0].options ?? []).map((option) => option.label).join(', or ')}.`;
+  if (questions.length > 1) return rest === `${questions.length} questions, on the card.`;
+  if (questions.length) return rest === `${(questions[0].options ?? []).map((option) => option.label).join(', or ')}.`;
   return replies && !!item.suggestion && rest === `I'd say: ${plain(item.suggestion)}. Send that?`;
 }

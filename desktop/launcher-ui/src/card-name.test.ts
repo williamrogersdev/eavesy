@@ -56,6 +56,11 @@ test('writes out a spoken line only when it says more than the card', () => {
   const question = { name: 'eavesy', summary: 'Ship it?', suggestion: null, request: { questions: [{ options: [{ label: 'Yes' }, { label: 'No' }] }] } };
   expect(repeatsCard('eavesy: Ship it? Yes, or No.', question, false)).toBe(true);
   expect(repeatsCard('eavesy: Ship it? Yes, or No. Friday is a holiday.', question, false)).toBe(false);
+  const three = { ...question, request: { questions: [{ options: [{ label: 'Yes' }, { label: 'No' }, { label: 'Later' }] }] } };
+  expect(repeatsCard('eavesy: Ship it? Yes, or No, or Later.', three, false)).toBe(true);
+  const two = { ...question, request: { questions: [...question.request.questions, ...three.request.questions] } };
+  expect(repeatsCard('eavesy: Ship it? 2 questions, on the card.', two, false)).toBe(true);
+  expect(repeatsCard('eavesy: Ship it? 2 questions, on the card. Friday is a holiday.', two, false)).toBe(false);
   // What Eavesy would answer is more than the choices.
   expect(repeatsCard("eavesy: Ship it? Yes, or No. I'd say: Yes. Send that?", { ...question, suggestion: 'Yes.' }, false)).toBe(false);
 });
