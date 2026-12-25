@@ -24,9 +24,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         /// Waiting for you to say whether the agent gets this app.
         case proposed
         case opening, ready, working
-        /// Waiting for you to say yes to one step.
-        case review(String)
+        /// Waiting for you to say yes to one step. `every` says what else a yes
+        /// for the whole task would cover, if it can be given.
+        case review(String, every: String?)
     }
+
+    enum Answer { case no, once, task }
 
     static let maxSteps = 100
     /// How much of a field's text is read.
@@ -40,11 +43,22 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     let id: UUID
     let name: String
     let goal: String
+    /// Who's asking, as its process says, never as it says itself.
+    let agent: String
+    /// The project folder it works in, to tell two sessions of one agent apart.
+    let folder: String?
     private let url: URL
     private let bundle: String
     @Published private(set) var state = State.proposed
     @Published private(set) var access: MacAccess?
     @Published private(set) var note = ""
+    /// What you said yes to for the rest of this task.
+    @Published private(set) var allowed: Set<MacStanding> = []
+    /// Whether that includes pictures.
+    @Published private(set) var allowsPictures = false
+    /// The spot a click would land on, for the card.
+    @Published private(set) var spot: NSImage?
+    private(set) var picture: MacPicture?
     private(set) var window: MacWindow?
     private(set) var steps = 0
     private(set) var lastAsked = Date()
@@ -53,7 +67,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private var app: NSRunningApplication?
     /// What was turned on to make the app describe its pages.
     private var wokeTree: String?
-    private var answer: Bool?
+    private var answer: Answer?
+    private var range = MacRange.first
     private var work: Task<Void, Never>?
     /// Told about every change, and once with how it ended.
     var onChange: (() -> Void)?
@@ -63,14 +78,20 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
-        let bundle = Bundle(url: url)?.bundleIdentifier
-        if let refusal = MacPolicy.refusal(bundle: bundle) { throw DoError(refusal) }
+        let app = Bundle(url: url)
+        let bundle = app?.bundleIdentifier
+        let documents = app?.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
+        if let refusal = MacPolicy.refusal(bundle: bundle, roles: documents.compactMap { $0["CFBundleTypeRole"] as? String }) { throw DoError(refusal) }
         self.id = id
         self.goal = shown
+        let asking = MacPolicy.plain(agent ?? "", limit: 60)
+        self.agent = asking.isEmpty ? "A local agent" : asking
+        let place = MacPolicy.plain(folder ?? "", limit: 40)
+        self.folder = place.isEmpty ? nil : place
         self.url = url
         self.bundle = bundle ?? ""
         name = url.deletingPathExtension().lastPathComponent
@@ -81,6 +102,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         case .proposed, .review: return true
         default: return false
         }
+    }
+
+    /// Everything you said yes to for the whole task, for the card.
+    var standing: [String] {
+        (allowsPictures ? ["pictures"] : []) + allowed.map { $0.role == "key" ? $0.name : "“\($0.name)”" }.sorted()
     }
 
     var isQuiet: Bool { Self.isQuiet(state, for: Date().timeIntervalSince(lastAsked)) }
@@ -102,8 +128,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     func allow(_ access: MacAccess) {
         guard state == .proposed else { return }
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            note = "Turn on Eavesy in System Settings → Privacy & Security → \(PermissionGuide.controlList), then choose again."
+            MacBlock.askForAccess()
+            note = "Turn on Eavesy in \(MacBlock.place), then choose again."
             return
         }
         onAllow?()
@@ -121,9 +147,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
     }
 
-    func answer(_ yes: Bool) {
-        guard case .review = state else { return }
-        answer = yes
+    func answer(_ answer: Answer) {
+        guard case .review(_, let every) = state, answer != .task || every != nil else { return }
+        self.answer = answer
     }
 
     func end(_ how: String) {
@@ -131,6 +157,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         work = nil
         window = nil
         nodes = []
+        allowed = []
+        picture = nil
+        spot = nil
         if let switchedOn = wokeTree, let app, !app.isTerminated {
             let root = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.5)
@@ -152,9 +181,62 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     func touch() { lastAsked = Date() }
 
-    func refresh() throws {
+    func refresh(_ range: MacRange = .first) throws {
         guard state == .ready else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
-        run { task in try await task.look() }
+        guard !range.menus || access == .use else { throw DoError("The person only let you look at this app's window.") }
+        // A browser's menus list pages you've been to, which nobody shared.
+        guard !range.menus || !opensPages else { throw DoError("Eavesy doesn't read a browser's menus. Use the controls in its window.") }
+        run { task in try await task.look(range) }
+    }
+
+    /// Moves a page of the window up or down. It presses nothing.
+    func scroll(_ request: BridgeRequest) throws {
+        guard let direction = request.direction, ["up", "down"].contains(direction) else { throw DoError("Scroll up or down.") }
+        guard let window, request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
+            throw DoError("That view is out of date. Read mac_status again.")
+        }
+        let inPage = nodes.indices.filter { !window.controls[$0].place.isEmpty }
+        let edge = (direction == "down" ? inPage.last : inPage.first).map { nodes[$0] }
+        let around = request.index.map { nodes[$0] }
+        try step { task in try await task.move(down: direction == "down", from: around, edge: edge) }
+    }
+
+    func takePicture() throws {
+        guard state == .ready else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
+        guard #available(macOS 14.0, *) else { throw DoError("Pictures need macOS 14 or later.") }
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            throw DoError("Ask the person to turn on Eavesy in System Settings → Privacy & Security → Screen Recording, then try again.")
+        }
+        run { task in try await task.shoot() }
+    }
+
+    func click(_ request: BridgeRequest) throws {
+        guard let picture, let revision = window?.revision, request.revision == revision else { throw DoError("Take a picture first with mac_picture, and click in that one.") }
+        guard let x = request.x, let y = request.y,
+              let point = MacPicture.point(x: x, y: y, width: picture.image.width, height: picture.image.height, frame: picture.frame) else { throw DoError("That's outside the picture.") }
+        try step { task in try await task.click(point, spot: picture.spot(x: x, y: y), in: picture.frame) }
+    }
+
+    func press(_ request: BridgeRequest) throws {
+        guard let window, request.revision == window.revision, request.index.map(window.controls.indices.contains) ?? true else {
+            throw DoError("That view is out of date. Read mac_status again.")
+        }
+        guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
+        let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
+        guard field.map({ $0.control.kind == .fill }) ?? true else { throw DoError("Pass the index of a field, or none.") }
+        try step { task in try await task.press(key, in: field) }
+    }
+
+    /// Uses up the view and one of the task's steps.
+    private func step(_ body: @escaping @MainActor (MacTask) async throws -> Void) throws {
+        guard state == .ready else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
+        guard access == .use else { throw DoError("The person only let you look at this app. Tell them what to do instead.") }
+        guard steps < Self.maxSteps else { throw DoError("This task has used its \(Self.maxSteps) steps. Stop it and ask again if you need more.") }
+        steps += 1
+        window = nil
+        picture = nil
+        run(body)
     }
 
     func act(_ request: BridgeRequest) throws {
@@ -162,13 +244,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard access == .use else { throw DoError("The person only let you look at this app. Tell them what to do instead.") }
         guard steps < Self.maxSteps else { throw DoError("This task has used its \(Self.maxSteps) steps. Stop it and ask again if you need more.") }
         let control = try window.control(revision: request.revision, index: request.index, value: request.value)
-        let step = MacPolicy.step(control)
-        guard step != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
         let node = nodes[request.index ?? 0]
         steps += 1
         // One action for each view, whatever comes of it.
         self.window = nil
-        run { task in try await task.perform(control, node, value: request.value, asking: step == .ask) }
+        run { task in try await task.perform(control, node, value: request.value) }
     }
 
     /// Does one thing at a time. A step that fails leaves a note and a new view,
@@ -221,10 +302,21 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             wokeTree = "AXEnhancedUserInterface"
         }
-        for _ in 0..<50 {
-            if frontWindow(root) != nil { return }
+        var tries = 50
+        while tries > 0 {
+            if frontWindow(root) != nil {
+                note = ""
+                return
+            }
+            // macOS may be asking you about this app right now, so it gets a minute.
+            if note.isEmpty, MacBlock.blocks(root) {
+                note = "macOS hasn't let Eavesy use \(name) yet. If it asks, allow it."
+                tries = 300
+            }
+            tries -= 1
             try await Task.sleep(for: .milliseconds(200))
         }
+        if MacBlock.blocks(root) { throw MacBlock.error(name) }
         throw DoError("\(name) has no open window. Ask the person to open one.")
     }
 
@@ -237,7 +329,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 came = true
                 // Right after an app comes forward macOS can say yes and do nothing,
                 // so this asks again until it's done.
-                AXUIElementSetAttributeValue(AXUIElementCreateApplication(front.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
+                let root = AXUIElementCreateApplication(front.processIdentifier)
+                if AXUIElementSetAttributeValue(root, "AXFrontmost" as CFString, kCFBooleanTrue) == .apiDisabled { front.activate() }
             } else if came {
                 return
             }
@@ -245,10 +338,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
     }
 
+    /// Or macOS is keeping it from Eavesy, which opening it again wouldn't change.
     private func hasWindow(_ app: NSRunningApplication) -> Bool {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        return frontWindow(root) != nil
+        return frontWindow(root) != nil || MacBlock.blocks(root)
     }
 
     private func frontWindow(_ root: AXUIElement) -> AXUIElement? {
@@ -259,7 +353,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        guard let front = frontWindow(root) else { throw DoError("\(name) has no open window. Ask the person to open one.") }
+        guard let front = frontWindow(root) else {
+            if MacBlock.blocks(root) { throw MacBlock.error(name) }
+            throw DoError("\(name) has no open window. Ask the person to open one.")
+        }
         return front
     }
 
@@ -267,19 +364,29 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// after each load. Until then the window looks finished without its page,
     /// so this waits for it. A window with no page at all, like a new tab, is
     /// only waited for the first time.
-    private func look(first: Bool = false) async throws {
+    private func look(_ range: MacRange = .first, first: Bool = false) async throws {
         let front = try currentWindow()
-        var (view, found, page) = try await scan(front)
+        if range.menus {
+            let (view, found) = try await scanMenus(range)
+            return show(view, found, of: front, range)
+        }
+        var (view, found, page) = try await scan(front, range)
         for attempt in 0..<6 {
             let expected = first && page == .none && (opensPages || wokeTree != nil)
-            guard page == .loading || expected || (attempt == 0 && view.controls.count < 5) else { break }
+            guard page == .loading || expected || (attempt == 0 && range == .first && view.controls.count < 5) else { break }
             try await Task.sleep(for: .milliseconds(600))
-            (view, found, page) = try await scan(front)
+            (view, found, page) = try await scan(front, range)
         }
         try Task.checkCancellation()
+        show(view, found, of: front, range)
+    }
+
+    private func show(_ view: MacWindow, _ found: [AXUIElement], of front: AXUIElement, _ range: MacRange) {
         window = view
+        picture = nil
         nodes = found
         source = front
+        self.range = range
     }
 
     private enum Page { case none, loading, shown }
@@ -292,35 +399,90 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Reads the window top to bottom, leaving out password fields and anything
     /// labelled as a secret.
-    private func scan(_ front: AXUIElement) async throws -> (MacWindow, [AXUIElement], Page) {
-        var view = MacWindow(title: MacPolicy.plain(string(front, "AXTitle"), limit: 200))
+    private func scan(_ front: AXUIElement, _ range: MacRange) async throws -> (MacWindow, [AXUIElement], Page) {
+        let title = MacPolicy.plain(string(front, "AXTitle"), limit: 200)
+        var view = MacWindow(title: title)
         var found: [AXUIElement] = []
-        var stack = [front]
+        var stack = [(node: front, place: "")]
         var seen = 0
         var page = Page.none
-        let deadline = Date().addingTimeInterval(6)
-        while let node = stack.popLast() {
+        // Reading further, or looking for something, goes through more of it.
+        let reach = range.find == nil ? range.part : MacRange.maxPart
+        let deadline = Date().addingTimeInterval(TimeInterval(6 * reach))
+        // Adds to this part, or starts the next one until it's the one asked for.
+        func add(_ change: () -> Void) {
+            change()
+            guard view.cut, view.part < range.part else { return }
+            view = MacWindow(title: title, part: view.part + 1)
+            found = []
+            change()
+        }
+        while let (node, outer) = stack.popLast() {
             seen += 1
             if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
-            guard seen <= 2500, Date() < deadline else { view.markCut(); break }
+            guard seen <= 2500 * reach, Date() < deadline else { view.markCut(); break }
             let role = string(node, "AXRole")
             if string(node, "AXSubrole") == "AXSecureTextField" { continue }
             if role == "AXStaticText" || role == "AXHeading" {
                 let text = [string(node, "AXValue"), string(node, "AXTitle")].first { !$0.isEmpty } ?? ""
-                if !MacPolicy.isSecret(text) { view.add(text: MacPolicy.plain(text, limit: 500)) }
-            } else if let control = Self.control(node, role: role) {
+                if !MacPolicy.isSecret(text), range.wants(text) { add { view.add(text: MacPolicy.plain(text, limit: 500)) } }
+            } else if var control = Self.control(node, role: role), range.wants(control.label, control.value) {
+                control.place = outer
                 if access == .look {
-                    view.add(text: control.value.isEmpty ? control.label : control.label + ": " + control.value)
-                } else if view.add(control) {
-                    found.append(node)
+                    add { view.add(text: control.value.isEmpty ? control.label : control.label + ": " + control.value) }
+                } else {
+                    add { if view.add(control) { found.append(node) } }
                 }
             }
             // Long lists hold every row they have; only the ones on screen count.
             let children = ["AXVisibleRows", "AXChildren"].lazy.compactMap { attribute(node, $0) as? [AXUIElement] }.first { !$0.isEmpty } ?? []
             if role == "AXWebArea", page != .shown { page = children.isEmpty ? .loading : .shown }
-            stack.append(contentsOf: children.reversed())
+            let place = role == "AXWebArea" ? Self.site(attribute(node, "AXURL") as? URL) : outer
+            stack.append(contentsOf: children.reversed().map { (node: $0, place: place) })
         }
         return (view, found, page)
+    }
+
+    /// Reads the app's own menus without opening them. Menus inside menus are
+    /// left out, and so is the one that lists its windows: they name documents
+    /// you didn't share.
+    private func scanMenus(_ range: MacRange) async throws -> (MacWindow, [AXUIElement]) {
+        guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard let bar = element(root, "AXMenuBar"), let menus = attribute(bar, "AXChildren") as? [AXUIElement] else {
+            throw DoError("\(name) has no menu bar Eavesy can read.")
+        }
+        var view = MacWindow(title: name + " menus")
+        var found: [AXUIElement] = []
+        // The first is the Apple menu, which is the Mac's and not the app's.
+        for menu in menus.dropFirst() {
+            await Task.yield()
+            try Task.checkCancellation()
+            let title = MacPolicy.plain(string(menu, "AXTitle"), limit: 60)
+            guard !title.isEmpty, !Self.listsWindows(title), let list = (attribute(menu, "AXChildren") as? [AXUIElement])?.first else { continue }
+            for item in attribute(list, "AXChildren") as? [AXUIElement] ?? [] {
+                guard (attribute(item, "AXChildren") as? [AXUIElement])?.isEmpty != false, var control = Self.control(item, role: string(item, "AXRole")) else { continue }
+                control.menu = title
+                if range.wants(control.name), view.add(control) { found.append(item) }
+            }
+        }
+        return (view, found)
+    }
+
+    private static func listsWindows(_ menu: String) -> Bool {
+        ["window", "windows", "fenster", "fenêtre", "fenêtres", "ventana", "finestra", "janela", "venster", "ウインドウ", "窗口", "視窗", "윈도우"].contains(menu.lowercased())
+    }
+
+    /// A page's address as the site a yes belongs to.
+    static func site(_ url: URL?) -> String {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased(), !host.isEmpty else { return MacStanding.unknownPlace }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+
+    /// The site an element is on now, from the page or frame that holds it.
+    private static func site(of node: AXUIElement) -> String {
+        page(of: node).map { site(attribute($0, "AXURL") as? URL) } ?? ""
     }
 
     /// What an agent can do with this element, if anything.
@@ -361,30 +523,265 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab", "AXDisclosureTriangle", "AXCell",
     ]
 
-    private func perform(_ control: MacControl, _ node: AXUIElement, value: String?, asking: Bool) async throws {
-        if asking {
-            try await approve(value.map { "Replace the text in “\(control.label)”:\n\(Self.shortened(control.value))\n\nWith:\n\($0)" } ?? "Press “\(control.label)”")
+    private func perform(_ shown: MacControl, _ node: AXUIElement, value: String?) async throws {
+        var control = shown
+        // A yes belongs to the site it was given on, so this reads it again.
+        control.place = Self.site(of: node)
+        if MacPolicy.step(control) == .ask, !MacStanding.covers(control, in: allowed) {
+            let standing = MacStanding(control)
+            let place = Self.on(control.place)
+            let step = value.map { "Replace the text in “\(control.name)”\(place):\n\(Self.shortened(control.value))\n\nWith:\n\($0)" } ?? "Press “\(control.name)”\(place)"
+            let every = standing.map { _ in "“\(control.name)”" + place }
+            if try await approve(step, every: every) == .task, let standing { allowed.insert(standing) }
         }
         try await waitWhileYouWork()
+        guard Self.site(of: node) == control.place else { throw DoError("The page changed, so nothing was done. Look at the new view.") }
         // It has to be the same thing in the same window as the one that was
         // shown to the agent, and to you.
-        guard let source, CFEqual(try currentWindow(), source), let now = Self.control(node, role: string(node, "AXRole")), now == control else {
+        guard let source, CFEqual(try currentWindow(), source), var now = Self.control(node, role: string(node, "AXRole")) else {
+            throw DoError("The window changed, so nothing was done. Look at the new view.")
+        }
+        now.place = control.place
+        now.menu = control.menu
+        guard now == control else {
             throw DoError("The window changed, so nothing was done. Look at the new view.")
         }
         if let value {
             note = try await type(value, into: node)
-                ? "Typed into “\(control.label)”."
-                : "Typed into “\(control.label)”, but the field shows something else. Check it."
+                ? "Typed into “\(control.name)”."
+                : "Typed into “\(control.name)”, but the field shows something else. Check it."
             Self.log("agent.typed")
         } else {
             let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
-            note = status == .success ? "Pressed “\(control.label)”. Check the view for what it did." : "Pressed “\(control.label)”, but \(name) didn't confirm it. Check the view and don't repeat it."
+            note = status == .success ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
             Self.log("agent.pressed")
             try await Task.sleep(for: .milliseconds(700))
         }
+        // Typing leaves the window as it was, so the agent keeps its place.
+        try await look(value == nil ? .first : range)
+    }
+
+    private func move(down: Bool, from node: AXUIElement?, edge: AXUIElement?) async throws {
+        try await waitWhileYouWork()
+        guard let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
+        if let area = try await scroller(action, around: node, in: source) {
+            guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
+        } else if let edge, Self.can("AXScrollToVisible", edge) {
+            // Chrome has no scroll areas, but brings what you name into view,
+            // which also makes a page that loads as you scroll load more.
+            guard AXUIElementPerformAction(edge, "AXScrollToVisible" as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
+        } else {
+            throw DoError("Eavesy found nothing to scroll here. Read further with part, or look for something with find.")
+        }
+        note = "Scrolled \(down ? "down" : "up")."
+        try await Task.sleep(for: .milliseconds(500))
         try await look()
+    }
+
+    private static func on(_ place: String) -> String { place.isEmpty || place == MacStanding.unknownPlace ? "" : " on " + place }
+
+    // MARK: Pictures, clicks and keys
+
+    @available(macOS 14.0, *)
+    private func shoot() async throws {
+        if !allowsPictures {
+            let title = MacPolicy.plain(string(try currentWindow(), "AXTitle"), limit: 100)
+            let which = title.isEmpty ? "the window" : "“\(title)”"
+            if try await approve("Send a picture of \(which). It shows everything in that window, private or not.", every: "pictures of the window in front in \(name)") == .task { allowsPictures = true }
+        }
+        try await look()
+        guard let source, let app, let frame = Self.frame(source) else { throw DoError("\(name) has no window to take a picture of.") }
+        let taken = try await MacPicture.take(of: app.processIdentifier, title: string(source, "AXTitle"), frame: frame, hiding: secretFrames(in: source))
+        try Task.checkCancellation()
+        guard CFEqual(try currentWindow(), source), Self.frame(source) == frame else { throw DoError("The window changed while the picture was taken. Try again.") }
+        picture = taken
+    }
+
+    /// Where password fields and fields labelled as secrets are.
+    private func secretFrames(in front: AXUIElement) async throws -> [CGRect] {
+        var frames: [CGRect] = []
+        try await walk(front, tooBig: "This window is too big for Eavesy to check for secrets, so it took no picture. Use find to read it instead.") { node in
+            guard Self.isSecretField(node) else { return true }
+            if let frame = Self.frame(node) { frames.append(frame) }
+            return false
+        }
+        return frames
+    }
+
+    /// Looks through the whole window, not just the part the agent was shown,
+    /// before a key or a click that could set off something it doesn't name.
+    /// Throws if something there pays. True if something is about a payment,
+    /// which makes this step one you say yes to each time.
+    private func nearPaying(in front: AXUIElement, _ step: String) async throws -> Bool {
+        var near = false
+        try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) isn't possible here. Press a control by its index with mac_act instead, or ask the person to do this step.") { node in
+            guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
+            guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
+            if MacStanding.leadsToPaying(control.label) { near = true }
+            return true
+        }
+        return near
+    }
+
+    /// Goes through everything in a window that could be on screen. `visit`
+    /// says whether to go inside.
+    private func walk(_ front: AXUIElement, tooBig: String, _ visit: (AXUIElement) throws -> Bool) async throws {
+        var stack = [front]
+        var seen = 0
+        let deadline = Date().addingTimeInterval(10)
+        while let node = stack.popLast() {
+            seen += 1
+            if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
+            guard seen <= 12_500, Date() < deadline else { throw DoError(tooBig) }
+            guard try visit(node) else { continue }
+            let children = attribute(node, "AXChildren") as? [AXUIElement] ?? []
+            // Long lists hold every row they have, and each column holds its
+            // cells again. Only the rows on screen count, with what's around them.
+            if let rows = attribute(node, "AXVisibleRows") as? [AXUIElement], !rows.isEmpty {
+                stack.append(contentsOf: rows + children.filter { !["AXRow", "AXColumn"].contains(string($0, "AXRole")) })
+            } else {
+                stack.append(contentsOf: children)
+            }
+        }
+    }
+
+    private static func isSecretField(_ node: AXUIElement) -> Bool {
+        if string(node, "AXSubrole") == "AXSecureTextField" { return true }
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(string(node, "AXRole")) else { return false }
+        let title = element(node, "AXTitleUIElement").map { string($0, "AXValue") + " " + string($0, "AXTitle") } ?? ""
+        return MacPolicy.isSecret((["AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp", "AXIdentifier", "AXDOMIdentifier"].map { string(node, $0) } + [title]).joined(separator: " "))
+    }
+
+    private static func frame(_ node: AXUIElement) -> CGRect? {
+        var point = CGPoint.zero, size = CGSize.zero
+        guard let position = attribute(node, "AXPosition"), let extent = attribute(node, "AXSize"),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(extent) == AXValueGetTypeID(),
+              AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(extent as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    private func hit(_ point: CGPoint) throws -> AXUIElement {
+        guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
+        var found: AXUIElement?
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found) == .success, let found else { throw DoError("Nothing in \(name) is at that spot.") }
+        return found
+    }
+
+    /// Presses what's at a spot by name when it has one, under the usual rules.
+    /// Only a spot with no control behind it takes a real click, and you see
+    /// where it lands first.
+    private func click(_ point: CGPoint, spot: NSImage?, in frame: CGRect) async throws {
+        let target = try hit(point)
+        var next: AXUIElement? = target
+        var text = ""
+        for _ in 0..<8 {
+            guard let here = next else { break }
+            let role = string(here, "AXRole")
+            guard !Self.isSecretField(here) else { throw DoError("That's a field for a secret. Ask the person to fill it in.") }
+            if ["AXWindow", "AXWebArea"].contains(role) { break }
+            if let control = Self.control(here, role: role) {
+                guard control.kind == .press else { throw DoError("That's the field “\(control.name)”. Type into it with mac_act.") }
+                guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+                return try await perform(control, here, value: nil)
+            }
+            if text.isEmpty { text = ["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "" }
+            next = element(here, "AXParent")
+        }
+        guard let front = source else { throw DoError("The window changed, so nothing was done. Take a new picture.") }
+        let click = "a click on a spot that isn't a control"
+        let near = try await nearPaying(in: front, click)
+        var control = MacControl(kind: .press, role: "spot", subrole: "", label: MacPolicy.plain(text, limit: 100), value: "")
+        control.place = Self.site(of: target)
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        let named = !control.label.isEmpty
+        // A spot with no name could be anything, so you see each one.
+        let standing = named && !near ? MacStanding(control) : nil
+        if !(standing.map(allowed.contains) ?? false) {
+            self.spot = spot
+            defer { self.spot = nil }
+            let every = standing.map { _ in "“\(control.name)”" + Self.on(control.place) }
+            let what = named ? "Click “\(control.name)”" : "Click the marked spot"
+            if try await approve("\(what)\(Self.on(control.place)). \(name) comes to the front for a moment.", every: every) == .task, let standing { allowed.insert(standing) }
+            // The window may have changed while you decided.
+            _ = try await nearPaying(in: front, click)
+        }
+        guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
+            throw DoError("The window changed, so nothing was done. Take a new picture.")
+        }
+        try await MacFront.click(point, app: app, window: source)
+        note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
+        Self.log("agent.pressed")
+        try await Task.sleep(for: .milliseconds(500))
+        try await look()
+    }
+
+    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
+        let place = field.map { Self.site(of: $0.node) } ?? ""
+        let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
+        var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
+        control.place = place
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
+        // Return with no field presses whatever button is ready, a different one each time.
+        guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        let near = key == .enter ? try await nearPaying(in: front, "Return") : false
+        let standing = near || (key == .enter && field == nil) ? nil : MacStanding(control)
+        if !(standing.map(allowed.contains) ?? false) {
+            let step = "Press \(what)\(Self.on(place)). \(name) comes to the front for a moment."
+            if try await approve(step, every: standing.map { _ in what + Self.on(place) }) == .task, let standing { allowed.insert(standing) }
+            // The window may have changed while you decided.
+            if key == .enter { _ = try await nearPaying(in: front, "Return") }
+        }
+        guard let app, let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        if let field {
+            guard Self.site(of: field.node) == place, var now = Self.control(field.node, role: string(field.node, "AXRole")) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+            now.place = field.control.place
+            guard now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
+        }
+        try await MacFront.press(key, app: app, window: source, into: field?.node)
+        note = "Pressed \(what). Check the view for what it did."
+        Self.log("agent.pressed")
+        try await Task.sleep(for: .milliseconds(700))
+        try await look()
+    }
+
+    private static func can(_ action: String, _ node: AXUIElement) -> Bool {
+        var actions: CFArray?
+        return AXUIElementCopyActionNames(node, &actions) == .success && (actions as? [String])?.contains(action) == true
+    }
+
+    /// What scrolls around a control, or else the largest thing in the window that does.
+    private func scroller(_ action: String, around node: AXUIElement?, in front: AXUIElement) async throws -> AXUIElement? {
+        var next = node
+        for _ in 0..<100 {
+            guard let here = next else { break }
+            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) { return here }
+            next = element(here, "AXParent")
+        }
+        var best: (area: AXUIElement, size: CGFloat)?
+        var queue = [front]
+        var seen = 0
+        while seen < queue.count, seen < 1500 {
+            let here = queue[seen]
+            seen += 1
+            if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
+            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) {
+                let size = Self.area(here)
+                if size > best?.size ?? 0 { best = (here, size) }
+            }
+            queue.append(contentsOf: attribute(here, "AXChildren") as? [AXUIElement] ?? [])
+        }
+        return best?.area
+    }
+
+    private static func area(_ node: AXUIElement) -> CGFloat {
+        var size = CGSize.zero
+        guard let value = attribute(node, "AXSize"), CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetValue(value as! AXValue, .cgSize, &size) else { return 0 }
+        return size.width * size.height
     }
 
     /// A long value was cut when it was read; say so on the card.
@@ -424,25 +821,28 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return check()
     }
 
-    private static func isInPage(_ node: AXUIElement) -> Bool {
+    private static func isInPage(_ node: AXUIElement) -> Bool { page(of: node) != nil }
+
+    /// The page or frame that holds an element, if it's in one.
+    private static func page(of node: AXUIElement) -> AXUIElement? {
         var next: AXUIElement? = node
         for _ in 0..<100 {
-            guard let here = next else { return false }
-            if string(here, "AXRole") == "AXWebArea" { return true }
+            guard let here = next else { return nil }
+            if string(here, "AXRole") == "AXWebArea" { return here }
             next = element(here, "AXParent")
         }
-        return false
+        return nil
     }
 
-    private func approve(_ step: String) async throws {
+    private func approve(_ step: String, every: String?) async throws -> Answer {
         answer = nil
-        change(to: .review(step))
+        change(to: .review(step, every: every))
         for _ in 0..<6000 {
             try await Task.sleep(for: .milliseconds(100))
             guard let answer else { continue }
-            guard answer else { throw DoError("The person said no to: \(step)") }
+            guard answer != .no else { throw DoError("The person said no to: \(step)") }
             change(to: .working)
-            return
+            return answer
         }
         throw DoError("Nobody answered in ten minutes: \(step)")
     }
@@ -471,7 +871,7 @@ extension DoWindow {
             guard let app = request.app, let goal = request.goal else { throw DoError("Name an app and say what you need it for.") }
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
-            let task = try MacTask(app: app, goal: goal, id: request.request)
+            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -503,7 +903,11 @@ extension DoWindow {
         task.touch()
         switch request.operation {
         case "mac_status", "mac_wait": break
-        case "mac_look": try task.refresh()
+        case "mac_look": try task.refresh(MacRange(part: request.part, find: request.find, menus: request.menus))
+        case "mac_scroll": try task.scroll(request)
+        case "mac_picture": try task.takePicture()
+        case "mac_click": try task.click(request)
+        case "mac_key": try task.press(request)
         case "mac_act": try task.act(request)
         case "mac_stop":
             task.end("stopped")
@@ -513,7 +917,8 @@ extension DoWindow {
         var result: [String: Any] = ["state": task.status, "app": task.name, "steps": task.steps]
         if let access = task.access { result["access"] = access.rawValue }
         if !task.note.isEmpty { result["note"] = task.note }
-        if task.state == .ready, let access = task.access, let window = task.window { result["untrustedWindow"] = window.result(access) }
+        if task.state == .ready, let access = task.access, let window = task.window { result["untrustedWindow"] = window.result(access, allowed: task.allowed) }
+        if task.state == .ready, let picture = task.picture { result["untrustedPicture"] = picture.result }
         return result
     }
 
@@ -532,97 +937,151 @@ extension DoWindow {
 
 // MARK: - Your side
 
-/// The look of Eavesy's cards that float over other apps: the HUD's dark coat
-/// and marigold (`--ev-hud*` and `--ev-manila` in tokens.css), in light mode too.
-private enum Coat {
-    static let fill = Color(red: 22 / 255, green: 19 / 255, blue: 18 / 255).opacity(0.97)
-    static let ink = Color(red: 246 / 255, green: 239 / 255, blue: 228 / 255)
-    static let quiet = ink.opacity(0.62)
-    static let line = Color(red: 1, green: 240 / 255, blue: 220 / 255).opacity(0.14)
-    static let marigold = Color(red: 226 / 255, green: 184 / 255, blue: 102 / 255)
-    static let onMarigold = Color(red: 43 / 255, green: 29 / 255, blue: 5 / 255)
+/// The bar at the top of the screen: plain and neutral, white or near-black with
+/// your Mac. The card for Claude and Codex (agents.tsx) looks the same.
+private enum Bar {
+    static let corner: CGFloat = 22
+    static let fill = shade(0xFFFFFF, 0x1C1D20)
+    static let row = shade(0xF0F1F3, 0x2B2D31)
+    static let line = shade(0xE6E8EB, 0x303237)
+    static let ink = shade(0x101114, 0xF5F6F7)
+    static let quiet = shade(0x60666F, 0xA3A8B1)
+
+    private static func shade(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) {
+            let rgb = $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+        })
+    }
 }
 
-private struct CardButton: ButtonStyle {
-    var primary = false
+/// One answer, as wide as the bar. The first is filled until you point at another.
+private struct ChoiceRow: ButtonStyle {
+    let index: Int
+    @Binding var over: Int?
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12)).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
-            .foregroundStyle(primary ? Coat.onMarigold : Coat.ink)
-            .background(primary ? Coat.marigold : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Coat.line, lineWidth: primary ? 0 : 1) }
+        configuration.label.font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 9)
+            .background((over ?? 0) == index ? Bar.row : .clear, in: RoundedRectangle(cornerRadius: 11))
             .contentShape(Rectangle())
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
+            .onHover { inside in
+                if inside { over = index } else if over == index { over = nil }
+            }
+    }
+}
+
+private struct StopButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Bar.row, in: Capsule()).contentShape(Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
 struct MacTaskRow: View {
     @ObservedObject var task: MacTask
-    /// A card can come up right where you were about to click, so its yes
-    /// waits a moment each time it asks something new.
+    /// It can come up right where you were about to click, so a yes waits a
+    /// moment each time it asks something new.
     @State private var armed = false
+    /// The row you're pointing at.
+    @State private var over: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
             switch task.state {
-            case .proposed:
-                title("A local agent wants to use \(task.name)")
-                Text(verbatim: "It says: " + task.goal).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                small("Look lets it read the window. Use also lets it move around and type, and it asks you before anything that sends, saves or deletes. It lasts for this task only.")
-                    .fixedSize(horizontal: false, vertical: true)
-                if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.").fixedSize(horizontal: false, vertical: true) }
-                if !task.note.isEmpty { Text(verbatim: task.note).foregroundStyle(Coat.marigold).fixedSize(horizontal: false, vertical: true) }
-                HStack(spacing: 6) {
-                    Button("Don't allow") { task.end("declined") }
-                    Spacer(minLength: 0)
-                    Button("Look only") { task.allow(.look) }.disabled(!armed)
-                    Button("Let it use \(task.name)") { task.allow(.use) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
-                }
-            case .review(let step):
-                title("A local agent asks, in \(task.name)")
-                // As tall as the step, until it needs to scroll.
-                ViewThatFits(in: .vertical) {
-                    words(step)
-                    ScrollView { words(step) }
-                }.frame(maxHeight: 180)
-                HStack(spacing: 6) {
-                    Button("Stop task") { task.end("stopped by the person") }
-                    Spacer(minLength: 0)
-                    Button("No") { task.answer(false) }
-                    Button("Yes, once") { task.answer(true) }.buttonStyle(CardButton(primary: true)).disabled(!armed)
-                }
-            case .opening, .ready, .working:
-                HStack {
-                    title(task.access == .look ? "An agent can look at \(task.name)" : "An agent is using \(task.name)")
-                    Spacer(minLength: 0)
-                    Button("Stop") { task.end("stopped by the person") }
-                }
-                small(task.goal).lineLimit(2)
-                if !task.note.isEmpty { small(task.note).lineLimit(3) }
+            case .proposed: proposed
+            case .review(let step, let every): review(step, every: every)
+            case .opening, .ready, .working: working
             }
         }
-        .font(.system(size: 13)).buttonStyle(CardButton()).foregroundStyle(Coat.ink).padding(12)
-        .background(Coat.fill, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Coat.line) }
-        .environment(\.colorScheme, .dark)
+        .foregroundStyle(Bar.ink)
+        .background(Bar.fill, in: RoundedRectangle(cornerRadius: Bar.corner))
+        .overlay { RoundedRectangle(cornerRadius: Bar.corner).strokeBorder(Bar.line) }
         .task(id: task.state) {
             armed = false
+            over = nil
             try? await Task.sleep(for: .milliseconds(800))
             if !Task.isCancelled { armed = true }
         }
     }
 
-    private func title(_ text: String) -> some View {
-        Text(verbatim: text).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+    private var proposed: some View {
+        question("Let \(task.agent) use \(task.name)?") {
+            // Marked as the agent's words: they could claim anything.
+            Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
+            if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
+            if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
+        } choices: {
+            Button("Yes, for this task") { task.allow(.use) }.buttonStyle(row(0)).disabled(!armed)
+            Button("Only let it look") { task.allow(.look) }.buttonStyle(row(1)).disabled(!armed)
+            Button("No") { task.end("declined") }.buttonStyle(row(2))
+        }
+        .help("It moves around and types by itself, and asks before anything that sends, saves or deletes.")
     }
 
+    private func review(_ step: String, every: String?) -> some View {
+        question("\(task.agent) wants to do this in \(task.name)") {
+            // As tall as the step, until it needs to scroll.
+            ViewThatFits(in: .vertical) {
+                words(step)
+                ScrollView { words(step) }
+            }.frame(maxHeight: 180)
+            if let spot = task.spot {
+                Image(nsImage: spot).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Where the click lands")
+            }
+        } choices: {
+            Button("Yes") { task.answer(.once) }.buttonStyle(row(0)).disabled(!armed)
+            if let every {
+                Button("Yes, and don't ask again for \(every) in this task") { task.answer(.task) }.buttonStyle(row(1)).disabled(!armed)
+                    .help("Covers \(every) until this task ends.")
+            }
+            Button("No") { task.answer(.no) }.buttonStyle(row(2))
+            Button("Stop the task") { task.end("stopped by the person") }.buttonStyle(row(3))
+        }
+    }
+
+    private var working: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: task.goal).font(.system(size: 16, weight: .medium)).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            Text(verbatim: task.agent).font(.system(size: 16)).foregroundStyle(Bar.quiet).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
+            Button("Stop") { task.end("stopped by the person") }.buttonStyle(StopButton())
+        }
+        .padding(.leading, 22).padding(.trailing, 10).padding(.vertical, 9)
+        .help(detail)
+    }
+
+    /// What it has and what you said yes to, for when you point at it.
+    private var detail: String {
+        [task.access == .look ? "Can look at \(task.name)." : "Using \(task.name).",
+         task.standing.isEmpty ? "" : "You said yes for this task to \(task.standing.joined(separator: ", ")).",
+         task.note].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func question(_ title: String, @ViewBuilder about: () -> some View, @ViewBuilder choices: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: title).font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                about()
+            }.padding(.horizontal, 12)
+            VStack(spacing: 2) { choices() }
+        }
+        .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func row(_ index: Int) -> ChoiceRow { ChoiceRow(index: index, over: $over) }
+
     private func small(_ text: String) -> some View {
-        Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Coat.quiet)
+        Text(verbatim: text).font(.system(size: 13)).foregroundStyle(Bar.quiet).fixedSize(horizontal: false, vertical: true)
     }
 
     private func words(_ step: String) -> some View {
-        Text(verbatim: step).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        Text(verbatim: step).font(.system(size: 14)).foregroundStyle(Bar.quiet).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -632,22 +1091,22 @@ private final class CardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-/// Shows what needs your answer over whatever you're doing, without taking
-/// the keyboard from it.
+/// Shows what an agent is doing in your apps, and what needs your answer, over
+/// whatever you're doing and without taking the keyboard from it.
 @MainActor final class MacPrompt {
-    private static let width: CGFloat = 380
-    private static let margin: CGFloat = 16
-    private let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: MacPrompt.width, height: 200),
+    private static let margin: CGFloat = 6
+    /// The widest one of Eavesy's own cards gets. The launcher is wider.
+    private static let widest: CGFloat = 620
+    private let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 56),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var shown: UUID?
+    private var asking = false
     private var keeper: Task<Void, Never>?
 
     init() {
         // With the Claude and Codex card (card.rs), above notifications: one over a
         // button would take the click meant for it. They stay in Notification Center.
         panel.level = .statusBar
-        // The scroll bar takes its colour from here, not from the card.
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -664,9 +1123,10 @@ private final class CardPanel: NSPanel {
             panel.orderOut(nil)
             return
         }
-        guard shown != task.id || !panel.isVisible else { return }
+        guard shown != task.id || asking != task.needsYou || !panel.isVisible else { return }
         shown = task.id
-        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: Self.width))
+        asking = task.needsYou
+        let host = NSHostingController(rootView: MacTaskRow(task: task).frame(width: asking ? 580 : 500))
         // Grows with a note, like the one about Accessibility access.
         host.sizingOptions = [.preferredContentSize]
         panel.contentViewController = host
@@ -684,7 +1144,7 @@ private final class CardPanel: NSPanel {
         }
     }
 
-    /// Top right, below the card for Claude and Codex when that's up: both can
+    /// Top centre, below the card for Claude and Codex when that's up: both can
     /// ask at once, and one must not hide the other.
     private func place(in area: NSRect?) {
         guard let area else { return }
@@ -693,12 +1153,12 @@ private final class CardPanel: NSPanel {
     }
 
     static func origin(for size: NSSize, in area: NSRect, around others: [NSRect]) -> NSPoint {
-        var frame = NSRect(x: area.maxX - size.width - margin, y: area.maxY - size.height - margin, width: size.width, height: size.height)
-        for other in others.sorted(by: { $0.maxY > $1.maxY }) where other.intersects(frame) { frame.origin.y = other.minY - size.height - 4 }
+        var frame = NSRect(x: (area.midX - size.width / 2).rounded(), y: area.maxY - size.height - margin, width: size.width, height: size.height)
+        for other in others.sorted(by: { $0.maxY > $1.maxY }) where other.intersects(frame) { frame.origin.y = other.minY - size.height - margin }
         guard frame.minY < area.minY else { return frame.origin }
         // No room below: beside them instead.
-        let left = others.filter { $0.maxX > area.maxX - size.width - margin }.map(\.minX).min() ?? area.maxX
-        return NSPoint(x: max(area.minX, left - size.width - 4), y: area.maxY - size.height - margin)
+        let right = others.filter { $0.minX < frame.maxX && $0.maxX > frame.minX }.map(\.maxX).max() ?? area.minX
+        return NSPoint(x: min(area.maxX - size.width, right + margin), y: area.maxY - size.height - margin)
     }
 
     /// Where the Eavesy app that started this has its floating cards, in screen
@@ -710,7 +1170,7 @@ private final class CardPanel: NSPanel {
             guard window[kCGWindowOwnerPID as String] as? pid_t == getppid(), window[kCGWindowLayer as String] as? Int ?? 0 > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
                   // A card, not the launcher or something laid over the whole screen.
-                  frame.width <= 420 else { return nil }
+                  frame.width <= widest else { return nil }
             return NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
         }
     }

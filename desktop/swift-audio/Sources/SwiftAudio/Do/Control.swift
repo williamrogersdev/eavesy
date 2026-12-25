@@ -18,6 +18,11 @@ private func matchesText(_ field: AXUIElement, _ expected: String) -> Bool {
 
 private func window(_ root: AXUIElement) throws -> AXUIElement {
     guard let value = attr(root, "AXFocusedWindow"), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        if MacBlock.blocks(root) {
+            var pid: pid_t = 0
+            AXUIElementGetPid(root, &pid)
+            throw MacBlock.error(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "this app")
+        }
         throw DoError("No focused window. Open a window and retry.")
     }
     return value as! AXUIElement
@@ -304,8 +309,8 @@ private struct Screen {
 
     private func requireAccess() throws {
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            throw DoError("Enable Eavesy in System Settings → Privacy & Security → \(PermissionGuide.controlList), then retry.")
+            MacBlock.askForAccess()
+            throw DoError("Enable Eavesy in \(MacBlock.place), then retry.")
         }
     }
 
@@ -346,6 +351,7 @@ private struct Screen {
             report("typed")
             return
         }
+        if MacBlock.blocks(root) { throw MacBlock.error(name) }
         throw DoError("Show one empty toolbar search field in " + name + " first.")
     }
 
@@ -393,6 +399,7 @@ private struct Screen {
             report("typed")
             return
         }
+        if MacBlock.blocks(root) { throw MacBlock.error("TextEdit") }
         throw DoError("Couldn’t identify the new TextEdit document.")
     }
 

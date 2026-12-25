@@ -1659,7 +1659,7 @@ export interface SpotlightSnapshot {
 }
 
 export interface AgentDefault {
-  id: 'codex' | 'claude' | 'gemini' | 'cursor' | 'openclaw';
+  id: 'codex' | 'claude' | 'claude-app' | 'gemini' | 'cursor' | 'openclaw';
   configured: boolean;
   ready: boolean;
   problem: string | null;
