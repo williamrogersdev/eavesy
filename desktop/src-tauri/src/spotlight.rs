@@ -23,6 +23,9 @@ const SIZE: (f64, f64) = (680.0, 470.0);
 /// Refresh full app discovery at most once every 5 minutes unless forced.
 const APP_CACHE_TTL_MS: i64 = 5 * 60 * 1_000;
 
+/// A list younger than this is not made again for a name that isn't in it.
+const APP_RECHECK_MS: i64 = 10 * 1_000;
+
 /* -------------------------------------------------------------------------- */
 /*  Data Types                                                                */
 /* -------------------------------------------------------------------------- */
@@ -1550,7 +1553,41 @@ pub fn is_front(frontmost: Option<&str>, app: &MacApp) -> bool {
 /// `choose_app` among installed apps only (agent_open.rs).
 fn choose_installed_app(mut apps: Vec<MacApp>, target: &str, home: Option<&Path>) -> AppChoice {
     apps.retain(|app| crate::agent_open::is_installed(&app.path, home));
-    choose_app(&apps, target)
+    match same_place(&apps, target) {
+        Some(path) => choose_app(&apps, &path),
+        None => choose_app(&apps, target),
+    }
+}
+
+/// The apps after a fresh look at the folders. Calls that arrive together share one look,
+/// and there is at most one every `APP_RECHECK_MS`, whether or not it worked.
+async fn look_again(app: &AppHandle) -> Option<Vec<MacApp>> {
+    static LAST_LOOK_MS: tokio::sync::Mutex<i64> = tokio::sync::Mutex::const_new(0);
+    let mut last_look = LAST_LOOK_MS.lock().await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let refreshed = cache().read().unwrap_or_else(|e| e.into_inner()).refreshed_at_ms;
+    let due = now - refreshed.max(*last_look) > APP_RECHECK_MS;
+    if due {
+        *last_look = now;
+    }
+    match build_snapshot(app, due).await {
+        Ok(snapshot) => Some(snapshot.apps),
+        Err(error) => {
+            eprintln!("apps: couldn't list them again: {error}");
+            None
+        }
+    }
+}
+
+/// The listed path of the app a path leads to: the list has where /Applications/Safari.app
+/// points, not the link itself.
+fn same_place(apps: &[MacApp], target: &str) -> Option<String> {
+    let path = Path::new(target.trim());
+    if !path.is_absolute() {
+        return None;
+    }
+    let real = path.canonicalize().ok()?;
+    apps.iter().find(|app| Path::new(&app.path).canonicalize().is_ok_and(|listed| listed == real)).map(|app| app.path.clone())
 }
 
 /// Opens or switches to the one app `target` names and reports what happened.
@@ -1560,8 +1597,15 @@ pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<Ap
     if target.trim().is_empty() {
         return Err("Provide an application name, bundle ID, or path.".to_string());
     }
-    let snapshot = build_snapshot(app, false).await?;
-    let (found, matched_on, others) = match choose_installed_app(snapshot.apps, target, dirs::home_dir().as_deref()) {
+    let home = dirs::home_dir();
+    let mut choice = choose_installed_app(build_snapshot(app, false).await?.apps, target, home.as_deref());
+    // Perhaps installed since the list was made.
+    if matches!(choice, AppChoice::NotFound) {
+        if let Some(apps) = look_again(app).await {
+            choice = choose_installed_app(apps, target, home.as_deref());
+        }
+    }
+    let (found, matched_on, others) = match choice {
         AppChoice::Exact { app, matched_on } => (app, matched_on, Vec::new()),
         AppChoice::Closest { app, others } => (app, "closest", others),
         AppChoice::Unclear { candidates } => return Ok(Err(candidates)),
@@ -1950,6 +1994,32 @@ mod tests {
             assert!(matches!(choose_installed_app(apps.clone(), target, home), AppChoice::NotFound), "{target}");
         }
         assert!(matches!(choose_installed_app(apps, "com.apple.Notes", home), AppChoice::Exact { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_app_names_the_app_it_leads_to() {
+        let home = std::env::temp_dir().join(format!("eavesy-app-link-{}", uuid::Uuid::new_v4()));
+        let place = |name: &str| home.join(name).to_string_lossy().into_owned();
+        for app in ["Applications/Real.app", "Downloads/Other.app"] {
+            std::fs::create_dir_all(home.join(app)).unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("Applications/Real.app"), home.join("Link.app")).unwrap();
+        std::os::unix::fs::symlink(home.join("Downloads/Other.app"), home.join("Applications/Other.app")).unwrap();
+        let mut apps = installed(&[("Real", "com.example.real"), ("Other", "com.example.other")]);
+        apps[0].path = place("Applications/Real.app");
+        apps[1].path = place("Downloads/Other.app");
+
+        assert!(matches!(choose_installed_app(apps.clone(), &place("Link.app"), Some(&home)), AppChoice::Exact { ref app, .. } if app.name == "Real"));
+        assert_eq!(same_place(&apps, &place("Missing.app")), None);
+        assert_eq!(same_place(&apps, "Real"), None);
+        // A link in Applications to an app that isn't installed there: where it leads decides.
+        #[cfg(target_os = "macos")]
+        {
+            let choice = choose_installed_app(apps, &place("Applications/Other.app"), Some(&home));
+            assert!(!matches!(choice, AppChoice::Exact { .. } | AppChoice::Closest { .. }), "{choice:?}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
