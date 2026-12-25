@@ -1549,11 +1549,14 @@ pub fn is_front(frontmost: Option<&str>, app: &MacApp) -> bool {
 
 /// Opens or switches to the one app `target` names and reports what happened.
 /// `Ok(Err(candidates))` when the name fits several apps: nothing is opened.
+/// Agents call this, so only installed apps count (agent_open.rs).
 pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<AppOpened, Vec<MacApp>>, String> {
     if target.trim().is_empty() {
         return Err("Provide an application name, bundle ID, or path.".to_string());
     }
-    let snapshot = build_snapshot(app, false).await?;
+    let mut snapshot = build_snapshot(app, false).await?;
+    let home = dirs::home_dir();
+    snapshot.apps.retain(|found| crate::agent_open::is_installed(&found.path, home.as_deref()));
     let (found, matched_on, others) = match choose_app(&snapshot.apps, target) {
         AppChoice::Exact { app, matched_on } => (app, matched_on, Vec::new()),
         AppChoice::Closest { app, others } => (app, "closest", others),
