@@ -38,6 +38,8 @@ struct BridgeRequest: Decodable {
     let steps: String?
     let job: UUID?
     let assistant: Bool?
+    /// What your own words to Eavesy already gave it: look or use.
+    var grant: String?
     var revision: UUID?
     var index: Int?
     var value: String?

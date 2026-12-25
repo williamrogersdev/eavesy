@@ -860,8 +860,19 @@ Each step ships on its own and is useful alone.
    local agents (`mac_propose` and friends, [browser-workspaces.md](../browser-workspaces.md)).
    A grant lasts for one task instead of standing in Settings (L3), and your
    own browser can be granted like any other app (changes L2). Still to do:
-   the outline around the window (L4), the record of each task's steps (L7),
-   and asking Eavesy itself to work in your apps.
+   the outline around the window (L4) and the record of each task's steps (L7).
+   Eavesy itself works in your apps too, when you ask it by voice or typing
+   (`use_app` and the `app_` tools, `assistant/tools/mac_app.rs`), under the
+   same rules as a local agent. Naming the app in your own words, in a request
+   the second-model check agrees asks for it, stands in for the app's card;
+   steps that ask every time still ask. It gives every app back when it
+   answers. What it read stays in memory for that answer: the thread and the
+   disk keep only what it did.
+   Reading an app marks the conversation until Clear, also through a restart,
+   because words on that screen could steer what comes next. From then on, in
+   every mode: no commands; reading your files or recordings only when your
+   own words ask; and a card for anything that sends, changes or opens
+   something you didn't pick.
 9. **Secrets** (M): handles in the Keychain, destinations (Doppler,
    wrangler, `gh`, `.env`), checks, then rotation with the two cards.
 

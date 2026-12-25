@@ -8,12 +8,13 @@ import {
   openWebApp,
   repeatAssistantReply,
   setAssistantOffRecord,
+  stopAssistant,
   type AssistantBook,
   type AssistantCard,
 } from '@/lib/desktop/bridge';
 import { errMsg } from '@/lib/desktop/errors';
 import { Bubble, Button, Mascot, Menu } from './ui';
-import { acceptLabel, modeIsLoud, modeLabel, rulesWaitingLine, splitAsk, toolLabel } from './eavesy-model';
+import { acceptLabel, foldAppWork, modeIsLoud, modeLabel, rulesWaitingLine, splitAsk, toolLabel, workingLine, workLabel } from './eavesy-model';
 import type { Eavesy } from './use-eavesy';
 import type { Flash } from './types';
 
@@ -48,6 +49,11 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
   const toggleOffRecord = () => {
     setAssistantOffRecord(!offRecord).catch((error: unknown) => flash(errMsg(error, 'Couldn’t change that'), 5000, 'warn'));
   };
+
+  const stop = () => {
+    stopAssistant().catch((error: unknown) => flash(errMsg(error, 'Couldn’t stop'), 4000, 'warn'));
+  };
+  const working = workingLine(thread.apps);
 
   const effective = state?.effective ?? 'ask';
   const loud = modeIsLoud(effective);
@@ -139,7 +145,19 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
           </div>
         )}
         <ol className="ev-turns" aria-live="polite">
-          {thread.turns.map((turn) => {
+          {foldAppWork(thread.turns).map(({ turn, work }) => {
+            if (work) {
+              return (
+                <li key={work.id} className="ev-turn" data-who="eavesy">
+                  <details className="ev-work">
+                    <summary>{workLabel(work)}</summary>
+                    <ol>
+                      {work.lines.map((line, i) => <li key={i} className="ev-turn-step" data-ok={line.ok}>{line.text}</li>)}
+                    </ol>
+                  </details>
+                </li>
+              );
+            }
             const { question, about } = turn.who === 'you' ? splitAsk(turn.text) : { question: turn.text, about: [] };
             const cloudStepOnly = !question && turn.steps.length > 0 && turn.steps.every(step => step.cloudJob);
             return (
@@ -188,7 +206,11 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
           {thread.busy && (
             <li className="ev-turn" data-who="eavesy">
               <span className="ev-turn-name">Eavesy</span>
-              <span className="ev-turn-thinking" aria-label="Eavesy is thinking"><i /><i /><i /></span>
+              <span className="ev-turn-now">
+                <span className="ev-turn-thinking" aria-label={working ? undefined : 'Eavesy is thinking'} aria-hidden={working !== null}><i /><i /><i /></span>
+                {working && <span className="ev-turn-doing">{working}</span>}
+                <Button variant="outline" size="sm" onClick={stop}>Stop</Button>
+              </span>
             </li>
           )}
         </ol>

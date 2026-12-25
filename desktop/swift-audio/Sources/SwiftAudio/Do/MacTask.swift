@@ -47,6 +47,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     let agent: String
     /// The project folder it works in, to tell two sessions of one agent apart.
     let folder: String?
+    /// Eavesy itself, doing something you asked it for.
+    let isEavesy: Bool
     private let url: URL
     private let bundle: String
     @Published private(set) var state = State.proposed
@@ -78,7 +80,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, isEavesy: Bool = false) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
@@ -88,8 +90,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         if let refusal = MacPolicy.refusal(bundle: bundle, roles: documents.compactMap { $0["CFBundleTypeRole"] as? String }) { throw DoError(refusal) }
         self.id = id
         self.goal = shown
+        self.isEavesy = isEavesy
         let asking = MacPolicy.plain(agent ?? "", limit: 60)
-        self.agent = asking.isEmpty ? Self.unnamed : asking
+        self.agent = isEavesy ? "Eavesy" : asking.isEmpty ? Self.unnamed : asking
         let place = MacPolicy.plain(folder ?? "", limit: 40)
         self.folder = place.isEmpty ? nil : place
         self.url = url
@@ -942,7 +945,7 @@ extension DoWindow {
             guard let app = request.app, let goal = request.goal else { throw DoError("Name an app and say what you need it for.") }
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
-            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder)
+            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder, isEavesy: request.assistant == true)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -963,6 +966,9 @@ extension DoWindow {
             }
             macTasks.append(task)
             watchIdleApps()
+            // You already said which app and what for, so the card would only
+            // ask you the same thing again.
+            if task.isEavesy, !task.takesOver, let access = request.grant.flatMap(MacAccess.init) { task.allow(access) }
             updateStatus()
             return ["job": task.id.uuidString, "state": task.status, "next": "The person chooses on this Mac. Use mac_wait."]
         }
@@ -1081,7 +1087,7 @@ struct MacTaskRow: View {
     private var proposed: some View {
         question("Let \(task.agent == MacTask.unnamed ? "a local agent" : task.agent) use \(task.name)?") {
             // Marked as the agent's words: they could claim anything.
-            Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text(verbatim: task.isEavesy ? task.goal : "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
             if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
             if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }

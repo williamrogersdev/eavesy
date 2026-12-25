@@ -25,23 +25,23 @@ pub fn load(conn: &Connection) -> Result<Option<(String, u64, Vec<Turn>)>, Strin
         .map_err(failed("read the saved conversation"))?;
     let Some(conversation) = newest else { return Ok(None) };
     let mut statement = conn
-        .prepare("SELECT id, at_ms, message, spoken, notes, failed, unremembered, position FROM assistant_turns WHERE conversation_id=?1 ORDER BY id")
+        .prepare("SELECT id, at_ms, message, spoken, notes, failed, unremembered, position, saw_app FROM assistant_turns WHERE conversation_id=?1 ORDER BY id")
         .map_err(failed("read the saved conversation"))?;
     let rows = statement
         .query_map([&conversation], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?, row.get::<_, bool>(6)?, row.get::<_, i64>(7)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?, row.get::<_, bool>(6)?, row.get::<_, i64>(7)?, row.get::<_, bool>(8)?))
         })
         .map_err(failed("read the saved conversation"))?;
     let mut turns = Vec::new();
     let mut first_turn = 0;
     for row in rows {
-        let (id, at_ms, message, spoken, notes, failed, unremembered, position) = row.map_err(self::failed("read the saved conversation"))?;
+        let (id, at_ms, message, spoken, notes, failed, unremembered, position, saw_app) = row.map_err(self::failed("read the saved conversation"))?;
         let Ok(message) = serde_json::from_str::<Message>(&message) else { break };
         if turns.is_empty() {
             first_turn = (id - position).max(0) as u64;
         }
         let notes = serde_json::from_str(&notes).unwrap_or_default();
-        turns.push(Turn { id: id.max(0) as u64, message, at_ms: at_ms.max(0) as u64, spoken, notes, failed, unremembered });
+        turns.push(Turn { id: id.max(0) as u64, message, at_ms: at_ms.max(0) as u64, spoken, notes, failed, unremembered, saw_app });
     }
     // Nothing of it reads: there's no conversation to bring back.
     Ok((!turns.is_empty()).then_some((conversation, first_turn, turns)))
@@ -53,9 +53,9 @@ pub fn save_turn(conn: &Connection, conversation: &str, turn: &Turn, position: u
     let message = serde_json::to_string(&turn.message).map_err(|error| format!("save a turn: {error}"))?;
     let notes = serde_json::to_string(&turn.notes).map_err(|error| format!("save a turn: {error}"))?;
     conn.execute(
-        "INSERT OR REPLACE INTO assistant_turns (conversation_id, id, position, at_ms, message, spoken, notes, failed, unremembered)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![conversation, turn.id as i64, position as i64, turn.at_ms as i64, message, turn.spoken, notes, turn.failed, turn.unremembered],
+        "INSERT OR REPLACE INTO assistant_turns (conversation_id, id, position, at_ms, message, spoken, notes, failed, unremembered, saw_app)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![conversation, turn.id as i64, position as i64, turn.at_ms as i64, message, turn.spoken, notes, turn.failed, turn.unremembered, turn.saw_app],
     )
     .map_err(failed("save a turn"))?;
     // Anything from an earlier conversation goes too: only one is ever saved.
@@ -293,7 +293,7 @@ mod tests {
     }
 
     fn turn(id: u64, role: Role, text: &str) -> Turn {
-        Turn { id, message: Message { role, content: vec![Block::Text { text: text.into() }] }, at_ms: 100 + id, spoken: false, notes: vec!["a card ran".into()], failed: false, unremembered: false }
+        Turn { id, message: Message { role, content: vec![Block::Text { text: text.into() }] }, at_ms: 100 + id, spoken: false, notes: vec!["a card ran".into()], failed: false, unremembered: false, saw_app: false }
     }
 
     fn a_brief(title: &str) -> Brief {
@@ -314,7 +314,7 @@ mod tests {
         let conn = db();
         assert_eq!(load(&conn).unwrap(), None);
         save_turn(&conn, "c1", &turn(0, Role::User, "hello"), 0, 0).unwrap();
-        save_turn(&conn, "c1", &turn(1, Role::Assistant, "hi"), 1, 0).unwrap();
+        save_turn(&conn, "c1", &Turn { saw_app: true, ..turn(1, Role::Assistant, "hi") }, 1, 0).unwrap();
         set_spoken(&conn, "c1", 1).unwrap();
         set_unremembered(&conn, "c1", 0).unwrap();
         let (id, first_turn, turns) = load(&conn).unwrap().unwrap();
@@ -322,6 +322,7 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert!(turns[0].unremembered && !turns[0].spoken);
         assert!(turns[1].spoken);
+        assert_eq!((turns[0].saw_app, turns[1].saw_app), (false, true));
         assert_eq!(turns[0].notes, vec!["a card ran".to_string()]);
         assert_eq!(turns[1].message, turn(1, Role::Assistant, "hi").message);
     }

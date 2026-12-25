@@ -247,6 +247,8 @@ CREATE TABLE IF NOT EXISTS assistant_turns (
   notes TEXT NOT NULL DEFAULT '[]',
   failed INTEGER NOT NULL DEFAULT 0,
   unremembered INTEGER NOT NULL DEFAULT 0,
+  -- Eavesy had read one of your apps by this turn. Kept on each, as older turns are dropped.
+  saw_app INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, id)
 );
 

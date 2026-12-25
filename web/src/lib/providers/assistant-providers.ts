@@ -116,13 +116,19 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
             typeof block.content === 'string'
               ? block.content
               : Array.isArray(block.content)
-                ? block.content.map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
+                ? block.content.flatMap((c) => ('text' in c && typeof c.text === 'string' ? [c.text] : [])).join('\n')
                 : '';
           out.push({
             role: 'tool',
             tool_call_id: block.tool_use_id,
             content: resultText || (block.is_error ? 'Tool failed.' : ''),
           });
+          // A tool's answer is words only here, so its picture follows as the user's.
+          for (const part of Array.isArray(block.content) ? block.content : []) {
+            if (part.type !== 'image' || part.source.type !== 'base64') continue;
+            hasImage = true;
+            parts.push({ type: 'image_url', image_url: { url: `data:${part.source.media_type};base64,${part.source.data}` } });
+          }
         } else if (block.type === 'text' && block.text) {
           parts.push({ type: 'text', text: block.text });
         } else if (block.type === 'image') {

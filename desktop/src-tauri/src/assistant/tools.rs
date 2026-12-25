@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
+pub(super) mod mac_app;
+#[cfg(target_os = "macos")]
 pub(super) mod workspace;
 
 use serde::Deserialize;
@@ -22,7 +24,12 @@ use crate::security::{CheckId, Finding, State};
 const RESULT_CHARS: usize = 11_000;
 
 fn facts(tier: Tier, items: usize) -> Facts {
-    Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items, always_allowed: false, you_only: false }
+    Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items, always_allowed: false, you_only: false, saw_app: false, own_words: true, commands: false }
+}
+
+/// The same, for what shows nothing private and opens nothing the model picked.
+fn plain(tier: Tier, items: usize) -> Facts {
+    Facts { own_words: false, ..facts(tier, items) }
 }
 
 /// What the model gets back: a line it can say, and whether it was an error.
@@ -534,7 +541,10 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     #[cfg(target_os = "macos")]
     let built = match workspace::NAMES.into_iter().find(|candidate| *candidate == name) {
         Some(tool) => workspace::build(app, tool, input, requester, words.jobs),
-        None => ordinary(),
+        None => match mac_app::NAMES.into_iter().find(|candidate| *candidate == name) {
+            Some(tool) => mac_app::build(app, tool, input, requester, said_by_you.last().map_or("", String::as_str)),
+            None => ordinary(),
+        },
     };
     #[cfg(not(target_os = "macos"))]
     let built = ordinary();
@@ -558,9 +568,11 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     }
     let request = if asked_only.is_some() { words.asked } else { words.request };
     // An asked-only tool is always checked, whatever its tier, and against `asked`.
-    let check = match action.facts().tier {
+    let facts = action.facts();
+    let check = match facts.tier {
         _ if asked_only.is_some() => super::check::run(app, request, action.as_ref()),
         Tier::Say | Tier::Click => super::check::run(app, request, action.as_ref()),
+        _ if facts.own_words && super::saw_app(app, requester) => super::check::run(app, request, action.as_ref()),
         _ => Check::NotRun,
     };
     if let Some(reason) = refusal(asked_only, &check) {
@@ -570,7 +582,7 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     match super::submit(app, action, requester, &check) {
         Submitted::Ran { ran } => ToolResult {
             content: clip(&ran.detail_for_model()),
-            is_error: name.starts_with("cloud_") && ran.detail.get("error").is_some(),
+            is_error: (name.starts_with("cloud_") || name.starts_with("app_") || name == "use_app") && ran.detail.get("error").is_some(),
         },
         Submitted::Card { card } => ToolResult {
             // The first line is what the thread shows; the second is for the model.
@@ -602,7 +614,7 @@ struct MachineOverview;
 
 impl Action for MachineOverview {
     fn tool(&self) -> &'static str { "machine.overview" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Look at what agent sessions left on this Mac".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -641,7 +653,7 @@ impl Action for OpenLink {
     fn tool(&self) -> &'static str { "open.link" }
     fn facts(&self) -> Facts {
         if self.user_asked {
-            facts(Tier::Do, 1)
+            plain(Tier::Do, 1)
         } else {
             Facts { you_only: true, ..facts(Tier::Click, 1) }
         }
@@ -831,7 +843,7 @@ struct MyCapabilities {
 
 impl Action for MyCapabilities {
     fn tool(&self) -> &'static str { "eavesy.capabilities" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Check Eavesy's capabilities and settings".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -1151,7 +1163,7 @@ struct OpenApp {
 
 impl Action for OpenApp {
     fn tool(&self) -> &'static str { "computer.open_app" }
-    fn facts(&self) -> Facts { Facts { you_only: true, ..facts(Tier::Do, 1) } }
+    fn facts(&self) -> Facts { Facts { you_only: true, ..plain(Tier::Do, 1) } }
     fn title(&self) -> String { format!("Open {}", self.name) }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "app".into(), label: self.name.clone() }] }
     fn run(&self, rows: &[String]) -> Ran {
@@ -1401,7 +1413,7 @@ struct TakeActionCapture {
 
 impl Action for TakeActionCapture {
     fn tool(&self) -> &'static str { "eavesy.capture" }
-    fn facts(&self) -> Facts { facts(Tier::Do, 1) }
+    fn facts(&self) -> Facts { plain(Tier::Do, 1) }
     fn title(&self) -> String {
         match &self.kind {
             CaptureActionKind::Note(text) => format!("Save note: {}", text.chars().take(60).collect::<String>()),
@@ -1442,7 +1454,7 @@ struct RunMacCommand {
 
 impl Action for RunMacCommand {
     fn tool(&self) -> &'static str { "computer.run_command" }
-    fn facts(&self) -> Facts { Facts { you_only: true, ..facts(Tier::Click, 1) } }
+    fn facts(&self) -> Facts { Facts { you_only: true, commands: true, ..facts(Tier::Click, 1) } }
     fn title(&self) -> String { self.summary.clone() }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "cmd".into(), label: self.command.clone() }] }
     fn run(&self, rows: &[String]) -> Ran {
@@ -1481,7 +1493,7 @@ struct SecurityStatus;
 
 impl Action for SecurityStatus {
     fn tool(&self) -> &'static str { "security.status" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Check this Mac's security settings".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -1649,7 +1661,7 @@ struct OpenSecurityPane {
 
 impl Action for OpenSecurityPane {
     fn tool(&self) -> &'static str { "security.open_settings" }
-    fn facts(&self) -> Facts { facts(Tier::Do, self.checks.len()) }
+    fn facts(&self) -> Facts { plain(Tier::Do, self.checks.len()) }
     fn title(&self) -> String {
         let names: Vec<&str> = self.checks.iter().map(|id| id.title()).collect();
         format!("Open System Settings for {}", names.join(", "))

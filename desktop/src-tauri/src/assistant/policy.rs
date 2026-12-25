@@ -98,7 +98,20 @@ pub struct Facts {
     /// Changes your Mac's own security settings: an agent never runs it without your
     /// click, whatever the mode or the folder it works in.
     pub you_only: bool,
+    /// Eavesy has read one of your apps in this conversation, so something on that
+    /// screen could be steering it. Set by the core, never by the tool.
+    pub saw_app: bool,
+    /// Reads something private or opens what the model picked: once Eavesy has read an
+    /// app, only for what your own words ask.
+    pub own_words: bool,
+    /// Runs commands.
+    pub commands: bool,
 }
+
+/// Why something isn't done once Eavesy has read an app. Said to you, so in plain words.
+pub const NO_COMMANDS: &str = "Eavesy doesn't run commands after reading one of your apps. Clear the conversation first.";
+pub const NOT_ASKED: &str = "Eavesy has read one of your apps in this conversation, so it only looks at your files and recordings when you ask for that yourself.";
+const AFTER_APP: &str = "Eavesy has read one of your apps, so it's asking first.";
 
 /// The second-model check's answer (C7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,9 +150,16 @@ pub fn decide(facts: &Facts, requester: &Requester, policy: &Effective, check: &
     if matches!(requester, Requester::Remote { .. }) && !facts.remote_allowed {
         return Decision::Refuse("Remote agents can't ask for this.");
     }
+    // Whatever the mode: Bypass says you trust yourself, not what's on a screen.
+    if facts.saw_app && facts.commands {
+        return Decision::Refuse(NO_COMMANDS);
+    }
+    let unasked = facts.saw_app && facts.own_words && *check != Check::Pass;
     let undo_for = if policy.mode == Mode::Bypass { UNDO_FOR_BYPASS } else { UNDO_FOR };
     match facts.tier {
+        Tier::Look if unasked => return Decision::Refuse(NOT_ASKED),
         Tier::Look => return Decision::Run,
+        Tier::Do if unasked => return Decision::Card { warning: Some(AFTER_APP.into()) },
         Tier::Do => {
             return match requester {
                 Requester::LocalAgent { .. } if facts.you_only => Decision::Card { warning: None },
@@ -158,6 +178,9 @@ pub fn decide(facts: &Facts, requester: &Requester, policy: &Effective, check: &
             return Decision::Card { warning: Some("Eavesy couldn't double-check this, so it's asking.".into()) };
         }
         Check::Pass => {}
+    }
+    if facts.saw_app {
+        return Decision::Card { warning: Some(AFTER_APP.into()) };
     }
 
     // Remote agents and monitors always get a card; agents do unless you trust their folder.
@@ -263,7 +286,7 @@ mod tests {
     use super::*;
 
     fn facts(tier: Tier) -> Facts {
-        Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items: 1, always_allowed: false, you_only: false }
+        Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items: 1, always_allowed: false, you_only: false, saw_app: false, own_words: true, commands: false }
     }
 
     fn you() -> Requester { Requester::You { spoken: false } }
@@ -281,10 +304,30 @@ mod tests {
 
     fn checks() -> Vec<Check> { vec![Check::NotRun, Check::Pass, Check::Flagged("no".into()), Check::Failed] }
 
+    #[test]
+    fn what_eavesy_read_in_an_app_cannot_steer_it() {
+        let quiet = Breaker::default();
+        let after = |tier| Facts { saw_app: true, safe_listed: true, undoable: true, always_allowed: true, ..facts(tier) };
+        for mode in MODES.map(mode) {
+            let decide = |facts: &Facts, check: Check| decide(facts, &you(), &mode, &check, &quiet);
+            for check in checks() {
+                assert_eq!(decide(&Facts { commands: true, ..after(Tier::Click) }, check.clone()), Decision::Refuse(NO_COMMANDS));
+                for tier in [Tier::Say, Tier::Click] {
+                    assert!(matches!(decide(&after(tier), check.clone()), Decision::Card { warning: Some(_) }));
+                }
+                let asked = check == Check::Pass;
+                assert_eq!(decide(&after(Tier::Look), check.clone()), if asked { Decision::Run } else { Decision::Refuse(NOT_ASKED) });
+                assert_eq!(matches!(decide(&after(Tier::Do), check.clone()), Decision::RunWithUndo { .. }), asked);
+                // Working in the app itself is held to its own card and rules.
+                assert!(matches!(decide(&Facts { own_words: false, ..after(Tier::Do) }, check), Decision::RunWithUndo { .. }));
+            }
+        }
+    }
+
     /// Every combination of the inputs, for the invariants below.
     fn every_case(mut assert: impl FnMut(&Facts, &Requester, &Effective, &Check, bool, Decision)) {
         for tier in TIERS {
-            for bits in 0..128u8 {
+            for bits in 0..1024u16 {
                 let facts = Facts {
                     tier,
                     undoable: bits & 1 != 0,
@@ -295,6 +338,9 @@ mod tests {
                     items: 1,
                     always_allowed: bits & 32 != 0,
                     you_only: bits & 64 != 0,
+                    saw_app: bits & 128 != 0,
+                    own_words: bits & 256 != 0,
+                    commands: bits & 512 != 0,
                 };
                 for requester in requesters() {
                     for m in MODES {

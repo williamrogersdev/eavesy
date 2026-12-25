@@ -625,8 +625,10 @@ function mockAccount(noProjects: boolean, manyWords: boolean, noPrompts = false,
 /** Eavesy's tab (assistant/thread.rs and assistant/mod.rs), with a card waiting. */
 function assistantMock(empty: boolean, emit: (event: string, payload: unknown) => void): Record<string, unknown> {
   const now = Date.now();
+  // ?in-app=waiting: working in one of your apps, in that state.
+  const inApp = new URLSearchParams(window.location.search).get('in-app');
   const thread = {
-    busy: false,
+    busy: inApp !== null,
     off_record: false,
     turns: empty ? [] : [
       { id: 0, who: 'you', spoken: true, at_ms: now - 60_000, text: 'Which of my Claude sessions are still running from yesterday?', steps: [] },
@@ -635,7 +637,14 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
       { id: 4, who: 'eavesy', spoken: false, at_ms: now - 28_000, text: 'It’s on the card below. Untick anything you want to keep.', steps: [{ tool: 'clean_machine', line: 'Waiting for your click', ok: true }] },
       { id: 5, who: 'you', spoken: false, at_ms: now - 20_000, text: 'Remember that I use bun, not npm.', steps: [] },
       { id: 6, who: 'eavesy', spoken: false, at_ms: now - 18_000, text: 'Noted.', steps: [{ tool: 'remember', line: 'Remembered: Uses bun, not npm', ok: true, remembered: 'Uses bun, not npm', book: 'setup' }] },
+      ...(inApp !== null ? [
+        { id: 7, who: 'you', spoken: true, at_ms: now - 15_000, text: 'Find the login bug in Linear and move it to Done.', steps: [] },
+        { id: 8, who: 'eavesy', spoken: false, at_ms: now - 14_000, text: '', steps: [{ tool: 'use_app', app: 'Linear', line: 'Using Linear', ok: true }] },
+        { id: 9, who: 'eavesy', spoken: false, at_ms: now - 12_000, text: '', steps: [{ tool: 'app_act', app: 'Linear', line: 'Type into “Search”', ok: true }] },
+        { id: 10, who: 'eavesy', spoken: false, at_ms: now - 10_000, text: 'It’s ENG-412, assigned to you.', steps: [{ tool: 'app_act', app: 'Linear', line: 'Press “ENG-412 Login fails on Safari”', ok: true }] },
+      ] : []),
     ],
+    apps: inApp !== null ? [{ name: 'Linear', state: inApp || 'working', doing: 'Press “Status: In progress”' }] : [],
   };
   let notes = empty ? [] : ['Uses bun, not npm', 'Ships risky changes behind a flag', 'Robin reviews PRs in the afternoon'];
   let about = empty ? [] : ['Goes by Robin', 'Works from Leeds, UK time'];
@@ -692,6 +701,10 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
   let talking = false;
   const mock: Record<string, unknown> = {
     assistant_thread: () => thread,
+    assistant_stop: () => {
+      Object.assign(thread, { busy: false, apps: [] });
+      emit('assistant:thread', { ...thread });
+    },
     assistant_state: () => ({ ...state }),
     assistant_open: () => null,
     // The mic for Eavesy: it hears one sentence, then the thread answers it.

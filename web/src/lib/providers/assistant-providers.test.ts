@@ -100,6 +100,36 @@ describe('createOpenAiCompatAssistantClient', () => {
     ] as never);
   });
 
+  test('a picture in a tool result follows the results as the user\'s', async () => {
+    let body: { messages: { role: string; content: unknown }[] } = { messages: [] };
+    const client = createOpenAiCompatAssistantClient({
+      provider: 'openai',
+      apiKey: 'sk-test-openai',
+      env: {},
+      fetchImpl: async (_url, init) => {
+        body = JSON.parse(String(init?.body)) as typeof body;
+        return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'A chart.' } }] }), { status: 200 });
+      },
+    });
+    await client.messages.create({
+      model: 'gpt-5.4',
+      max_tokens: 100,
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'app_picture', input: {} }, { type: 'tool_use', id: 'b', name: 'app_look', input: {} }] },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'a', content: [{ type: 'text', text: 'Took a picture' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } }] },
+            { type: 'tool_result', tool_use_id: 'b', content: 'Read' },
+          ],
+        },
+      ],
+    });
+    expect(body.messages.map((message) => message.role)).toEqual(['assistant', 'tool', 'tool', 'user']);
+    expect(body.messages[1].content).toBe('Took a picture');
+    expect(body.messages[3].content).toEqual([{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } }]);
+  });
+
   test('sends reasoning_effort for Gemini thinking, reasoning.effort for OpenRouter thinking, and neither for non-thinking OpenRouter', async () => {
     const sentBodies: Record<string, unknown>[] = [];
     const sentHeaders: Record<string, string>[] = [];
