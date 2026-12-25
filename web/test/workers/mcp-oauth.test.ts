@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import { Route as AuthorizeRoute } from '../../src/routes/api/oauth/authorize';
 import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
-import { forgetFailedClientDocuments, pkceChallenge } from '../../src/server/mcp-oauth';
+import { forgetFailedClientDocuments, pkceChallenge, sha256Hex } from '../../src/server/mcp-oauth';
 
 interface TestEnv {
   DB: D1Database;
@@ -520,6 +520,48 @@ describe('MCP OAuth tokens', () => {
     expect(await widened.json()).toMatchObject({ error: 'invalid_scope' });
     // A refused scope doesn't cost the client its refresh token.
     expect((await token({ grant_type: 'refresh_token', refresh_token: second.refresh_token, client_id: client })).status).toBe(200);
+  });
+
+  it('end the connection when a spent refresh token comes back later', async () => {
+    const client = await clientId();
+    const other = await clientId();
+    const spend = (refresh_token: string, client_id = client) => token({ grant_type: 'refresh_token', refresh_token, client_id });
+    const first = await tokens(client);
+    const second = (await (await spend(first.refresh_token)).json()) as Tokens;
+    const third = (await (await spend(second.refresh_token)).json()) as Tokens;
+
+    // Right after a rotation it may be the app's own retry: refused, and nothing else.
+    expect(await (await spend(second.refresh_token)).json()).toMatchObject({ error: 'invalid_grant' });
+    expect((await toolsList(third.access_token)).status).toBe(200);
+
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET expires_at = expires_at - 61000').run();
+    // Only a refresh token this connection was given can end it, from the app it was given to.
+    expect((await spend(first.refresh_token, other)).status).toBe(400);
+    const { id } = (await testEnv.DB.prepare('SELECT id FROM mcp_tokens').first<{ id: string }>())!;
+    expect((await spend(`rt_${id}.${'a'.repeat(64)}`)).status).toBe(400);
+    expect((await spend(`rt_${'a'.repeat(64)}.${'a'.repeat(64)}`)).status).toBe(400);
+    expect((await spend('rt_' + 'a'.repeat(64))).status).toBe(400);
+    expect((await toolsList(third.access_token)).status).toBe(200);
+
+    // However many rotations ago it was spent.
+    expect(await (await spend(first.refresh_token)).json()).toMatchObject({ error: 'invalid_grant' });
+    expect((await toolsList(third.access_token)).status).toBe(401);
+    expect(await (await spend(third.refresh_token)).json()).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('keep a connection made before refresh tokens had a family', async () => {
+    const client = await clientId();
+    await tokens(client);
+    const old = 'rt_' + 'b'.repeat(64);
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET refresh_hash = ?').bind(await sha256Hex(old)).run();
+    const spend = (refresh_token: string) => token({ grant_type: 'refresh_token', refresh_token, client_id: client });
+    const refreshed = (await (await spend(old)).json()) as Tokens;
+    expect(refreshed.refresh_token).toMatch(/^rt_[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    // From then on it is protected like any other.
+    const next = (await (await spend(refreshed.refresh_token)).json()) as Tokens;
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET expires_at = expires_at - 61000').run();
+    expect((await spend(refreshed.refresh_token)).status).toBe(400);
+    expect((await toolsList(next.access_token)).status).toBe(401);
   });
 
   it('stop working, refresh included, once the connection is revoked in settings', async () => {
