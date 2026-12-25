@@ -162,6 +162,7 @@ pub fn run() {
             agents::agents_open,
             agents::set_agent_speak_finished,
             agents::set_agent_voice,
+            agents::set_agent_codex,
             agents::set_agent_hold,
             agents::remote::agents_answer,
             agents::remote::set_agent_messages,
