@@ -580,7 +580,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// which makes this step one you say yes to each time.
     private func nearPaying(in front: AXUIElement, _ step: String) async throws -> Bool {
         var near = false
-        try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) stays with the person.") { node in
+        try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) isn't possible here. Press a control by its index with mac_act instead, or ask the person to do this step.") { node in
             guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
             guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
             if MacStanding.leadsToPaying(control.label) { near = true }
