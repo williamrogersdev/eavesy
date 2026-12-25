@@ -54,7 +54,7 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A card appears at the top right without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 
-- **Look only** lets it read the text in that app's front window.
+- **Look only** lets it read the text in that app's front window. If text isn't enough, it can ask you for a picture of the window.
 - **Let it use** also lets it move around and type.
 - **Don't allow** ends the request.
 
@@ -82,9 +82,9 @@ This needs Accessibility access for Eavesy. Pictures also need Screen Recording 
 Charts, canvases and some apps say nothing through accessibility. For those an agent can ask for a picture of the window, then click a spot in it.
 
 - You say yes to a picture, once or for the task. It shows only that window, but everything in it. Password fields, and fields labeled as secrets, are blacked out.
-- If the spot has a named control, Eavesy presses that by name under the rules above. If not, the card shows you the spot with a ring around it and asks.
+- If the spot has a named control, Eavesy presses that by name under the rules above. If not, the card shows you the spot with a ring around it and asks, every time if it has no name at all.
 - A click like that, or a key, needs the app in front. Eavesy waits until you stop typing or moving the pointer, brings the app forward for that one step, then puts your app and pointer back.
-- In a window where something pays, clicks on spots with no name, and the Return key, stay with you.
+- Before the Return key or a click on a spot that isn't a control, Eavesy checks the whole window, not just the part the agent read. If something there pays, that step stays with you. If something is about a payment, bill or order, it asks each time.
 
 ## Compatibility research, December 2026
 

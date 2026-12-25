@@ -166,10 +166,6 @@ struct MacWindow {
 
     mutating func markCut() { cut = true }
 
-    /// Whether something here pays. A key or a click Eavesy can't name could
-    /// set it off.
-    var canPay: Bool { controls.contains { MacPolicy.step($0) == .never } }
-
     func control(revision: UUID?, index: Int?, value: String?) throws -> MacControl {
         guard revision == self.revision, let index, controls.indices.contains(index) else {
             throw DoError("That view is out of date. Read mac_status again. Never repeat an uncertain action.")

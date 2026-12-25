@@ -69,7 +69,7 @@ final class MacTaskTests: XCTestCase {
         for control in [press("Delete issue"), press("Allow"), press("Merge pull request"), press("Löschen"), press("削除"), press("OK"), press("Continue…"), press("→"),
                         press("Open", role: "AXLink", to: "https://example.com/logout"), field("Title", value: "Keep me"),
                         press("Payment"), press("Proceed to payment"), press("Billing"), press("Invoice"), press("Review order"), press("Rechnung"),
-                        press("Continuar"), press("Weiter"), press("続行"), press("确定"), press("확인"), press("Удалить")] {
+                        press("Continuar"), press("Weiter"), press("Devam"), press("Fortsätt"), press("Usuń"), press("続行"), press("确定"), press("확인"), press("Удалить")] {
             XCTAssertEqual(MacPolicy.step(control), .ask, control.label)
             XCTAssertNil(MacStanding(control), control.label)
         }
@@ -106,12 +106,10 @@ final class MacTaskTests: XCTestCase {
         for key in MacKey.allCases { XCTAssertEqual(MacPolicy.step(press("the " + key.name, role: "key")), .ask, key.name) }
     }
 
-    func testAWindowThatPays() {
-        var view = MacWindow(title: "Cart")
-        XCTAssertTrue(view.add(press("Next")))
-        XCTAssertFalse(view.canPay)
-        XCTAssertTrue(view.add(press("Pay now")))
-        XCTAssertTrue(view.canPay)
+    func testWhatLeadsToPaying() {
+        // These don't pay, but Return near one of them asks each time.
+        for name in ["Payment", "Billing", "Review order", "Upgrade", "Rechnung", "Faktura", "注文"] { XCTAssertTrue(MacStanding.leadsToPaying(name), name) }
+        for name in ["Post update", "Save", "Border", "Reorder"] { XCTAssertFalse(MacStanding.leadsToPaying(name), name) }
     }
 
     func testMenuCommandsFollowTheSameRules() {

@@ -49,9 +49,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     @Published private(set) var note = ""
     /// What you said yes to for the rest of this task.
     @Published private(set) var allowed: Set<MacStanding> = []
-    /// Whether that includes pictures, and clicks on spots with no name.
+    /// Whether that includes pictures.
     @Published private(set) var allowsPictures = false
-    @Published private(set) var allowsSpots = false
     /// The spot a click would land on, for the card.
     @Published private(set) var spot: NSImage?
     private(set) var picture: MacPicture?
@@ -94,8 +93,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Everything you said yes to for the whole task, for the card.
     var standing: [String] {
-        (allowsPictures ? ["pictures"] : []) + (allowsSpots ? ["clicks on spots with no name"] : [])
-            + allowed.map { $0.role == "key" ? $0.name : "“\($0.name)”" }.sorted()
+        (allowsPictures ? ["pictures"] : []) + allowed.map { $0.role == "key" ? $0.name : "“\($0.name)”" }.sorted()
     }
 
     var status: String {
@@ -193,10 +191,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     }
 
     func click(_ request: BridgeRequest) throws {
-        guard let picture, let window, request.revision == window.revision else { throw DoError("Take a picture first with mac_picture, and click in that one.") }
+        guard let picture, let revision = window?.revision, request.revision == revision else { throw DoError("Take a picture first with mac_picture, and click in that one.") }
         guard let x = request.x, let y = request.y,
               let point = MacPicture.point(x: x, y: y, width: picture.image.width, height: picture.image.height, frame: picture.frame) else { throw DoError("That's outside the picture.") }
-        try step { task in try await task.click(point, spot: picture.spot(x: x, y: y), in: picture.frame, canPay: window.canPay) }
+        try step { task in try await task.click(point, spot: picture.spot(x: x, y: y), in: picture.frame) }
     }
 
     func press(_ request: BridgeRequest) throws {
@@ -206,7 +204,6 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
         let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
         guard field.map({ $0.control.kind == .fill }) ?? true else { throw DoError("Pass the index of a field, or none.") }
-        guard key != .enter || !window.canPay else { throw DoError("Something in this window pays, so Return stays with the person.") }
         try step { task in try await task.press(key, in: field) }
     }
 
@@ -569,17 +566,49 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Where password fields and fields labelled as secrets are.
     private func secretFrames(in front: AXUIElement) async throws -> [CGRect] {
         var frames: [CGRect] = []
+        try await walk(front, tooBig: "This window is too big for Eavesy to check for secrets, so it took no picture. Use find to read it instead.") { node in
+            guard Self.isSecretField(node) else { return true }
+            if let frame = Self.frame(node) { frames.append(frame) }
+            return false
+        }
+        return frames
+    }
+
+    /// Looks through the whole window, not just the part the agent was shown,
+    /// before a key or a click that could set off something it doesn't name.
+    /// Throws if something there pays. True if something is about a payment,
+    /// which makes this step one you say yes to each time.
+    private func nearPaying(in front: AXUIElement, _ step: String) async throws -> Bool {
+        var near = false
+        try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) stays with the person.") { node in
+            guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
+            guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
+            if MacStanding.leadsToPaying(control.label) { near = true }
+            return true
+        }
+        return near
+    }
+
+    /// Goes through everything in a window that could be on screen. `visit`
+    /// says whether to go inside.
+    private func walk(_ front: AXUIElement, tooBig: String, _ visit: (AXUIElement) throws -> Bool) async throws {
         var stack = [front]
         var seen = 0
         let deadline = Date().addingTimeInterval(10)
         while let node = stack.popLast() {
             seen += 1
             if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
-            guard seen <= 12_500, Date() < deadline else { throw DoError("This window is too big for Eavesy to check for secrets, so it took no picture. Use find to read it instead.") }
-            if Self.isSecretField(node) { if let frame = Self.frame(node) { frames.append(frame) }; continue }
-            stack.append(contentsOf: ["AXVisibleRows", "AXChildren"].lazy.compactMap { attribute(node, $0) as? [AXUIElement] }.first { !$0.isEmpty } ?? [])
+            guard seen <= 12_500, Date() < deadline else { throw DoError(tooBig) }
+            guard try visit(node) else { continue }
+            let children = attribute(node, "AXChildren") as? [AXUIElement] ?? []
+            // Long lists hold every row they have, and each column holds its
+            // cells again. Only the rows on screen count, with what's around them.
+            if let rows = attribute(node, "AXVisibleRows") as? [AXUIElement], !rows.isEmpty {
+                stack.append(contentsOf: rows + children.filter { !["AXRow", "AXColumn"].contains(string($0, "AXRole")) })
+            } else {
+                stack.append(contentsOf: children)
+            }
         }
-        return frames
     }
 
     private static func isSecretField(_ node: AXUIElement) -> Bool {
@@ -609,7 +638,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Presses what's at a spot by name when it has one, under the usual rules.
     /// Only a spot with no control behind it takes a real click, and you see
     /// where it lands first.
-    private func click(_ point: CGPoint, spot: NSImage?, in frame: CGRect, canPay: Bool) async throws {
+    private func click(_ point: CGPoint, spot: NSImage?, in frame: CGRect) async throws {
         let target = try hit(point)
         var next: AXUIElement? = target
         var text = ""
@@ -626,22 +655,23 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if text.isEmpty { text = ["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "" }
             next = element(here, "AXParent")
         }
-        guard !canPay else { throw DoError("Something in this window pays, so a click on a spot with no name stays with the person.") }
+        guard let front = source else { throw DoError("The window changed, so nothing was done. Take a new picture.") }
+        let click = "a click on a spot that isn't a control"
+        let near = try await nearPaying(in: front, click)
         var control = MacControl(kind: .press, role: "spot", subrole: "", label: MacPolicy.plain(text, limit: 100), value: "")
         control.place = Self.site(of: target)
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
         let named = !control.label.isEmpty
-        // On a page, a spot with no name could be anything the site put there.
-        let anySpot = !named && control.place.isEmpty && !opensPages
-        let standing = named ? MacStanding(control) : nil
-        if !(anySpot && allowsSpots), !(standing.map(allowed.contains) ?? false) {
+        // A spot with no name could be anything, so you see each one.
+        let standing = named && !near ? MacStanding(control) : nil
+        if !(standing.map(allowed.contains) ?? false) {
             self.spot = spot
             defer { self.spot = nil }
-            let every = anySpot ? "every click on a spot with no name in \(name)" : standing.map { _ in "“\(control.name)”" + Self.on(control.place) }
+            let every = standing.map { _ in "“\(control.name)”" + Self.on(control.place) }
             let what = named ? "Click “\(control.name)”" : "Click the marked spot"
-            if try await approve("\(what)\(Self.on(control.place)). \(name) comes to the front for a moment.", every: every) == .task {
-                if let standing { allowed.insert(standing) } else if anySpot { allowsSpots = true }
-            }
+            if try await approve("\(what)\(Self.on(control.place)). \(name) comes to the front for a moment.", every: every) == .task, let standing { allowed.insert(standing) }
+            // The window may have changed while you decided.
+            _ = try await nearPaying(in: front, click)
         }
         guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
             throw DoError("The window changed, so nothing was done. Take a new picture.")
@@ -660,10 +690,14 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         control.place = place
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Ask them to do this step themselves.") }
         // Return with no field presses whatever button is ready, a different one each time.
-        let standing = key == .enter && field == nil ? nil : MacStanding(control)
+        guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+        let near = key == .enter ? try await nearPaying(in: front, "Return") : false
+        let standing = near || (key == .enter && field == nil) ? nil : MacStanding(control)
         if !(standing.map(allowed.contains) ?? false) {
             let step = "Press \(what)\(Self.on(place)). \(name) comes to the front for a moment."
             if try await approve(step, every: standing.map { _ in what + Self.on(place) }) == .task, let standing { allowed.insert(standing) }
+            // The window may have changed while you decided.
+            if key == .enter { _ = try await nearPaying(in: front, "Return") }
         }
         guard let app, let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         if let field {
