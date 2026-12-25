@@ -855,6 +855,17 @@ pub fn agents_edit(app: AppHandle, id: u64) {
     card::take_keys(&app);
 }
 
+/// You switched apps without changing a reply, or came back to it and are changing it.
+#[tauri::command]
+pub fn agents_typing(app: AppHandle, id: u64, typing: bool) {
+    if typing {
+        with_queue(|queue| queue.set_typing(id));
+    } else {
+        with_queue(|queue| queue.left_untouched(id));
+        linger_finished(&app);
+    }
+}
+
 /// You left the reply: the keyboard goes back to the app you were in. `untouched`
 /// names an item you clicked into without changing its reply.
 #[tauri::command]

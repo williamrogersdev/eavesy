@@ -6,6 +6,9 @@ import { invoke } from './marking';
  */
 export const giveKeysBack = (untouched: number | null = null) => void invoke('agents_edit_done', { untouched });
 
+/** Whether you're in the middle of a reply to this item. Doesn't move the keyboard. */
+export const setTyping = (id: number, typing: boolean) => void invoke('agents_typing', { id, typing });
+
 /**
  * Props for a text field on the reply card. The card never takes the keyboard by
  * itself, so a field asks for it when you click in and gives it back when you
