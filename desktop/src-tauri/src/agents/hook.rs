@@ -86,7 +86,7 @@ pub fn message(agent: Agent, event: Event, input: &[u8], attended: bool, host_se
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
     let session_id = text("session_id").filter(|id| !id.is_empty())?;
     // What a Codex session tells its subagent comes as a prompt in that session, but you typed nothing.
-    if event == Event::Prompt && text("agent_id").is_some() {
+    if agent == Agent::Codex && event == Event::Prompt && text("agent_id").is_some_and(|id| !id.is_empty()) {
         return None;
     }
     let (message, prompt) = match event {
@@ -447,11 +447,20 @@ mod tests {
     }
 
     #[test]
+    fn pressing_esc_in_codex_ends_what_it_asked() {
+        // As sent by Codex 0.180.0, to the hook installed for "Interrupt".
+        let esc = br#"{"session_id":"s1","turn_id":"t1","transcript_path":"/tmp/s1.jsonl","cwd":"/tmp/p","hook_event_name":"Interrupt","model":"gpt-5.5","permission_mode":"default"}"#;
+        let ended = message(Agent::Codex, Event::End, esc, true, None).unwrap();
+        assert_eq!((ended.event, ended.session_id.as_str()), (Event::End, "s1"));
+    }
+
+    #[test]
     fn a_task_for_a_subagent_is_not_something_you_typed() {
         // As sent by Codex 0.180.0.
         let task = br#"{"session_id":"s1","agent_id":"a1","agent_type":"default","hook_event_name":"UserPromptSubmit","prompt":"look into it"}"#;
         assert!(message(Agent::Codex, Event::Prompt, task, true, None).is_none());
         assert!(message(Agent::Codex, Event::Prompt, br#"{"session_id":"s1","prompt":"hi"}"#, true, None).is_some());
+        assert!(message(Agent::Claude, Event::Prompt, task, true, None).is_some());
         let asks = br#"{"session_id":"s1","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
         assert!(message(Agent::Codex, Event::Permission, asks, true, None).unwrap().request.is_some());
     }

@@ -987,9 +987,13 @@ pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
         // Off first: until the hooks are gone, the app tells them not to hold.
         crate::settings::update(&app, |config| config.agent_voice = Some(false))?;
         drop_sessions(&app, |_| true);
-        // Both are tried: one odd file doesn't keep the other's hooks in place.
-        let codex = if crate::settings::load(&app).agent_codex() { uninstall_codex_hooks() } else { Ok(()) };
-        uninstall_hooks().and(codex)
+        if crate::settings::load(&app).agent_codex() {
+            // Left behind, they do nothing while this is off, so it's no reason to say it failed.
+            if let Err(error) = uninstall_codex_hooks() {
+                tracing::warn!("could not remove the Codex hooks: {error}");
+            }
+        }
+        uninstall_hooks()
     }
 }
 
