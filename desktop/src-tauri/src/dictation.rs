@@ -788,9 +788,11 @@ fn deliver_then(app: &AppHandle, session_id: &str, text: &str, launcher_on_fallb
     });
 }
 
+/// Whether a key pressed now reaches the app in front. macOS drops it without an error when it
+/// doesn't, so this is asked before every paste.
 pub(crate) fn accessibility_trusted() -> bool {
     #[cfg(target_os = "macos")]
-    return unsafe { ax::AXIsProcessTrusted() };
+    return crate::permissions::can_type_in_front_app();
     #[cfg(target_os = "linux")]
     return crate::linux::paste::allowed();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
