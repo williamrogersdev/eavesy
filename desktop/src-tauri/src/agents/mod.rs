@@ -8,9 +8,14 @@
 //! Right after Eavesy reads out a question, you can answer the card by voice
 //! (voice.rs): the next dictation goes to the card, not the app you're in.
 //!
+//! When a session asks to use a tool, the card shows exactly what it would do,
+//! with Allow and Deny; when it asks you a multiple-choice question, the card
+//! shows the choices (request.rs). Claude's own prompt stays open beside it.
+//!
 //! Off until you turn it on in Settings. The socket only ever hands back a
-//! reply you sent from the card or told Eavesy to send; it can't approve
-//! anything.
+//! reply you sent from the card or told Eavesy to send, or a decision you
+//! clicked on the card. Nothing said, typed or sent over the socket allows a
+//! tool: only `agents_decide`, which only the card calls, does.
 
 pub mod card;
 pub mod connect;
@@ -22,6 +27,7 @@ pub mod naming;
 pub mod protocol;
 pub mod queue;
 pub mod remote;
+pub mod request;
 pub mod speak;
 pub mod suggest;
 pub mod voice;
@@ -38,8 +44,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 
-use protocol::{Answer, Event, HookMessage};
+use protocol::{Agent, Answer, Event, HookMessage};
 use queue::{Kind, Queue};
+use request::Decision;
 
 const STATE_EVENT: &str = "agents:state";
 /// A finished turn that needs nothing stays on the card this long.
@@ -50,6 +57,14 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// How long the card gets to say it drew a line before Eavesy gives up on
 /// saying it. A cold card loads its page first.
 const RENDER_BUDGET: Duration = Duration::from_secs(4);
+
+/// How long a request waits on the card. Claude's own prompt is open all the
+/// while, so this holds nothing up; it only bounds a hook left behind.
+pub const REQUEST_HOLD: Duration = Duration::from_secs(29 * 60);
+
+/// How long Codex waits on the card, for a request or a reply. Unlike Claude
+/// Code it shows its own prompt, and reads what you typed, only afterwards.
+pub const CODEX_HOLD: Duration = Duration::from_secs(60);
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 /// Held Stop hooks, by queue item: sending on one ends that hook's wait.
@@ -164,6 +179,11 @@ pub fn start(app: &AppHandle) {
         if let Err(error) = install_hooks(settings.agent_hold_secs()) {
             tracing::warn!("could not refresh the Claude Code hooks: {error}");
         }
+        if settings.agent_codex() {
+            if let Err(error) = install_codex_hooks() {
+                tracing::warn!("could not refresh the Codex hooks: {error}");
+            }
+        }
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -236,7 +256,7 @@ async fn handle(app: AppHandle, stream: UnixStream) {
         return;
     };
     let settings = crate::settings::load(&app);
-    if message.v != protocol::VERSION || !settings.agent_voice() {
+    if message.v != protocol::VERSION || !settings.agent_voice() || (message.agent == Agent::Codex && !settings.agent_codex()) {
         let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
         return;
     }
@@ -247,14 +267,15 @@ async fn handle(app: AppHandle, stream: UnixStream) {
                 with_queue(|queue| queue.note_prompt(&message.session_id, prompt));
             }
             // You answered the session yourself, so its card is done.
-            if let Some(item) = with_queue(|queue| queue.remove_session(&message.session_id)) {
-                release(item.id, Answer::Release);
-                refresh(&app);
-            }
+            clear(&app, with_queue(|queue| queue.remove_session(&message.session_id)));
+        }
+        Event::End => {
+            let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
+            clear(&app, with_queue(|queue| queue.remove_session(&message.session_id)));
         }
         Event::Notification => {
             let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
-            if message.notification_type.as_deref() == Some("permission_prompt") {
+            if message.notification_type.as_deref() == Some("permission_prompt") && !with_queue(|queue| queue.knows_request(&message.session_id)) {
                 enqueue(&app, &message, Kind::Approval, None);
             }
         }
@@ -262,27 +283,96 @@ async fn handle(app: AppHandle, stream: UnixStream) {
         // stop replaces its card instead (push and remove_session).
         Event::ToolDone => {
             let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
-            if with_queue(|queue| queue.clear_approval(&message.session_id)).is_some() {
-                refresh(&app);
+            clear(&app, with_queue(|queue| queue.clear_approval(&message.session_id, message.tool_key.as_deref())));
+        }
+        // Without anyone at the session there is no prompt to answer either.
+        Event::Permission => {
+            with_queue(|queue| queue.asks_again(&message.session_id));
+            let request = message.request.clone().filter(|_| message.attended);
+            if !write(&mut stream, &Answer::Ack { hold: request.is_some() }).await {
+                return;
+            }
+            if let Some(request) = request {
+                let (tx, rx) = oneshot::channel();
+                let id = enqueue_request(&app, &message, request, tx);
+                let hold_for = if message.agent == Agent::Codex { CODEX_HOLD } else { REQUEST_HOLD };
+                wait_for_decision(&app, id, rx, stream, hold_for).await;
             }
         }
         // A turn that your reply started is held again when it stops: that's
         // the conversation going on, so `stop_hook_active` doesn't change it.
         Event::Stop => {
-            let hold_secs = settings.agent_hold_secs();
-            let hold = message.attended && hold_secs > 0;
+            let wanted = Duration::from_secs(u64::from(settings.agent_hold_secs()));
+            let hold_for = if message.agent == Agent::Codex { wanted.min(CODEX_HOLD) } else { wanted };
+            let hold = message.attended && !hold_for.is_zero();
             if !write(&mut stream, &Answer::Ack { hold }).await {
                 return;
             }
             if hold {
                 let (tx, rx) = oneshot::channel();
                 let id = enqueue(&app, &message, Kind::Finished, Some(tx));
-                wait_for_reply(&app, id, rx, stream, Duration::from_secs(u64::from(hold_secs))).await;
+                wait_for_reply(&app, id, rx, stream, hold_for).await;
             } else {
                 enqueue(&app, &message, Kind::Finished, None);
             }
         }
     }
+}
+
+/// Lets go of the hooks behind items that left the queue, and redraws.
+fn clear(app: &AppHandle, gone: Vec<queue::Item>) {
+    if gone.is_empty() {
+        return;
+    }
+    for item in gone {
+        release(item.id, Answer::Release);
+    }
+    refresh(app);
+}
+
+/// Puts what the session is asking for on the card. What it shows comes from
+/// the request itself; none of it goes to Eavesy's cloud.
+#[cfg(unix)]
+fn enqueue_request(app: &AppHandle, message: &HookMessage, request: request::Request, hold: oneshot::Sender<Answer>) -> u64 {
+    let (id, replaced) = with_queue(|queue| {
+        let name = naming::name(&message.session_id, message.cwd.as_deref(), &queue.names_in_use());
+        let (id, replaced) = queue.push_request(&message.session_id, name, request, message.tool_key.clone(), now_ms());
+        queue.set_origin(id, origin(message));
+        // Under the queue's lock, so the card can't decide before there's a hook to tell.
+        with_holds(|holds| holds.insert(id, hold));
+        (id, replaced)
+    });
+    for old in replaced {
+        release(old.id, Answer::Release);
+    }
+    refresh(app);
+    id
+}
+
+/// Keeps the hook waiting until you decide, or it's settled in Claude: Claude
+/// Code ends the hook when you deny there, and says so when the tool has run.
+#[cfg(unix)]
+async fn wait_for_decision(app: &AppHandle, id: u64, rx: oneshot::Receiver<Answer>, mut stream: UnixStream, hold: Duration) {
+    let (read_half, mut write_half) = stream.split();
+    let mut closed = BufReader::new(read_half);
+    let mut scratch = Vec::new();
+    let answer = tokio::select! {
+        answer = rx => answer.unwrap_or(Answer::Release),
+        _ = tokio::time::sleep(hold) => {
+            with_queue(|queue| queue.expire_request(id));
+            Answer::Release
+        }
+        _ = closed.read_until(b'\n', &mut scratch) => {
+            with_queue(|queue| queue.remove(id));
+            Answer::Release
+        }
+    };
+    with_holds(|holds| holds.remove(&id));
+    if let Ok(mut line) = serde_json::to_string(&answer) {
+        line.push('\n');
+        let _ = write_half.write_all(line.as_bytes()).await;
+    }
+    refresh(app);
 }
 
 /// Adds the session to the queue and fetches its summary in the background.
@@ -297,7 +387,7 @@ fn enqueue(app: &AppHandle, message: &HookMessage, kind: Kind, hold: Option<ones
     if let Some(tx) = hold {
         with_holds(|holds| holds.insert(id, tx));
     }
-    if let Some(old) = replaced {
+    for old in replaced {
         release(old.id, Answer::Release);
     }
     let app = app.clone();
@@ -323,6 +413,7 @@ fn origin(message: &HookMessage) -> queue::Origin {
     let cwd = message.cwd.as_deref().filter(|cwd| !cwd.is_empty());
     let bundle = message.host_app.as_deref().filter(|id| host::valid_bundle(id));
     queue::Origin {
+        agent: message.agent,
         cwd: cwd.map(host::short_path),
         branch: cwd.and_then(|cwd| naming::branch(std::path::Path::new(cwd))),
         app: bundle.map(host::name),
@@ -598,7 +689,34 @@ pub fn dictation_ended(app: &AppHandle) {
 fn install_hooks(hold_secs: u32) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let file = install::settings_file().ok_or("No home folder")?;
-    install::install(&file, &exe, hold_secs)
+    install::install(&install::CLAUDE, &file, &exe, hold_secs)
+}
+
+fn uninstall_hooks() -> Result<(), String> {
+    install::uninstall(&install::CLAUDE, &install::settings_file().ok_or("No home folder")?)
+}
+
+fn install_codex_hooks() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    install::install(&install::CODEX, &install::codex_file().ok_or("No home folder")?, &exe, 0)
+}
+
+fn uninstall_codex_hooks() -> Result<(), String> {
+    install::uninstall(&install::CODEX, &install::codex_file().ok_or("No home folder")?)
+}
+
+/// Takes your own sessions' items off the card and lets their hooks go.
+/// Remote agents' messages have their own switch.
+fn drop_sessions(app: &AppHandle, which: impl Fn(&queue::Item) -> bool) {
+    let gone = with_queue(|queue| {
+        let ids: Vec<u64> = queue.ordered().into_iter().filter(|item| !remote::is_remote(&item.session_id) && which(item)).map(|item| item.id).collect();
+        ids.into_iter().filter_map(|id| queue.remove(id)).collect::<Vec<_>>()
+    });
+    for item in gone {
+        release(item.id, Answer::Release);
+    }
+    speak::stop();
+    refresh(app);
 }
 
 #[tauri::command]
@@ -636,7 +754,11 @@ fn send_reply(app: &AppHandle, id: u64, text: String) -> Result<&'static str, St
     if let Some(sent) = remote::send(app, id, &text) {
         return sent;
     }
-    let held = with_queue(|queue| queue.get(id).map(|item| item.held)).ok_or("That session isn't waiting any more.")?;
+    let (held, request) = with_queue(|queue| queue.get(id).map(|item| (item.held, item.request.clone()))).ok_or("That session isn't waiting any more.")?;
+    if let Some(request) = request {
+        let decision = request.answers_from(&text)?;
+        return decide(id, &request, decision).map(|()| "sent");
+    }
     let sent = held && with_holds(|holds| holds.remove(&id)).is_some_and(|tx| tx.send(Answer::Reply { text: text.clone() }).is_ok());
     if !sent {
         use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -645,6 +767,40 @@ fn send_reply(app: &AppHandle, id: u64, text: String) -> Result<&'static str, St
     }
     with_queue(|queue| queue.remove(id));
     Ok(if sent { "sent" } else { "copied" })
+}
+
+/// Your click on a request: allow it, deny it, or answer its questions.
+#[tauri::command]
+pub fn agents_decide(app: AppHandle, window: tauri::WebviewWindow, id: u64, session_id: String, decision: Decision) -> Result<(), String> {
+    // Only the card shows exactly what you'd be allowing.
+    if window.label() != "agents" {
+        return Err("Answer this on the reply card.".into());
+    }
+    // The card names the session it showed you, so a click never lands on another request.
+    let request = with_queue(|queue| queue.get(id).filter(|item| item.session_id == session_id).and_then(|item| item.request.clone()));
+    let result = decide(id, &request.ok_or(GONE)?, decision);
+    speak::stop();
+    refresh(&app);
+    result
+}
+
+const GONE: &str = "That request isn't waiting any more.";
+
+fn decide(id: u64, request: &request::Request, decision: Decision) -> Result<(), String> {
+    let written = match &decision {
+        Decision::Allow { .. } => 0,
+        Decision::Deny { message } => message.as_deref().map_or(0, |message| message.chars().count()),
+        Decision::Answers { answers } => answers.values().map(|answer| answer.chars().count()).sum(),
+    };
+    if written > protocol::MAX_REPLY_CHARS {
+        return Err(format!("That's too long to send. Keep it under {} characters.", protocol::MAX_REPLY_CHARS));
+    }
+    if let Some(why) = request.refuses(&decision) {
+        return Err(why.into());
+    }
+    let sent = with_holds(|holds| holds.remove(&id)).is_some_and(|tx| tx.send(Answer::Decide { decision }).is_ok());
+    with_queue(|queue| queue.remove(id));
+    if sent { Ok(()) } else { Err(GONE.into()) }
 }
 
 #[tauri::command]
@@ -674,7 +830,11 @@ pub fn agents_dismiss(app: AppHandle, id: u64) {
 }
 
 fn dismiss(id: u64) {
-    with_queue(|queue| queue.remove(id));
+    with_queue(|queue| {
+        if let Some(item) = queue.remove(id).filter(|item| item.request.is_some()) {
+            queue.put_away(&item.session_id);
+        }
+    });
     release(id, Answer::Release);
 }
 
@@ -810,20 +970,47 @@ pub fn answer(app: &AppHandle, dictation: &str, claim: voice::Claim, text: &str)
 pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
         // Hooks first: the setting only says on once Claude Code will call us.
-        install_hooks(crate::settings::load(&app).agent_hold_secs())?;
+        let settings = crate::settings::load(&app);
+        install_hooks(settings.agent_hold_secs())?;
+        if settings.agent_codex() {
+            if let Err(error) = install_codex_hooks() {
+                // If it was off it stays off, so don't leave Claude's behind.
+                if !settings.agent_voice() {
+                    let _ = uninstall_hooks();
+                }
+                return Err(error);
+            }
+        }
         crate::settings::update(&app, |config| config.agent_voice = Some(true))?;
         Ok(())
     } else {
         // Off first: until the hooks are gone, the app tells them not to hold.
         crate::settings::update(&app, |config| config.agent_voice = Some(false))?;
-        // Remote agents' messages have their own switch.
-        for item in with_queue(|queue| queue.ordered().into_iter().filter(|item| !remote::is_remote(&item.session_id)).map(|item| item.id).collect::<Vec<_>>()) {
-            with_queue(|queue| queue.remove(item));
-            release(item, Answer::Release);
+        drop_sessions(&app, |_| true);
+        if crate::settings::load(&app).agent_codex() {
+            // Left behind, they do nothing while this is off, so it's no reason to say it failed.
+            if let Err(error) = uninstall_codex_hooks() {
+                tracing::warn!("could not remove the Codex hooks: {error}");
+            }
         }
-        speak::stop();
-        refresh(&app);
-        install::uninstall(&install::settings_file().ok_or("No home folder")?)
+        uninstall_hooks()
+    }
+}
+
+/// Codex sessions too, while Claude Code sessions are on. Until they are, this
+/// is only remembered: `set_agent_voice` adds the hooks.
+#[tauri::command]
+pub fn set_agent_codex(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        if crate::settings::load(&app).agent_voice() {
+            install_codex_hooks()?;
+        }
+        crate::settings::update(&app, |config| config.agent_codex = Some(true))?;
+        Ok(())
+    } else {
+        crate::settings::update(&app, |config| config.agent_codex = Some(false))?;
+        drop_sessions(&app, |item| item.origin.agent == Agent::Codex);
+        uninstall_codex_hooks()
     }
 }
 
@@ -983,12 +1170,27 @@ mod tests {
     }
 
     #[test]
+    fn a_click_answers_the_hook_once() {
+        let request = request::read(&request::tests::bash()).unwrap();
+        let (tx, mut rx) = oneshot::channel();
+        // Far from the ids a real queue in another test hands out.
+        let id = u64::MAX;
+        with_holds(|holds| holds.insert(id, tx));
+        assert!(decide(id, &request, Decision::Allow { rule: Some(5) }).is_err());
+        assert!(decide(id, &request, Decision::Deny { message: Some("x".repeat(protocol::MAX_REPLY_CHARS + 1)) }).is_err());
+        assert!(rx.try_recv().is_err(), "a decision that doesn't fit leaves the hook waiting");
+        assert_eq!(decide(id, &request, Decision::Allow { rule: None }), Ok(()));
+        assert_eq!(rx.try_recv(), Ok(Answer::Decide { decision: Decision::Allow { rule: None } }));
+        assert_eq!(decide(id, &request, Decision::Allow { rule: None }), Err(GONE.into()));
+    }
+
+    #[test]
     fn a_tool_running_clears_only_its_approval() {
         let mut queue = Queue::default();
         queue.push("a", "eavesy".into(), Kind::Approval, None, false, 1);
         queue.push("b", "docs".into(), Kind::Finished, None, false, 2);
-        assert!(queue.clear_approval("b").is_none());
-        assert!(queue.clear_approval("a").is_some());
-        assert!(queue.clear_approval("a").is_none());
+        assert!(queue.clear_approval("b", None).is_empty());
+        assert_eq!(queue.clear_approval("a", Some("any call")).len(), 1);
+        assert!(queue.clear_approval("a", None).is_empty());
     }
 }

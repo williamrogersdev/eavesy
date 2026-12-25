@@ -328,6 +328,11 @@ export async function setAgentVoice(enabled: boolean): Promise<void> {
   await invoke('set_agent_voice', { enabled });
 }
 
+/** The same for Codex sessions; this adds or removes Eavesy's hooks in `~/.codex/hooks.json`. */
+export async function setAgentCodex(enabled: boolean): Promise<void> {
+  await invoke('set_agent_codex', { enabled });
+}
+
 /** Shows and says what agents send through your Eavesy connection (`send_to_human`, `ask_human`). */
 export async function setAgentMessages(enabled: boolean): Promise<void> {
   await invoke('set_agent_messages', { enabled });
@@ -1096,6 +1101,8 @@ export interface Settings {
   type_as_you_talk?: boolean;
   /** Talk with Claude Code sessions. Absent means off. */
   agent_voice?: boolean;
+  /** Codex sessions too. Absent means off. */
+  agent_codex?: boolean;
   /** Seconds a finished session waits for your reply. Absent means 300. */
   agent_hold_secs?: number;
   /** Messages from agents on your Eavesy connection. Absent means off. */

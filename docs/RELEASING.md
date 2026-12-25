@@ -30,21 +30,25 @@ as a fallback (see [desktop/BUILD.md](../desktop/BUILD.md)).
 
 | Trigger | Jobs |
 | --- | --- |
-| Push tag `desktop-vX.Y.Z` | prepare → build → draft GitHub Release → **publish (approval)** → Homebrew cask PR |
-| Manual run (Actions → macOS release → Run workflow) | prepare → build only. Leaves a notarized release candidate as a CI artifact and publishes nothing. |
+| Push tag `desktop-vX.Y.Z` | prepare → build beside the checks → draft GitHub Release → **publish (approval)** → Homebrew cask PR |
+| Manual run (Actions → macOS release → Run workflow) | prepare → build and checks only. Leaves a notarized release candidate as a CI artifact and publishes nothing. |
 
 1. **prepare** fails fast, before the 90-minute build, if the tag isn't
    `desktop-v` + the `version` in `desktop/src-tauri/tauri.conf.json`, if
    `desktop/src-tauri/Cargo.toml` disagrees with it, or if `CHANGELOG.md` has
    no `## [X.Y.Z]` section. That section becomes the release notes.
-2. **build** (environment `macos-signing`, `macos-15` arm64) runs the web,
-   Worker and Rust checks, imports the Developer ID certificate into a
-   temporary keychain, runs `build-macos-release.sh`, then
-   `release-macos.sh` to notarize, staple and Gatekeeper-check the exact DMG.
-3. **github-release** creates a **draft** release `desktop-vX.Y.Z` with
-   `Eavesy_X.Y.Z_aarch64.dmg`, `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig`
-   and `SHA256SUMS`. Download the DMG from the draft and acceptance-test it
-   before you approve the next job.
+2. **build** (environment `macos-signing`, `macos-26` arm64) imports the
+   Developer ID certificate into a temporary keychain, runs
+   `build-macos-release.sh`, then `release-macos.sh` to notarize, staple and
+   Gatekeeper-check the exact DMG. **verify-web** and **verify-rust** run the
+   web, Worker and Rust checks at the same time, in jobs with no secrets. A
+   build can finish while a check fails: don't hand out its artifact unless
+   both are green.
+3. **github-release** waits for the build and both checks, then creates a
+   **draft** release `desktop-vX.Y.Z` with `Eavesy_X.Y.Z_aarch64.dmg`,
+   `Eavesy_X.Y.Z_aarch64.app.tar.gz`, its `.sig` and `SHA256SUMS`.
+   Download the DMG from the draft and acceptance-test it before you approve
+   the next job.
 4. **publish** (environment `macos-release`, required reviewer) runs
    `release-macos.sh --publish`. The DMG is already stapled, so the script
    skips signing and goes straight to validation, the R2 upload of
