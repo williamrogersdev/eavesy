@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, Clock, Send, X } from 'lucide-react';
+import { Check, Clock, Send, SquareTerminal, X } from 'lucide-react';
 import { errMsg } from '@/lib/desktop/errors';
 import { invoke } from './marking';
 
@@ -10,7 +10,7 @@ interface Question {
   options: { label: string; description: string }[];
 }
 
-/** What Claude is asking for, while its hook waits (agents/request.rs `Request`). */
+/** What the session is asking for, while its hook waits (agents/request.rs `Request`). */
 export interface Request {
   tool: string;
   summary: string;
@@ -37,7 +37,8 @@ const ARM_MS = 600;
 interface Props {
   id: number;
   sessionId: string;
-  /** The app the session runs in, or “Claude”. */
+  agent: 'Claude' | 'Codex';
+  /** The app the session runs in, or the agent's name. */
   app: string;
   request: Request;
   /** An answer you dictated. */
@@ -47,11 +48,11 @@ interface Props {
 }
 
 /**
- * The part of the reply card that answers Claude: allow or deny a tool, or
+ * The part of the reply card that answers the session: allow or deny a tool, or
  * pick answers to its questions. Give it a `key` per item, so nothing typed or
  * picked for one request carries over to the next.
  */
-export function RequestCard({ id, sessionId, app, request, draft, sendable }: Props) {
+export function RequestCard({ id, sessionId, agent, app, request, draft, sendable }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,16 +65,23 @@ export function RequestCard({ id, sessionId, app, request, draft, sendable }: Pr
   };
   const aside = (
     <>
-      <button type="button" className="ag-btn" title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>
-        <X size={13} strokeWidth={1.75} />Dismiss
-      </button>
+      {agent === 'Codex' ? (
+        // Codex asks for itself only once Eavesy lets go (agents/mod.rs `CODEX_HOLD`).
+        <button type="button" className="ag-btn" title={`Codex then asks you in ${app}. It does that by itself after a minute.`} onClick={() => void invoke('agents_dismiss', { id })}>
+          <SquareTerminal size={13} strokeWidth={1.75} />Ask me there
+        </button>
+      ) : (
+        <button type="button" className="ag-btn" title={`Take it off this card. Its prompt stays open in ${app}.`} onClick={() => void invoke('agents_dismiss', { id })}>
+          <X size={13} strokeWidth={1.75} />Dismiss
+        </button>
+      )}
       <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id })}><Clock size={13} strokeWidth={1.75} />Later</button>
     </>
   );
   const Body = request.questions.length > 0 ? Questions : Permission;
   return (
     <>
-      <Body id={id} app={app} request={request} draft={draft} sendable={sendable} busy={busy} decide={decide} aside={aside} />
+      <Body id={id} agent={agent} app={app} request={request} draft={draft} sendable={sendable} busy={busy} decide={decide} aside={aside} />
       {error && <p className="ag-note" role="alert">{error}</p>}
     </>
   );
@@ -97,6 +105,7 @@ function useScrolls<T extends HTMLElement>() {
 
 interface BodyProps {
   id: number;
+  agent: string;
   app: string;
   request: Request;
   draft: string | null;
@@ -106,7 +115,7 @@ interface BodyProps {
   aside: React.ReactNode;
 }
 
-function Permission({ app, request, busy, decide, aside }: BodyProps) {
+function Permission({ agent, app, request, busy, decide, aside }: BodyProps) {
   const [why, setWhy] = useState('');
   const [armed, setArmed] = useState(false);
   const [detail, scrolls] = useScrolls<HTMLPreElement>();
@@ -118,16 +127,16 @@ function Permission({ app, request, busy, decide, aside }: BodyProps) {
 
   return (
     <>
-      <pre ref={detail} className="ag-detail" tabIndex={0} aria-label="Exactly what Claude wants to do">{request.detail}</pre>
-      {request.note && <p className="ag-note">Claude says: {request.note}</p>}
+      <pre ref={detail} className="ag-detail" tabIndex={0} aria-label={`Exactly what ${agent} wants to do`}>{request.detail}</pre>
+      {request.note && <p className="ag-note">{agent} says: {request.note}</p>}
       {request.cut
         ? <p className="ag-note">This is too long to show whole. Read it in {app} to allow it.</p>
         : scrolls && <p className="ag-note">Scroll to see all of it.</p>}
       <input
         className="ag-reply"
         value={why}
-        placeholder="If you deny it, what should Claude do instead?"
-        aria-label="Tell Claude why you’re denying it (optional)"
+        placeholder={`If you deny it, what should ${agent} do instead?`}
+        aria-label={`Tell ${agent} why you’re denying it (optional)`}
         maxLength={2000}
         onChange={(event) => setWhy(event.target.value)}
       />

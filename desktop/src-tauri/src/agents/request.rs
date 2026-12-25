@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::protocol::Agent;
+
 /// The most of a request the card shows. Past it Eavesy won't offer Allow,
 /// since you'd be allowing something you can't read there.
 const MAX_DETAIL_CHARS: usize = 20_000;
@@ -135,7 +137,9 @@ pub fn read(input: &Value) -> Option<Request> {
     let text = |key: &str| args.get(key).and_then(Value::as_str);
     let path = text("file_path").or_else(|| text("notebook_path"));
     let (summary, detail) = match (tool, path) {
-        ("Bash" | "PowerShell", _) if text("command").is_some() => ("wants to run a command".to_string(), text("command").unwrap_or_default().to_string()),
+        ("Bash" | "PowerShell", _) if text("command").is_some() => command(args),
+        // Codex's file changes: the whole patch.
+        ("apply_patch", _) if text("command").is_some() => ("wants to change files".into(), text("command").unwrap_or_default().to_string()),
         ("Write", Some(path)) if text("content").is_some() => ("wants to write a file".into(), format!("{path}\n\n{}", text("content").unwrap_or_default())),
         ("Edit", Some(path)) if text("old_string").is_some() => ("wants to edit a file".into(), format!("{path}\n\n{}", change(args))),
         ("Read", Some(path)) if args.as_object().is_some_and(|args| args.len() == 1) => ("wants to read a file".into(), path.to_string()),
@@ -169,6 +173,19 @@ fn answerable(questions: &[Question]) -> bool {
     distinct.len() == questions.len()
         && texts().all(|text| visible(text) == *text)
         && texts().map(|text| text.chars().count()).sum::<usize>() <= MAX_DETAIL_CHARS
+}
+
+/// The command, and anything else about how it runs, like leaving the sandbox.
+fn command(args: &Value) -> (String, String) {
+    let mut detail = args["command"].as_str().unwrap_or_default().to_string();
+    // The description is Claude's note, shown on its own.
+    let rest: serde_json::Map<String, Value> = args.as_object().into_iter().flatten().filter(|(key, _)| !["command", "description", "timeout"].contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect();
+    for (key, value) in &rest {
+        detail.push_str(&format!("\n\n{key}: {value}"));
+    }
+    let unboxed = rest.get("sandbox_permissions").is_some_and(|value| value == "require_escalated") || rest.get("dangerouslyDisableSandbox") == Some(&Value::Bool(true));
+    let summary = if unboxed { "wants to run a command outside its sandbox" } else { "wants to run a command" };
+    (summary.into(), detail)
 }
 
 fn change(args: &Value) -> String {
@@ -256,10 +273,15 @@ fn rule_label(update: &Value) -> String {
 /// Names a tool call, so the hook that says it ran can be matched to the
 /// request that asked for it. An answered `AskUserQuestion` comes back with
 /// its answers added, so only its questions count.
-pub fn key(input: &Value) -> Option<String> {
+pub fn key(agent: Agent, input: &Value) -> Option<String> {
     let tool = input.get("tool_name")?.as_str()?;
     let args = input.get("tool_input")?;
-    let args = if tool == ASK { args.get("questions")? } else { args };
+    let args = match (agent, tool) {
+        (_, ASK) => args.get("questions")?,
+        // Codex adds its reason and sandbox to the request, and leaves them out once it ran.
+        (Agent::Codex, "Bash") => args.get("command")?,
+        _ => args,
+    };
     let digest = Sha256::digest(serde_json::to_vec(&(tool, args)).ok()?);
     Some(digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect())
 }
@@ -414,14 +436,31 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn codex_requests_show_the_sandbox_and_match_once_they_ran() {
+        // As sent by Codex 0.180.0.
+        let asks = json!({ "tool_name": "Bash", "tool_input": { "command": "mkdir /opt/x", "description": "Make the folder?", "sandbox_permissions": "require_escalated" } });
+        let request = read(&asks).unwrap();
+        assert_eq!(request.summary, "wants to run a command outside its sandbox");
+        assert_eq!(request.detail, "mkdir /opt/x\n\nsandbox_permissions: \"require_escalated\"");
+        assert_eq!(request.note.as_deref(), Some("Make the folder?"));
+        let ran = json!({ "tool_name": "Bash", "tool_input": { "command": "mkdir /opt/x" } });
+        assert_eq!(key(Agent::Codex, &asks), key(Agent::Codex, &ran));
+        let patch = json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n+hello\n*** End Patch" } });
+        assert_eq!(read(&patch).unwrap().summary, "wants to change files");
+        assert!(read(&patch).unwrap().detail.contains("\n+hello\n"));
+        // Codex refuses a decision with anything but these in it.
+        assert_eq!(decided(&asks, &Decision::Allow { rule: None }), json!({ "behavior": "allow" }));
+    }
+
+    #[test]
     fn a_finished_tool_matches_the_request_that_asked() {
         let mut done = ask();
         done["tool_input"]["answers"] = json!({ "Ship behind a flag?": "Flag" });
-        assert_eq!(key(&done), key(&ask()));
-        assert_ne!(key(&bash()), key(&ask()));
+        assert_eq!(key(Agent::Claude, &done), key(Agent::Claude, &ask()));
+        assert_ne!(key(Agent::Claude, &bash()), key(Agent::Claude, &ask()));
         let mut other = bash();
         other["tool_input"]["command"] = json!("npm run build");
-        assert_ne!(key(&bash()), key(&other));
-        assert_eq!(key(&json!({ "session_id": "s1" })), None);
+        assert_ne!(key(Agent::Claude, &bash()), key(Agent::Claude, &other));
+        assert_eq!(key(Agent::Claude, &json!({ "session_id": "s1" })), None);
     }
 }

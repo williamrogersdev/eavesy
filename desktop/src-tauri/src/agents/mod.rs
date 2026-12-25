@@ -44,7 +44,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 
-use protocol::{Answer, Event, HookMessage};
+use protocol::{Agent, Answer, Event, HookMessage};
 use queue::{Kind, Queue};
 use request::Decision;
 
@@ -61,6 +61,10 @@ const RENDER_BUDGET: Duration = Duration::from_secs(4);
 /// How long a request waits on the card. Claude's own prompt is open all the
 /// while, so this holds nothing up; it only bounds a hook left behind.
 pub const REQUEST_HOLD: Duration = Duration::from_secs(29 * 60);
+
+/// How long Codex waits on the card, for a request or a reply. Unlike Claude
+/// Code it shows its own prompt, and reads what you typed, only afterwards.
+pub const CODEX_HOLD: Duration = Duration::from_secs(60);
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 /// Held Stop hooks, by queue item: sending on one ends that hook's wait.
@@ -175,6 +179,11 @@ pub fn start(app: &AppHandle) {
         if let Err(error) = install_hooks(settings.agent_hold_secs()) {
             tracing::warn!("could not refresh the Claude Code hooks: {error}");
         }
+        if settings.agent_codex() {
+            if let Err(error) = install_codex_hooks() {
+                tracing::warn!("could not refresh the Codex hooks: {error}");
+            }
+        }
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -247,7 +256,7 @@ async fn handle(app: AppHandle, stream: UnixStream) {
         return;
     };
     let settings = crate::settings::load(&app);
-    if message.v != protocol::VERSION || !settings.agent_voice() {
+    if message.v != protocol::VERSION || !settings.agent_voice() || (message.agent == Agent::Codex && !settings.agent_codex()) {
         let _ = write(&mut stream, &Answer::Ack { hold: false }).await;
         return;
     }
@@ -286,21 +295,23 @@ async fn handle(app: AppHandle, stream: UnixStream) {
             if let Some(request) = request {
                 let (tx, rx) = oneshot::channel();
                 let id = enqueue_request(&app, &message, request, tx);
-                wait_for_decision(&app, id, rx, stream).await;
+                let hold_for = if message.agent == Agent::Codex { CODEX_HOLD } else { REQUEST_HOLD };
+                wait_for_decision(&app, id, rx, stream, hold_for).await;
             }
         }
         // A turn that your reply started is held again when it stops: that's
         // the conversation going on, so `stop_hook_active` doesn't change it.
         Event::Stop => {
-            let hold_secs = settings.agent_hold_secs();
-            let hold = message.attended && hold_secs > 0;
+            let wanted = Duration::from_secs(u64::from(settings.agent_hold_secs()));
+            let hold_for = if message.agent == Agent::Codex { wanted.min(CODEX_HOLD) } else { wanted };
+            let hold = message.attended && !hold_for.is_zero();
             if !write(&mut stream, &Answer::Ack { hold }).await {
                 return;
             }
             if hold {
                 let (tx, rx) = oneshot::channel();
                 let id = enqueue(&app, &message, Kind::Finished, Some(tx));
-                wait_for_reply(&app, id, rx, stream, Duration::from_secs(u64::from(hold_secs))).await;
+                wait_for_reply(&app, id, rx, stream, hold_for).await;
             } else {
                 enqueue(&app, &message, Kind::Finished, None);
             }
@@ -341,13 +352,13 @@ fn enqueue_request(app: &AppHandle, message: &HookMessage, request: request::Req
 /// Keeps the hook waiting until you decide, or it's settled in Claude: Claude
 /// Code ends the hook when you deny there, and says so when the tool has run.
 #[cfg(unix)]
-async fn wait_for_decision(app: &AppHandle, id: u64, rx: oneshot::Receiver<Answer>, mut stream: UnixStream) {
+async fn wait_for_decision(app: &AppHandle, id: u64, rx: oneshot::Receiver<Answer>, mut stream: UnixStream, hold: Duration) {
     let (read_half, mut write_half) = stream.split();
     let mut closed = BufReader::new(read_half);
     let mut scratch = Vec::new();
     let answer = tokio::select! {
         answer = rx => answer.unwrap_or(Answer::Release),
-        _ = tokio::time::sleep(REQUEST_HOLD) => {
+        _ = tokio::time::sleep(hold) => {
             with_queue(|queue| queue.expire_request(id));
             Answer::Release
         }
@@ -402,6 +413,7 @@ fn origin(message: &HookMessage) -> queue::Origin {
     let cwd = message.cwd.as_deref().filter(|cwd| !cwd.is_empty());
     let bundle = message.host_app.as_deref().filter(|id| host::valid_bundle(id));
     queue::Origin {
+        agent: message.agent,
         cwd: cwd.map(host::short_path),
         branch: cwd.and_then(|cwd| naming::branch(std::path::Path::new(cwd))),
         app: bundle.map(host::name),
@@ -677,7 +689,30 @@ pub fn dictation_ended(app: &AppHandle) {
 fn install_hooks(hold_secs: u32) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let file = install::settings_file().ok_or("No home folder")?;
-    install::install(&file, &exe, hold_secs)
+    install::install(&install::CLAUDE, &file, &exe, hold_secs)
+}
+
+fn install_codex_hooks() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    install::install(&install::CODEX, &install::codex_file().ok_or("No home folder")?, &exe, 0)
+}
+
+fn uninstall_codex_hooks() -> Result<(), String> {
+    install::uninstall(&install::CODEX, &install::codex_file().ok_or("No home folder")?)
+}
+
+/// Takes your own sessions' items off the card and lets their hooks go.
+/// Remote agents' messages have their own switch.
+fn drop_sessions(app: &AppHandle, which: impl Fn(&queue::Item) -> bool) {
+    let gone = with_queue(|queue| {
+        let ids: Vec<u64> = queue.ordered().into_iter().filter(|item| !remote::is_remote(&item.session_id) && which(item)).map(|item| item.id).collect();
+        ids.into_iter().filter_map(|id| queue.remove(id)).collect::<Vec<_>>()
+    });
+    for item in gone {
+        release(item.id, Answer::Release);
+    }
+    speak::stop();
+    refresh(app);
 }
 
 #[tauri::command]
@@ -931,20 +966,34 @@ pub fn answer(app: &AppHandle, dictation: &str, claim: voice::Claim, text: &str)
 pub fn set_agent_voice(app: AppHandle, enabled: bool) -> Result<(), String> {
     if enabled {
         // Hooks first: the setting only says on once Claude Code will call us.
-        install_hooks(crate::settings::load(&app).agent_hold_secs())?;
+        let settings = crate::settings::load(&app);
+        install_hooks(settings.agent_hold_secs())?;
+        if settings.agent_codex() {
+            install_codex_hooks()?;
+        }
         crate::settings::update(&app, |config| config.agent_voice = Some(true))?;
         Ok(())
     } else {
         // Off first: until the hooks are gone, the app tells them not to hold.
         crate::settings::update(&app, |config| config.agent_voice = Some(false))?;
-        // Remote agents' messages have their own switch.
-        for item in with_queue(|queue| queue.ordered().into_iter().filter(|item| !remote::is_remote(&item.session_id)).map(|item| item.id).collect::<Vec<_>>()) {
-            with_queue(|queue| queue.remove(item));
-            release(item, Answer::Release);
-        }
-        speak::stop();
-        refresh(&app);
-        install::uninstall(&install::settings_file().ok_or("No home folder")?)
+        drop_sessions(&app, |_| true);
+        // Both are tried: one odd file doesn't keep the other's hooks in place.
+        let codex = uninstall_codex_hooks();
+        install::uninstall(&install::CLAUDE, &install::settings_file().ok_or("No home folder")?).and(codex)
+    }
+}
+
+/// Codex sessions too, while Claude Code sessions are on.
+#[tauri::command]
+pub fn set_agent_codex(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        install_codex_hooks()?;
+        crate::settings::update(&app, |config| config.agent_codex = Some(true))?;
+        Ok(())
+    } else {
+        crate::settings::update(&app, |config| config.agent_codex = Some(false))?;
+        drop_sessions(&app, |item| item.origin.agent == Agent::Codex);
+        uninstall_codex_hooks()
     }
 }
 
