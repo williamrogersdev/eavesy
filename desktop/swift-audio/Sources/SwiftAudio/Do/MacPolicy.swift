@@ -61,7 +61,8 @@ enum MacPolicy {
         }
         if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
         switch (control.role, control.subrole) {
-        case ("AXLink", _): return onlyOpens(control.address) || navigating.contains(control.label.lowercased()) ? .run : .ask
+        case ("AXLink", _) where acts(control.address): return .ask
+        case ("AXLink", _): return hasPage(control.address) || navigating.contains(control.label.lowercased()) ? .run : .ask
         case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
         default: return navigating.contains(control.label.lowercased()) ? .run : .ask
         }
@@ -84,13 +85,19 @@ enum MacPolicy {
         "expand", "collapse", "expand all", "collapse all", "search", "find", "filter", "sort", "zoom in", "zoom out", "details", "menu",
     ]
 
-    /// Whether following a link just opens a page. One without an address of its
-    /// own runs whatever the page wired to it. One to /logout or /cart/add does
-    /// something, whatever its text says and in whatever language.
-    static func onlyOpens(_ url: URL?) -> Bool {
-        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !url.absoluteString.hasSuffix("#") else { return false }
+    /// Whether a link has a page to open. One that doesn't runs whatever the
+    /// page wired to it, like a button.
+    static func hasPage(_ url: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return !url.absoluteString.hasSuffix("#")
+    }
+
+    /// Whether a link's address says it does something, like /logout or
+    /// /cart/add, whatever its text says and in whatever language.
+    static func acts(_ url: URL?) -> Bool {
+        guard let url else { return false }
         let place = [url.path, url.query ?? "", url.fragment ?? ""].joined(separator: " ")
-        return !matches(place.removingPercentEncoding ?? place, acting)
+        return matches(place.removingPercentEncoding ?? place, acting)
     }
 
     private static func matches(_ text: String, _ pattern: String) -> Bool {
