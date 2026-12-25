@@ -23,6 +23,9 @@ const SIZE: (f64, f64) = (680.0, 470.0);
 /// Refresh full app discovery at most once every 5 minutes unless forced.
 const APP_CACHE_TTL_MS: i64 = 5 * 60 * 1_000;
 
+/// A list younger than this is not made again for a name that isn't in it.
+const APP_RECHECK_MS: i64 = 10 * 1_000;
+
 /* -------------------------------------------------------------------------- */
 /*  Data Types                                                                */
 /* -------------------------------------------------------------------------- */
@@ -1556,6 +1559,11 @@ fn choose_installed_app(mut apps: Vec<MacApp>, target: &str, home: Option<&Path>
     }
 }
 
+fn app_list_age_ms() -> i64 {
+    let refreshed = cache().read().unwrap_or_else(|e| e.into_inner()).refreshed_at_ms;
+    chrono::Utc::now().timestamp_millis() - refreshed
+}
+
 /// The listed path of the app a path leads to: the list has where /Applications/Safari.app
 /// points, not the link itself.
 fn same_place(apps: &[MacApp], target: &str) -> Option<String> {
@@ -1576,9 +1584,11 @@ pub async fn open_app_checked(app: &AppHandle, target: &str) -> Result<Result<Ap
     }
     let home = dirs::home_dir();
     let mut choice = choose_installed_app(build_snapshot(app, false).await?.apps, target, home.as_deref());
-    if matches!(choice, AppChoice::NotFound) {
-        // Perhaps installed since the list was made.
-        choice = choose_installed_app(build_snapshot(app, true).await?.apps, target, home.as_deref());
+    // Perhaps installed since the list was made.
+    if matches!(choice, AppChoice::NotFound) && app_list_age_ms() > APP_RECHECK_MS {
+        if let Ok(fresh) = build_snapshot(app, true).await {
+            choice = choose_installed_app(fresh.apps, target, home.as_deref());
+        }
     }
     let (found, matched_on, others) = match choice {
         AppChoice::Exact { app, matched_on } => (app, matched_on, Vec::new()),
@@ -1974,23 +1984,27 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_an_app_names_the_app_it_leads_to() {
-        let dir = std::env::temp_dir().join(format!("eavesy-app-link-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("Real.app")).unwrap();
-        std::os::unix::fs::symlink(dir.join("Real.app"), dir.join("Link.app")).unwrap();
-        let mut apps = installed(&[("Safari", "com.apple.Safari"), ("Notes", "com.apple.Notes")]);
-        apps[0].path = dir.join("Real.app").to_string_lossy().into_owned();
-        assert_eq!(same_place(&apps, &dir.join("Link.app").to_string_lossy()).as_ref(), Some(&apps[0].path));
-        assert_eq!(same_place(&apps, &dir.join("Missing.app").to_string_lossy()), None);
-        assert_eq!(same_place(&apps, "Safari"), None);
-        // Where the link leads decides, not where it sits.
+        let home = std::env::temp_dir().join(format!("eavesy-app-link-{}", uuid::Uuid::new_v4()));
+        let place = |name: &str| home.join(name).to_string_lossy().into_owned();
+        for app in ["Applications/Real.app", "Downloads/Other.app"] {
+            std::fs::create_dir_all(home.join(app)).unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("Applications/Real.app"), home.join("Link.app")).unwrap();
+        std::os::unix::fs::symlink(home.join("Downloads/Other.app"), home.join("Applications/Other.app")).unwrap();
+        let mut apps = installed(&[("Real", "com.example.real"), ("Other", "com.example.other")]);
+        apps[0].path = place("Applications/Real.app");
+        apps[1].path = place("Downloads/Other.app");
+
+        assert!(matches!(choose_installed_app(apps.clone(), &place("Link.app"), Some(&home)), AppChoice::Exact { ref app, .. } if app.name == "Real"));
+        assert_eq!(same_place(&apps, &place("Missing.app")), None);
+        assert_eq!(same_place(&apps, "Real"), None);
+        // A link in Applications to an app that isn't installed there: where it leads decides.
         #[cfg(target_os = "macos")]
         {
-            std::fs::create_dir_all(dir.join("Applications")).unwrap();
-            let link = dir.join("Applications/Real.app");
-            std::os::unix::fs::symlink(dir.join("Real.app"), &link).unwrap();
-            assert!(matches!(choose_installed_app(apps, &link.to_string_lossy(), Some(&dir)), AppChoice::NotFound));
+            let choice = choose_installed_app(apps, &place("Applications/Other.app"), Some(&home));
+            assert!(!matches!(choice, AppChoice::Exact { .. } | AppChoice::Closest { .. }), "{choice:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
