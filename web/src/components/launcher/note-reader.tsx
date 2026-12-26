@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ChevronsDown, Copy, Pause, Pencil, Play, RotateCcw, X } from 'lucide-react';
 import { copyText, dictationDraft, originalTranscript, noteOffsets } from '@/lib/desktop/bridge';
 import type { Recording } from '@/lib/launcher/types';
@@ -7,6 +7,7 @@ import { clock, highlightParts, plainTranscript, timeOfDay } from './history-mod
 import { passages, timedPhrases } from './note-model';
 import type { Playback, Track } from './playback';
 import { Button, Chip, IconButton, Select } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const speeds = ['0.75', '1', '1.25', '1.5', '2'].map(value => ({ value, label: value + '×' }));
 
@@ -69,7 +70,9 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
     return current?.id === rec.id ? current.status : null;
   }, () => null);
   const minimized = useRef(false);
-  useEffect(() => {
+  // Before paint and before the dialog leaves the page: closing it then hands the keys back to
+  // whatever had them, so the arrows go on from the capture that was open.
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => {
@@ -106,7 +109,25 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
   }, [raw, changed, local, source, shown, rec.durationSec]);
   const parts = useMemo(() => lines.map(line => highlightParts(line.text, find)), [lines, find]);
   const hits = useMemo(() => parts.flatMap((line, i) => line.filter(p => p.hit).map(() => i)), [parts]);
+  const titleParts = useMemo(() => highlightParts(track.title, find), [track.title, find]);
+  const inTitle = titleParts.some(p => p.hit);
   const [hit, setHit] = useState(-1);
+  // Opened from a search: at its first match, once the whole note is here. It only shows it; no audio starts.
+  const landed = useRef(!query);
+  useEffect(() => {
+    if (landed.current || !hits.length) return;
+    landed.current = true;
+    if (find !== query) return;
+    setHit(0);
+    body.current?.querySelector('mark')?.scrollIntoView({ block: 'center' });
+  }, [hits, find, query]);
+  // A spoken note's timing arrives after its text and splits it into more lines, which moves the match.
+  const placed = useRef(local);
+  useLayoutEffect(() => {
+    if (placed.current === local) return;
+    placed.current = local;
+    if (hit >= 0) body.current?.querySelectorAll('mark')[hit]?.scrollIntoView({ block: 'center' });
+  }, [local, hit]);
   // The transport updates continuously. Render the transcript only on phrase changes.
   const active = useSyncExternalStore(player.subscribe, () => {
     const current = player.snapshot();
@@ -148,7 +169,15 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
   const loading = !changed && rec.transcriptTruncated && full === null;
   let match = 0;
   return <dialog ref={dialog} role="dialog" data-state="open" aria-label={heading} className="ev-reader"
-    onCancel={onBack} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    onCancel={onBack} onClick={e => e.stopPropagation()} onKeyDown={e => {
+      e.stopPropagation();
+      // The menu this was opened from can still hold Esc for a moment, and then the browser's own
+      // closing never comes. Esc in the find field clears it first, and a list open over this one is its own.
+      const inFind = e.target instanceof HTMLInputElement && e.target.type === 'search' && e.target.value !== '';
+      if (e.key !== 'Escape' || e.nativeEvent.isComposing || inFind || !e.currentTarget.contains(e.target as Node)) return;
+      e.preventDefault();
+      onBack();
+    }}>
     <header>
       <IconButton label="Back" icon={ArrowLeft} onClick={onBack} />
       <strong>{heading}</strong>
@@ -158,8 +187,8 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
       }}>Copy text</Button>
     </header>
     <div className="ev-reader-info">
-      <h2 dir="auto">{track.title}</h2>
-      <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}</div>
+      <h2 dir="auto">{titleParts.map((part, i) => part.hit ? <mark key={i} className="ev-hl">{part.text}</mark> : part.text)}</h2>
+      <div>{new Date(rec.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {timeOfDay(rec.startedAt)} · {words} {words === 1 ? 'word' : 'words'}{rec.savedBy && <> · Saved by {rec.savedBy}</>}</div>
       {recovery?.id === rec.id && <div>
         Recovery draft · Saved on this device
         <Button variant="quiet" size="sm" icon={Copy} onClick={() => {
@@ -168,11 +197,11 @@ export function NoteReader({ rec, heading, track, player, text, changed, query, 
       </div>}
       {rec.hasAudio && <Transport player={player} track={track} />}
       <div className="ev-find">
-        <input type="search" aria-label="Find in note" placeholder="Find in note" value={find}
+        <input {...AS_TYPED} type="search" aria-label="Find in note" placeholder="Find in note" value={find}
           onChange={e => { setFind(e.target.value); setHit(-1); }}
           onKeyDown={e => { if (e.key === 'Enter' && hits.length) jump((hit + 1) % hits.length); }} />
         {find && <Button size="sm" variant="quiet" disabled={!hits.length} onClick={() => jump((hit + 1) % hits.length)}>
-          {hits.length ? (hit < 0 ? hits.length + ' matches' : (hit + 1) + ' / ' + hits.length) + ' ›' : 'No matches'}
+          {hits.length ? (hit < 0 ? hits.length + (hits.length === 1 ? ' match' : ' matches') : (hit + 1) + ' / ' + hits.length) + ' ›' : inTitle ? 'Only in the title' : 'No matches'}
         </Button>}
         {rec.hasAudio && <Chip selected={raw} disabled={reading || !!loading} onClick={() => void compare()}>{raw ? 'Show current' : 'Original'}</Chip>}
       </div>

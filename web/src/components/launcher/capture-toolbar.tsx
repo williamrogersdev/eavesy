@@ -59,8 +59,8 @@ function useElapsed(startedAtMs: number | null): number {
 }
 
 /**
- * Four capture buttons named by purpose under a "New capture" heading
- * (DESIGN.md §5), with where they save beside it. While a capture runs, the
+ * The capture buttons, named by purpose (DESIGN.md §5), with where recordings
+ * go beside them. While a capture runs, the
  * buttons become the live bar: the one place the panel says it is recording,
  * with the newest words, the time, and Stop.
  */
@@ -82,7 +82,7 @@ export function CaptureToolbar({
   /** A capture is starting or a screenshot is being taken. */
   busy: boolean;
   dictationHotkey: string;
-  /** Where the next capture is filed (the project chip), when signed in. */
+  /** Where the next recording is filed (the project chip), when signed in. */
   destination?: ReactNode;
   onTalk: () => void;
   onMeeting: () => void;
@@ -115,7 +115,7 @@ export function CaptureToolbar({
             )}
             <ToolbarSegment icon={Clapperboard} tone="screen" label="Video" hint="Record your screen and mic" disabled={busy || !!live} onClick={onVideo} />
           </ToolbarShelf>
-          {destination && <span className="ev-toolbar-dest">{destination}</span>}
+          {destination && <span className="ev-toolbar-dest"><span aria-hidden>Record to</span>{destination}</span>}
         </div>
       )}
     </section>

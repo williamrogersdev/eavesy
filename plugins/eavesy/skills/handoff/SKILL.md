@@ -24,13 +24,19 @@ What the user asked for: $ARGUMENTS
      work belongs to one of theirs (`list_projects`).
      If the user wants it added to a note you saved earlier (`search` or
      `recent` with `kinds: ["note"]`; yours have `saved_by_this_connection`
-     true), use `update_note` on that note. Otherwise save a new one.
+     true), use `update_note` on that note. For a running handoff log, use
+     `save_note` with the same `title` and `add_to_existing: true` each time.
+     Otherwise save a new one.
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
+   - For another agent, or a later session, to carry on the work: a shared task
+     (`create_shared_task`, or `update_shared_task` with `handoff` on the one
+     you hold), with `decisions`, `constraints` and `next_steps` filled in.
+     The next agent finds it with `resume_work`.
    - If no destination was requested, leave the draft in chat and ask where it should go.
 3. Tell the user where it went: the note's title, or that it is in their
    Drop inbox.
 
-Both tools need write access. If the call is refused as read-only, show the
+These tools need write access. If the call is refused as read-only, show the
 handoff in the chat instead and tell the user they can grant write access by
 connecting Eavesy again.

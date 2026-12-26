@@ -8,8 +8,10 @@ import { CorrectionEditor } from '@/components/dictionary/correction-editor';
 
 import {
   ArrowUpRight,
+  BookOpen,
   AudioLines,
   Camera,
+  ChevronDown,
   Clapperboard,
   ClipboardList,
   Copy,
@@ -24,6 +26,7 @@ import {
   MousePointerClick,
   Pause, Pin, Star,
   Pencil,
+  PenLine,
   Play,
   ScanText,
   Search,
@@ -33,7 +36,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   captureMediaUrl, markRecording, saveNoteEdit,
@@ -66,8 +69,10 @@ import {
   askLabel,
   briefCounts,
   clock,
+  dayLabel,
   FILTERS,
   filterOf,
+  filterShowing,
   groupByDay,
   highlightParts,
   historyView,
@@ -78,7 +83,9 @@ import {
   meetingTitle,
   noteTitle,
   plainTranscript,
-  searchFocusOpens,
+  SEARCH_SCOPE,
+  searchStatus,
+  updatedLabel,
   timeOfDay,
   type HistoryFilter,
   type MeetingBrief,
@@ -87,6 +94,7 @@ import { wordsOverFiles } from './pasted-note';
 import { FN } from './shortcut-keys';
 import type { Flash, RunTask } from './types';
 import { Bubble, Button, Chip, IconButton, Kbd, Mascot, Menu } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 /** Attach a capture to the next question (or take it off): `load` reads its whole text. */
 export type AskAbout = (id: string, load: () => Promise<AskCapture>) => void;
@@ -431,6 +439,8 @@ const CaptureRow = memo(function CaptureRow({
   onAskAbout,
   flags = NO_FLAGS,
   onResolveFlags,
+  menuAsked = false,
+  onMenuShown,
 }: {
   rec: Recording;
   player: Playback;
@@ -450,8 +460,18 @@ const CaptureRow = memo(function CaptureRow({
   /** What agents flagged in it over MCP and the user hasn't dealt with. */
   flags?: readonly AgentFeedback[];
   onResolveFlags?: ResolveFlags;
+  /** ⌘K asks for this row's actions, once: `onMenuShown` ends the ask, or the menu would come back whenever the row does. */
+  menuAsked?: boolean;
+  onMenuShown?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuReturn = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menuAsked) return;
+    menuReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setMenuOpen(true);
+    onMenuShown?.();
+  }, [menuAsked, onMenuShown]);
   const [editing, setEditing] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
@@ -588,62 +608,82 @@ const CaptureRow = memo(function CaptureRow({
   else if (spoken) body = <div className="ev-body" data-muted="true">Didn’t hear any words in this one. The audio is still saved.</div>;
   else body = <div className="ev-body" data-muted="true">Saved on this Mac.</div>;
 
-  const actionControls = (
+  const mediaTitle = rec.title && rec.title.trim() && rec.title.trim() !== kind.label ? rec.title.trim() : null;
+  // What this row's controls are about, so each one is told apart by name and not only by where it sits.
+  const subject = (image ? mediaTitle : track.title === kind.label ? null : track.title) ?? timeOfDay(rec.startedAt);
+  const read = () => { onSelect?.(rec.id); toggleSelf(true); };
+  const askAbout = () => onAskAbout?.(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }));
+  const askable = !!onAskAbout && !!text;
+  const askAction = attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this';
+  const copyOff = translation.busy || rewrite.busy || (!image && !video && !text);
+
+  // Shortcuts to the menu's first actions, shown over the row's line while it is in use.
+  const quickActions = (
     <div className="ev-actions-inline">
       {changed && <IconButton size={24} label="Paste this version at cursor" icon={ClipboardPaste} disabled={translation.busy || rewrite.busy} onClick={() => runTask(() => pasteToFrontmost(shownText, false), 'Couldn’t paste that')} />}
-      {onAskAbout && text && (
-        <IconButton
-          size={24}
-          label={attached ? 'Don’t ask Eavesy about this' : 'Ask Eavesy about this'}
-          icon={MessageCircleQuestion}
-          pressed={attached}
-          onClick={() => onAskAbout(rec.id, async () => ({ id: rec.id, label: askLabel(rec, Date.now()), text: await fullText() }))}
-        />
-      )}
-      {canOpen && <IconButton size={24} label="Open meeting" icon={ArrowUpRight} onClick={open} />}
-      <IconButton size={24} label={copyLabel} icon={Copy} disabled={translation.busy || rewrite.busy || (!image && !video && !text)} onClick={copy} />
-      {rewritable && <Button size="sm" variant="ghost" className="ev-rewrite-btn" aria-pressed={trayOpen} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
-      <Menu
-        align="end"
-        open={menuOpen}
-        onOpenChange={setMenuOpen}
-        trigger={<IconButton ref={moreButton} size={24} label="More" icon={MoreHorizontal} />}
-        items={[
-          { label: rec.favorite ? 'Remove from favorites' : 'Add to favorites', icon: Star,
-            onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
-          { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
-            onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
-          ...(text && !changed && editable
-            ? [{ label: written ? 'Edit note' : 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
-            : []),
-          ...(playable
-            ? [{
-                label: playing ? 'Pause' : 'Play audio',
-                icon: playing ? Pause : Play,
-                onSelect: () => void player.toggle(track),
-              }]
-            : []),
-          ...(brief && current.summary
-            ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
-                await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
-                flash('Copied');
-              }, 'Couldn’t copy that') }]
-            : []),
-          { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
-          'separator',
-          {
-            label: 'Move to Trash',
-            icon: Trash2,
-            tone: 'warn',
-            onSelect: () => runTask(async () => {
-              await deleteCapture(rec.id);
-              if (player.snapshot()?.id === rec.id) player.close();
-              flash('Moved to Trash');
-            }, 'Couldn’t delete that'),
-          },
-        ]}
-      />
+      {askable && <IconButton size={24} aria-label={`${askAction}: ${subject}`} label={askAction} icon={MessageCircleQuestion} pressed={attached} onClick={askAbout} />}
+      {readable && <IconButton size={24} aria-label={`Open: ${subject}`} label="Open" icon={BookOpen} onClick={read} />}
+      {canOpen && <IconButton size={24} aria-label={`Open meeting: ${subject}`} label="Open meeting" icon={ArrowUpRight} onClick={open} />}
+      <IconButton size={24} aria-label={`${copyLabel}: ${subject}`} label={copyLabel} icon={Copy} disabled={copyOff} onClick={copy} />
+      {rewritable && <Button size="sm" variant="ghost" className="ev-rewrite-btn" aria-pressed={trayOpen} aria-label={`Rewrite: ${subject}`} title="Change the tone, shape it for an AI, or translate" onClick={toggleTray}>Rewrite</Button>}
     </div>
+  );
+  // Always in view, with every action in it: nothing here is only for a pointer that happens to hover.
+  const moreMenu = (
+    <Menu
+      align="end"
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      returnFocus={menuReturn}
+      trigger={<IconButton ref={moreButton} size={24} className="ev-rh-more" aria-label={`Actions: ${subject}`} label="Actions (⌘K on the picked capture)" icon={MoreHorizontal} />}
+      items={[
+        ...(readable ? [{ label: 'Open', icon: BookOpen, onSelect: read }] : []),
+        ...(canOpen ? [{ label: 'Open meeting', icon: ArrowUpRight, onSelect: open }] : []),
+        { label: copyLabel, icon: Copy, disabled: copyOff, onSelect: copy },
+        ...(askable ? [{ label: askAction, icon: MessageCircleQuestion, onSelect: askAbout }] : []),
+        ...(rewritable ? [{ label: trayOpen ? 'Close rewrite' : 'Rewrite', icon: PenLine, onSelect: toggleTray }] : []),
+        'separator',
+        { label: rec.favorite ? 'Remove from favorites' : 'Add to favorites', icon: Star,
+          onSelect: () => runTask(() => markRecording(rec.id, 'favorite', !rec.favorite), 'Couldn’t update favorites') },
+        { label: rec.pinned ? 'Unpin' : 'Pin to top', icon: Pin,
+          onSelect: () => runTask(() => markRecording(rec.id, 'pinned', !rec.pinned), 'Couldn’t update pin') },
+        ...(text && !changed && editable
+          ? [{ label: written ? 'Edit note' : 'Edit transcript', icon: Pencil, onSelect: () => setEditing(true) }]
+          : []),
+        ...(playable
+          ? [{
+              label: playing ? 'Pause' : 'Play audio',
+              icon: playing ? Pause : Play,
+              onSelect: () => void player.toggle(track),
+            }]
+          : []),
+        ...(brief && current.summary
+          ? [{ label: 'Copy summary', icon: Copy, onSelect: () => runTask(async () => {
+              await copyText((await loadRecordingDetails(rec)).summary?.trim() || current.summary?.trim() || '');
+              flash('Copied');
+            }, 'Couldn’t copy that') }]
+          : []),
+        { label: 'Show in Finder', icon: FolderOpen, onSelect: () => runTask(() => revealInFinder(rec.id)) },
+        'separator',
+        {
+          label: 'Move to Trash',
+          icon: Trash2,
+          tone: 'warn',
+          onSelect: () => runTask(async () => {
+            await deleteCapture(rec.id);
+            if (player.snapshot()?.id === rec.id) player.close();
+            flash('Moved to Trash');
+          }, 'Couldn’t delete that'),
+        },
+      ]}
+    />
+  );
+  const rowEnd = (
+    <span className="ev-rh-end">
+      {quickActions}
+      <span className="ev-rh-time" title={rec.updatedAt ? `Made ${dayLabel(rec.startedAt, Date.now())} ${timeOfDay(rec.startedAt)}` : undefined}>{updatedLabel(rec, Date.now()) ?? timeOfDay(rec.startedAt)}</span>
+      {moreMenu}
+    </span>
   );
 
   const onCardClick = (e: React.MouseEvent<HTMLElement>) => {
@@ -661,8 +701,6 @@ const CaptureRow = memo(function CaptureRow({
     }
   };
 
-  const mediaTitle = rec.title && rec.title.trim() && rec.title.trim() !== kind.label ? rec.title.trim() : null;
-
   return (
     <article
       className="ev-row"
@@ -672,7 +710,8 @@ const CaptureRow = memo(function CaptureRow({
       data-selected={selected || undefined}
       data-media={image ? 'image' : undefined}
       data-kind={filterOf(rec)}
-      aria-label={`${kind.label}, ${timeOfDay(rec.startedAt)}`}
+      aria-label={[kind.label, subject === timeOfDay(rec.startedAt) ? null : subject, timeOfDay(rec.startedAt)].filter(Boolean).join(', ')}
+      aria-current={selected || undefined}
       onClick={onCardClick}
     >
       {image ? (
@@ -685,10 +724,7 @@ const CaptureRow = memo(function CaptureRow({
               {rec.pinned && <Pin size={12} aria-label="Pinned" />}
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
               {rec.device && <span className="ev-rh-device" title={`Captured on ${rec.device}`}>· {rec.device}</span>}
-              <span className="ev-rh-end">
-                <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
-                {actionControls}
-              </span>
+              {rowEnd}
             </header>
             <div className="ev-row-media-title" dir="auto">{mediaTitle ?? 'Screen capture'}</div>
           </div>
@@ -702,16 +738,14 @@ const CaptureRow = memo(function CaptureRow({
               {rec.favorite && <Star size={12} fill="currentColor" aria-label="Favorite" />}
             {timed && <span>· {clock(rec.durationSec)}</span>}
             {rec.device && <span className="ev-rh-device" title={`Recorded on ${rec.device}`}>· {rec.device}</span>}
+            {rec.savedBy && <span className="ev-rh-device" title={`Saved by ${rec.savedBy}`}>· Saved by {rec.savedBy}</span>}
             {rec.unsynced && <span className="ev-rh-unsynced" title={UNSYNCED_HINT}>· Not synced<span className="ev-visually-hidden">. {UNSYNCED_HINT}</span></span>}
-            <span className="ev-rh-end">
-              <span className="ev-rh-time">{timeOfDay(rec.startedAt)}</span>
-              {actionControls}
-            </span>
+            {rowEnd}
           </header>
           {title && (
             <h3 className="ev-row-title" dir="auto">
-              {canOpen
-                ? <button type="button" title="Open this meeting" onClick={open}><Highlighted text={title} query={query} /></button>
+              {canOpen || readable
+                ? <button type="button" title={canOpen ? 'Open this meeting' : 'Open to read'} onClick={canOpen ? open : read}><Highlighted text={title} query={query} /></button>
                 : <Highlighted text={title} query={query} />}
             </h3>
           )}
@@ -789,7 +823,6 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
         <span className="ev-rh-kind">{prompt.name}</span>
         <span>· /{prompt.slug}</span>
         <span className="ev-rh-end">
-          {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
           <div className="ev-actions-inline">
             <IconButton size={24} label="Paste at cursor" icon={ClipboardPaste} onClick={onPaste} />
             <IconButton size={24} label="Copy text" icon={Copy} onClick={() => runTask(async () => {
@@ -797,6 +830,7 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
               flash('Copied');
             }, 'Couldn’t copy that')} />
           </div>
+          {first && <span className="ev-rh-time"><Kbd keys="↩" /></span>}
         </span>
       </header>
       <Body text={fillPrompt(prompt.body)} query={promptsOnly(query) ? query.trim().slice(1) : query} />
@@ -804,6 +838,9 @@ function PromptRow({ prompt, query, first, onPaste, flash, runTask }: {
   );
 }
 
+/** The row an arrow lands on: from none (-1), the first going down and the last going up. */
+const stepRow = (at: number, delta: 1 | -1, count: number) =>
+  at === -1 ? (delta > 0 ? 0 : count - 1) : Math.max(0, Math.min(count - 1, at + delta));
 const NO_ROWS: Recording[] = [];
 /** Kept outside the library, one click away from it. */
 const PLACES: { view: 'screenshots' | 'clipboard' | 'downloads'; label: string; title: string; icon: LucideIcon }[] = [
@@ -811,23 +848,9 @@ const PLACES: { view: 'screenshots' | 'clipboard' | 'downloads'; label: string; 
   { view: 'clipboard', label: 'Clipboard', title: 'Clipboard history', icon: ClipboardList },
   { view: 'downloads', label: 'Downloads', title: 'Recent downloads', icon: FolderDown },
 ];
-const quietFocus = new WeakSet<EventTarget>();
-const askedFocus = new WeakSet<EventTarget>();
-function focusMarked(input: HTMLInputElement, marks: WeakSet<EventTarget>) {
-  marks.add(input);
-  try {
-    input.focus({ preventScroll: true });
-  } finally {
-    marks.delete(input);
-  }
-}
-/** Focuses search so typing lands there, without opening the field until something is typed. */
-export function focusSearchQuietly(input: HTMLInputElement) {
-  focusMarked(input, quietFocus);
-}
-/** Opens search and focuses it ("/"). */
+/** Focuses search so typing lands there. It never picks a capture: only the arrows do. */
 export function focusSearch(input: HTMLInputElement) {
-  focusMarked(input, askedFocus);
+  input.focus({ preventScroll: true });
 }
 const NO_COUNTS: Record<HistoryFilter, number> = { all: 0, voice: 0, meetings: 0, screens: 0, notes: 0 };
 
@@ -866,10 +889,10 @@ export const CaptureHistory = memo(function CaptureHistory({
   refreshRevision: number;
   /** Bumped each time the panel opens: search and filter start fresh. */
   openKey: number;
-  /** An explicit search query routed from the floating command bar. */
-  searchRequest?: { query: string; nonce: number } | null;
-  /** A finished capture to show: "Open" on its result. */
-  captureRequest?: { id: string; nonce: number } | null;
+  /** What a menu or another window asked the library to show: a search, a kind, or everything. */
+  searchRequest?: { query: string; filter: HistoryFilter; nonce: number } | null;
+  /** A capture to show: "Open" on its result opens it; one just saved here (`kind`, when known) is only selected. */
+  captureRequest?: { id: string; nonce: number; open: boolean; kind: 'notes' | null } | null;
   /** It is on screen, or the user moved on: asking again takes a new request. */
   onCaptureShown: () => void;
   /** Files or images were pasted into the search: they are saved at once. */
@@ -896,6 +919,7 @@ export const CaptureHistory = memo(function CaptureHistory({
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [player] = useState(() => new Playback(captureMediaUrl));
   useEffect(() => player.close, [player]);
   const [filter, setFilter] = useState<HistoryFilter | 'favorites'>('all');
@@ -929,18 +953,19 @@ export const CaptureHistory = memo(function CaptureHistory({
     setQuery('');
     setFilter('all');
   }, [openKey]);
-  // Explicit search routed from the floating command bar overrides the fresh-open clear.
+  // Asked for by a menu or another window, so it overrides the fresh-open clear.
   useEffect(() => {
     if (!searchRequest) return;
     setQuery(searchRequest.query);
-    setFilter('all');
+    setFilter(searchRequest.filter);
+    setSelectedId(null);
     requestAnimationFrame(() => { if (searchRef.current) focusSearch(searchRef.current); });
   }, [searchRequest, searchRef]);
 
   useEffect(() => {
     if (!captureRequest) return;
     setQuery('');
-    setFilter('all');
+    setFilter((current) => filterShowing(current, captureRequest.kind));
   }, [captureRequest]);
 
   // A search starting with "/" looks only for saved prompts, and only then does Return paste
@@ -978,10 +1003,11 @@ export const CaptureHistory = memo(function CaptureHistory({
     return [{ label: 'Pinned', items: pinned }, ...groupByDay(visible.filter(row => !row.pinned), now)];
   }, [visible, now, filter, query]);
 
+  const openPlace = (place: (typeof PLACES)[number]) => runTask(() => showClipboard(place.view), `Couldn’t open ${place.label.toLowerCase()}`);
+
   const view = historyView(history.page, history.error, hasLive);
   const typed = query.trim() !== '';
   const searching = typed || filter !== 'all';
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     setSelectedId(null);
@@ -989,10 +1015,10 @@ export const CaptureHistory = memo(function CaptureHistory({
   }, [openKey]);
   // The capture "Open" asked for, once its row is here: it can land a moment after the panel.
   useEffect(() => {
-    if (!captureRequest || query || filter !== 'all') return;
+    if (!captureRequest || query || filter !== filterShowing(filter, captureRequest.kind)) return;
     if (!visible.some((rec) => rec.id === captureRequest.id)) return;
     setSelectedId(captureRequest.id);
-    setExpandedIds(new Set([captureRequest.id]));
+    if (captureRequest.open) setExpandedIds(new Set([captureRequest.id]));
     requestAnimationFrame(() => {
       scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(captureRequest.id)}"]`)?.scrollIntoView({ block: 'nearest' });
     });
@@ -1007,19 +1033,21 @@ export const CaptureHistory = memo(function CaptureHistory({
       return copy;
     });
   }, []);
+  const pick = useCallback((id: string) => {
+    setSelectedId(id);
+    const rowEl = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(id)}"]`);
+    if (rowEl instanceof HTMLElement) rowEl.scrollIntoView({ block: 'nearest' });
+  }, [scrollRef]);
+  /** The row the arrows picked, while it is one of the rows that answer the search in use. */
+  const pickedRow = history.settled && selectedId ? visible.find((rec) => rec.id === selectedId) : undefined;
+  const picked = pickedRow?.id ?? null;
   const moveSelection = useCallback((delta: 1 | -1) => {
     if (!visible.length) return;
-    const currentIdx = selectedId ? visible.findIndex((r) => r.id === selectedId) : -1;
-    const nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : visible.length - 1) : Math.max(0, Math.min(visible.length - 1, currentIdx + delta));
-    const nextRec = visible[nextIdx];
-    if (!nextRec) return;
-    setSelectedId(nextRec.id);
-    const rowEl = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(nextRec.id)}"]`);
-    if (rowEl instanceof HTMLElement) rowEl.scrollIntoView({ block: 'nearest' });
-  }, [visible, selectedId, scrollRef]);
-  const activateSelected = useCallback(() => {
-    if (!selectedId) return;
-    const rec = visible.find((r) => r.id === selectedId);
+    const nextRec = visible[stepRow(picked ? visible.findIndex((r) => r.id === picked) : -1, delta, visible.length)];
+    if (nextRec) pick(nextRec.id);
+  }, [visible, picked, pick]);
+  const activate = useCallback((id: string) => {
+    const rec = visible.find((r) => r.id === id);
     if (!rec) return;
     if (rec.source === 'screenshot' || rec.source === 'image') {
       const thumb = scrollRef.current?.querySelector(`[data-capture-id="${CSS.escape(rec.id)}"] .ev-thumb[data-kind="image"]`);
@@ -1027,7 +1055,54 @@ export const CaptureHistory = memo(function CaptureHistory({
       return;
     }
     toggleExpandRow(rec.id, !expandedIds.has(rec.id));
-  }, [selectedId, visible, scrollRef, expandedIds, toggleExpandRow]);
+  }, [visible, scrollRef, expandedIds, toggleExpandRow]);
+
+  // Arrows and Return act on the rows that answer the search and filter in use. Pressed before
+  // those rows are here, they wait for them, so they never land on a row from the list before.
+  const queued = useRef<{ arrows: (1 | -1)[]; open: boolean }>({ arrows: [], open: false });
+  const forget = useCallback(() => { queued.current = { arrows: [], open: false }; }, []);
+  useEffect(forget, [query, filter, openKey, forget]);
+  // Another search or filter is another list: it starts at its top.
+  useLayoutEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [query, filter, scrollRef]);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const menuShown = useCallback(() => setMenuFor(null), []);
+  /** ⌘K: the picked capture's actions, without tabbing to its ⋯ button. */
+  const onActionsKey = useCallback((e: ReactKeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k' || !picked) return;
+    e.preventDefault();
+    setMenuFor(picked);
+  }, [picked]);
+  const searchNow = history.searchNow;
+  const onArrow = useCallback((delta: 1 | -1) => {
+    if (history.settled) { moveSelection(delta); return; }
+    queued.current.arrows.push(delta);
+    searchNow();
+  }, [history.settled, moveSelection, searchNow]);
+  const onReturn = useCallback(() => {
+    if (picked) activate(picked);
+    else if (!history.settled) {
+      if (queued.current.arrows.length) queued.current.open = true;
+      searchNow();
+    }
+  }, [picked, activate, history.settled, searchNow]);
+  // Before the rows are painted, so a Return right after them already finds the pick made.
+  useLayoutEffect(() => {
+    if (history.failed) { forget(); return; }
+    if (!history.settled) return;
+    // A pick or an open capture that is not in these rows is let go, or it would come back by itself.
+    setSelectedId((id) => (id && !visible.some((rec) => rec.id === id) ? null : id));
+    setExpandedIds((ids) => {
+      const kept = [...ids].filter((id) => visible.some((rec) => rec.id === id));
+      return kept.length === ids.size ? ids : new Set(kept);
+    });
+    const { arrows, open } = queued.current;
+    if (!arrows.length) return;
+    forget();
+    const rec = visible[arrows.reduce<number>((at, delta) => stepRow(at, delta, visible.length), -1)];
+    if (!rec) return;
+    pick(rec.id);
+    if (open) activate(rec.id);
+  }, [history.settled, history.failed, visible, activate, pick, forget]);
 
   return (
     <>
@@ -1039,24 +1114,21 @@ export const CaptureHistory = memo(function CaptureHistory({
       )}
       {view !== 'empty' && (
         <div className="ev-search-wrap">
+          <div className="ev-search-row">
           <label
             className="ev-search-bar"
             data-active={typed}
-            onFocus={(e) => {
-              if (searchFocusOpens({ asked: askedFocus.has(e.target), quiet: quietFocus.has(e.target), fromElement: e.relatedTarget !== null })) {
-                setSelectedId((prev) => prev ?? visible[0]?.id ?? null);
-              }
-            }}
-            title={prompts?.length ? 'Search captures (/), or start with / for prompts' : 'Search captures (/)'}
+            title={prompts?.length ? `${SEARCH_SCOPE[filter]} (/), or start with / for prompts` : `${SEARCH_SCOPE[filter]} (/)`}
           >
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
+              {...AS_TYPED}
               ref={searchRef}
               type="search"
               value={query}
-              placeholder="Search your library"
-              aria-label="Search captures"
-              onChange={(e) => { setQuery(e.target.value); onCaptureShown(); }}
+              placeholder={SEARCH_SCOPE[filter]}
+              aria-label={SEARCH_SCOPE[filter]}
+              onChange={(e) => { setQuery(e.target.value); setSelectedId(null); onCaptureShown(); }}
               onPaste={(e) => {
                 const text = e.clipboardData.getData('text/plain');
                 if (!wordsOverFiles(text, e.clipboardData.files) && onPasteFiles && e.clipboardData.files.length) {
@@ -1065,18 +1137,20 @@ export const CaptureHistory = memo(function CaptureHistory({
                 }
               }}
               onKeyDown={(e) => {
+                onActionsKey(e);
                 if (e.key === 'Enter' && onlyPrompts && promptHits[0] && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!e.repeat) pastePrompt(promptHits[0]);
-                } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && visible.length) {
+                } else if (e.key === 'ArrowDown' && !e.nativeEvent.isComposing && !onlyPrompts) {
                   e.preventDefault();
-                  moveSelection(1);
-                } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && visible.length) {
+                  onArrow(1);
+                } else if (e.key === 'ArrowUp' && !e.nativeEvent.isComposing && !onlyPrompts) {
                   e.preventDefault();
-                  moveSelection(-1);
-                } else if (e.key === 'Enter' && !onlyPrompts && selectedId && !e.nativeEvent.isComposing) {
+                  onArrow(-1);
+                } else if (e.key === 'Enter' && !onlyPrompts && !e.nativeEvent.isComposing) {
+                  // Opens only what the arrows picked. Otherwise Return means "search", and says so.
                   e.preventDefault();
-                  activateSelected();
+                  onReturn();
                 } else if (e.key === 'Escape' && query) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1098,8 +1172,37 @@ export const CaptureHistory = memo(function CaptureHistory({
               <Kbd keys="/" className="ev-search-hint" />
             )}
           </label>
-          <div className="ev-filters" role="group" aria-label="Show">
-            <IconButton label="Favorites" size={24} icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
+          {/* The other places things are kept: each opens in its own window. Named in full with
+              room for it, and behind one named button without: never as bare icons. */}
+          <span className="ev-places" role="group" aria-label="Other places on this computer">
+            {PLACES.map((place) => (
+              <button key={place.view} type="button" className="ev-place" title={place.title} onClick={() => openPlace(place)}>
+                <place.icon size={15} strokeWidth={1.75} aria-hidden />
+                {place.label}
+              </button>
+            ))}
+          </span>
+          <span className="ev-places-menu">
+            <Menu
+              align="end"
+              trigger={<button type="button" className="ev-place" title="Screenshots, clipboard and downloads">More <ChevronDown size={13} strokeWidth={2} aria-hidden /></button>}
+              items={PLACES.map((place) => ({ label: place.label, icon: place.icon, onSelect: () => openPlace(place) }))}
+            />
+          </span>
+          </div>
+          <div
+            className="ev-filters"
+            role="group"
+            aria-label="Show"
+            // Down goes from the filter just chosen into what it shows, so Enter then opens a capture.
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' || onlyPrompts) return;
+              e.preventDefault();
+              scrollRef.current?.focus({ preventScroll: true });
+              onArrow(1);
+            }}
+          >
+            <IconButton label="Favorites" icon={Star} filled={filter === 'favorites'} pressed={filter === 'favorites'}
               onClick={() => { setFilter(filter === 'favorites' ? 'all' : 'favorites'); onCaptureShown(); }} />
             {FILTERS.map((f) => (
               <Chip
@@ -1107,25 +1210,24 @@ export const CaptureHistory = memo(function CaptureHistory({
                 data-all={f.value === 'all' || undefined}
                 data-kind={f.value === 'all' ? undefined : f.value}
                 selected={filter === f.value}
-                count={!onlyPrompts && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
+                // How many there are of each kind, not how many match, so not while searching.
+                count={!typed && (searching || counts[f.value] > 0) ? counts[f.value] : undefined}
                 onClick={() => { setFilter(filter === f.value ? 'all' : f.value); onCaptureShown(); }}
               >
                 {f.value !== 'all' && <span className="ev-kind-dot" aria-hidden />}
                 {f.label}
               </Chip>
             ))}
-            {/* The other places things are kept: each opens in its own window. */}
-            <span className="ev-places" role="group" aria-label="Open">
-              {PLACES.map((place) => (
-                <button key={place.view} type="button" className="ev-place" title={place.title} aria-label={place.label}
-                  onClick={() => runTask(() => showClipboard(place.view), `Couldn’t open ${place.label.toLowerCase()}`)}>
-                  <place.icon size={13} strokeWidth={1.75} aria-hidden />
-                  <span className="ev-place-label">{place.label}</span>
-                </button>
-              ))}
-            </span>
           </div>
         </div>
+      )}
+      {/* Above the list, not in it, so moving through the results never scrolls it away. */}
+      {typed && !onlyPrompts && !history.failed && (
+        <p className="ev-search-status" role="status">
+          <span>{searchStatus({ query, searching: !history.settled, count: visible.length, more: history.page?.nextOffset != null })}</span>
+          {history.settled && visible.length > 0 && !picked && <span className="ev-search-how"><Kbd keys="↓" /> to pick one</span>}
+          {pickedRow && <span className="ev-search-how"><Kbd keys="↩" /> to open<span className="sr-only"> {pickedRow.title || kindLabel(pickedRow)}</span></span>}
+        </p>
       )}
       <MiniPlayer player={player} />
       {view === 'empty' ? (
@@ -1142,12 +1244,16 @@ export const CaptureHistory = memo(function CaptureHistory({
           data-capture-history
           className="ev-scroll"
           tabIndex={-1}
-          aria-busy={view === 'loading' || undefined}
+          aria-busy={view === 'loading' || history.loading || undefined}
+          data-searching={(typed && !onlyPrompts && !history.settled) || undefined}
           onKeyDown={(e) => {
-            if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"]')) return;
-            if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
-            else if (e.key === 'Enter' && selectedId) { e.preventDefault(); activateSelected(); }
+            // A ⋯ button that has the keyboard opens its own menu with ↓: the pick must not move under it.
+            if (e.defaultPrevented) return;
+            if ((e.target as HTMLElement | null)?.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
+            onActionsKey(e);
+            if (e.key === 'ArrowDown') { e.preventDefault(); onArrow(1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); onArrow(-1); }
+            else if (e.key === 'Enter' && !(e.target as HTMLElement | null)?.closest('button, a, summary')) { e.preventDefault(); onReturn(); }
           }}
         >
           {promptHits.length > 0 && (
@@ -1172,13 +1278,15 @@ export const CaptureHistory = memo(function CaptureHistory({
                     flash={flash}
                     runTask={runTask}
                     attached={attachedIds.has(rec.id)}
-                    selected={selectedId === rec.id}
+                    selected={picked === rec.id}
                     onSelect={selectRow}
                     expanded={expandedIds.has(rec.id)}
                     onToggleExpand={toggleExpandRow}
                     onAskAbout={onAskAbout}
                     flags={flagsById.get(rec.id)}
                     onResolveFlags={resolveFlags}
+                    menuAsked={menuFor === rec.id}
+                    onMenuShown={menuShown}
                   />
                 </div>
               ))}
@@ -1202,9 +1310,9 @@ export const CaptureHistory = memo(function CaptureHistory({
               </p>
             )
           )}
-          {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && !history.loading && (
+          {!onlyPrompts && searching && visible.length === 0 && promptHits.length === 0 && history.settled && (
             <p className="ev-empty-search">
-              {query.trim() ? `No captures match “${query.trim()}”.` : filter === 'favorites' ? 'Choose Add to favorites from a recording’s More menu.' : 'Nothing here yet.'}
+              {query.trim() ? 'Try fewer or different words.' : filter === 'favorites' ? 'Choose Add to favorites from a capture’s ⋯ menu.' : 'Nothing here yet.'}
             </p>
           )}
         </div>
