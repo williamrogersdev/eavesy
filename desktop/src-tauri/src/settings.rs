@@ -238,6 +238,10 @@ pub struct Settings {
     /// unless turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_messages: Option<bool>,
+    /// Agents on your Eavesy connection can reach this Mac from the cloud
+    /// (mac_link.rs; off unless turned on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_access: Option<bool>,
     /// Eavesy also says when a Claude Code session finishes without needing
     /// you; otherwise it only shows on the card (off unless turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -314,6 +318,10 @@ impl Settings {
 
     pub fn agent_messages(&self) -> bool {
         self.agent_messages.unwrap_or(false)
+    }
+
+    pub fn cloud_access(&self) -> bool {
+        self.cloud_access.unwrap_or(false)
     }
 
     pub fn agent_speak_finished(&self) -> bool {
@@ -515,6 +523,7 @@ impl Default for Settings {
             agent_codex: None,
             agent_hold_secs: None,
             agent_messages: None,
+            cloud_access: None,
             agent_speak_finished: None,
             assistant_style: None,
             assistant_voice: None,

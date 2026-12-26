@@ -23,6 +23,7 @@ import {
   setAgentCodex,
   setAgentVoice,
   setAgentMessages,
+  setCloudAccess,
   setAgentSpeakFinished,
   copyText,
   setHudLook,
@@ -501,6 +502,17 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
       .then(() => setSettings((current) => current ? { ...current, agent_messages: next } : current))
       .catch((error: unknown) => setMessagesNote(errMsg(error, 'Couldn’t change that setting.')))
       .finally(() => setMessagesBusy(false));
+  };
+  const cloudAccess = settings?.cloud_access ?? false;
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudNote, setCloudNote] = useState<string | null>(null);
+  const toggleCloudAccess = (next: boolean) => {
+    setCloudBusy(true);
+    setCloudNote(null);
+    void setCloudAccess(next)
+      .then(() => setSettings((current) => current ? { ...current, cloud_access: next } : current))
+      .catch((error: unknown) => setCloudNote(errMsg(error, 'Couldn’t change that setting.')))
+      .finally(() => setCloudBusy(false));
   };
   const copyInstructions = () => {
     void copyText(AGENT_INSTRUCTIONS)
@@ -1058,6 +1070,16 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                     <li>Your answer goes back only to the app that asked, as text. It never approves anything.</li>
                   </ul>
                 </details>
+              </Section>
+              <Section title="Cloud access">
+                <Switch
+                  checked={cloudAccess}
+                  onCheckedChange={toggleCloudAccess}
+                  disabled={!settings || !account || cloudBusy}
+                  label="Let cloud agents reach this computer"
+                  hint={account ? 'A Claude project you’ve connected can check that this computer is awake. It can’t see or use anything here.' : 'Sign in first: requests come through your Eavesy account.'}
+                />
+                {cloudNote && <p role="status" className="ev-set-hint mt-2">{cloudNote}</p>}
               </Section>
               </>
             )}

@@ -40,7 +40,7 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
         const expired=c.expiresAt !== null && c.expiresAt <= Date.now();
         return <div key={c.id} className="border-t border-ev-line pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div><strong>{c.name}</strong><p className="text-xs text-ev-ink-2">{expired?'Expired':c.workspaceOnly?'Cloud workspace only':c.canWrite?'Read and write':'Read only'} · Added {new Date(c.createdAt).toLocaleDateString()} · {c.id.slice(-6)}</p></div>
+            <div><strong>{c.name}</strong><p className="text-xs text-ev-ink-2">{expired?'Expired':c.workspaceOnly?'Cloud workspace only':c.canWrite?'Read and write':'Read only'}{c.canReachMac?', can reach your Mac':''} · Added {new Date(c.createdAt).toLocaleDateString()} · {c.id.slice(-6)}</p></div>
             {!expired && !c.workspaceOnly && <select aria-label={'Memory for '+c.name+' '+c.id.slice(-6)} disabled={busy} className={appInput+' max-w-full sm:w-auto'} value={c.mode === 'remember' && !c.canWrite ? 'recall' : c.mode ?? 'manual'} onChange={e=>void change(c.id,e.target.value)}>
               <option value="manual">Only when asked</option><option value="recall">Recall automatically</option>
               {c.canWrite && <option value="remember">Recall and remember</option>}

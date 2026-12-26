@@ -51,6 +51,8 @@ export interface McpToken {
   expiresAt: number | null;
   canWrite: boolean;
   workspaceOnly?: boolean;
+  /** It may reach the user's Mac, when cloud access is on there. */
+  canReachMac?: boolean;
   mode?: 'manual' | 'recall' | 'remember';
   activity?: {tool:string; at:number; ok:boolean}[];
   usesLegacyUrl: boolean;
@@ -82,6 +84,7 @@ export function parseMcpTokens(value: unknown): McpToken[] {
       lastUsedAt: nullableNumber(item.lastUsedAt),
       expiresAt: nullableNumber(item.expiresAt),
       ...(Array.isArray(item.scopes) && item.scopes.includes('workspace') ? { workspaceOnly: true } : {}),
+      ...(Array.isArray(item.scopes) && item.scopes.includes('mac') ? { canReachMac: true } : {}),
       canWrite: Array.isArray(item.scopes) && item.scopes.includes('write'),
       usesLegacyUrl: item.usesLegacyUrl === true,
     }];

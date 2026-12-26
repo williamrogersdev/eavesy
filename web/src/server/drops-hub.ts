@@ -156,6 +156,15 @@ export async function publishSync(userId: string, fromDevice: string | null | un
   }
 }
 
+/** Tells the user's Mac apps that a cloud agent asked for something. It says nothing about what. */
+export async function wakeMacs(userId: string): Promise<void> {
+  try {
+    await hub(userId).notifyDevices(JSON.stringify({ type: 'mac' }), null);
+  } catch (error) {
+    reportError('mac wake-up failed', error, { userId });
+  }
+}
+
 export type HubEvent =
   | { type: 'drop'; drop: unknown; origin: string | null }
   | { type: 'delete'; id: string; origin: string | null };

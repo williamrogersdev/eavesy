@@ -6,6 +6,10 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+### Added
+
+- A Claude project or another cloud agent can check whether your Mac is awake, once you allow it for that connection and turn on cloud access in Settings → Agent sessions. It can't see or use anything there
+
 ## [0.27.0] - 2026-12-25 - desktop
 
 After updating, restart Claude Code, Codex and any other agent connected to Eavesy. Until then, an agent that was already running may say that Workspace access is off.

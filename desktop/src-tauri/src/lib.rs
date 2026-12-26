@@ -49,6 +49,7 @@ mod downloads;
 mod cloud_pull;
 mod dictate;
 mod dictation;
+mod mac_link;
 mod machine;
 mod meeting_attachments;
 mod meeting_bar;
@@ -174,6 +175,7 @@ pub fn run() {
             agents::set_agent_hold,
             agents::remote::agents_answer,
             agents::remote::set_agent_messages,
+            mac_link::set_cloud_access,
             machine::machine_inventory,
             machine::machine_clean,
             machine::machine_worktree_details,
@@ -563,6 +565,7 @@ pub fn run() {
             tauri::async_runtime::spawn(live_transcript::run(handle.clone()));
             meeting_watch::start(&handle);
             tauri::async_runtime::spawn(live::run(handle.clone()));
+            tauri::async_runtime::spawn(mac_link::run(handle.clone()));
             let sync_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = sync::run(sync_handle).await {

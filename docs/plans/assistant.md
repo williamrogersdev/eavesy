@@ -610,6 +610,11 @@ in front of you, under one set of rules.
   | Browser extension | Nothing beyond what it has today | — |
   | Remote (cloud MCP via the Mac link) | A browser task in Eavesy's own browser, **signed-out profile only**, with a click per request; text results | Your apps, your signed-in browsers, secrets, process control, including by driving Activity Monitor or a terminal |
 
+  *Changed 2026-12-26:* William decided that Claude projects may ask to use
+  the signed-in Mac apps, with a yes on the Mac for every task and never a
+  standing one. Secrets and process control stay barred. The link itself is
+  built (`mac_check`); app tasks over it are not yet.
+
 - **N5. One queue.** Agent requests join the attention queue (A3) like
   everything else, so you see them in the pill and the thread, in order.
 

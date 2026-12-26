@@ -4,7 +4,8 @@
  * the MCP Worker uses this module directly.
  */
 
-export const MCP_SCOPES = ['read', 'write', 'workspace'] as const;
+/** `mac` lets a connection reach the user's Mac. It is asked for on its own and never comes with another scope. */
+export const MCP_SCOPES = ['read', 'write', 'workspace', 'mac'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 function isScope(value: unknown): value is McpScope {
