@@ -38,6 +38,7 @@ interface ConsentRequest {
   canWrite: boolean;
   canRead: boolean;
   canWorkspace: boolean;
+  canMac: boolean;
 }
 
 function returnsToText(returnsTo: ConsentRequest['returnsTo']): string {
@@ -83,6 +84,7 @@ function ConnectMcpPage() {
   const [request, setRequest] = useState<ConsentRequest | null>(null);
   const [mode, setMode] = useState('recall');
   const [access, setAccess] = useState<'read' | 'write' | 'workspace'>('read');
+  const [mac, setMac] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams(params).toString();
@@ -129,6 +131,7 @@ function ConnectMcpPage() {
         const scopes = Array.isArray(value.scopes) ? value.scopes : [];
         if (!scopes.includes('read') && !scopes.includes('workspace')) throw new Error('Unable to verify access.');
         setMode('recall');
+        setMac(false);
         setAccess(scopes.includes('read') ? 'read' : 'workspace');
         setRequest({
           clientName: optionalString(value.clientName) ?? 'An app',
@@ -137,6 +140,7 @@ function ConnectMcpPage() {
           canWrite: scopes.includes('write'),
           canRead: scopes.includes('read'),
           canWorkspace: scopes.includes('workspace') || scopes.includes('write'),
+          canMac: scopes.includes('mac'),
         });
       })
       .catch((cause: unknown) => {
@@ -147,6 +151,8 @@ function ConnectMcpPage() {
     };
   }, [authError, query, redirectToSignIn]);
 
+  const granted = access === 'workspace' ? ['workspace'] : [...(access === 'write' ? ['read', 'write'] : ['read']), ...(mac ? ['mac'] : [])];
+
   const decide = async (decision: 'approve' | 'deny') => {
     setBusy(true);
     setError(null);
@@ -154,7 +160,7 @@ function ConnectMcpPage() {
       const response = await fetchWithSessionRefresh('/api/oauth/authorize', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ params, decision, agentMode: mode, scopes: access === 'write' ? ['read', 'write'] : [access] }),
+        body: JSON.stringify({ params, decision, agentMode: mode, scopes: granted }),
       });
       if (response.status === 401) {
         redirectToSignIn();
@@ -251,6 +257,13 @@ function ConnectMcpPage() {
                     </select>
                     {mode === 'remember' && <span className="text-xs font-normal">Save confirmed decisions, preferences and handoffs as editable notes. Other agents with library access can read them.</span>}
                   </label>}
+                  {request.canMac && access !== 'workspace' && <label className="mt-3 flex items-start gap-3 text-sm font-medium">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mac} disabled={busy} onChange={event => setMac(event.target.checked)} />
+                    <span>
+                      Let it reach your Mac
+                      <span className="mt-0.5 block text-[13px] font-normal leading-snug text-ev-ink-2">Only while cloud access is on in Eavesy on that Mac.</span>
+                    </span>
+                  </label>}
                   <ul className="mt-2 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
                     {access === 'workspace' ? (
                       <Permission title="Your library stays private">
@@ -262,6 +275,9 @@ function ConnectMcpPage() {
                       </Permission>
                       {access === 'write' && <Permission title="Make changes">
                         Save notes, update tasks, rename and file recordings, and send text to your devices.
+                      </Permission>}
+                      {mac && <Permission title="Check whether your Mac is awake">
+                        It can’t see or use anything there.
                       </Permission>}
                     </>}
                     {access !== 'read' && <>

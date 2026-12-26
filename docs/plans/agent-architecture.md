@@ -211,6 +211,14 @@ test fails CI if either server's tool list or schemas drift from the spec.
 
 ### Mac link authentication
 
+> **Built 2026-12-26, more simply than below.** There is no `MacLink` Durable
+> Object: requests are rows in D1 (`mac_requests`), and the user's existing
+> `DropsHub` socket only tells the Mac to come and look. The Mac takes each
+> request over HTTPS with its device token, once. The connection needs the
+> `mac` scope, and the Mac needs cloud access on in Settings (off by default).
+> `mac_check` is the only operation so far. Code: `web/src/server/mac-requests.ts`,
+> `desktop/src-tauri/src/mac_link.rs`.
+
 The Mac link is the most exposed surface, so its rules are explicit:
 
 - **The Mac authenticates with its existing device token.** That's the token

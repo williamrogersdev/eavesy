@@ -341,6 +341,11 @@ export async function setAgentMessages(enabled: boolean): Promise<void> {
   await invoke('set_agent_messages', { enabled });
 }
 
+/** Lets agents on your Eavesy connection reach this computer from the cloud (`mac_check`). */
+export async function setCloudAccess(enabled: boolean): Promise<void> {
+  await invoke('set_cloud_access', { enabled });
+}
+
 /** Whether Eavesy also says sessions that finished without needing you (otherwise they only show on the card). */
 export async function setAgentSpeakFinished(enabled: boolean): Promise<void> {
   await invoke('set_agent_speak_finished', { enabled });
@@ -789,6 +794,11 @@ export async function talkToAssistant(): Promise<void> {
   await invoke('assistant_talk');
 }
 
+/** Opens the whole conversation in the panel. */
+export async function openConversation(): Promise<void> {
+  await invoke('assistant_open');
+}
+
 /** Says one of Eavesy's replies again. */
 export async function repeatAssistantReply(id: number): Promise<void> {
   await invoke('assistant_repeat', { id });
@@ -1110,6 +1120,8 @@ export interface Settings {
   agent_hold_secs?: number;
   /** Messages from agents on your Eavesy connection. Absent means off. */
   agent_messages?: boolean;
+  /** Agents on your Eavesy connection can reach this computer. Absent means off. */
+  cloud_access?: boolean;
   /** Also say sessions that finished without needing you. Absent means off. */
   agent_speak_finished?: boolean;
   /** Absent means the default style. */
@@ -1364,7 +1376,7 @@ export async function copyCaptureMedia(id: string): Promise<void> {
   await invoke('copy_capture_media', { id });
 }
 
-export interface CaptureStatus { phase: string; sessionId: string | null; mode?: string; startedAtMs?: number; }
+export interface CaptureStatus { phase: string; sessionId: string | null; mode?: string; startedAtMs?: number; /** Why it failed. */ message?: string | null; }
 export async function getCaptureStatus(): Promise<CaptureStatus | null> {
   if (!isDesktop()) return null;
   return invoke<CaptureStatus>('get_hud_state');
@@ -1739,9 +1751,15 @@ export async function hideSpotlight(): Promise<void> {
   await invoke('spotlight_hide');
 }
 
-/** What the search box opens with: text typed elsewhere, and `note` to put "Save as note" first. */
+/** Makes the search window as tall as Eavesy's answer needs, up to the height you gave it; null gives that height back. Also how Eavesy knows whether an answer shows here or on the pill. */
+export async function fitSpotlight(height: number | null): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_fit', { height });
+}
+
+/** What the search box opens with: text typed elsewhere, `note` to write a quick note, or `talk` once the mic is open for Eavesy. */
 export type VoicePrompt = { instruction: string; exclude: string };
-export interface SpotlightOpened { prompt?: VoicePrompt; query?: string | null; mode?: 'note' | null; wasVisible?: boolean }
+export interface SpotlightOpened { prompt?: VoicePrompt; query?: string | null; mode?: 'note' | 'talk' | null; wasVisible?: boolean }
 
 export async function showSpotlight(opened: SpotlightOpened = {}): Promise<void> {
   if (!isDesktop()) return;
@@ -1755,7 +1773,7 @@ export async function onSpotlightOpened(cb: (opened: SpotlightOpened) => void): 
     const p = event.payload as { query?: unknown; mode?: unknown; wasVisible?: unknown; prompt?: Partial<VoicePrompt> } | null;
     cb({
       query: typeof p?.query === 'string' ? p.query : null,
-      mode: p?.mode === 'note' ? 'note' : null,
+      mode: p?.mode === 'note' || p?.mode === 'talk' ? p.mode : null,
       prompt: typeof p?.prompt?.instruction === 'string' && typeof p.prompt.exclude === 'string'
         ? { instruction: p.prompt.instruction, exclude: p.prompt.exclude } : undefined,
       wasVisible: p?.wasVisible === true,

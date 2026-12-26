@@ -18,7 +18,7 @@ import { clock } from '../../../web/src/lib/ai/chapters';
 import { sha256Hex } from '../../../web/src/lib/sha256';
 import { embedTexts } from '../../../web/src/lib/ai/embed';
 import { createTextDrop, DropTooLargeError } from '../../../web/src/server/create-drop';
-import { publishSync } from '../../../web/src/server/drops-hub';
+import { publishSync, wakeMacs } from '../../../web/src/server/drops-hub';
 import * as capturesRepo from '../../../web/src/db/repo/captures';
 import * as projectsRepo from '../../../web/src/db/repo/projects';
 import { projectsNamedIn } from '../../../web/src/lib/projects';
@@ -55,6 +55,7 @@ import {
   SEND_TTL_MS,
   waitForAnswer,
 } from '../../../web/src/server/agent-inbox';
+import { checkMac } from '../../../web/src/server/mac-requests';
 import { fillPrompt } from '../../../web/src/lib/prompts';
 import {
   authorizationParams,
@@ -94,7 +95,7 @@ interface Env extends ComputerEnv {
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 /** What `initialize` and the GET listing report. Bump it when the tool list changes. */
-const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.7.0', websiteUrl: 'https://eavesy.com' };
+const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.8.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
 /** The longest context save_note reads to choose a project. */
 const CONTEXT_MAX_CHARS = 300;
@@ -111,6 +112,8 @@ const MCP_REQUESTS_PER_MINUTE = 120;
 const CLIENT_REGISTRATIONS_PER_HOUR = 300;
 /** send_to_human and ask_human calls per connection per 10 minutes, so a looping agent can't keep the Mac talking. */
 const HUMAN_MESSAGES_PER_10_MIN = 30;
+/** mac_check calls per connection per 10 minutes: each one wakes the user's Macs. */
+const MAC_CHECKS_PER_10_MIN = 30;
 
 type TokenRow = typeof schema.mcpTokens.$inferSelect;
 
@@ -483,7 +486,9 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
         content: [{
           type: 'text',
           text: scopes.includes('workspace') ? 'This connection is for cloud workspaces only. Use tools/list to see available actions.' :
-            `${name} needs ${def.scope} access, and this connection doesn't have it. ` +
+            def.scope === 'mac'
+              ? `${name} needs access to the user's Mac, and this connection doesn't have it. The user can reconnect Eavesy and allow it.`
+              : `${name} needs ${def.scope} access, and this connection doesn't have it. ` +
             'Create a connection with write access in Eavesy settings to use it.',
         }],
         isError: true,
@@ -996,6 +1001,17 @@ const TOOL_DEFS: ToolDef[] = [
     },
     annotations: MESSAGES_HUMAN,
     scope: 'read',
+  },
+  {
+    name: 'mac_check',
+    title: 'Check the user\'s Mac',
+    description:
+      'Check whether the user\'s Mac is awake and lets cloud agents reach it. Takes up to 8 seconds. Returns {status: "ready"}, ' +
+      '{status: "offline", last_seen} when no Mac answers (it is asleep, or Eavesy is not open), or {status: "not_enabled"} when ' +
+      'the user has not turned on cloud access in Eavesy on their Mac. It only checks: it reads and changes nothing there.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: READ_ONLY,
+    scope: 'mac',
   },
   {
     name: 'report_feedback',
@@ -1975,6 +1991,11 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         ttlMs,
       });
       return waitForAnswer(db, id, Date.now() + ttlMs);
+    }
+    case 'mac_check': {
+      const limited = await consumeRateLimit(env.DB, { key: `mcp-mac:${token.id}`, limit: MAC_CHECKS_PER_10_MIN, windowSec: 600, failMode: 'closed' });
+      if (!limited.allowed) throw new UserFacingError(`This connection has checked the Mac too often. Try again in ${Math.ceil(limited.retryAfterSec / 60)} minutes.`);
+      return checkMac(db, { userId, mcpTokenId: token.id, source: token.name }, wakeMacs);
     }
     case 'report_feedback': {
       const kind = args.kind;
