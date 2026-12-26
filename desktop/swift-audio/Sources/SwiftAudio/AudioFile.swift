@@ -13,6 +13,8 @@ final class AudioFile {
     static let maxRestarts = 8
     /// How long `finish` waits for the encoder to take what is queued.
     static let drainTimeout: TimeInterval = 2
+    /// The least a restarted file gets for that, so stopping stays quick.
+    private static let restartDrainTimeout: TimeInterval = 0.5
     private static let maxPending = 1_000
 
     private let queue: DispatchQueue
@@ -82,7 +84,8 @@ final class AudioFile {
                     done(true, nil)
                 } else if self.restart() {
                     // It failed on a buffer it had taken without complaint.
-                    self.finish(done)
+                    self.drain(
+                        until: max(deadline, Date().addingTimeInterval(Self.restartDrainTimeout)), done)
                 } else {
                     done(false, self.reason)
                 }

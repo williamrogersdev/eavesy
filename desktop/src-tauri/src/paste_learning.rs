@@ -860,7 +860,11 @@ mod mac {
         // Electron apps with a long page (Claude, Slack) can miss the timeout
         // for the focused application: then ask the frontmost app, read from
         // NSWorkspace, as delivery does.
-        let application = attribute(root, "AXFocusedApplication").or_else(|| {
+        let answered = attribute(root, "AXFocusedApplication");
+        // Only macOS's own answer says who has the keyboard: the frontmost app can sit under one
+        // of Eavesy's panels.
+        let theirs = answered.is_some();
+        let application = answered.or_else(|| {
             let (pid, _) = crate::app_menu::frontmost()?;
             let application = AXUIElementCreateApplication(pid);
             (!application.is_null()).then_some(application)
@@ -882,11 +886,11 @@ mod mac {
         } else {
             None
         };
-        // This one can be answered by Eavesy itself: it may have come forward during the reads
-        // above, or one of its panels may have the keyboard over an app that didn't answer.
+        // Eavesy itself can answer this one, so it's asked only when another app is known to have
+        // the keyboard, and Eavesy hasn't come forward during the reads above.
         let focused = focused.or_else(|| {
-            let ours = crate::app_menu::is_active() || crate::app_menu::has_key_window();
-            if ours { None } else { attribute(root, "AXFocusedUIElement") }
+            let safe = theirs && !crate::app_menu::is_active();
+            if safe { attribute(root, "AXFocusedUIElement") } else { None }
         });
         CFRelease(root);
         focused.map_or(Focused::Unknown, Focused::Element)

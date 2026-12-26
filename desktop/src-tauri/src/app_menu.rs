@@ -312,13 +312,6 @@ pub fn frontmost_bundle() -> Option<String> {
     imp::frontmost_bundle()
 }
 
-/// Whether a window of Eavesy's is named as the one with the keyboard, panels over another app
-/// included. It can still name the reply card after it stops taking keys.
-#[cfg(target_os = "macos")]
-pub fn has_key_window() -> bool {
-    imp::key_window().is_some()
-}
-
 /// Whether Eavesy is the active app.
 pub fn is_active() -> bool {
     imp::is_active()
