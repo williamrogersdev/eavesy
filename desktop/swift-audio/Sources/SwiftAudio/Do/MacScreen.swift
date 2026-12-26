@@ -125,7 +125,11 @@ enum MacKey: String, CaseIterable {
         }
     }
 
-    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?) async throws {
+    /// True when the key led into a field for a secret, which was left again.
+    /// macOS keeps the keyboard with such a field: your app couldn't come back,
+    /// and the next keys would go nowhere.
+    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?) async throws -> Bool {
+        var secret = false
         try await with(app, window) {
             if let field {
                 AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
@@ -135,13 +139,39 @@ enum MacKey: String, CaseIterable {
                 guard focused as? Bool == true else { throw DoError("The cursor didn't go into that field, so no key was pressed.") }
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
+            let start = focus(in: app)
+            if let start, MacTask.isSecretField(start) {
+                leave(start, for: nil)
+                throw DoError("The cursor is in a field for a secret, so no key was pressed. Ask the person to fill it in, or pass the index of another field.")
+            }
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
                 event.flags = []
                 event.post(tap: .cghidEventTap)
                 usleep(30_000)
             }
+            usleep(150_000)
+            if let now = focus(in: app), MacTask.isSecretField(now) {
+                leave(now, for: field ?? start)
+                secret = true
+            }
         }
+        return secret
+    }
+
+    private static func focus(in app: NSRunningApplication) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        var found: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, "AXFocusedUIElement" as CFString, &found) == .success, let found,
+              CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+        return (found as! AXUIElement)
+    }
+
+    /// Puts the cursor back where it was, or else just takes it out.
+    private static func leave(_ secret: AXUIElement, for other: AXUIElement?) {
+        if let other, AXUIElementSetAttributeValue(other, "AXFocused" as CFString, kCFBooleanTrue) == .success { return }
+        AXUIElementSetAttributeValue(secret, "AXFocused" as CFString, kCFBooleanFalse)
     }
 
     private static func with(_ app: NSRunningApplication, _ window: AXUIElement, _ body: () throws -> Void) async throws {

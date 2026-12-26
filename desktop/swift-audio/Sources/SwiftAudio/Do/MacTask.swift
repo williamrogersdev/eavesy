@@ -89,7 +89,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         self.id = id
         self.goal = shown
         let asking = MacPolicy.plain(agent ?? "", limit: 60)
-        self.agent = asking.isEmpty ? "A local agent" : asking
+        self.agent = asking.isEmpty ? Self.unnamed : asking
         let place = MacPolicy.plain(folder ?? "", limit: 40)
         self.folder = place.isEmpty ? nil : place
         self.url = url
@@ -662,7 +662,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
     }
 
-    private static func isSecretField(_ node: AXUIElement) -> Bool {
+    static func isSecretField(_ node: AXUIElement) -> Bool {
         if string(node, "AXSubrole") == "AXSecureTextField" { return true }
         guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(string(node, "AXRole")) else { return false }
         let title = element(node, "AXTitleUIElement").map { string($0, "AXValue") + " " + string($0, "AXTitle") } ?? ""
@@ -734,6 +734,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         try await look()
     }
 
+    /// What the agent is called when its program can't be told.
+    static let unnamed = "A local agent"
+
     private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
         let place = field.map { Self.site(of: $0.node) } ?? ""
         let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
@@ -756,8 +759,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             now.place = field.control.place
             guard now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
         }
-        try await MacFront.press(key, app: app, window: source, into: field?.node)
-        note = "Pressed \(what). Check the view for what it did."
+        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node)
+        note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Ask the person to fill it in." : "Check the view for what it did.")
         Self.log("agent.pressed")
         try await Task.sleep(for: .milliseconds(700))
         try await look()
@@ -1044,7 +1047,7 @@ struct MacTaskRow: View {
     }
 
     private var proposed: some View {
-        question("Let \(task.agent) use \(task.name)?") {
+        question("Let \(task.agent == MacTask.unnamed ? "a local agent" : task.agent) use \(task.name)?") {
             // Marked as the agent's words: they could claim anything.
             Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
