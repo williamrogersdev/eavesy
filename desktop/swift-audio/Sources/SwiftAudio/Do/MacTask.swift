@@ -198,7 +198,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let inPage = nodes.indices.filter { !window.controls[$0].place.isEmpty }
         let edge = (direction == "down" ? inPage.last : inPage.first).map { nodes[$0] }
         let around = request.index.map { nodes[$0] }
-        try step { task in try await task.move(down: direction == "down", from: around, edge: edge) }
+        let more = window.cut
+        try step { task in try await task.move(down: direction == "down", from: around, edge: edge, more: more) }
     }
 
     func takePicture() throws {
@@ -563,20 +564,28 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         try await look(value == nil ? .first : range)
     }
 
-    private func move(down: Bool, from node: AXUIElement?, edge: AXUIElement?) async throws {
+    private func move(down: Bool, from node: AXUIElement?, edge: AXUIElement?, more: Bool) async throws {
         try await waitWhileYouWork()
         guard let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
+        note = "Scrolled \(down ? "down" : "up")."
         if let area = try await scroller(action, around: node, in: source) {
             guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
         } else if let edge, Self.can("AXScrollToVisible", edge) {
             // Chrome has no scroll areas, but brings what you name into view,
             // which also makes a page that loads as you scroll load more.
+            let before = Self.frame(edge)
             guard AXUIElementPerformAction(edge, "AXScrollToVisible" as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
+            try await Task.sleep(for: .milliseconds(500))
+            // Go on from where it got to: the first part would aim at the same control again.
+            let next = range.scrolled(down: down, more: more)
+            if next == range, let before, before == Self.frame(edge) {
+                note = "Nothing moved. This is as far \(down ? "down" : "up") as Eavesy can scroll here."
+            }
+            return try await look(next)
         } else {
             throw DoError("Eavesy found nothing to scroll here. Read further with part, or look for something with find.")
         }
-        note = "Scrolled \(down ? "down" : "up")."
         try await Task.sleep(for: .milliseconds(500))
         try await look()
     }

@@ -83,6 +83,16 @@ struct MacRange: Equatable {
         guard self.find != "" else { throw DoError("Say what to find.") }
     }
 
+    /// What to show once a page without scroll areas has moved to the end of
+    /// this part: the part that comes next, so the next scroll starts there.
+    func scrolled(down: Bool, more: Bool) -> MacRange {
+        guard !menus else { return .first }
+        var next = self
+        if down, more { next.part = min(part + 1, Self.maxPart) }
+        if !down { next.part = max(part - 1, 1) }
+        return next
+    }
+
     func wants(_ text: String...) -> Bool {
         guard let find else { return true }
         return text.contains { $0.range(of: find, options: [.caseInsensitive, .diacriticInsensitive]) != nil }

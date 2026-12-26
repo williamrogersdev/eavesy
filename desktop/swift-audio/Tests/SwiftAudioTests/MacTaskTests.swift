@@ -133,6 +133,12 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(try MacRange(part: nil, find: nil, menus: nil), .first)
         for part in [0, 6] { XCTAssertThrowsError(try MacRange(part: part, find: nil, menus: nil)) }
         XCTAssertThrowsError(try MacRange(part: nil, find: " \u{200b} ", menus: nil))
+        XCTAssertEqual(MacRange.first.scrolled(down: true, more: true).part, 2)
+        XCTAssertEqual(MacRange.first.scrolled(down: true, more: false), .first)
+        XCTAssertEqual(MacRange.first.scrolled(down: false, more: true), .first)
+        XCTAssertEqual(try MacRange(part: 3, find: "tea", menus: nil).scrolled(down: false, more: true), try MacRange(part: 2, find: "tea", menus: nil))
+        XCTAssertEqual(try MacRange(part: 5, find: nil, menus: nil).scrolled(down: true, more: true).part, 5)
+        XCTAssertEqual(try MacRange(part: nil, find: nil, menus: true).scrolled(down: true, more: true), .first)
         let range = try MacRange(part: nil, find: "cafe", menus: nil)
         XCTAssertTrue(range.wants("Order", "Le Café"))
         XCTAssertFalse(range.wants("Order", ""))
