@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Recording } from '@/lib/launcher/types';
-import { askLabel, briefCounts, hitOnlyInTranscript, matchesEveryWord, meetingBrief, meetingTitle, noteTitle, clock, countByFilter, dayLabel, filterOf, groupByDay, highlightParts, historyView, kindLabel, plainTranscript, reuseRows, sameRecording, searchFocusOpens, timeOfDay, visibleRecordings } from './history-model';
+import { askLabel, briefCounts, hitOnlyInTranscript, matchesEveryWord, meetingBrief, meetingTitle, noteTitle, clock, countByFilter, dayLabel, filterOf, filterShowing, groupByDay, highlightParts, historyView, kindLabel, plainTranscript, reuseRows, sameRecording, searchStatus, updatedLabel, timeOfDay, visibleRecordings } from './history-model';
 
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
 const at = (daysAgo: number, hour = 10) => new Date(2026, 9, 17 - daysAgo, hour).getTime();
@@ -9,6 +9,14 @@ const rec = (id: string, source: Recording['source'], startedAt: number, transcr
 });
 
 describe('history model', () => {
+  test('a capture just made is shown under the filter in use only when that filter holds it', () => {
+    expect(filterShowing('notes', 'notes')).toBe('notes');
+    expect(filterShowing('meetings', 'notes')).toBe('all');
+    expect(filterShowing('favorites', 'notes')).toBe('all');
+    // What was made isn't known (a file picked from disk), so nothing may hide it.
+    expect(filterShowing('voice', null)).toBe('all');
+  });
+
   const list = [
     rec('a', 'dictation', at(0), 'Remind Sam the deck goes out Thursday'),
     rec('b', 'both', at(0, 9), 'Weekly sync about the invoice'),
@@ -43,6 +51,9 @@ describe('history model', () => {
       { text: 'Invoice', hit: true },
       { text: ' today', hit: false },
     ]);
+    // Search finds words that stand apart, so each is marked; together they are one.
+    expect(highlightParts('Notes on the pump', 'pump note').filter((part) => part.hit).map((part) => part.text)).toEqual(['Note', 'pump']);
+    expect(highlightParts('The pump note', 'pump note').filter((part) => part.hit).map((part) => part.text)).toEqual(['pump note']);
     expect(highlightParts('a+b', '+')).toEqual([{ text: 'a', hit: false }, { text: '+', hit: true }, { text: 'b', hit: false }]);
   });
 
@@ -118,19 +129,23 @@ describe('kinds', () => {
   });
 });
 
-describe('searchFocusOpens', () => {
-  test('"/" opens search wherever focus came from', () => {
-    expect(searchFocusOpens({ asked: true, quiet: false, fromElement: false })).toBe(true);
+describe('searchStatus', () => {
+  test('says it is looking, then what it found', () => {
+    expect(searchStatus({ query: ' deck ', searching: true, count: 6 })).toBe('Searching for “deck”…');
+    expect(searchStatus({ query: 'deck', searching: false, count: 1 })).toBe('1 result for “deck”');
+    expect(searchStatus({ query: 'deck', searching: false, count: 50, more: true })).toBe('50+ results for “deck”');
+    expect(searchStatus({ query: 'deck', searching: false, count: 0 })).toBe('No results for “deck”');
   });
-  test('Tab or a closing filter menu opens it', () => {
-    expect(searchFocusOpens({ asked: false, quiet: false, fromElement: true })).toBe(true);
-  });
-  test('the quiet focus on open leaves it an icon', () => {
-    expect(searchFocusOpens({ asked: false, quiet: true, fromElement: true })).toBe(false);
-    expect(searchFocusOpens({ asked: false, quiet: true, fromElement: false })).toBe(false);
-  });
-  test('the window getting focus back leaves it an icon', () => {
-    expect(searchFocusOpens({ asked: false, quiet: false, fromElement: false })).toBe(false);
+});
+
+describe('updatedLabel', () => {
+  const now = new Date(2026, 2, 10, 15, 0).getTime();
+  const hour = 3_600_000;
+  test('only for a note changed after it was made', () => {
+    expect(updatedLabel({ startedAt: now - hour }, now)).toBeNull();
+    expect(updatedLabel({ startedAt: now - hour, updatedAt: now - hour + 500 }, now)).toBeNull();
+    expect(updatedLabel({ startedAt: now - 72 * hour, updatedAt: now - hour }, now)).toBe(`Updated ${timeOfDay(now - hour)}`);
+    expect(updatedLabel({ startedAt: now - 72 * hour, updatedAt: now - 24 * hour }, now)).toBe('Updated yesterday');
   });
 });
 

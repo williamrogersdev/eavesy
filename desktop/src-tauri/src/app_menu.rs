@@ -19,7 +19,9 @@ pub const CHECK_FOR_UPDATES: &str = "app_check_for_updates";
 pub const SETTINGS: &str = "app_settings";
 pub const DICTIONARY: &str = "app_dictionary";
 pub const RECORD: &str = "app_record";
-pub const SHOW_RECORDINGS: &str = "app_show_recordings";
+pub const LIBRARY: &str = "app_library";
+pub const NOTES: &str = "app_notes";
+const WINDOW_LIBRARY: &str = "app_window_library";
 pub const OPEN_WEB_APP: &str = "app_open_web_app";
 pub const SHOW_CONTROL: &str = "app_show_control";
 pub const HIDE_CONTROL: &str = "app_hide_control";
@@ -84,7 +86,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(app, RECORD, "Start or Stop Recording", true, None::<&str>)?,
             &separator()?,
-            &MenuItem::with_id(app, SHOW_RECORDINGS, "Show Recordings", true, None::<&str>)?,
             &MenuItem::with_id(app, OPEN_WEB_APP, "Open Eavesy on the Web", true, None::<&str>)?,
         ],
     )?;
@@ -93,6 +94,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "View",
         true,
         &[
+            &MenuItem::with_id(app, LIBRARY, "Library", true, None::<&str>)?,
+            &MenuItem::with_id(app, NOTES, "Notes", true, None::<&str>)?,
+            &separator()?,
             &MenuItem::with_id(app, SHOW_CONTROL, "Show Capture Control", true, None::<&str>)?,
             &MenuItem::with_id(app, HIDE_CONTROL, "Hide Capture Control", true, None::<&str>)?,
         ],
@@ -105,6 +109,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, Some("Zoom"))?,
+            &separator()?,
+            &MenuItem::with_id(app, WINDOW_LIBRARY, "Library", true, None::<&str>)?,
             &separator()?,
             &PredefinedMenuItem::bring_all_to_front(app, None)?,
         ],
@@ -161,7 +167,8 @@ pub fn handle(app: &AppHandle, id: &str) -> bool {
             let _ = crate::settings_window::show_section(app, "dictionary");
         }
         RECORD => crate::hotkeys::trigger_dictation(app),
-        SHOW_RECORDINGS => crate::commands::show_launcher(app.clone()),
+        LIBRARY | WINDOW_LIBRARY => crate::commands::show_library(app, "all"),
+        NOTES => crate::commands::show_library(app, "notes"),
         OPEN_WEB_APP => {
             if let Err(error) = crate::commands::open_web_app(app.clone(), None) {
                 crate::telemetry::capture("app_menu.open_web_app", &error);

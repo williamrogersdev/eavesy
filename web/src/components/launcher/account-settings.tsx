@@ -26,6 +26,7 @@ import { ATTACH_TRANSCRIPT_HINT, DICTATION_EXAMPLE, DICTATION_STYLES, dictationS
 import { languageName, NOTES_LANGUAGES } from '@/lib/transcription/language';
 import { MAX_VOCABULARY_TERMS } from '@/lib/transcription/vocabulary';
 import { Button, Card, IconButton, Row, Segmented, Select, Switch, TagInput } from './ui';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const SAVE_DELAY_MS = 500;
 
@@ -270,6 +271,7 @@ function NewProjectRow({ label, disabled, onCreate }: {
       ) : (
         <>
           <input
+            {...AS_TYPED}
             autoFocus
             aria-label="Project name"
             className="ev-field-input flex-1"
@@ -500,6 +502,7 @@ export function ModelsCard({ account, only }: { account: AccountPrefsState; only
             }}
           >
             <input
+              {...AS_TYPED}
               type="text"
               aria-label="Custom OpenRouter model ID"
               placeholder="Custom OpenRouter model (e.g. anthropic/claude-opus-4.6)"
@@ -676,6 +679,7 @@ function ProjectPage({ project, account, onChange, onDelete, onBack, onOpenDicta
           <div className="ev-field">
             <label htmlFor={`pn-${project.id}`}>Name</label>
             <input
+              {...AS_TYPED}
               id={`pn-${project.id}`}
               className="ev-field-input"
               value={name}

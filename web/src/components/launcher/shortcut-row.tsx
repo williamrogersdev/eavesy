@@ -67,6 +67,7 @@ import {
   shortConflictLabel,
   type HeldModifiers,
 } from './shortcut-keys';
+import { AS_TYPED } from '@/lib/as-typed';
 
 export { SHORTCUT_LABELS, talkHint } from './shortcut-keys';
 
@@ -722,12 +723,12 @@ export function ShortcutsPanel({ shortcuts }: { shortcuts: Shortcuts }) {
         <label className="ev-kb-search">
           <Search size={13} strokeWidth={2} aria-hidden />
           <input
+            {...AS_TYPED}
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter shortcuts…"
             aria-label="Filter shortcuts"
-            spellCheck={false}
           />
           {filter ? (
             <button type="button" className="ev-kb-search-clear" aria-label="Clear filter" onClick={() => setFilter('')}>
@@ -952,7 +953,7 @@ function AppShortcutRules({ shortcuts }: { shortcuts: Shortcuts }) {
       <p className="ev-set-hint">Use the app’s menu bar name. Leave the keys to that app or choose different keys for Eavesy. Remove a rule to restore the global shortcut.</p>
       <div className="ev-kb-inline-bar">
         <label className="ev-kb-search">
-          <input aria-label="App name" placeholder="ChatGPT" value={app} disabled={busy}
+          <input {...AS_TYPED} aria-label="App name" placeholder="ChatGPT" value={app} disabled={busy}
             onChange={e => { setApp(e.target.value); setWarning(''); }} />
         </label>
         <Select label="Action" value={action} disabled={busy}

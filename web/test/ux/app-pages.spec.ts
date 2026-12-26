@@ -10,6 +10,7 @@ const appRoutes = [
   ['record', '/app/record'],
   ['dictation', '/app/dictation'],
   ['search', '/app/search'],
+  ['agents', '/app/agents'],
   ['settings', '/app/settings'],
 ] as const;
 
@@ -48,6 +49,22 @@ test('library shows the seeded recordings and captures', async ({ page }) => {
   await expect(page).toHaveURL(/tab=captures/);
   await expect(page.getByRole('link', { name: /Checkout error/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Launch review with Sarah/ })).toHaveCount(0);
+});
+
+test('an unknown address under /app keeps the sidebar, and asks to sign in first', async ({ page, browser, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const response = await page.goto('/app/no-such-page', { waitUntil: 'networkidle' });
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Library' }).click();
+  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
+
+  const signedOut = await browser.newContext({ baseURL });
+  const visitor = await signedOut.newPage();
+  await visitor.goto('/app/no-such-page');
+  await expect(visitor).toHaveURL(/\/sign-in\?redirect_url=%2Fapp%2Fno-such-page$/);
+  await signedOut.close();
 });
 
 test('signed-in connect/mac renders pairing prompt without runtime errors', async ({ page }) => {

@@ -337,6 +337,10 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
   '/api/computer': {
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'The authenticated owner selects the desktop. Same-origin review and agent limits are covered in mcp.test.ts.' },
   },
+  '/api/agent-tasks': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists and reads only the signed-in account’s shared tasks. Isolation is exercised in shared-tasks.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; every change is limited to the signed-in account’s tasks. Exercised in shared-tasks.test.ts.' },
+  },
   '/api/browser-jobs': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
