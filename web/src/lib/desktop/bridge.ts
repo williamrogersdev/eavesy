@@ -789,6 +789,11 @@ export async function talkToAssistant(): Promise<void> {
   await invoke('assistant_talk');
 }
 
+/** Opens the whole conversation in the panel. */
+export async function openConversation(): Promise<void> {
+  await invoke('assistant_open');
+}
+
 /** Says one of Eavesy's replies again. */
 export async function repeatAssistantReply(id: number): Promise<void> {
   await invoke('assistant_repeat', { id });
@@ -1364,7 +1369,7 @@ export async function copyCaptureMedia(id: string): Promise<void> {
   await invoke('copy_capture_media', { id });
 }
 
-export interface CaptureStatus { phase: string; sessionId: string | null; mode?: string; startedAtMs?: number; }
+export interface CaptureStatus { phase: string; sessionId: string | null; mode?: string; startedAtMs?: number; /** Why it failed. */ message?: string | null; }
 export async function getCaptureStatus(): Promise<CaptureStatus | null> {
   if (!isDesktop()) return null;
   return invoke<CaptureStatus>('get_hud_state');
@@ -1739,9 +1744,15 @@ export async function hideSpotlight(): Promise<void> {
   await invoke('spotlight_hide');
 }
 
-/** What the search box opens with: text typed elsewhere, and `note` to put "Save as note" first. */
+/** Makes the search window as tall as Eavesy's answer needs, up to the height you gave it; null gives that height back. */
+export async function fitSpotlight(height: number | null): Promise<void> {
+  if (!isDesktop()) return;
+  await invoke('spotlight_fit', { height });
+}
+
+/** What the search box opens with: text typed elsewhere, `note` to write a quick note, or `talk` once the mic is open for Eavesy. */
 export type VoicePrompt = { instruction: string; exclude: string };
-export interface SpotlightOpened { prompt?: VoicePrompt; query?: string | null; mode?: 'note' | null; wasVisible?: boolean }
+export interface SpotlightOpened { prompt?: VoicePrompt; query?: string | null; mode?: 'note' | 'talk' | null; wasVisible?: boolean }
 
 export async function showSpotlight(opened: SpotlightOpened = {}): Promise<void> {
   if (!isDesktop()) return;
@@ -1755,7 +1766,7 @@ export async function onSpotlightOpened(cb: (opened: SpotlightOpened) => void): 
     const p = event.payload as { query?: unknown; mode?: unknown; wasVisible?: unknown; prompt?: Partial<VoicePrompt> } | null;
     cb({
       query: typeof p?.query === 'string' ? p.query : null,
-      mode: p?.mode === 'note' ? 'note' : null,
+      mode: p?.mode === 'note' || p?.mode === 'talk' ? p.mode : null,
       prompt: typeof p?.prompt?.instruction === 'string' && typeof p.prompt.exclude === 'string'
         ? { instruction: p.prompt.instruction, exclude: p.prompt.exclude } : undefined,
       wasVisible: p?.wasVisible === true,

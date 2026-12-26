@@ -221,6 +221,15 @@ pub(crate) fn from_ui(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
+/// The conversation itself is also held in the search window: what you ask there is
+/// answered there. Eavesy's mode, memory and rules stay with the panel and Settings.
+pub(crate) fn from_conversation(window: &WebviewWindow) -> Result<(), String> {
+    match window.label() {
+        crate::spotlight::LABEL => Ok(()),
+        _ => from_ui(window),
+    }
+}
+
 /// A native alert, brought to the front the way updates.rs does it (Eavesy is an
 /// accessory app, so an alert shown from a background thread can open behind other
 /// windows). Blocks this thread until it's answered; never call it on the main thread.
@@ -294,7 +303,7 @@ pub(super) fn state_snapshot(app: &AppHandle) -> State {
 
 #[tauri::command]
 pub fn assistant_state(app: AppHandle, window: WebviewWindow) -> Result<State, String> {
-    from_ui(&window)?;
+    from_conversation(&window)?;
     Ok(state_snapshot(&app))
 }
 
@@ -372,7 +381,7 @@ pub async fn set_trusted_agent_folders(app: AppHandle, window: WebviewWindow, fo
 /// Runs the card's stored action on the accepted rows; none accepted declines it.
 #[tauri::command]
 pub async fn assistant_card_decide(app: AppHandle, window: WebviewWindow, card_id: String, accepted_row_ids: Vec<String>) -> Result<Option<Ran>, String> {
-    from_ui(&window)?;
+    from_conversation(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
         let taken = core.cards.lock().unwrap().take(now_ms(), &card_id, &accepted_row_ids);

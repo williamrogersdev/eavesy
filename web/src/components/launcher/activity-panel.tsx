@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CircleHelp, Sparkles } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import {
-  type VoicePrompt, askEavesy, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
+  type VoicePrompt, checkAllHotkeys, shortcutErrors, captureScreenshot, checkPermissions, copyText, dictationDraft, errMsg, exportActivity, findClips,
   getAccountInfo, getAppInfo, getSettings, getSyncStatus, hideSpotlight, openSettingsWindow,
   pasteToFrontmost, readClip, saveNote, showCapture, showLauncher, startAudioCapture, startScreenCapture,
 } from '@/lib/desktop/bridge';
@@ -9,6 +9,7 @@ import { loadRecordingDetails, loadRecordingPage } from '@/lib/launcher/data';
 import type { Recording } from '@/lib/launcher/types';
 import { kindLabel } from './history-model';
 import { activities, compose, newest, template, type Activity } from './activity-model';
+import { Menu } from './ui';
 import { AS_TYPED } from '@/lib/as-typed';
 
 const chip = 'rounded-lg px-3 py-1.5 text-[13px] hover:bg-[var(--sp-row-hover)] aria-pressed:bg-[var(--sp-row-active)] disabled:opacity-50';
@@ -19,26 +20,38 @@ const codex = 'Turn the screenshot text and voice notes into a clear prompt for 
 const meeting = 'Summarize decisions, open questions and next steps. Name owners and due dates only when stated. Draft a short follow-up.';
 const count = (text: string) => Array.from(text).length;
 
-export function ActivityBar({ current, choose }: { current: Activity | null; choose: (next: Activity | null) => void }) {
+const names: Record<Activity, string> = {
+  Capture: 'Capture', Find: 'Find a capture or clip', Ask: 'Prepare a request', Act: 'Rework some text', 'What’s new': 'What’s new', Setup: 'Setup and diagnostics',
+};
+
+/** The search window's other tools, in one menu so the bar stays a bar. */
+export function ActivityMenu({ choose }: { choose: (next: Activity) => void }) {
   const [version, setVersion] = useState('');
   useEffect(() => {
-    void getAppInfo().then(info => {
-      if (!info) return;
-      if (current === 'What’s new') localStorage.setItem(seen, info.version);
-      setVersion(localStorage.getItem(seen) === info.version ? '' : info.version);
-    }).catch(() => {});
-  }, [current]);
-  return <nav aria-label="Activities" className="flex shrink-0 items-center gap-1 border-b border-[var(--sp-border-subtle)] px-3 py-1.5"
-    onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key === 'Escape') { if (current) choose(null); else void hideSpotlight(); }
-    }}>
-    {current && <button className={chip} aria-label="Back to search" onClick={() => choose(null)}><ArrowLeft size={15}/></button>}
-    {activities.map(name => <button key={name} className={chip} aria-pressed={current === name} onClick={() => choose(current === name ? null : name)}>{name}</button>)}
-    <span className="flex-1" data-tauri-drag-region />
-    <button className={chip + ' flex items-center gap-1'} aria-pressed={current === 'What’s new'} onClick={() => choose('What’s new')}><Sparkles size={14}/> What’s new{version && ' •'}</button>
-    <button className={chip} title="Setup and diagnostics" aria-label="Setup and diagnostics" aria-pressed={current === 'Setup'} onClick={() => choose('Setup')}><CircleHelp size={16}/></button>
-  </nav>;
+    void getAppInfo().then(info => { if (info && localStorage.getItem(seen) !== info.version) setVersion(info.version); }).catch(() => {});
+  }, []);
+  const pick = (name: Activity) => () => {
+    if (name === 'What’s new' && version) {
+      localStorage.setItem(seen, version);
+      setVersion('');
+    }
+    choose(name);
+  };
+  return <Menu align="start" contentClassName="sp-menu"
+    trigger={<button type="button" className={chip + ' flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'}>More{version && <span className="h-1.5 w-1.5 rounded-full bg-[var(--ev-ink)]" role="img" aria-label="There’s something new" />}</button>}
+    items={[
+      ...activities.map(name => ({ label: names[name], onSelect: pick(name) })),
+      'separator',
+      ...(['What’s new', 'Setup'] as const).map(name => ({ label: names[name], onSelect: pick(name) })),
+    ]} />;
+}
+
+/** The way back to the search from one of its tools. */
+export function ActivityHead({ activity, back }: { activity: Activity; back: () => void }) {
+  return <header data-tauri-drag-region className="flex h-[58px] shrink-0 items-center gap-2 border-b border-[var(--sp-border-subtle)] px-3">
+    <button type="button" className="sp-icon" aria-label="Back to search" title="Back to search (esc)" onClick={back}><ArrowLeft size={18}/></button>
+    <h1 data-tauri-drag-region className="text-[17px] font-semibold tracking-[-0.01em]">{names[activity]}</h1>
+  </header>;
 }
 
 async function words(rec: Recording) {
@@ -88,7 +101,7 @@ async function prepare(kind: 'codex' | 'meeting' | 'device', draft: string, excl
     ? Array.from(text).slice(0, limit).join('') + '… [excerpt]' : text));
 }
 
-export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft, voicePrompt, back }: { voicePrompt?: VoicePrompt; activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
+export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft, voicePrompt, back, ask }: { ask: (text: string) => void; voicePrompt?: VoicePrompt; activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -249,7 +262,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('Copy', () => run(() => copyText(draft), 'Copied.'), empty)}
         {button('Paste', () => leave(() => pasteToFrontmost(draft, false)), empty)}
         {button('Save note', () => run(() => saveNote(draft), 'Saved. Notes follow account sync settings.'), empty)}
-        {button('Send to Ask · cloud', () => run(async () => { await askEavesy(draft); await hideSpotlight(); }), awaitingSources || empty || count(draft) > 4000)}
+        {button('Send to Ask · cloud', () => { ask(draft); setDraft(''); }, awaitingSources || empty || count(draft) > 4000)}
         <small>{count(draft)} / 4,000 for Ask</small>
       </div>
       {activity !== 'Ask' && <div className="flex flex-wrap gap-1">

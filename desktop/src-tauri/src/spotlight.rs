@@ -15,10 +15,17 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::sqlite::{self, SpotlightUsageRow, SPOTLIGHT_HALF_LIFE_MS};
+use crate::frame::Framed;
 use crate::store;
 
 pub const LABEL: &str = "spotlight";
 const SIZE: (f64, f64) = (680.0, 470.0);
+/// The smallest you can drag it to.
+const MIN_SIZE: (f64, f64) = (620.0, 380.0);
+/// The bar, a line below it and the foot.
+const MIN_FIT: f64 = 150.0;
+/// The height you gave the window, while it is fitted to an answer.
+static FULL_HEIGHT: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
 
 /// Refresh full app discovery at most once every 5 minutes unless forced.
 const APP_CACHE_TTL_MS: i64 = 5 * 60 * 1_000;
@@ -152,14 +159,14 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
     .always_on_top(true)
     .visible_on_all_workspaces(true)
     .skip_taskbar(true)
-    .min_inner_size(620.0, 380.0).resizable(true)
+    .min_inner_size(MIN_SIZE.0, MIN_SIZE.1).resizable(true)
     .shadow(true)
     .focused(false)
     .visible(false)
     .accept_first_mouse(true)
     .build()
     .map_err(|e| format!("could not build the spotlight panel: {e}"))?;
-    let _ = crate::frame::Framed::resize_to(&window, SIZE.0, SIZE.1);
+    let _ = window.resize_to(SIZE.0, SIZE.1);
     imp::install(app, &window)
 }
 
@@ -202,6 +209,8 @@ pub struct Prompt {
 pub enum OpenMode {
     /// The Quick note shortcut: "Save as note" comes first.
     Note,
+    /// Talk to Eavesy: the window opens listening, and the answer grows below.
+    Talk,
 }
 
 impl OpenMode {
@@ -209,6 +218,7 @@ impl OpenMode {
     pub fn parse(mode: Option<&str>) -> Option<Self> {
         match mode {
             Some("note") => Some(Self::Note),
+            Some("talk") => Some(Self::Talk),
             _ => None,
         }
     }
@@ -221,6 +231,26 @@ pub fn open_with(app: &AppHandle, opened: Opened) {
 
 pub fn is_visible(app: &AppHandle) -> bool {
     imp::is_visible(app)
+}
+
+/// Whether the window is on screen, asked from any thread but the main one.
+pub fn is_open(app: &AppHandle) -> bool {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let asked = app.run_on_main_thread(move || {
+        let _ = sender.send(is_visible(&handle));
+    });
+    asked.is_ok() && receiver.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// Opens the window for a Talk to Eavesy, unless you're already in the panel's own conversation.
+pub fn open_to_talk(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !crate::panel::is_visible(&handle) {
+            show_on_main(&handle, Opened { mode: Some(OpenMode::Talk), ..Default::default() });
+        }
+    });
 }
 
 fn origin(area: (f64, f64, f64, f64), size: (f64, f64)) -> (f64, f64) {
@@ -263,10 +293,39 @@ fn show_on_main(app: &AppHandle, mut opened: Opened) {
     let _ = app.emit_to(LABEL, "spotlight:opened", opened);
 }
 
+/// How tall the window is for an answer that needs `wanted`: never more than you gave it.
+fn fitted(wanted: f64, full: f64) -> f64 {
+    if wanted.is_finite() { wanted.clamp(MIN_FIT.min(full), full) } else { full }
+}
+
+/// Fits the window to Eavesy's answer, its top edge staying put, or with none gives it back its
+/// own height. Main thread only. On Linux a window's size comes later, or not at all, so there
+/// it keeps the one it has.
+fn fit_on_main(app: &AppHandle, wanted: Option<f64>) {
+    if cfg!(target_os = "linux") {
+        return;
+    }
+    let Some(window) = app.get_webview_window(LABEL) else { return };
+    let Some((_, _, width, height)) = window.frame() else { return };
+    let mut full = FULL_HEIGHT.lock().unwrap_or_else(|e| e.into_inner());
+    let (height, least) = match wanted {
+        Some(wanted) => (fitted(wanted, *full.get_or_insert(height)), MIN_FIT),
+        None => match full.take() {
+            Some(full) => (full, MIN_SIZE.1),
+            None => return,
+        },
+    };
+    // Its least height would hold it open.
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(MIN_SIZE.0, least)));
+    let _ = window.resize_to(width, height);
+}
+
 fn hide_on_main(app: &AppHandle, restore_focus: bool) {
     if !is_visible(app) {
         return;
     }
+    // What's remembered is the size you gave it, not an answer's.
+    fit_on_main(app, None);
     crate::frame::remember(app, LABEL);
     let returns = restore_focus
         && !crate::clipboard::is_visible(app)
@@ -297,7 +356,7 @@ mod imp {
             window,
             NSVisualEffectMaterial::HudWindow,
             Some(NSVisualEffectState::Active),
-            Some(16.0),
+            Some(22.0),
         )
         .map_err(|e| format!("failed to apply spotlight vibrancy: {e}"))?;
         let panel = window
@@ -1775,6 +1834,22 @@ pub fn spotlight_hide(app: AppHandle) {
     hide_spotlight_nonblocking(&app, true);
 }
 
+/// The window's page shows an answer this tall, or (none) its search again.
+#[tauri::command]
+pub fn spotlight_fit(app: AppHandle, window: tauri::WebviewWindow, height: Option<f64>) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Only the search window can do that.".into());
+    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        // Already closed: it opens at its own height.
+        if is_visible(&handle) {
+            fit_on_main(&handle, height);
+        }
+    })
+    .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn spotlight_show(app: AppHandle, query: Option<String>, mode: Option<String>) {
     open_with(&app, Opened { query, mode: OpenMode::parse(mode.as_deref()), ..Default::default() });
@@ -1787,6 +1862,24 @@ pub fn spotlight_show(app: AppHandle, query: Option<String>, mode: Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_never_makes_the_window_taller_than_you_did() {
+        assert_eq!(fitted(220.0, 470.0), 220.0);
+        assert_eq!(fitted(20.0, 470.0), MIN_FIT);
+        assert_eq!(fitted(2_000.0, 470.0), 470.0);
+        assert_eq!(fitted(f64::NAN, 470.0), 470.0);
+    }
+
+    #[test]
+    fn opens_only_in_modes_it_knows() {
+        assert_eq!(OpenMode::parse(Some("note")), Some(OpenMode::Note));
+        assert_eq!(OpenMode::parse(Some("talk")), Some(OpenMode::Talk));
+        assert_eq!(OpenMode::parse(Some("other")), None);
+        assert_eq!(OpenMode::parse(None), None);
+        // The name the window's page listens for.
+        assert_eq!(serde_json::to_value(OpenMode::Talk).unwrap(), "talk");
+    }
 
     fn sample_app(
         name: &str,

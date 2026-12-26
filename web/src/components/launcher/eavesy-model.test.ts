@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantCard } from '@/lib/desktop/bridge';
-import { ASK_LIMIT, ASK_QUESTION_ROOM, acceptLabel, activityLine, askMessage, modeIsLoud, modeLabel, peekLine, ruleChangeLine, rulesWaitingLine, secondsLeft, sortVoices, splitAsk, toolLabel, waitingLabel } from './eavesy-model';
+import { ASK_LIMIT, ASK_QUESTION_ROOM, acceptLabel, activityLine, askMessage, latestExchange, modeIsLoud, modeLabel, peekLine, ruleChangeLine, rulesWaitingLine, secondsLeft, sortVoices, splitAsk, toolLabel, waitingLabel } from './eavesy-model';
 
 const card = (rows: string[]): AssistantCard => ({
   id: 'c', requester: 'You', tool: 'machine.clean', title: 'Remove 2 worktrees', warning: null, expires_ms: 60_000,
@@ -8,6 +8,16 @@ const card = (rows: string[]): AssistantCard => ({
 });
 
 describe('eavesy model', () => {
+  test('the search window shows your last message and everything done about it', () => {
+    const turn = (id: number, who: 'you' | 'eavesy') => ({ id, who, spoken: false, at_ms: id, text: `${id}`, steps: [] });
+    const turns = [turn(0, 'you'), turn(1, 'eavesy'), turn(2, 'you'), turn(3, 'eavesy'), turn(4, 'eavesy')];
+    expect(latestExchange(turns).asked?.id).toBe(2);
+    expect(latestExchange(turns).answer.map((of) => of.id)).toEqual([3, 4]);
+    // Eavesy can speak first: a card or a note with nothing asked.
+    expect(latestExchange([turn(1, 'eavesy')])).toEqual({ asked: null, answer: [turn(1, 'eavesy')] });
+    expect(latestExchange([])).toEqual({ asked: null, answer: [] });
+  });
+
   test('the mode chip says what is in force and for how long', () => {
     expect(modeLabel({ effective: 'ask', until_ms: 5 }, 0)).toBe('Ask');
     expect(modeLabel({ effective: 'bypass', until_ms: null }, 0)).toBe('Bypass');

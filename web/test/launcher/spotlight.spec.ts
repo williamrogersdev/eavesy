@@ -1,20 +1,25 @@
 import { expect, test, type Page } from '@playwright/test';
 
-type Opened = { wasVisible: boolean; mode?: 'note'; query?: string };
-type Stub = { open: (opened: Opened) => void; calls: { name: string; args?: Record<string, unknown> }[] };
+type Opened = { wasVisible: boolean; mode?: 'note' | 'talk'; query?: string };
+type Stub = { open: (opened: Opened) => void; emit: (name: string, payload: unknown) => void; calls: { name: string; args?: Record<string, unknown> }[] };
 
 /** The search window's page with its native side stood in for: what it calls, and being opened. */
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const listeners = new Map<string, ((event: { payload: unknown }) => void)[]>();
     const calls: Stub['calls'] = [];
+    let capture: unknown = null;
     (window as unknown as { __stub: Stub }).__stub = {
       calls,
       open: (payload) => listeners.get('spotlight:opened')?.forEach((handler) => handler({ payload })),
+      emit: (name, payload) => {
+        if (name === 'capture:state') capture = payload;
+        listeners.get(name)?.forEach((handler) => handler({ payload }));
+      },
     };
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
       core: {
-        invoke: (name: string, args?: Record<string, unknown>) => { calls.push({ name, args }); return Promise.resolve(name === 'save_note' ? 'note-1' : null); },
+        invoke: (name: string, args?: Record<string, unknown>) => { calls.push({ name, args }); return Promise.resolve(name === 'save_note' ? 'note-1' : name === 'spotlight_search_files' || name === 'live_transcript' ? [] : name === 'get_hud_state' ? capture : null); },
       },
       event: {
         listen: (name: string, handler: (event: { payload: unknown }) => void) => {
@@ -28,7 +33,7 @@ test.beforeEach(async ({ page }) => {
   await expect(search(page)).toBeFocused();
 });
 
-const search = (page: Page) => page.getByRole('combobox', { name: 'Search your captures, apps and files' });
+const search = (page: Page) => page.getByRole('combobox', { name: 'Search your captures, apps and files, or ask Eavesy' });
 const note = (page: Page) => page.getByRole('combobox', { name: 'Write a note' });
 const open = (page: Page, opened: Opened) => page.evaluate((value) => (window as unknown as { __stub: Stub }).__stub.open(value), opened);
 const called = (page: Page, name: string) => page.evaluate((of) => (window as unknown as { __stub: Stub }).__stub.calls.filter((call) => call.name === of).length, name);
@@ -100,4 +105,78 @@ test('a saved or cleared quick note does not come back', async ({ page }) => {
   await page.getByRole('button', { name: 'Clear note' }).click();
   await open(page, { wasVisible: false, mode: 'note' });
   await expect(note(page)).toHaveValue('');
+});
+
+const emit = (page: Page, name: string, payload: unknown) => page.evaluate(([of, value]) => (window as unknown as { __stub: Stub }).__stub.emit(of as string, value), [name, payload]);
+const sent = (page: Page) => page.evaluate(() => (window as unknown as { __stub: Stub }).__stub.calls.filter((call) => call.name === 'assistant_send').map((call) => call.args?.text));
+const turn = (id: number, who: 'you' | 'eavesy', text: string) => ({ id, who, spoken: false, at_ms: id, text, steps: [] });
+const followUp = (page: Page) => page.getByRole('textbox', { name: 'Ask Eavesy' });
+
+test('a question is answered under the bar, and a follow-up goes on from it', async ({ page }) => {
+  await page.keyboard.type('what did Sam say about pricing');
+  await expect(page.getByRole('option', { selected: true })).toContainText('Ask Eavesy');
+  await page.keyboard.press('Enter');
+  await expect(followUp(page)).toBeFocused();
+  expect(await sent(page)).toEqual(['what did Sam say about pricing']);
+  await emit(page, 'assistant:thread', { busy: true, turns: [turn(0, 'you', 'what did Sam say about pricing')] });
+  await expect(page.getByRole('img', { name: 'Eavesy is working on it' })).toBeVisible();
+  // Still answering: what you type stays until it can be sent.
+  await page.keyboard.type('and Ann?');
+  await page.keyboard.press('Enter');
+  await expect(followUp(page)).toHaveValue('and Ann?');
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Sam wants it under $20.')] });
+  await expect(page.getByText('Sam wants it under $20.')).toBeVisible();
+  await page.keyboard.press('Enter');
+  expect(await sent(page)).toEqual(['what did Sam say about pricing', 'and Ann?']);
+  // Nothing sent you to another window.
+  expect(await called(page, 'spotlight_hide')).toBe(0);
+});
+
+test('Return on a word or two never sends it to Eavesy', async ({ page }) => {
+  await page.keyboard.type('pricing');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await expect(page.getByRole('option', { selected: true })).not.toContainText('Ask Eavesy');
+  await page.keyboard.press('Enter');
+  expect(await sent(page)).toEqual([]);
+});
+
+test('Talk opens it listening, shows your words, and Esc throws them away', async ({ page }) => {
+  await emit(page, 'capture:state', { phase: 'recording', sessionId: 's1', mode: 'assistant', startedAtMs: 1 });
+  await open(page, { wasVisible: false, mode: 'talk' });
+  await expect(page.getByRole('button', { name: 'Done talking' })).toBeVisible();
+  await emit(page, 'recording:caption', { sessionId: 's1', track: 'mic', startMs: 0, endMs: 900, text: 'Which sessions are stuck', isFinal: false });
+  await expect(page.getByText('Which sessions are stuck')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => called(page, 'cancel_capture')).toBe(1);
+  expect(await called(page, 'spotlight_hide')).toBe(0);
+});
+
+test('Return finishes talking', async ({ page }) => {
+  await emit(page, 'capture:state', { phase: 'recording', sessionId: 's1', mode: 'assistant', startedAtMs: 1 });
+  await open(page, { wasVisible: false, mode: 'talk' });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => called(page, 'assistant_talk')).toBe(1);
+});
+
+test('the other tools are one menu away and Esc comes back', async ({ page }) => {
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Capture', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Capture' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(search(page)).toBeFocused();
+});
+
+test('the window fits the answer, and gets its own height back with the search', async ({ page }) => {
+  const heights = () => page.evaluate(() => (window as unknown as { __stub: Stub }).__stub.calls.filter((call) => call.name === 'spotlight_fit').map((call) => call.args?.height as number | null));
+  await page.keyboard.type('what did Sam say about pricing');
+  await page.keyboard.press('Enter');
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Under $20.')] });
+  await expect(page.getByText('Under $20.')).toBeVisible();
+  await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(150);
+  const short = (await heights()).at(-1) ?? 0;
+  expect(short).toBeLessThan(300);
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Line\n'.repeat(30))] });
+  await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(short + 300);
+  await page.getByRole('button', { name: 'Back to search' }).click();
+  await expect.poll(async () => (await heights()).at(-1)).toBe(null);
 });

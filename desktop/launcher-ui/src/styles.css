@@ -910,13 +910,15 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
    the answers as rows, a field at the foot. White by day, near-black at night,
    neutral greys, one solid button. No brand colour: it floats over other
    people's apps. Its root carries `launcher-scope ev`, where the fonts live. */
-.ag-card {
+.ag-card, .spotlight-panel, .sp-menu {
   --ag-bg: #fff;
   --ag-ink: #101114;
   --ag-ink-2: #60666f;
   --ag-fill: #f0f1f3;
   --ag-line: #e6e8eb;
   --ag-edge: rgb(12 20 30 / 0.12);
+}
+.ag-card {
   display: flex;
   flex-direction: column;
   margin: 6px;
@@ -931,7 +933,7 @@ html:has(.mk-root), html:has(.mk-root) body { margin: 0; overflow: hidden; }
   font: 400 14px/20px var(--ev-font-text);
 }
 @media (prefers-color-scheme: dark) {
-  .ag-card {
+  .ag-card, .spotlight-panel, .sp-menu {
     --ag-bg: #1c1d20;
     --ag-ink: #f5f6f7;
     --ag-ink-2: #a3a8b1;
@@ -2144,43 +2146,66 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 }
 
 /* -------------------------------------------------------------------------- */
-/*  The search window: warm paper over the native blur, navy ink, one        */
-/*  marigold. Every colour comes from the --ev-* tokens, so dark mode follows. */
+/*  The search window: the same bar you answer agents in (.ag-card), with      */
+/*  results or Eavesy's answer below it. White or near-black, neutral greys.   */
 /* -------------------------------------------------------------------------- */
+.spotlight-panel, .sp-menu.ev-menu {
+  --ev-paper: var(--ag-bg);
+  --ev-raised: var(--ag-bg);
+  --ev-well: var(--ag-fill);
+  --ev-ink: var(--ag-ink);
+  --ev-ink-2: var(--ag-ink-2);
+  --ev-ink-3: var(--ag-ink-2);
+  --ev-line: var(--ag-line);
+  --ev-line-strong: var(--ag-edge);
+  --ev-coat: var(--ag-ink);
+  --ev-coat-soft: var(--ag-fill);
+  --ev-brand: var(--ag-ink);
+  --ev-brand-hover: var(--ag-ink);
+  --ev-on-brand: var(--ag-bg);
+  --foreground: var(--ag-ink);
+  --muted-foreground: var(--ag-ink-2);
+}
 .spotlight-panel {
-  --sp-bg: color-mix(in srgb, var(--ev-paper) 90%, transparent);
-  --sp-border: var(--ev-line-strong);
-  --sp-border-subtle: var(--ev-line);
-  --sp-row-hover: color-mix(in srgb, var(--ev-ink) 5%, transparent);
-  --sp-row-active: var(--ev-coat-soft);
-  --sp-chip-bg: var(--ev-well);
-  --sp-chip-active-bg: var(--ev-raised);
-  --sp-chip-border: var(--ev-line);
-  --sp-popover-bg: var(--ev-raised);
-  --sp-footer-bg: color-mix(in srgb, var(--ev-well) 70%, transparent);
-  background: var(--sp-bg);
-  backdrop-filter: blur(28px) saturate(170%);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
-  color: var(--ev-ink);
-  font: var(--ev-t-body);
+  --sp-border: var(--ag-edge);
+  --sp-border-subtle: var(--ag-line);
+  --sp-row-hover: var(--ag-fill);
+  --sp-row-active: var(--ag-fill);
+  --sp-chip-bg: var(--ag-fill);
+  --sp-chip-border: var(--ag-line);
+  --sp-popover-bg: var(--ag-bg);
+  --sp-footer-bg: var(--ag-bg);
+  background: var(--ag-bg);
+  color: var(--ag-ink);
+  font: 400 14px/20px var(--ev-font-text);
 }
-[data-solid] .spotlight-panel { --sp-bg: var(--ev-paper); }
-.spotlight-panel :focus-visible {
-  outline: none;
-  box-shadow: var(--ev-focus);
-}
-/* The query field is the window's main control: a navy underline marks
-   its focus instead of a ring that would double the panel border. */
-.spotlight-panel input:focus-visible {
-  box-shadow: inset 0 -2px 0 0 var(--ev-coat);
-}
-/* Forced colours drop box-shadow: fall back to a system outline. */
-@media (forced-colors: active) {
-  .spotlight-panel :focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
-}
+.spotlight-panel :focus-visible { outline: 2px solid var(--ag-ink); outline-offset: -2px; }
+.spotlight-panel .ag-round:focus-visible { outline-offset: 2px; }
+/* The bar's own field always has the keyboard, and its caret says so. */
+.spotlight-panel > header :is(input, textarea):focus-visible { outline: none; }
+.sp-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--ag-ink-2); cursor: default; }
+.sp-icon:hover { background: var(--ag-fill); color: var(--ag-ink); }
+
+/* What you asked, then Eavesy's answer. */
+.sp-answer { flex: 1; min-height: 0; overflow-y: auto; }
+.sp-answer > div { padding: 16px 22px 18px; }
+.sp-answer p { margin: 0; overflow-wrap: anywhere; }
+.sp-asked { color: var(--ag-ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-heard { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.012em; }
+.sp-heard[data-empty] { color: var(--ag-ink-2); font-weight: 400; }
+.sp-answer .sp-step { margin-top: 8px; color: var(--ag-ink-2); font-size: 13px; line-height: 18px; }
+.sp-answer .sp-step[data-ok='false'] { color: var(--ev-warn-ink); }
+.sp-answer .sp-said { margin-top: 10px; font-size: 16px; line-height: 24px; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+.sp-answer .ev-turn-thinking { padding: 14px 0 0; }
+.sp-answer .sp-after { display: flex; gap: 14px; margin-top: 12px; }
+.sp-after button { padding: 0; border: 0; background: none; color: var(--ag-ink-2); font: 400 13px/18px var(--ev-font-text); cursor: default; }
+.sp-after button:hover { color: var(--ag-ink); }
+/* A card that waits for your click: a sentence and its rows, no box around it. */
+.sp-answer .ev-action { margin-top: 16px; padding: 14px 0 0; border-top: 1px solid var(--ag-line); border-radius: 0; background: none; box-shadow: none; }
+.sp-answer .ev-action-who { color: var(--ag-ink-2); }
+.sp-answer .ev-action-title { font: 600 16px/22px var(--ev-font-text); }
+.sp-answer .ev-action-row { font: 400 14px/20px var(--ev-font-text); }
+
 .sp-kbd {
   display: inline-grid;
   place-items: center;
