@@ -38,8 +38,8 @@ export function claudeCodeStage(
 }
 
 /**
- * Whether Claude Code belongs under "Connected AI apps" and not under "Add an
- * AI app". In the app that's what Claude Code on this Mac says; on the web,
+ * Whether Claude Code belongs under "Connected apps" and not under "Add an
+ * app". In the app that's what Claude Code on this Mac says; on the web,
  * where it can't be asked, a live Claude Code sign-in on the account.
  */
 export function claudeCodeConnected(stage: ClaudeCodeStage, tokens: McpToken[] | null, now = Date.now()): boolean {

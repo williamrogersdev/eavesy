@@ -1,7 +1,7 @@
 'use client';
 
 import { FolderPlus, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   acceptAssistantRuleChange,
   addAssistantRule,
@@ -46,7 +46,7 @@ import {
   type Settings,
 } from '@/lib/desktop/bridge';
 import { errMsg } from '@/lib/desktop/errors';
-import { Button, Card, IconButton, Menu, Row, Segmented, Select, Switch } from './ui';
+import { Button, Card, Fold, IconButton, Menu, Row, Segmented, Select, Switch } from './ui';
 import { activityLine, modeLabel, ruleChangeLine, sortVoices, toolLabel } from './eavesy-model';
 import { formatRelative } from './format';
 
@@ -83,6 +83,12 @@ const MODES: { value: ModeChoice; label: string }[] = [
   { value: 'bypass-hour', label: 'Bypass for an hour' },
   { value: 'bypass', label: 'Bypass until I turn it off' },
 ];
+const MODE_HINT: Record<ModeChoice, string> = {
+  ask: 'It asks before every send and change.',
+  auto: 'It does safe things by itself and asks about the rest.',
+  'bypass-hour': 'It doesn’t ask, except about passwords, secrets and payments.',
+  bypass: 'It doesn’t ask, except about passwords, secrets and payments.',
+};
 const SYSTEM_VOICE = '';
 const RULE_KINDS: { kind: AssistantRuleKind; label: string; pick: string }[] = [
   { kind: 'remove_worktrees', label: 'Remove finished worktrees under…', pick: 'Remove finished worktrees under this folder without a card' },
@@ -104,13 +110,9 @@ function NoteList({ title, hint, notes, path, book, act }: {
 }) {
   const [confirmForget, setConfirmForget] = useState(false);
   return (
-    <div className="ev-set-row flex-col">
+    <Fold label={title} hint={hint} value={notes.length === 1 ? '1 note' : `${notes.length} notes`}>
       <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="ev-set-label">{title} · {notes.length === 1 ? '1 note' : `${notes.length} notes`}</div>
-          <div className="ev-set-hint">{hint}</div>
-          {path && <div className="ev-set-hint ev-set-path" title={path}>{path}</div>}
-        </div>
+        <div className="ev-set-hint ev-set-path min-w-0 flex-1" title={path ?? undefined}>{path}</div>
         <Button variant="outline" size="sm" onClick={() => act(() => openAssistantMemory(book), 'Couldn’t open the file.')}>Open in Editor</Button>
         {notes.length > 0 && (
           confirmForget
@@ -128,7 +130,7 @@ function NoteList({ title, hint, notes, path, book, act }: {
           ))}
         </ul>
       )}
-    </div>
+    </Fold>
   );
 }
 
@@ -149,12 +151,9 @@ function BriefList({ briefs, now, act }: {
 }) {
   const [confirmForget, setConfirmForget] = useState(false);
   return (
-    <div className="ev-set-row flex-col">
+    <Fold label="Past conversations" hint="A short summary of each, so Eavesy can find it later." value={briefs.length === 1 ? '1 summary' : `${briefs.length} summaries`}>
       <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="ev-set-label">Conversations · {briefs.length === 1 ? '1 brief' : `${briefs.length} briefs`}</div>
-          <div className="ev-set-hint">A short summary of each conversation, written once it goes quiet, so Eavesy can find it later. Off the record, none is written.</div>
-        </div>
+        <div className="ev-set-hint min-w-0 flex-1">Written once a conversation goes quiet. Off the record, none is.</div>
         {briefs.length > 0 && (
           confirmForget
             ? <Button variant="primary" size="sm" onClick={() => { setConfirmForget(false); act(forgetAllAssistantBriefs, 'Couldn’t forget everything.'); }}>Forget All {briefs.length}</Button>
@@ -175,7 +174,7 @@ function BriefList({ briefs, now, act }: {
           ))}
         </ul>
       )}
-    </div>
+    </Fold>
   );
 }
 
@@ -185,10 +184,13 @@ function modeChoice(state: AssistantState): ModeChoice {
 }
 
 /**
- * Settings → Assistant (assistant.md G4, G5, C8, C5): how Eavesy talks, its
- * voice, how much it does without asking, and what it has done.
+ * Settings → Assistant (assistant.md G4, G5, C8, C5): how much Eavesy does
+ * without asking, how it talks, and what it remembers and has done. The lists
+ * are folded, so the choices most people make fit on one screen.
  */
-export function AssistantSettings({ active, settings, onSettings }: {
+export function AssistantSettings({ models, active, settings, onSettings }: {
+  /** Which AI it runs on, shown after what it may do. */
+  models: ReactNode;
   active: boolean;
   settings: Settings | null;
   onSettings: (change: (current: Settings) => Settings) => void;
@@ -349,81 +351,15 @@ export function AssistantSettings({ active, settings, onSettings }: {
   return (
     <>
       {error && <p role="alert" className="ev-set-hint ev-assistant-error">{error}</p>}
-      <Card title="How Eavesy talks">
-        <div className="ev-set-row flex-col">
-          <div>
-            <div className="ev-set-label">Style</div>
-            <div className="ev-set-hint">Only the conversation and its voice. Cards, buttons and errors stay plain.</div>
-          </div>
-          <Segmented label="Eavesy’s style" value={style.preset} onChange={(preset) => changeStyle({ preset })} options={[...PRESETS]} />
-        </div>
-        <Row label="Chattiness" hint="How much it says beyond the answer.">
-          <Segmented label="Chattiness" size="sm" value={style.chattiness} onChange={(chattiness) => changeStyle({ chattiness })} options={[...CHATTINESS]} />
-        </Row>
-        <Row label="Warmth">
-          <Segmented label="Warmth" size="sm" value={style.warmth} onChange={(warmth) => changeStyle({ warmth })} options={[...WARMTH]} />
-        </Row>
-      </Card>
-
-      <Card title="Voice">
-        <Row label="Voice" hint="Add more in System Settings → Accessibility → Spoken Content.">
-          <Select label="Eavesy’s voice" value={voiceName} options={voiceOptions} disabled={!settings || voices === null} onChange={(name) => changeVoice({ name })} />
-        </Row>
-        <Row label="Speed">
-          <Select label="How fast Eavesy talks" value={rate} options={rateOptions} disabled={!settings} onChange={(next) => changeVoice({ rate: next })} />
-        </Row>
-      </Card>
-
-      <Card title="Memory">
-        <Switch
-          checked={memory?.on ?? settings?.assistant_memory ?? true}
-          disabled={!memory}
-          onCheckedChange={toggleMemory}
-          label="Remember things I ask it to"
-          hint="Eavesy keeps short notes when you ask it to remember something, and sends them to its model with each message. Off: no notes are sent or added, and no conversation is briefed."
-        />
-        {memory?.merged && (
-          <div className="ev-set-row">
-            <div className="min-w-0 flex-1">
-              <div className="ev-set-label">Merged {memory.merged.before} notes into {memory.merged.after}</div>
-              <div className="ev-set-hint">Your setup notes filled up {formatRelative(memory.merged.at_ms, now)}, so Eavesy merged them to make room.</div>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => memoryAction(undoAssistantMerge, 'Couldn’t undo the merge.')}>Undo Merge</Button>
-            <Button variant="quiet" size="sm" onClick={() => memoryAction(keepAssistantMerge, 'Couldn’t keep the merge.')}>Keep</Button>
-          </div>
-        )}
-        <NoteList
-          title="About you"
-          hint={`Kept short so you can read it all: ${MAX_ABOUT} at most.`}
-          notes={memory?.about ?? []}
-          path={memory?.about_path ?? null}
-          book="you"
-          act={memoryAction}
-        />
-        <NoteList
-          title="Your setup"
-          hint={`Tools, projects and how you work. Past ${MAX_NOTES}, Eavesy merges them to make room.`}
-          notes={memory?.notes ?? []}
-          path={memory?.path ?? null}
-          book="setup"
-          act={memoryAction}
-        />
-        <BriefList briefs={briefs} now={now} act={briefAction} />
-      </Card>
-
       <Card title="Permission">
-        <Row label="Mode" hint={state?.tampered ? 'Your rules changed outside Eavesy, so it’s on Ask. Choose a mode to confirm.' : 'Ask confirms every send and change. Auto runs safe ones. Bypass skips cards, but never for passwords, secrets or payments.'}>
+        <Row label="When Eavesy wants to do something" hint={state?.tampered ? 'Your rules changed outside Eavesy, so it’s on Ask. Choose a mode to confirm.' : MODE_HINT[state ? modeChoice(state) : 'ask']}>
           <Select label="Permission mode" value={state ? modeChoice(state) : 'ask'} options={MODES} disabled={!state} onChange={chooseMode} />
         </Row>
         {state && state.effective !== 'ask' && state.until_ms !== null && (
           <p className="ev-set-hint">{modeLabel(state, now)} left, then back to Ask.</p>
         )}
-        <div className="ev-set-row flex-col">
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="ev-set-label">Trusted agent folders</div>
-              <div className="ev-set-hint">Outside Ask, local agents working in these folders act as you.</div>
-            </div>
+        <Fold label="Trusted agent folders" hint="Outside Ask, agents working in these folders on this Mac act as you." value={folders.length || 'None'}>
+          <div className="flex justify-end">
             <Button variant="outline" size="sm" disabled={!state} onClick={addFolder}>
               <FolderPlus size={13} strokeWidth={1.75} aria-hidden /> Add Folder
             </Button>
@@ -438,16 +374,91 @@ export function AssistantSettings({ active, settings, onSettings }: {
               ))}
             </ul>
           )}
-        </div>
+        </Fold>
       </Card>
-
-      <Card title="Rules">
-        <div className="ev-set-row flex-col">
-          <div className="flex items-center gap-2">
+      {models}
+      <Card title="How Eavesy talks">
+        <Row label="Style">
+          <Segmented label="Eavesy’s style" size="sm" value={style.preset} onChange={(preset) => changeStyle({ preset })} options={[...PRESETS]} />
+        </Row>
+        <Row label="Length">
+          <Segmented label="Chattiness" size="sm" value={style.chattiness} onChange={(chattiness) => changeStyle({ chattiness })} options={[...CHATTINESS]} />
+        </Row>
+        <Row label="Warmth">
+          <Segmented label="Warmth" size="sm" value={style.warmth} onChange={(warmth) => changeStyle({ warmth })} options={[...WARMTH]} />
+        </Row>
+        <Row label="Voice" hint="Add voices in System Settings → Accessibility → Spoken Content.">
+          <Select label="Eavesy’s voice" value={voiceName} options={voiceOptions} disabled={!settings || voices === null} onChange={(name) => changeVoice({ name })} />
+        </Row>
+        <Row label="Speed">
+          <Select label="How fast Eavesy talks" value={rate} options={rateOptions} disabled={!settings} onChange={(next) => changeVoice({ rate: next })} />
+        </Row>
+      </Card>
+      <Card title="Memory">
+        <Switch
+          checked={memory?.on ?? settings?.assistant_memory ?? true}
+          disabled={!memory}
+          onCheckedChange={toggleMemory}
+          label="Remember things I ask it to"
+          hint="Short notes it keeps when you ask, sent to its AI model with each message."
+        />
+        {memory?.merged && (
+          <div className="ev-set-row">
             <div className="min-w-0 flex-1">
-              <div className="ev-set-label">Always allow</div>
-              <div className="ev-set-hint">What Eavesy does without a card when you ask, in any mode. Never for agents, voice in Ask, or changes to connections and rules.</div>
+              <div className="ev-set-label">Merged {memory.merged.before} notes into {memory.merged.after}</div>
+              <div className="ev-set-hint">Your setup notes filled up {formatRelative(memory.merged.at_ms, now)}, so Eavesy merged them to make room.</div>
             </div>
+            <Button variant="outline" size="sm" onClick={() => memoryAction(undoAssistantMerge, 'Couldn’t undo the merge.')}>Undo Merge</Button>
+            <Button variant="quiet" size="sm" onClick={() => memoryAction(keepAssistantMerge, 'Couldn’t keep the merge.')}>Keep</Button>
+          </div>
+        )}
+        <NoteList
+          title="About you"
+          hint={`What you’ve told it about yourself, up to ${MAX_ABOUT} notes.`}
+          notes={memory?.about ?? []}
+          path={memory?.about_path ?? null}
+          book="you"
+          act={memoryAction}
+        />
+        <NoteList
+          title="Your setup"
+          hint={`Your tools, projects and how you work. Merged past ${MAX_NOTES} notes.`}
+          notes={memory?.notes ?? []}
+          path={memory?.path ?? null}
+          book="setup"
+          act={memoryAction}
+        />
+        <BriefList briefs={briefs} now={now} act={briefAction} />
+      </Card>
+      <Card title="Rules">
+        {rules && rules.pending.length > 0 && (
+          <div className="ev-set-row flex-col">
+            <div>
+              <div className="ev-set-label">Waiting for you</div>
+              <div className="ev-set-hint">Changes to rules.md made outside this window, by you, an agent or Eavesy. None apply until you accept them.</div>
+            </div>
+            <ul className="ev-assistant-review">
+              {rules.pending.map((change, index) => (
+                <li key={`${change.kind}-${index}`} data-kind={change.kind}>
+                  <div className="min-w-0 flex-1">
+                    <div className="ev-set-label">{ruleChangeLine(change)}</div>
+                    {(change.kind === 'invalid' || change.kind === 'unreadable') && <div className="ev-set-hint">{change.reason}</div>}
+                  </div>
+                  {(change.kind === 'add' || change.kind === 'remove') && (
+                    <Button variant="outline" size="sm" onClick={() => acceptChange(change)}>{change.kind === 'add' ? 'Allow…' : 'Remove'}</Button>
+                  )}
+                  {(change.kind === 'add_instruction' || change.kind === 'remove_instruction') && (
+                    <Button variant="outline" size="sm" onClick={() => acceptChange(change)}>{change.kind === 'add_instruction' ? 'Accept' : 'Remove'}</Button>
+                  )}
+                  {change.kind !== 'unreadable' && <Button variant="quiet" size="sm" onClick={() => discardChange(change)}>Discard</Button>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <Fold label="Always allow" hint="What Eavesy does without asking, whatever you chose above." value={rules?.rules.length || 'None'}>
+          <div className="flex items-center gap-2">
+            <div className="ev-set-hint min-w-0 flex-1">Only when you ask for it. Never for agents, voice in Ask, or changes to connections and rules.</div>
             <Menu
               trigger={(
                 <Button variant="outline" size="sm" disabled={!rules}>
@@ -457,7 +468,7 @@ export function AssistantSettings({ active, settings, onSettings }: {
               items={RULE_KINDS.map(({ kind, label, pick }) => ({ label, onSelect: () => addRule(kind, pick) }))}
             />
           </div>
-          {rules && rules.rules.length === 0 && <p className="ev-set-hint ev-assistant-empty">No rules. Everything follows the mode above.</p>}
+          {rules && rules.rules.length === 0 && <p className="ev-set-hint ev-assistant-empty">No rules yet.</p>}
           {rules && rules.rules.length > 0 && (
             <ul className="ev-assistant-folders">
               {rules.rules.map(({ rule, text }) => (
@@ -468,12 +479,8 @@ export function AssistantSettings({ active, settings, onSettings }: {
               ))}
             </ul>
           )}
-        </div>
-        <div className="ev-set-row flex-col">
-          <div>
-            <div className="ev-set-label">Instructions</div>
-            <div className="ev-set-hint">What Eavesy keeps in mind every time you talk, like “Answer in British English”. They shape its answers, never what it’s allowed to do.</div>
-          </div>
+        </Fold>
+        <Fold label="Instructions" hint="What it keeps in mind every time, like “Answer in British English”." value={rules?.instructions.length || 'None'}>
           {rules && rules.instructions.length > 0 && (
             <ul className="ev-assistant-folders">
               {rules.instructions.map((text) => (
@@ -496,32 +503,8 @@ export function AssistantSettings({ active, settings, onSettings }: {
             />
             <Button variant="outline" size="sm" type="submit" disabled={!rules || !instruction.trim() || rules.instructions.length >= MAX_INSTRUCTIONS}>Add</Button>
           </form>
-        </div>
-        {rules && rules.pending.length > 0 && (
-          <div className="ev-set-row flex-col">
-            <div>
-              <div className="ev-set-label">Waiting for you</div>
-              <div className="ev-set-hint">Changes to rules.md made outside this window, by you, an agent or Eavesy. None apply until you accept them.</div>
-            </div>
-            <ul className="ev-assistant-review">
-              {rules.pending.map((change, index) => (
-                <li key={`${change.kind}-${index}`} data-kind={change.kind}>
-                  <div className="min-w-0 flex-1">
-                    <div className="ev-set-label">{ruleChangeLine(change)}</div>
-                    {(change.kind === 'invalid' || change.kind === 'unreadable') && <div className="ev-set-hint">{change.reason}</div>}
-                  </div>
-                  {(change.kind === 'add' || change.kind === 'remove') && (
-                    <Button variant="primary" size="sm" onClick={() => acceptChange(change)}>{change.kind === 'add' ? 'Allow…' : 'Remove'}</Button>
-                  )}
-                  {(change.kind === 'add_instruction' || change.kind === 'remove_instruction') && (
-                    <Button variant="primary" size="sm" onClick={() => acceptChange(change)}>{change.kind === 'add_instruction' ? 'Accept' : 'Remove'}</Button>
-                  )}
-                  {change.kind !== 'unreadable' && <Button variant="quiet" size="sm" onClick={() => discardChange(change)}>Discard</Button>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+          <p className="ev-set-hint">These shape its answers, never what it’s allowed to do.</p>
+        </Fold>
         <div className="ev-set-row">
           <div className="min-w-0 flex-1">
             {rules?.path && <div className="ev-set-hint ev-set-path" title={rules.path}>{rules.path}</div>}
@@ -529,13 +512,9 @@ export function AssistantSettings({ active, settings, onSettings }: {
           <Button variant="outline" size="sm" onClick={() => void openAssistantRules().then(loadRules).catch((e: unknown) => setError(errMsg(e, 'Couldn’t open the file.')))}>Open in Editor</Button>
         </div>
       </Card>
-
       <Card title="Activity">
-        <div className="ev-set-row">
-          <div className="ev-set-hint min-w-0 flex-1">Everything Eavesy did or asked about, newest first. Kept on this Mac.</div>
-          <IconButton label="Refresh the activity" icon={RefreshCw} size={24} disabled={loadingActivity} onClick={loadActivity} />
-        </div>
-        {activity && activity.length === 0 && <p className="ev-set-hint ev-assistant-empty">Nothing yet.</p>}
+        <Fold label="What Eavesy did" hint="Everything it did or asked about. Kept on this Mac." value={activity ? activity.length || 'Nothing yet' : undefined}>
+          <IconButton className="self-end" label="Refresh the activity" icon={RefreshCw} size={24} disabled={loadingActivity} onClick={loadActivity} />
         {activity && activity.length > 0 && (
           <ol className="ev-assistant-activity">
             {activity.map((entry, index) => (
@@ -546,6 +525,7 @@ export function AssistantSettings({ active, settings, onSettings }: {
             ))}
           </ol>
         )}
+        </Fold>
       </Card>
     </>
   );

@@ -103,7 +103,7 @@ bunx wrangler secret put NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 bunx wrangler secret put ANTHROPIC_API_KEY
 bunx wrangler secret put OPS_METRICS_TOKEN     # random string, protects /api/ops/metrics
 bunx wrangler secret put BYO_KEY_SECRET        # random 32+ chars; encrypts users' own provider keys
-bunx wrangler secret put GOOGLE_CLIENT_ID      # optional: Settings → Connections → Google Calendar
+bunx wrangler secret put GOOGLE_CLIENT_ID      # optional: Settings → Recording → Meetings → Google Calendar
 bunx wrangler secret put GOOGLE_CLIENT_SECRET
 # Optional: let people pick which of their Google calendars to sync (not just the
 # primary one). First add the `calendar.calendarlist.readonly` scope to your OAuth

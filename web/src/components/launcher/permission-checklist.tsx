@@ -11,7 +11,10 @@ type Need = 'required' | 'recommended' | 'optional' | 'not-needed';
 
 interface PermissionSpec {
   kind: SetupPermissionKind;
+  /** What macOS calls it. */
   label: string;
+  /** What it lets Eavesy do. Setup leads with this: the macOS names mean little the first time. */
+  does: string;
   hint: string;
   /** Shown once macOS won't ask again, so only System Settings helps. */
   settingsHint: string;
@@ -53,7 +56,8 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'mic',
       label: 'Microphone',
-      hint: 'Lets Eavesy hear you while you talk. It only listens while its ears are up.',
+      does: 'Hear you talk',
+      hint: 'Eavesy always shows when it’s listening.',
       settingsHint: 'Turn on Eavesy under Microphone in System Settings. This list updates on its own.',
       pane: 'microphone',
       need: 'required',
@@ -61,6 +65,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'speech',
       label: 'Speech Recognition',
+      does: 'Turn speech into text',
       hint: speechRequired
         ? 'Turns your words into text on this Mac, so dictation works without an account.'
         : 'Shows live captions and pastes the moment you stop talking.',
@@ -71,6 +76,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'accessibility',
       label: controlList,
+      does: 'Type and click for you',
       hint: controlList === OVERRIDE
         ? 'Puts your words where your cursor is. macOS shows five red warnings first, as it does for any app that types for you.'
         : 'Puts your words where your cursor is.',
@@ -83,6 +89,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'inputMonitoring',
       label: 'Input Monitoring',
+      does: 'Notice the fn key',
       hint: fnInUse ? 'Lets the fn key start dictation.' : 'Only needed if you use fn as a shortcut.',
       settingsHint: 'Turn on Eavesy under Input Monitoring in System Settings, then reopen Eavesy.',
       pane: 'input_monitoring',
@@ -92,6 +99,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'notifications',
       label: 'Notifications',
+      does: 'Tell you when things finish',
       hint: 'Tells you when sign-in finishes or an update is ready.',
       settingsHint: 'Turn on notifications for Eavesy in System Settings → Notifications.',
       pane: 'notifications',
@@ -100,6 +108,7 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false, contro
     {
       kind: 'screen',
       label: 'Screen Recording',
+      does: 'Record calls and your screen',
       hint: 'Needed to record meetings: it is how Eavesy hears the other people on a call. Also for screenshots and screen videos.',
       settingsHint: 'Turn on Eavesy under Screen & System Audio Recording, then reopen Eavesy.',
       pane: 'screen',
@@ -209,6 +218,8 @@ export function PermissionChecklistRow({
   spec,
   permissions,
   checking,
+  setup = false,
+  next = spec.need === 'required',
   onRequest,
   onOpenSettings,
   onRelaunch,
@@ -216,6 +227,9 @@ export function PermissionChecklistRow({
   spec: PermissionSpec;
   permissions: Permissions | null;
   checking: boolean;
+  setup?: boolean;
+  /** The one to do now: its button is the filled one. */
+  next?: boolean;
   onRequest: (kind: SetupPermissionKind) => Promise<boolean>;
   onOpenSettings: (pane: PrivacyPane) => void;
   onRelaunch: () => void;
@@ -230,7 +244,7 @@ export function PermissionChecklistRow({
     permissions, kind: spec.kind, relaunch: !!spec.relaunch, checking, asked, grantedAtStart,
   });
   const limited = isLimited(permissions, spec.kind);
-  const tag = TAG[spec.need];
+  const tag = [setup && spec.label, TAG[spec.need]].filter(Boolean).join(', ');
 
   const act = () => {
     if (inSettings) {
@@ -249,7 +263,7 @@ export function PermissionChecklistRow({
       <StatusDisc status={status} />
       <div className="min-w-0">
         <div className="ev-perm-title">
-          {spec.label}
+          {setup ? spec.does : spec.label}
           {tag && <span className="ev-perm-tag">{tag}</span>}
         </div>
         <p className="ev-perm-hint">
@@ -272,7 +286,7 @@ export function PermissionChecklistRow({
           !showRelaunch && <span className="ev-perm-on">On</span>
         ) : (
           <Button
-            variant={spec.need === 'required' ? 'primary' : 'outline'}
+            variant={next ? 'primary' : 'outline'}
             size="sm"
             disabled={checking || granted === undefined}
             onClick={act}
@@ -295,6 +309,7 @@ export function PermissionChecklist({
   checking,
   fnInUse,
   speechRequired = false,
+  setup = false,
   only,
   onRequest,
   onOpenSettings,
@@ -305,6 +320,8 @@ export function PermissionChecklist({
   fnInUse: boolean;
   /** Setup while signed out: see `permissionSpecs`. */
   speechRequired?: boolean;
+  /** First run: rows say what each one does, and only the next one to allow has a filled button. */
+  setup?: boolean;
   /** Limit to these kinds, in this order. */
   only?: SetupPermissionKind[];
   onRequest: (kind: SetupPermissionKind) => Promise<boolean>;
@@ -313,6 +330,7 @@ export function PermissionChecklist({
 }) {
   const specs = permissionSpecs(fnInUse, speechRequired, controlListName(permissions));
   const rows = only ? only.flatMap((kind) => specs.filter((spec) => spec.kind === kind)) : specs;
+  const next = setup ? rows.find((spec) => isGranted(permissions, spec.kind) === false && !(spec.need === 'required' && answered(permissions, spec.kind)))?.kind : undefined;
   return (
     <>
       {rows.map((spec) => (
@@ -321,6 +339,8 @@ export function PermissionChecklist({
           spec={spec}
           permissions={permissions}
           checking={checking === spec.kind}
+          setup={setup}
+          next={setup ? next === spec.kind : undefined}
           onRequest={onRequest}
           onOpenSettings={onOpenSettings}
           onRelaunch={onRelaunch}

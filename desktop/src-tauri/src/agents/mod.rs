@@ -73,6 +73,8 @@ static HOLDS: Mutex<Option<HashMap<u64, oneshot::Sender<Answer>>>> = Mutex::new(
 static LAST_SAID: Mutex<Option<u64>> = Mutex::new(None);
 /// The dictation that answers the card, and the item it answers.
 static ANSWERING: Mutex<Option<(String, voice::Claim)>> = Mutex::new(None);
+/// The item being answered by voice while the mic is open, for its button.
+static LISTENING: Mutex<Option<u64>> = Mutex::new(None);
 /// The line waiting for the card to draw it, and the last one said.
 static SPEECH: Mutex<SpeechState> = Mutex::new(SpeechState { next_token: 0, pending: None, last: None, settling: false });
 
@@ -451,6 +453,8 @@ pub struct Snapshot {
     items: Vec<queue::Item>,
     /// The line read aloud for what's on the card, or about to be.
     saying: Option<Saying>,
+    /// The item you're answering out loud: the mic is open.
+    listening: Option<u64>,
 }
 
 /// The sessions for the assistant's `agent_sessions` tool: name, Eavesy's summary and
@@ -473,7 +477,8 @@ fn snapshot() -> Snapshot {
     let items: Vec<queue::Item> = with_queue(|queue| queue.ordered().into_iter().cloned().collect());
     // A line about items that have all gone isn't shown any more.
     let saying = with_speech(|speech| speech.last.clone()).filter(|saying| saying.covers.iter().any(|id| items.iter().any(|item| item.id == *id)));
-    Snapshot { items, saying }
+    let listening = *LISTENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Snapshot { items, saying, listening }
 }
 
 fn emit_state(app: &AppHandle) {
@@ -678,6 +683,7 @@ pub fn plan(items: &[queue::Item], dictating: bool, speak_finished: bool, is_rem
 
 /// A dictation ended: say whatever waited while you talked.
 pub fn dictation_ended(app: &AppHandle) {
+    *LISTENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     refresh(app);
 }
 
@@ -880,13 +886,43 @@ pub fn agents_edit_done(app: AppHandle, untouched: Option<u64>) {
 
 /// A dictation is starting: whether it answers the card (voice.rs). Call it
 /// before the dictation stops Eavesy talking. Forgets any earlier answer.
-pub fn claim_dictation() -> Option<voice::Claim> {
+/// `pressed` is the item whose mic button started it, if one did.
+pub fn claim_dictation(pressed: Option<u64>) -> Option<voice::Claim> {
     *ANSWERING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     // Read under separate locks: a line ending between them only shifts
     // whether this one dictation counts, and a playing line counts anyway.
     let last_said = *LAST_SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (speaking, quiet_since) = speak::status();
-    with_queue(|queue| voice::answers(queue.head(), last_said, speaking, quiet_since, std::time::Instant::now()))
+    let now = std::time::Instant::now();
+    with_queue(|queue| {
+        voice::pressed(queue.head(), pressed).or_else(|| voice::answers(queue.head(), last_said, speaking, quiet_since, now))
+    })
+}
+
+/// The bar's mic button: starts a dictation that answers this question, or
+/// stops the one that's open, exactly as tapping the Talk shortcut does.
+#[tauri::command]
+pub fn agents_talk(app: AppHandle, window: tauri::WebviewWindow, id: u64) -> Result<(), String> {
+    if window.label() != "agents" {
+        return Err("Use the Talk shortcut here.".into());
+    }
+    // You're saying it, not typing it.
+    with_queue(|queue| queue.left_untouched(id));
+    crate::dictate::toggle_answer(&app, id);
+    Ok(())
+}
+
+/// The mic is open for this item: its button shows it.
+pub fn listening(app: &AppHandle, claim: voice::Claim) {
+    *LISTENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(claim.item);
+    emit_state(app);
+}
+
+/// The mic closed, before the words are written down: the button lets go at once.
+pub fn mic_closed(app: &AppHandle) {
+    if LISTENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take().is_some() {
+        emit_state(app);
+    }
 }
 
 /// The dictation `claim_dictation` claimed is running as `dictation`.
