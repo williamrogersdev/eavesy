@@ -10,6 +10,7 @@ const appRoutes = [
   ['record', '/app/record'],
   ['dictation', '/app/dictation'],
   ['search', '/app/search'],
+  ['agents', '/app/agents'],
   ['settings', '/app/settings'],
 ] as const;
 
