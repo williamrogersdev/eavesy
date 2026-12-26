@@ -1,0 +1,102 @@
+import AVFoundation
+import CoreMedia
+import XCTest
+@testable import SwiftAudio
+
+final class AudioFileTests: XCTestCase {
+    private let queue = DispatchQueue(label: "audio-file-tests")
+    private var url: URL!
+    private var writers: [AVAssetWriter] = []
+
+    override func setUp() {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        writers = []
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func pair() -> AudioFile.Pair? {
+        guard let pair = AudioRecorder.makeWriter(url: url) else { return nil }
+        writers.append(pair.0)
+        return pair
+    }
+
+    /// 10 ms of a tone.
+    private func buffer(_ index: Int) -> CMSampleBuffer {
+        let samples = (0..<480).map { Float(sin(Double(index * 480 + $0) * 0.06)) * 0.3 }
+        return AudioRecorder.sampleBuffer(
+            samples, pts: CMTime(value: CMTimeValue(index * 480), timescale: 48_000))!
+    }
+
+    private func finish(_ file: AudioFile) -> Bool {
+        let finished = expectation(description: "finished")
+        var ok = false
+        queue.async { file.finish { ok = $0; _ = $1; finished.fulfill() } }
+        wait(for: [finished], timeout: 10)
+        return ok
+    }
+
+    private func seconds() throws -> Double {
+        let audio = try AVAudioFile(forReading: url)
+        return Double(audio.length) / audio.processingFormat.sampleRate
+    }
+
+    func testAWriterThatFailsAtTheStartLosesOnlyOneBuffer() throws {
+        var lost = 0
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in lost += 1 }))
+        queue.sync {
+            file.append(self.buffer(0))
+            // Like macOS rejecting the first buffer: the writer is over.
+            self.writers[0].cancelWriting()
+            for i in 1..<200 { file.append(self.buffer(i)) }
+        }
+        XCTAssertTrue(finish(file))
+        XCTAssertEqual(file.restarts, 1)
+        XCTAssertEqual(lost, 0)
+        XCTAssertEqual(try seconds(), 1.99, accuracy: 0.1)
+    }
+
+    func testAShortRecordingWhoseWriterFailedIsRestartedAtTheEnd() throws {
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in }))
+        queue.sync {
+            for i in 0..<30 { file.append(self.buffer(i)) }
+            self.writers[0].cancelWriting()
+        }
+        XCTAssertTrue(finish(file))
+        XCTAssertEqual(try seconds(), 0.29, accuracy: 0.1)
+    }
+
+    func testALaterFailureIsReportedOnce() throws {
+        var lost = 0
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in lost += 1 }))
+        for i in 0..<150 { queue.sync { file.append(self.buffer(i)) } }
+        // Let the encoder take everything, so the replay window has passed.
+        var next = 150
+        let drained = Date().addingTimeInterval(5)
+        while Date() < drained, queue.sync(execute: { file.canReplay }) {
+            queue.sync { file.append(self.buffer(next)) }
+            next += 1
+            usleep(5_000)
+        }
+        queue.sync {
+            self.writers[0].cancelWriting()
+            for i in next..<(next + 9) { file.append(self.buffer(i)) }
+        }
+        XCTAssertFalse(finish(file))
+        XCTAssertEqual(lost, 1)
+        XCTAssertEqual(file.restarts, 0)
+    }
+
+    func testACopyKeepsFormatTimeAndSound() throws {
+        let original = buffer(3)
+        let copy = try XCTUnwrap(AudioFile.copy(original))
+        XCTAssertEqual(CMSampleBufferGetNumSamples(copy), 480)
+        XCTAssertEqual(
+            CMSampleBufferGetPresentationTimeStamp(copy), CMSampleBufferGetPresentationTimeStamp(original))
+        let a = try XCTUnwrap(AudioRecorder.toFloatBuffer(original)?.floatChannelData)
+        let b = try XCTUnwrap(AudioRecorder.toFloatBuffer(copy)?.floatChannelData)
+        XCTAssertEqual(a[0][100], b[0][100])
+    }
+}
