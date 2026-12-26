@@ -10,7 +10,7 @@ export function getRouter() {
     defaultPreload: 'intent',
     scrollRestoration: ({ location }) => !restoresItself(location),
     // The app scrolls inside its shell. Named here, another page opens at its top instead of taking
-    // over the last one's position. keepPlaces then returns a page gone back to to where it was.
+    // over the last one's position. Back still returns to where it was.
     scrollToTopSelectors: [() => (anotherPage ? appContent() : null)],
     defaultPreloadStaleTime: 0,
     defaultNotFoundComponent: () => (
