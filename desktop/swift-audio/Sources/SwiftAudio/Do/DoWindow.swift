@@ -29,9 +29,9 @@ import SwiftUI
     func updateStatus() {
         flushChanges()
         let asking = macTasks.first { $0.needsYou }
-        // Only while you're in the Do window does it show the question itself:
-        // open behind another app, nobody would see it.
-        macPrompt.show(panel.isKeyWindow ? nil : asking)
+        // Only while you're in the Do window does it show this itself: open
+        // behind another app, nobody would see it.
+        macPrompt.show(panel.isKeyWindow ? nil : asking ?? macTasks.last)
         if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil

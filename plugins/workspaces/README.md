@@ -1,6 +1,6 @@
 # Eavesy workspaces for agents
 
-For an existing MCP client, start in Eavesy on Mac. Open Settings → AI and agents → Connections → Agent workspaces, enable Workspace access, choose your client and copy setup. Merge it into the current configuration. The app must be running. No SDK or new API key is needed. Check that the connected client lists browser_wait and browser_act.
+For an existing MCP client, start in Eavesy on Mac. Open Settings → AI and agents → Connections, then Advanced under Agents on this Mac. Turn on Workspace access, choose your client and copy setup. Merge it into the current configuration. The app must be running. No SDK or new API key is needed. Check that the connected client lists browser_wait and browser_act.
 
 For ChatGPT and other remote clients, use https://mcp.eavesy.com with OAuth and review the cloud workspace scope. Remote tools prepare public research and cloud documents. They cannot see this Mac. Only read-enabled connections can call the freight API directly. Use the browser and cloud guides for permission and quota details.
 

@@ -61,6 +61,15 @@ const CLIENTS: [Client; 5] = [
     },
 ];
 
+/// Claude's Mac app. It has no file for instructions, so the server's own do,
+/// and its settings take only local servers: the library is a connector there.
+const CLAUDE_APP: Client = Client {
+    id: "claude-app",
+    folder: "Library/Application Support/Claude",
+    config: "Library/Application Support/Claude/claude_desktop_config.json",
+    guide: "",
+};
+
 #[derive(Serialize)]
 pub struct State {
     id: &'static str,
@@ -378,7 +387,67 @@ fn edit(
     Ok((rendered, updated, configured))
 }
 
+/// Claude's Mac app: the settings after the change, and whether Eavesy's server
+/// was in them. With no guide to mark, an entry is Eavesy's when it is exactly
+/// what Eavesy writes, wherever the app was at the time.
+fn edit_app(exe: &str, config: &str, enable: bool) -> Result<(String, bool)> {
+    let mut doc: Value = if config.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(config).map_err(|_| UNSUPPORTED)?
+    };
+    let root = doc.as_object_mut().ok_or(UNSUPPORTED)?;
+    let servers = root
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(UNSUPPORTED)?;
+    let ours = entries(&CLAUDE_APP, exe)[0].clone();
+    let current = servers.get(LOCAL).cloned();
+    if let Some(current) = &current {
+        let old = current.get("command").and_then(Value::as_str).ok_or(CONFLICT)?;
+        if !Path::new(old).is_absolute()
+            || Path::new(old).file_name() != Path::new(exe).file_name()
+            || *current != entries(&CLAUDE_APP, old)[0]
+        {
+            return Err(CONFLICT);
+        }
+    }
+    let configured = current.is_some();
+    if enable {
+        // One set up by hand under another name already does the job.
+        if current.as_ref() == Some(&ours) || (!configured && servers.values().any(|entry| *entry == ours)) {
+            return Ok((config.into(), configured));
+        }
+        servers.insert(LOCAL.to_owned(), ours);
+    } else {
+        if !configured {
+            return Ok((config.into(), false));
+        }
+        servers.remove(LOCAL);
+        if servers.is_empty() {
+            root.remove("mcpServers");
+        }
+    }
+    Ok((serde_json::to_string_pretty(&doc).map_err(|_| UNSUPPORTED)? + "\n", configured))
+}
+
+fn update_app(home: &Path, exe: &str, action: &str) -> Result<(bool, bool)> {
+    let config = path(home, CLAUDE_APP.config)?;
+    let old = read(&config)?;
+    let (next, configured) = edit_app(exe, &old, action != "remove")?;
+    if action == "status" {
+        // Set up by hand is ready too, and not Eavesy's to remove.
+        return Ok((configured, next == old));
+    }
+    replace(&config, &old, &next)?;
+    Ok((action == "enable", action == "enable"))
+}
+
 fn has_marker(home: &Path, client: &Client) -> bool {
+    if client.guide.is_empty() {
+        return false;
+    }
     let marked = |relative| {
         path(home, relative)
             .and_then(|p| read(&p))
@@ -388,6 +457,9 @@ fn has_marker(home: &Path, client: &Client) -> bool {
 }
 
 fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool, bool)> {
+    if client.guide.is_empty() {
+        return update_app(home, exe, action);
+    }
     let config = path(home, client.config)?;
     let mut guide = path(home, client.guide)?;
     if client.id == "codex" {
@@ -440,7 +512,7 @@ pub fn agent_defaults(
     let exe = std::env::current_exe().map_err(|_| "No app path.")?;
     let command = exe.to_str().ok_or("Unsupported app path.")?;
     let mut states = vec![];
-    for client in &CLIENTS {
+    for client in CLIENTS.iter().chain([&CLAUDE_APP]) {
         if !home.join(client.folder).is_dir() {
             continue;
         }
@@ -494,6 +566,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn claudes_app_takes_the_local_server_and_gives_it_back() {
+        let original = r#"{"globalShortcut":"Alt+Space","mcpServers":{"files":{"command":"npx"}}}"#;
+        let same = |a: &str, b: &str| serde_json::from_str::<Value>(a).unwrap() == serde_json::from_str::<Value>(b).unwrap();
+        let (config, before) = edit_app("/A/eavesy", original, true).unwrap();
+        assert!(!before && config.contains("--workspace-mcp") && config.contains("npx"));
+        // Its settings can't hold a server on the web.
+        assert!(!config.contains(URL));
+        assert_eq!(edit_app("/A/eavesy", &config, true).unwrap(), (config.clone(), true));
+        // The app moved.
+        let (moved, before) = edit_app("/B/eavesy", &config, true).unwrap();
+        assert!(before && moved.contains("/B/eavesy") && !moved.contains("/A/eavesy"));
+        let (left, before) = edit_app("/B/eavesy", &config, false).unwrap();
+        assert!(before && same(&left, original));
+        // Nothing of ours, nothing to change.
+        assert_eq!(edit_app("/A/eavesy", original, false).unwrap(), (original.into(), false));
+        let (fresh, _) = edit_app("/A/eavesy", "", true).unwrap();
+        assert!(same(&edit_app("/A/eavesy", &fresh, false).unwrap().0, "{}"));
+    }
+
+    #[test]
+    fn claudes_app_keeps_what_someone_else_wrote() {
+        let by_hand = r#"{"mcpServers":{"eavesy":{"command":"/A/eavesy","args":["--workspace-mcp"]}}}"#;
+        assert_eq!(edit_app("/A/eavesy", by_hand, true).unwrap(), (by_hand.into(), false));
+        assert_eq!(edit_app("/A/eavesy", by_hand, false).unwrap(), (by_hand.into(), false));
+        for entry in [
+            r#"{"command":"/A/eavesy","args":["--workspace-mcp"],"env":{"X":"1"}}"#,
+            r#"{"command":"/A/other","args":["--workspace-mcp"]}"#,
+            r#"{"command":"eavesy","args":["--workspace-mcp"]}"#,
+            r#"{"url":"https://example.com"}"#,
+        ] {
+            let config = format!(r#"{{"mcpServers":{{"{LOCAL}":{entry}}}}}"#);
+            assert!(edit_app("/A/eavesy", &config, true).is_err());
+            assert!(edit_app("/A/eavesy", &config, false).is_err());
+        }
+        assert!(edit_app("/A/eavesy", "{broken", true).is_err());
+        assert!(edit_app("/A/eavesy", r#"{"mcpServers":[]}"#, true).is_err());
+    }
+
+    #[test]
+    fn claudes_app_is_set_up_on_disk() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(root.join(CLAUDE_APP.folder)).unwrap();
+        assert_eq!(update(&root, &CLAUDE_APP, "/A/eavesy", "status").unwrap(), (false, false));
+        update(&root, &CLAUDE_APP, "/A/eavesy", "enable").unwrap();
+        assert_eq!(update(&root, &CLAUDE_APP, "/A/eavesy", "status").unwrap(), (true, true));
+        assert_eq!(update(&root, &CLAUDE_APP, "/B/eavesy", "status").unwrap(), (true, false));
+        update(&root, &CLAUDE_APP, "/B/eavesy", "remove").unwrap();
+        assert_eq!(update(&root, &CLAUDE_APP, "/B/eavesy", "status").unwrap(), (false, false));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
