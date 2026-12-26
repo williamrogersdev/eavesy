@@ -62,6 +62,10 @@ pub fn set_cloud_access(app: AppHandle, enabled: bool) -> Result<(), String> {
 /// Answers cloud agents for as long as the app runs. One pass at a time, so
 /// turning cloud access on and off quickly ends as you left it.
 pub async fn run(app: AppHandle) {
+    // Agents ask about a Mac, so other computers never answer.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     let mut wait = Duration::ZERO;
     loop {
         let _ = tokio::time::timeout(wait, WAKE.notified()).await;
@@ -75,15 +79,10 @@ pub async fn run(app: AppHandle) {
     }
 }
 
-/// Agents ask about a Mac, so other computers never answer.
-fn is_on(app: &AppHandle) -> bool {
-    cfg!(target_os = "macos") && settings::load(app).cloud_access()
-}
-
 async fn pass(app: &AppHandle) -> Result<(), String> {
     let told = TELL.swap(false, Ordering::SeqCst);
     let Some(credential) = settings::device_credential(app) else { return Ok(()) };
-    let on = is_on(app);
+    let on = settings::load(app).cloud_access();
     if !on && !told {
         return Ok(());
     }
@@ -99,7 +98,7 @@ async fn pick_up(app: &AppHandle, credential: &Credential) -> Result<(), String>
     let pickup: Pickup = response.json().await.map_err(|error| error.without_url().to_string())?;
     for request in pickup.requests {
         // Checked again for each: turned off meanwhile, nothing more is answered.
-        let status = outcome(&request.operation, is_on(app));
+        let status = outcome(&request.operation, settings::load(app).cloud_access());
         let path = format!("/api/agents/mac/{}", request.id);
         if let Err(error) = send(credential, reqwest::Method::POST, &path, Some(serde_json::json!({ "status": status }))).await {
             // The agent stopped waiting, or the network went. Never tried again.

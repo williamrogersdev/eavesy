@@ -56,6 +56,12 @@ export async function leaveLink(db: Db, userId: string, deviceId: string): Promi
   await db.delete(schema.macLinks).where(and(eq(schema.macLinks.deviceId, deviceId), eq(schema.macLinks.userId, userId)));
 }
 
+/** The connection that asked is still signed in and still has Mac access. */
+const stillAllowed = (userId: string, now: number) =>
+  sql`EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.id = ${schema.macRequests.mcpTokenId} AND t.user_id = ${userId}
+    AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at, t.expires_at, t.created_at + 7776000000) > ${now}
+    AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.scopes_json) THEN t.scopes_json ELSE '[]' END) WHERE value = 'mac'))`;
+
 /**
  * Hands a Mac the requests no other Mac has taken. The connection that asked is
  * checked again here: one revoked, expired or without Mac access since then
@@ -66,9 +72,7 @@ export async function takeRequests(db: Db, userId: string, deviceId: string, now
     eq(schema.macRequests.userId, userId),
     eq(schema.macRequests.status, 'pending'),
     gt(schema.macRequests.expiresAt, now),
-    sql`EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.id = ${schema.macRequests.mcpTokenId} AND t.user_id = ${userId}
-      AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at, t.expires_at, t.created_at + 7776000000) > ${now}
-      AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.scopes_json) THEN t.scopes_json ELSE '[]' END) WHERE value = 'mac'))`,
+    stillAllowed(userId, now),
   );
   const waiting = await db
     .select({ id: schema.macRequests.id })
@@ -85,7 +89,7 @@ export async function takeRequests(db: Db, userId: string, deviceId: string, now
     .returning({ id: schema.macRequests.id, operation: schema.macRequests.operation, source: schema.macRequests.source });
 }
 
-/** The Mac that took a request says how it went. False when it isn't that Mac's, or is too late. */
+/** The Mac that took a request says how it went. False when it isn't that Mac's, is too late, or the connection lost its access. */
 export async function finishRequest(
   db: Db,
   userId: string,
@@ -104,6 +108,7 @@ export async function finishRequest(
         eq(schema.macRequests.deviceId, deviceId),
         eq(schema.macRequests.status, 'taken'),
         gt(schema.macRequests.expiresAt, now),
+        stillAllowed(userId, now),
       ),
     )
     .returning({ id: schema.macRequests.id });
@@ -117,9 +122,8 @@ export interface CheckOptions {
 
 /**
  * Asks the user's Macs to answer, and waits a few seconds for one that does.
- * A real round trip, not a guess from when a Mac was last seen. Access is
- * checked when a Mac takes the request; one revoked in the seconds after that
- * learns only that a Mac was awake.
+ * A real round trip, not a guess from when a Mac was last seen. The
+ * connection is checked when a Mac takes the request and again when it answers.
  */
 export async function checkMac(
   db: Db,

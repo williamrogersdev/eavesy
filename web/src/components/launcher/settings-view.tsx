@@ -56,7 +56,7 @@ import {
 } from '@/lib/desktop/bridge';
 import { cn } from '@/lib/utils';
 import { AGENT_INSTRUCTIONS } from '@/lib/agent-instructions';
-import { isLinuxDesktop } from '@/lib/visitor-platform';
+import { isMacDesktop } from '@/lib/visitor-platform';
 import type { SetupPermissionKind } from './use-setup-permissions';
 import { DictionarySettings } from '@/components/dictionary/dictionary-settings';
 import { SnippetsSettings } from '@/components/snippets/snippets-settings';
@@ -1072,7 +1072,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   </ul>
                 </details>
               </Section>
-              {!isLinuxDesktop(navigator.userAgent) && <Section title="Cloud access">
+              {isMacDesktop(navigator.userAgent) && <Section title="Cloud access">
                 <Switch
                   checked={cloudAccess}
                   onCheckedChange={toggleCloudAccess}

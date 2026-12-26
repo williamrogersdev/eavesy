@@ -109,6 +109,14 @@ describe('taking a request', () => {
     }
   });
 
+  test('a connection revoked after a Mac took the request gets no answer', async () => {
+    const t = setup();
+    await pending(t);
+    expect(await takeRequests(t.db, 'u1', 'mac-a', NOW)).toHaveLength(1);
+    t.sqlite.run('UPDATE mcp_tokens SET revoked_at = 2');
+    expect(await finishRequest(t.db, 'u1', 'mac-a', 'r1', 'done', NOW)).toBe(false);
+  });
+
   test('only the Mac that took it answers, once and in time', async () => {
     const t = setup();
     await pending(t);
