@@ -28,6 +28,14 @@ const TAG: Record<Need, string | null> = {
   'not-needed': 'not needed',
 };
 
+/** macOS 27.3's list for apps that type and click for you (Rust `ControlList::ProtectionOverride`). */
+const OVERRIDE = 'System & App Protection Override';
+
+/** What this Mac calls the permission to type and click in other apps. */
+export function controlListName(permissions: Permissions | null): string {
+  return permissions?.controlList || 'Accessibility';
+}
+
 /**
  * Whether a shortcut is the fn key on its own, which needs Input Monitoring.
  * fn held with a key ("Fn+Space", shown "fn Space") doesn't: it needs Accessibility instead.
@@ -40,7 +48,7 @@ export function usesFnKey(...accelerators: string[]): boolean {
  * `speechRequired`: signed out, the Mac's own recognizer is the only way dictation gets typed
  * (the cloud fallback needs an account), so setup can't call Speech Recognition optional.
  */
-export function permissionSpecs(fnInUse: boolean, speechRequired = false): PermissionSpec[] {
+export function permissionSpecs(fnInUse: boolean, speechRequired = false, controlList = 'Accessibility'): PermissionSpec[] {
   return [
     {
       kind: 'mic',
@@ -62,9 +70,13 @@ export function permissionSpecs(fnInUse: boolean, speechRequired = false): Permi
     },
     {
       kind: 'accessibility',
-      label: 'Accessibility',
-      hint: 'Lets Eavesy type the transcript where your cursor is.',
-      settingsHint: 'Turn on Eavesy under Accessibility in System Settings. This list updates on its own.',
+      label: controlList,
+      hint: controlList === OVERRIDE
+        ? 'Puts your words where your cursor is. macOS shows five red warnings first, as it does for any app that types for you.'
+        : 'Puts your words where your cursor is.',
+      settingsHint: controlList === OVERRIDE
+        ? 'Follow the steps on the card next to System Settings. This list updates on its own.'
+        : `Turn on Eavesy under ${controlList} in System Settings. This list updates on its own.`,
       pane: 'accessibility',
       need: 'recommended',
     },
@@ -116,6 +128,11 @@ export function setupSpeechRefused(permissions: Permissions | null, paired: bool
 export function isGranted(permissions: Permissions | null, kind: SetupPermissionKind): boolean | undefined {
   if (!permissions) return undefined;
   return permissions[kind] ?? false;
+}
+
+/** On, but only in the apps chosen in System Settings: words can't be typed anywhere else. */
+export function isLimited(permissions: Permissions | null, kind: SetupPermissionKind): boolean {
+  return permissions?.status?.[kind] === 'limited';
 }
 
 /** Same answers from macOS, so there's nothing new to render. */
@@ -183,7 +200,7 @@ export function permissionRowState({ permissions, kind, relaunch, checking, aske
   return {
     granted,
     disc: checking ? 'checking' : granted ? 'granted' : denied ? 'denied' : 'pending',
-    inSettings: denied || asked,
+    inSettings: denied || asked || isLimited(permissions, kind),
     showRelaunch: relaunch && (newlyGranted || (asked && !granted)),
   };
 }
@@ -212,6 +229,7 @@ export function PermissionChecklistRow({
   const { disc: status, inSettings, showRelaunch } = permissionRowState({
     permissions, kind: spec.kind, relaunch: !!spec.relaunch, checking, asked, grantedAtStart,
   });
+  const limited = isLimited(permissions, spec.kind);
   const tag = TAG[spec.need];
 
   const act = () => {
@@ -237,6 +255,8 @@ export function PermissionChecklistRow({
         <p className="ev-perm-hint">
           {showRelaunch && granted
             ? 'On. macOS applies this after Eavesy reopens.'
+            : limited
+              ? 'On for some apps only. Remove Eavesy from the list and add it again, this time with Override System Protections.'
             : inSettings && !granted
               ? spec.settingsHint
               : spec.hint}
@@ -291,7 +311,7 @@ export function PermissionChecklist({
   onOpenSettings: (pane: PrivacyPane) => void;
   onRelaunch: () => void;
 }) {
-  const specs = permissionSpecs(fnInUse, speechRequired);
+  const specs = permissionSpecs(fnInUse, speechRequired, controlListName(permissions));
   const rows = only ? only.flatMap((kind) => specs.filter((spec) => spec.kind === kind)) : specs;
   return (
     <>

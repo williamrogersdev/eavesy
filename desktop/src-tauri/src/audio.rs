@@ -280,6 +280,9 @@ pub struct Permissions {
     pub input_monitoring: bool,
     #[serde(default)]
     pub notifications: bool,
+    /// What this macOS calls the list `accessibility` is about (`permissions::ControlList`).
+    #[serde(default)]
+    pub control_list: String,
     /// Each permission's status, telling "never asked" apart from "denied".
     #[serde(default)]
     pub status: crate::permissions::PermissionStatuses,
@@ -399,6 +402,7 @@ fn run_preflight(
                     speech: parsed.speech,
                     input_monitoring: false,
                     notifications: false,
+                    control_list: String::new(),
                     status: Default::default(),
                 };
                 return Ok((permissions, (parsed.mic_status, parsed.speech_status)));

@@ -5,8 +5,30 @@ final class PermissionGuideTests: XCTestCase {
     private let card = CGSize(width: 340, height: 160)
     private let visible = CGRect(x: 0, y: 0, width: 1512, height: 944)
 
-    func testKnowsTheDraggablePanesOnly() {
-        XCTAssertEqual(PermissionGuide.pane("accessibility")?.name, "Accessibility")
+    private func accessibility(_ major: Int, _ minor: Int, limited: Bool = false) -> PermissionGuide.Pane? {
+        PermissionGuide.pane("accessibility", limited: limited,
+                             macOS: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0))
+    }
+
+    func testNamesTheListAsThisMacOSDoes() {
+        XCTAssertEqual(accessibility(26, 4)?.name, "Accessibility")
+        XCTAssertEqual(accessibility(27, 2)?.name, "Device Control and Data Access")
+        XCTAssertEqual(accessibility(27, 3)?.name, "System & App Protection Override")
+        XCTAssertEqual(accessibility(28, 0)?.name, "System & App Protection Override")
+    }
+
+    func testListsTheClicksOnlyWhereTheListTakesNoDrag() {
+        XCTAssertEqual(accessibility(26, 4)?.steps, [])
+        XCTAssertEqual(accessibility(27, 2)?.steps, [])
+        XCTAssertEqual(accessibility(27, 3)?.steps.count, 4)
+        // In the list for chosen apps only: it has to come off first.
+        let limited = accessibility(27, 3, limited: true)?.steps
+        XCTAssertEqual(limited?.count, 5)
+        XCTAssertEqual(limited?.first?.contains("remove"), true)
+    }
+
+    func testKnowsThePanesItHelpsWith() {
+        XCTAssertNotNil(PermissionGuide.pane("accessibility"))
         XCTAssertNotNil(PermissionGuide.pane("screen"))
         XCTAssertNotNil(PermissionGuide.pane("input_monitoring"))
         XCTAssertNil(PermissionGuide.pane("microphone"))

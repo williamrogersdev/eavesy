@@ -4,7 +4,8 @@ import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X }
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
-import { cardField, giveKeysBack } from './card-keys';
+import { cardField, giveKeysBack, leftWindow, startedTyping } from './card-keys';
+import { nameOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -89,12 +90,6 @@ if (preview) document.body.style.background = new URLSearchParams(location.searc
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
 
-/** Its name, and whose session it is when another one has the same name. */
-const nameOf = (item: Item, items: Item[]) =>
-  item.origin?.agent && items.some((other) => other.id !== item.id && other.name === item.name && other.origin?.agent && other.origin.agent !== item.origin?.agent)
-    ? `${item.name} (${item.origin.agent === 'codex' ? 'Codex' : 'Claude'})`
-    : item.name;
-
 /** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
 const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
 
@@ -172,6 +167,13 @@ function Agents() {
   }, [headId]);
   // Set after the cleanup above has run, so that still sees the session you were on.
   useEffect(() => { untouched.current = head && draft === given(head) ? head.id : null; });
+  // Switching apps leaves the field focused, and WebKit then sends the window a
+  // blur but the field no focusout, the one React listens for.
+  useEffect(() => {
+    const left = () => leftWindow(untouched.current);
+    window.addEventListener('blur', left);
+    return () => window.removeEventListener('blur', left);
+  }, []);
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
@@ -251,6 +253,8 @@ function Agents() {
           {...cardField(head.id, draft === given(head))}
           onChange={(event) => {
             setDraft(event.target.value);
+            // You may have come back to a field you'd left as it was.
+            if (untouched.current === head.id) startedTyping(head.id);
             typed.current.set(head.id, { over: given(head), text: event.target.value });
           }}
           onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}

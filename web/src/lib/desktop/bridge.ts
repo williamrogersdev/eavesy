@@ -260,9 +260,10 @@ export interface CaptureSession {
 /**
  * Where a macOS permission stands. `notDetermined` means never asked, so requesting it shows the
  * system prompt; `denied` means only System Settings can change it. Accessibility and Screen
- * Recording can't tell those apart and report `notGranted` until granted.
+ * Recording can't tell those apart and report `notGranted` until granted. `limited` is only for
+ * Accessibility: on, but in chosen apps alone (macOS 27.3's "Choose Apps").
  */
-export type PermissionStatus = 'granted' | 'denied' | 'notDetermined' | 'restricted' | 'notGranted';
+export type PermissionStatus = 'granted' | 'denied' | 'notDetermined' | 'restricted' | 'notGranted' | 'limited';
 
 export interface PermissionStatuses {
   mic: PermissionStatus;
@@ -283,6 +284,8 @@ export interface Permissions {
   /** Input Monitoring, for the Fn / Globe shortcut. */
   inputMonitoring?: boolean;
   notifications?: boolean;
+  /** What this macOS calls the list `accessibility` is about (Rust `ControlList`). Missing from older Mac apps. */
+  controlList?: string;
   status?: PermissionStatuses;
 }
 

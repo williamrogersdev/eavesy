@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { consumeRateLimit, pruneRateLimits } from '../../src/server/rate-limit-store';
 import { guardSpend, guardUserQuota } from '../../src/server/rate-limit';
 import { Route as SessionsRoute } from '../../src/routes/api/sessions/index';
+import { holdClock } from './support';
 
 interface TestEnv {
   DB: D1Database;
@@ -83,6 +84,7 @@ describe('rate limiting', () => {
   });
 
   it('limits session creation per user', async () => {
+    holdClock();
     process.env.RL_SESSION_CREATE_PER_WINDOW = '2';
     const token = await insertDeviceActor('user_sessions', 'device_sessions');
     const create = () =>

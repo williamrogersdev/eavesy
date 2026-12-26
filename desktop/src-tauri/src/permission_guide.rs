@@ -1,5 +1,7 @@
-//! The "drag Eavesy here" card that floats beside System Settings while a Privacy & Security
-//! list that takes apps by drag (Accessibility, Screen Recording, Input Monitoring) is open.
+//! The helper card that floats beside System Settings while one of the Privacy & Security lists
+//! Eavesy needs (Accessibility, Screen Recording, Input Monitoring) is open. It holds Eavesy's
+//! icon to drag into the list, or, for macOS 27.3's System & App Protection Override, which takes
+//! no drag, the clicks to make there.
 //! The capture sidecar draws it (`--permission-guide`, see `PermissionGuide.swift`); this module
 //! launches it, and tells it once the permission is on so it can show a check and close.
 
@@ -16,7 +18,7 @@ static GUIDE: Mutex<Option<Child>> = Mutex::new(None);
 const POLL: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_secs(15 * 60);
 
-/// The panes the card helps with: their lists take an app dragged in from Finder.
+/// The panes the card helps with.
 pub fn guided(pane: &str) -> bool {
     matches!(pane, "accessibility" | "screen" | "input_monitoring")
 }
@@ -92,9 +94,12 @@ fn show_within(app: &AppHandle, pane: &str, wait: Duration) {
     let Ok(bin) = crate::audio::capture_bin(app) else { return };
     let log = crate::audio::capture_log(app);
     replace_card(None);
+    // Already in the list for chosen apps only: macOS can't widen that, so it is removed first.
+    let limited = pane == "accessibility" && crate::permissions::control_access() == crate::permissions::ControlAccess::SomeApps;
     let child = Command::new(bin)
         .args(["--permission-guide", pane, "--wait", &wait.as_secs().to_string(), "--app"])
         .arg(&bundle)
+        .args(limited.then_some("--limited"))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(log)
@@ -160,7 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_drag_lists_get_the_card() {
+    fn only_lists_it_can_help_with_get_the_card() {
         assert!(guided("accessibility"));
         assert!(guided("screen"));
         assert!(guided("input_monitoring"));

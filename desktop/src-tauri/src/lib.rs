@@ -1,6 +1,7 @@
 // Windows builds compile the Mac-only helpers without calling them until each one is ported.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports, unused_mut, unused_variables))]
 
+mod agent_open;
 mod agents;
 mod assistant;
 mod translation;
@@ -161,6 +162,8 @@ pub fn run() {
             agents::agents_repeat,
             agents::agents_edit,
             agents::agents_edit_done,
+            agents::agents_left,
+            agents::agents_typing,
             agents::agents_rendered,
             agents::agents_open,
             agents::set_agent_speak_finished,
