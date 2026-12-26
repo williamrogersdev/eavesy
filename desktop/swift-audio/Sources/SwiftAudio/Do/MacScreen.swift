@@ -128,11 +128,11 @@ enum MacKey: String, CaseIterable {
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.
-    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?) async throws -> Bool {
+    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, spare: AXUIElement?) async throws -> Bool {
         var secret = false
-        // Asked before the app comes forward: once it has, macOS keeps it there.
-        if field == nil, let now = focus(in: app), MacTask.isSecretField(now) { throw inSecret }
-        try await with(app, window) {
+        // Named fields get the cursor before the app comes forward: with a password field
+        // focused, macOS would keep the keyboard there from that moment.
+        try await with(app, window, focusing: field) {
             if let field {
                 AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
                 usleep(80_000)
@@ -142,7 +142,7 @@ enum MacKey: String, CaseIterable {
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
             let start = focus(in: app)
-            if let start, MacTask.isSecretField(start) { throw inSecret }
+            if let start, MacTask.isSecretField(start) { throw MacTask.inSecret }
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
                 event.flags = []
@@ -151,15 +151,11 @@ enum MacKey: String, CaseIterable {
             }
             usleep(150_000)
             if let now = focus(in: app), MacTask.isSecretField(now) {
-                leave(now, for: field ?? start)
+                leave(now, for: [field, start, spare])
                 secret = true
             }
         }
         return secret
-    }
-
-    private static var inSecret: DoError {
-        DoError("The cursor is in a field for a secret, so no key was pressed. Ask the person to fill it in, or pass the index of another field.")
     }
 
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {
@@ -171,14 +167,18 @@ enum MacKey: String, CaseIterable {
         return (found as! AXUIElement)
     }
 
-    /// Puts the cursor back where it was, or else just takes it out.
-    private static func leave(_ secret: AXUIElement, for other: AXUIElement?) {
-        if let other, AXUIElementSetAttributeValue(other, "AXFocused" as CFString, kCFBooleanTrue) == .success { return }
+    /// Moves the cursor to a text field: macOS lets go of the keyboard only then,
+    /// not when it goes to the page or just out of the secret one.
+    private static func leave(_ secret: AXUIElement, for others: [AXUIElement?]) {
+        for case let other? in others where MacTask.isPlainField(other) {
+            if AXUIElementSetAttributeValue(other, "AXFocused" as CFString, kCFBooleanTrue) == .success { return }
+        }
         AXUIElementSetAttributeValue(secret, "AXFocused" as CFString, kCFBooleanFalse)
     }
 
-    private static func with(_ app: NSRunningApplication, _ window: AXUIElement, _ body: () throws -> Void) async throws {
+    private static func with(_ app: NSRunningApplication, _ window: AXUIElement, focusing field: AXUIElement? = nil, _ body: () throws -> Void) async throws {
         try await waitForAPause()
+        if let field { AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue) }
         let before = NSWorkspace.shared.frontmostApplication
         let pointer = CGEvent(source: nil)?.location
         bringForward(app)

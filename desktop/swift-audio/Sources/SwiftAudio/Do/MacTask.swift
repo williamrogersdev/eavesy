@@ -625,6 +625,35 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return frames
     }
 
+    static var inSecret: DoError {
+        DoError("The cursor is in a field for a secret, so nothing was done. Ask the person to fill it in, or press a key in another field by its index.")
+    }
+
+    /// Whether the cursor is in a field for a secret, and a text field it could
+    /// go to instead. An app in the background doesn't say what has its cursor,
+    /// but the field itself does.
+    private func cursor(in front: AXUIElement) async throws -> (inSecret: Bool, spare: AXUIElement?) {
+        var inSecret = false
+        var spare: AXUIElement?
+        do {
+            try await walk(front, tooBig: "This window is too big to look through.") { node in
+                if Self.isSecretField(node) {
+                    if attribute(node, "AXFocused") as? Bool == true { inSecret = true }
+                    return false
+                }
+                if spare == nil, Self.isPlainField(node) { spare = node }
+                return true
+            }
+        } catch is DoError {
+            // Too big to be sure. The key itself is checked again in the app.
+        }
+        return (inSecret, spare)
+    }
+
+    static func isPlainField(_ node: AXUIElement) -> Bool {
+        ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(string(node, "AXRole")) && !isSecretField(node)
+    }
+
     /// Looks through the whole window, not just the part the agent was shown,
     /// before a key or a click that could set off something it doesn't name.
     /// Throws if something there pays. True if something is about a payment,
@@ -727,6 +756,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
             throw DoError("The window changed, so nothing was done. Take a new picture.")
         }
+        guard try await !cursor(in: source).inSecret else { throw Self.inSecret }
         try await MacFront.click(point, app: app, window: source)
         note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
         Self.log("agent.pressed")
@@ -759,7 +789,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             now.place = field.control.place
             guard now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
         }
-        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node)
+        let fields = try await cursor(in: source)
+        guard field != nil || !fields.inSecret else { throw Self.inSecret }
+        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Ask the person to fill it in." : "Check the view for what it did.")
         Self.log("agent.pressed")
         try await Task.sleep(for: .milliseconds(700))
