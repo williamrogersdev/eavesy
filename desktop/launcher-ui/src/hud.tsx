@@ -1,4 +1,4 @@
-import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
 import type { LiveRow } from '@/lib/desktop/live-captions';
@@ -21,6 +21,7 @@ import { changeOutcome, needsRewrite, PLAIN, toneRow, type TonePick, type Writte
 import { findLanguages, loadRecentLanguages, rememberLanguage, saveRecentLanguages } from './hud-language';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 type Phase = 'idle' | 'saved' | 'recording' | 'transcribing' | 'done' | 'failed' | 'prompt';
 
@@ -511,6 +512,10 @@ function useLearned(): { text: string; title?: string; tone: 'leaf' | 'warn' } |
   }, [learned]);
   return learned;
 }
+
+/** A press in the field that already has the cursor. Back from another app, WebKit
+ *  may send no focus event for it, so the field asks for the keyboard itself. */
+const stillFocused = (event: PointerEvent<HTMLElement>) => document.activeElement === event.currentTarget;
 
 function Hud() {
   const [state, setState] = useState<HudState | null>(browserPreviewState);
@@ -1306,6 +1311,11 @@ function Hud() {
       setEditing(true);
       void prepareNativeEditor(state.sessionId);
     }}
+    onPointerDown={(event) => {
+      if (!state.sessionId || !stillFocused(event)) return;
+      setEditing(true);
+      void prepareNativeEditor(state.sessionId);
+    }}
     onBlur={() => {
       setEditing(false);
       if (state.phase !== 'done') return;
@@ -1541,12 +1551,12 @@ function Hud() {
   const languageFinder = (
     <div className="ctl-finder">
       <input
+        {...AS_TYPED}
         autoFocus
         className="ctl-find"
         type="search"
         aria-label="Search languages"
         placeholder="Search languages"
-        spellCheck={false}
         value={languageQuery}
         role="combobox"
         aria-expanded
@@ -1671,9 +1681,11 @@ function Hud() {
   // The command bar's fixed places: the same buttons in the same spots whether
   // it is resting, recording or showing a result, so your screenshots and
   // everything you copied are one click away without stopping anything.
+  const libraryTitle = `Open your library: notes, recordings and screenshots${toggleShortcut ? ` (${toggleShortcut})` : ''}`;
+  // Named at rest, where it is looked for; its icon alone while a capture needs the room.
   const home = (
-    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home">
-      <House className="h-3.5 w-3.5" />
+    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Library" title={libraryTitle} className="ctl-btn ctl-icon ctl-home" data-named={state.phase === 'idle' || undefined}>
+      <House className="h-3.5 w-3.5" />{state.phase === 'idle' && <span>Library</span>}
     </button>
   );
   const places = (
@@ -1955,7 +1967,7 @@ function Hud() {
     // Classic compact 300×36 pill (Settings → Pill → Compact pill).
     top = (
       <>
-        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
+        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Library" title={libraryTitle} className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
         <button type="button" disabled={busy} onClick={() => void startRecording()} aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} className="ctl-btn ctl-talk">
           <AudioLines className="h-3.5 w-3.5" />Talk{shortcut && <kbd className="ctl-kbd">{shortcut}</kbd>}
         </button>
@@ -2265,6 +2277,7 @@ function Hud() {
             data-said={pillSaid ? true : undefined}
             onChange={(event) => setPillText(event.target.value)}
             onFocus={() => { if (tauri()) void invoke('focus_hud_input').catch(() => {}); }}
+            onPointerDown={(event) => { if (tauri() && stillFocused(event)) void invoke('focus_hud_input').catch(() => {}); }}
             onBlur={() => { if (tauri()) void invoke('release_hud_input').catch(() => {}); }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submitPill(event.metaKey && !waiting); }
@@ -2276,6 +2289,7 @@ function Hud() {
             : pillText
               ? <button type="button" className="ctl-mini-go" disabled={pillBusy} onClick={() => submitPill(false)}>{waiting ? 'Send' : 'Save'}</button>
               : <button type="button" className="ctl-mini-btn" disabled={busy} aria-label="Talk" title={`Talk (${shortcut || 'fn'})`} onClick={() => void startRecording()}><Mic className="h-3.5 w-3.5" /></button>}
+          {!waiting && !pillText && <button type="button" className="ctl-mini-lib" aria-label="Open Library" title={libraryTitle} onClick={() => void act('show_launcher')}>Library</button>}
           <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
         </div>
       ) : <div className="ctl-top">
@@ -2404,6 +2418,7 @@ function MeetingPanel({ sessionId, rows, startedAtMs, empty, releaseKeys }: { se
         <input ref={input} type="text" value={draft} maxLength={2000} disabled={!sessionId} placeholder="Ask about this meeting…" aria-label="Ask about this meeting" autoComplete="off" spellCheck
           onChange={(event) => setDraft(event.target.value)}
           onFocus={() => { if (sessionId && tauri()) void invoke('focus_preview_editor', { sessionId }).catch(() => {}); }}
+          onPointerDown={(event) => { if (sessionId && tauri() && stillFocused(event)) void invoke('focus_preview_editor', { sessionId }).catch(() => {}); }}
           onBlur={() => { window.setTimeout(() => { if (document.hasFocus() && document.activeElement !== input.current) releaseKeys(); }, 0); }}
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); input.current?.blur(); } }} />
         <button type="submit" className="ctl-btn ctl-icon ctl-send" disabled={!draft.trim() || asking || !sessionId} aria-label="Ask" title="Ask (return)"><ArrowUp className="h-3.5 w-3.5" /></button>

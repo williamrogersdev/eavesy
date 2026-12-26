@@ -23,6 +23,26 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
             message["steps"] = json!(steps);
             if assistant { message["assistant"] = json!(true); }
         }
+        "mac_propose" => {
+            for (key, limit) in [("app", 100), ("goal", 400)] {
+                let text = args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= limit);
+                message[key] = json!(text.ok_or_else(|| format!("Provide {key}, up to {limit} characters."))?);
+            }
+        }
+        "mac_status" | "mac_wait" | "mac_look" | "mac_act" | "mac_stop" => {
+            let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
+            message["job"] = json!(id("job").ok_or("Invalid job ID.")?);
+            if name == "mac_act" {
+                message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
+                message["index"] = json!(args["index"].as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
+                if args.get("value").is_some() {
+                    message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Invalid text.")?);
+                }
+            }
+            if name == "mac_wait" {
+                message["after"] = json!(args["after"].as_str().filter(|s| s.len() <= 128).ok_or("Invalid cursor.")?);
+            }
+        }
         "browser_status" | "browser_stop" | "browser_wait" | "browser_act" | "browser_pause" | "browser_resume" | "browser_request_human" | "virtual_mac_status" | "virtual_mac_stop" => {
             let job = args["job"]
                 .as_str()
@@ -45,6 +65,11 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool) -> Resul
         _ => return Err("Unknown workspace operation.".into()),
     }
     Ok(format!("{message}\n"))
+}
+
+/// Whether asking again can't do anything twice.
+pub fn only_reads(name: &str) -> bool {
+    name.ends_with("_status") || name.ends_with("_wait") || name == "mac_look"
 }
 
 pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
@@ -76,10 +101,16 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool) ->
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
     let reply = result.map_err(|_| {
-        let status = if name.starts_with("virtual_mac_") { "virtual_mac_status" } else { "browser_status" };
+        let status = if name.starts_with("virtual_mac_") {
+            "virtual_mac_status"
+        } else if name.starts_with("mac_") {
+            "mac_status"
+        } else {
+            "browser_status"
+        };
         if name.ends_with("_propose") {
             format!("Submission uncertain. Do not resubmit. Check {status} for job {id} and inspect Do.")
-        } else if !name.ends_with("_status") && name != "browser_wait" {
+        } else if !only_reads(name) {
             format!("Action uncertain. Do not repeat it. Check {status} for the original job and inspect Do.")
         } else {
             format!("Do timed out. Check {status} before retrying.")
@@ -98,6 +129,11 @@ struct Panel {
     pipe: ChildStdin,
 }
 static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
+
+/// Whether Do is running, with any tasks agents have there.
+pub fn running() -> bool {
+    PANEL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
 
 pub fn show(app: &AppHandle) {
     if crate::panel::is_visible(app) {
@@ -226,6 +262,32 @@ mod tests {
         }
         assert!(request("browser_wait",&json!({"job":id}),id,false).is_err());
         assert!(request("browser_wait",&json!({"job":id,"after":"finished"}),id,false).is_ok());
+    }
+
+    #[test]
+    fn app_requests_carry_only_what_they_need() {
+        let id = Uuid::new_v4();
+        let asks = json!({"app":" Linear ","goal":"Read my open issues","access":"use","approve":true});
+        let message: Value = serde_json::from_str(&request("mac_propose", &asks, id, false).unwrap()).unwrap();
+        assert_eq!(message, json!({"request":id,"operation":"mac_propose","app":"Linear","goal":"Read my open issues"}));
+        for bad in [json!({"app":"Linear"}), json!({"goal":"Read"}), json!({"app":"","goal":"Read"}), json!({"app":"Linear","goal":"x".repeat(401)})] {
+            assert!(request("mac_propose", &bad, id, false).is_err());
+        }
+        // The tool's limits count characters, so this does too.
+        assert!(request("mac_propose", &json!({"app":"Linear","goal":"é".repeat(400)}), id, false).is_ok());
+        let act = json!({"job":id,"revision":id,"index":3,"approved":true});
+        assert!(!request("mac_act", &act, id, false).unwrap().contains("approved"));
+        for bad in [json!({"job":id,"index":3}), json!({"job":id,"revision":id,"index":120}), json!({"job":id,"revision":id,"index":3,"value":""})] {
+            assert!(request("mac_act", &bad, id, false).is_err());
+        }
+        assert!(request("mac_wait", &json!({"job":id}), id, false).is_err());
+        for name in ["mac_status", "mac_look", "mac_stop"] {
+            assert!(request(name, &json!({"job":id}), id, false).is_ok());
+        }
+        for name in ["mac_approve", "mac_allow", "mac_run"] {
+            assert!(request(name, &json!({"job":id}), id, false).is_err());
+        }
+        assert!(only_reads("mac_wait") && only_reads("browser_status") && !only_reads("mac_act") && !only_reads("mac_propose"));
     }
 
     #[test]

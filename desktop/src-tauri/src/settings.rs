@@ -226,6 +226,9 @@ pub struct Settings {
     /// the reply you approve back into it (off unless turned on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_voice: Option<bool>,
+    /// The same for Codex sessions, while that is on (off unless turned on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_codex: Option<bool>,
     /// How long a finished session waits for your reply before it ends its
     /// turn; 0 never waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,6 +306,10 @@ impl Settings {
 
     pub fn agent_voice(&self) -> bool {
         self.agent_voice.unwrap_or(false)
+    }
+
+    pub fn agent_codex(&self) -> bool {
+        self.agent_codex.unwrap_or(false)
     }
 
     pub fn agent_messages(&self) -> bool {
@@ -505,6 +512,7 @@ impl Default for Settings {
             delivery_mode: None,
             writing: Default::default(),
             agent_voice: None,
+            agent_codex: None,
             agent_hold_secs: None,
             agent_messages: None,
             agent_speak_finished: None,

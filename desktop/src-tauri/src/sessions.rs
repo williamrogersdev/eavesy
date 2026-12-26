@@ -586,8 +586,7 @@ mod imp {
 
     pub fn show(app: &AppHandle, _window: &WebviewWindow) {
         if let Ok(panel) = app.get_webview_panel(super::LABEL) {
-            panel.show();
-            panel.make_key_window();
+            crate::panel::show_with_keyboard(&panel);
         }
     }
 
@@ -666,6 +665,7 @@ mod tests {
             declined: false,
             received_at: 10,
             origin: queue::Origin {
+                agent: Default::default(),
                 cwd: Some("~/Developer/eavesy".into()),
                 branch: Some("main".into()),
                 app: Some("Ghostty".into()),
@@ -673,6 +673,8 @@ mod tests {
                 full_cwd: Some("/Users/will/Developer/eavesy".into()),
             },
             lingering: false,
+            request: None,
+            tool_key: None,
         }];
         let all_procs = vec![
             proc(10, 1, "ghostty", "/Applications/Ghostty.app/Contents/MacOS/ghostty", None),

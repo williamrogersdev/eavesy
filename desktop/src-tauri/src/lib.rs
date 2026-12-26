@@ -1,6 +1,7 @@
 // Windows builds compile the Mac-only helpers without calling them until each one is ported.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports, unused_mut, unused_variables))]
 
+mod agent_open;
 mod agents;
 mod assistant;
 mod translation;
@@ -33,6 +34,8 @@ mod frame;
 mod front_window;
 mod shortcut_conflicts;
 mod hotkeys;
+#[cfg(target_os = "macos")]
+mod key_window;
 mod hud;
 mod imports;
 mod install_location;
@@ -153,14 +156,19 @@ pub fn run() {
             agents::connect::connect_claude_code,
             agents::connect::sign_in_claude_code,
             agents::agents_send,
+            agents::agents_decide,
             agents::agents_later,
             agents::agents_dismiss,
             agents::agents_repeat,
             agents::agents_edit,
+            agents::agents_edit_done,
+            agents::agents_left,
+            agents::agents_typing,
             agents::agents_rendered,
             agents::agents_open,
             agents::set_agent_speak_finished,
             agents::set_agent_voice,
+            agents::set_agent_codex,
             agents::set_agent_hold,
             agents::remote::agents_answer,
             agents::remote::set_agent_messages,

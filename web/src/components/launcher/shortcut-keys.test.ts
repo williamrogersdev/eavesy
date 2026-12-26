@@ -67,7 +67,7 @@ describe('shortcut keys', () => {
     expect(hotkeyErrorText({ kind: 'needsModifier' }, 'K')).toBe(MODIFIER_RULE);
     expect(hotkeyErrorText({ kind: 'taken', by: 'dictation' }, 'Cmd+K')).toBe('Already used for Talk.');
     expect(hotkeyErrorText({ kind: 'taken', by: 'other' }, 'Cmd+K')).toBe('Another app is using ⌘K. Pick another.');
-    expect(hotkeyErrorText({ kind: 'accessibility' }, 'Fn+Space')).toBe('fn Space needs Accessibility for Eavesy.');
+    expect(hotkeyErrorText({ kind: 'accessibility' }, 'Fn+Space')).toBe('fn Space works once Eavesy may type and click for you. Allow it under Permissions.');
     expect(conflictText({ kind: 'system', name: 'Spotlight' }, 'Cmd+Space')).toMatch(/^⌘Space is used by Spotlight\./);
     expect(conflictText({ kind: 'common', name: 'Copy' }, 'Cmd+C')).toMatch(/^⌘C is Copy in most apps\./);
     expect(conflictText({ kind: 'app', name: 'Raycast' }, 'Alt+Space')).toBe('⌥Space is also Raycast’s shortcut. Only one of them will get it.');

@@ -56,7 +56,7 @@ microphone is required. You can review all of them in the Mac app under
 | --- | --- | --- |
 | Microphone | Talk, meetings and video | Yes |
 | Speech Recognition | On-device text for Talk and live captions | No |
-| Accessibility | Pasting text where your cursor is | No |
+| Accessibility ([renamed in macOS 27](#let-eavesy-type-for-you-on-macos-273-and-later)) | Typing and clicking for you, such as pasting text where your cursor is | No |
 | Input Monitoring | Using `fn` as the Talk key | No |
 | Notifications | Letting you know when something finishes | No |
 | Screen Recording | Screenshots, video, and the other side of a meeting | No |
@@ -68,6 +68,30 @@ list offers to reopen Eavesy, let it.
 
 Without Speech Recognition there are no live captions, and Talk text waits for
 the cloud transcript, so it needs you to be signed in.
+
+## Let Eavesy type for you on macOS 27.3 and later
+
+macOS 27.3 renamed the Accessibility list to **System &amp; App Protection
+Override** for apps that type and click for you, and no longer lets you drag an
+app into it. Open it in **System Settings → Privacy &amp; Security**. Recent
+versions of Eavesy open it for you when you choose **Allow**, and show these
+steps beside it:
+
+1. Click **+** under the list. Pick Eavesy under **Recently Requested**, or click
+   **Choose App…** and find it in Applications.
+2. Click **Override System Protections**. **Choose Apps**, the blue button, lets
+   Eavesy type only in the apps you pick.
+3. Click **OK** next to each of the five warnings, and scroll down for the last
+   ones. macOS shows the same warnings for every app that can do this.
+4. Click **Allow System &amp; App Protection Override**, then use Touch ID or your
+   password.
+
+If you chose **Choose Apps** by mistake, select Eavesy in the list, click **–**
+to remove it, and start again from step 1. If Eavesy could already paste before
+you updated macOS, there is nothing to do.
+
+On macOS 27.0 to 27.2 the list is called **Device Control and Data Access**, and
+Eavesy can be dragged in.
 
 ## Sign in, or stay local
 

@@ -116,7 +116,10 @@ pub fn anchored_popup(app: &AppHandle, width: f64, height: f64) -> Option<(f64, 
 pub fn place(app: &AppHandle) {
     if let (Some(frame), Some(main)) = (crate::hud::user_frame(app), app.get_webview_window("main")) {
         let anchor = (frame.x + frame.width / 2.0, frame.y);
-        if let (Some(area), Some((_, _, width, height))) = (work_area_at(app, anchor.0, anchor.1 + 1.0), main.frame()) {
+        let area = work_area_at(app, anchor.0, anchor.1 + 1.0);
+        let given = area.and_then(|area| crate::panel::size_for_screen(app, area));
+        let size = given.or_else(|| main.frame().map(|(_, _, width, height)| (width, height)));
+        if let (Some(area), Some((width, height))) = (area, size) {
             let top = if in_lower_half(app, anchor.0, frame.y, frame.height) {
                 frame.y + frame.height - height
             } else {
@@ -130,10 +133,17 @@ pub fn place(app: &AppHandle) {
     let Some(monitor) = active_monitor(app) else { return; };
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
+    let given = crate::panel::size_for_screen(app, (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    ));
     let main = app.get_webview_window("main");
     let hud = app.get_webview_window("hud");
     let sized = |window: &tauri::WebviewWindow| window.frame().map(|(_, _, width, height)| tauri::LogicalSize::new(width, height).to_physical::<u32>(scale));
-    let size = main.as_ref().and_then(sized).unwrap_or(PhysicalSize::new((420.0*scale) as u32,(440.0*scale) as u32));
+    let given = given.map(|(width, height)| tauri::LogicalSize::new(width, height).to_physical::<u32>(scale));
+    let size = given.or_else(|| main.as_ref().and_then(sized)).unwrap_or(PhysicalSize::new((420.0*scale) as u32,(700.0*scale) as u32));
     let pill = hud.as_ref().and_then(sized).unwrap_or(PhysicalSize::new((300.0*scale) as u32,(40.0*scale) as u32));
     let (launcher_position, hud_position) = companion_positions(area.position, area.size, size, pill, scale, settings::load(app).launcher_position);
     if let Some(window) = main { let at = launcher_position.to_logical::<f64>(scale); let _ = window.move_to(at.x, at.y); }

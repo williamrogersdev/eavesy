@@ -184,11 +184,10 @@ pub(crate) fn paste_text_with_learning(app: &AppHandle, text: &str, learn: bool,
             eprintln!("paste: {error}");
             // The words stay on the clipboard for ⌘V: nothing is put back.
             restore().cancel();
-            let message = crate::wording::per_os(
-                "Couldn't paste automatically. Grant Accessibility to Eavesy in System Settings → Privacy & Security → Accessibility. The text is on your clipboard — press ⌘V to paste it now.",
-                "Couldn't paste automatically. The text is on your clipboard: press Ctrl+V to paste it now.",
-            )
-            .to_string();
+            let message = format!(
+                "The text is on your clipboard: press ⌘V to paste it. To have Eavesy paste for you, allow it in {}.",
+                crate::permissions::ControlList::current().path()
+            );
             let _ = app
                 .notification()
                 .builder()
@@ -797,14 +796,24 @@ pub fn show_capture(app: AppHandle, id: String) {
     hotkeys::show_launcher_and_emit_payload(&app, "launcher:capture", serde_json::json!({ "id": id }));
 }
 
+/// Opens the library on one kind of capture ("notes") or everything ("all"), with
+/// no search left over: what the menus' Library and Notes mean, wherever the panel was left.
+pub fn show_library(app: &AppHandle, filter: &'static str) {
+    open_library(app, "", filter);
+}
+
 #[tauri::command]
 pub fn show_launcher_search(app: AppHandle, query: String) {
+    open_library(&app, &query, "all");
+}
+
+fn open_library(app: &AppHandle, query: &str, filter: &str) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         crate::hud::close_idle_drawers_on_main(&handle);
         crate::hud::release_preview_editor_on_main(&handle);
     });
-    hotkeys::show_launcher_and_emit_payload(&app, "launcher:search", serde_json::json!({ "query": query }));
+    hotkeys::show_launcher_and_emit_payload(app, "launcher:search", serde_json::json!({ "query": query, "filter": filter }));
 }
 
 #[tauri::command]
@@ -1095,9 +1104,13 @@ pub fn list_recordings(app: AppHandle, offset: Option<usize>, limit: Option<usiz
     let mut page = store::page(&app, offset.unwrap_or(0), limit.unwrap_or(50), query.as_deref().unwrap_or(""), match filter.as_deref() { None | Some("all") => "library", Some(name) => name }, token.as_ref())?;
     let mut origins = crate::cloud_pull::origins(&app);
     origins.extend(crate::capture_sync::origins(&app));
+    let saved_by = crate::capture_sync::saved_by(&app);
+    let updated = crate::capture_sync::note_updates(&app);
     let unsent = crate::capture_sync::unsent_edits(&app);
     for item in &mut page.items {
         item.device = origins.get(&item.id).cloned();
+        item.saved_by = saved_by.get(&item.id).cloned();
+        item.updated_at_ms = updated.get(&item.id).copied();
         item.unsynced = unsent.contains(&item.id);
     }
     Ok(page)
@@ -1327,6 +1340,9 @@ pub fn open_privacy_settings(app: AppHandle, pane: String) -> Result<(), String>
             format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")
         }
     };
+    if pane == "accessibility" {
+        crate::permissions::list_as_recently_requested();
+    }
     app.shell().open(url, None).map_err(|e| e.to_string())?;
     crate::permission_guide::show(&app, &pane);
     crate::make_room::after_opening_settings(&app);

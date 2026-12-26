@@ -81,10 +81,11 @@ enum Apps {
             scanDirectory(root, depth: 0, maxDepth: 2, fm: fm, onApp: addBundle)
         }
 
-        // Finder lives in CoreServices, outside /System/Applications.
-        let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-        if fm.fileExists(atPath: finderURL.path) {
-            addBundle(finderURL)
+        // Finder lives in CoreServices, outside /System/Applications. Safari's place in
+        // /Applications is a link macOS marks as hidden, which the scan passes over.
+        for path in ["/System/Library/CoreServices/Finder.app", "/Applications/Safari.app"]
+        where fm.fileExists(atPath: path) {
+            addBundle(URL(fileURLWithPath: path))
         }
 
         // Also include any currently running GUI app even if it lives in an

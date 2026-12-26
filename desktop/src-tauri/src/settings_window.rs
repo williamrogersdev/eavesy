@@ -29,6 +29,9 @@ fn section_script(section: &str) -> Result<String, String> {
 }
 
 fn open(app: &AppHandle, section: Option<String>) -> Result<(), String> {
+    // The panel floats above ordinary windows, Settings included.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || crate::app_menu::present(&handle));
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.unminimize();
         if let Some(script) = &section {

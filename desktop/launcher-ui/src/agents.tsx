@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { Clock, FolderGit2, RotateCcw, Send, SquareArrowOutUpRight, Volume2, X } from 'lucide-react';
 import { ON_LINUX } from '@/lib/launcher/platform';
 import { errMsg } from '@/lib/desktop/errors';
+import { RequestCard, type Request } from './agent-request';
+import { cardField, giveKeysBack, leftWindow, startedTyping } from './card-keys';
+import { nameOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -13,6 +16,8 @@ type Kind = 'approval' | 'question' | 'finished';
 
 /** Where a session runs (agents/queue.rs `Origin`). */
 interface Origin {
+  /** Whose session it is. Absent on a remote agent's message. */
+  agent?: 'claude' | 'codex';
   /** Its folder, with `~` for your home folder. */
   cwd: string | null;
   branch: string | null;
@@ -20,7 +25,7 @@ interface Origin {
   app: string | null;
 }
 
-/** One waiting Claude Code session, or a remote agent's message (agents/queue.rs `Item`). */
+/** One waiting Claude Code or Codex session, or a remote agent's message (agents/queue.rs `Item`). */
 interface Item {
   id: number;
   session_id: string;
@@ -38,6 +43,8 @@ interface Item {
   /** You said no to it, so “send it” sends nothing until a new draft. */
   declined: boolean;
   origin: Origin;
+  /** What it's asking for, while you can answer that here. */
+  request?: Request | null;
 }
 
 /** The line Eavesy reads aloud for the card (agents/mod.rs `Saying`). */
@@ -62,11 +69,32 @@ const PREVIEW: State = preview ? {
   ],
   saying: { token: 1, line: '2 sessions need you. First, eavesy: wants to know whether to ship the HUD fix behind a flag. I’d say: No flag. Ship it and open a PR. Send that?', covers: [1], pending: false },
 } : { items: [], saying: null };
+// `?show=permission|codex|question|questions` previews a request at the front.
+const SHOW = preview ? new URLSearchParams(location.search).get('show') : null;
+if (SHOW) {
+  const flag = { question: 'Should the HUD fix go behind a flag?', header: 'Rollout', multiSelect: false, options: [{ label: 'No flag', description: 'Ship it to everyone in the next release' }, { label: 'Behind a flag', description: 'Turn it on for yourself first' }] };
+  const areas = { question: 'Which tests should I run?', header: 'Tests', multiSelect: true, options: [{ label: 'Web', description: 'bun test src' }, { label: 'Desktop', description: 'cargo test' }, { label: 'Mobile', description: '' }] };
+  const base = { tool: 'AskUserQuestion', detail: '', note: null, cut: false, rules: [], questions: [] };
+  const request: Request = SHOW === 'codex'
+    ? { ...base, tool: 'Bash', summary: 'wants to run a command outside its sandbox', detail: 'git push origin fix-hud\n\nsandbox_permissions: "require_escalated"', note: 'Push the branch so CI can run?' }
+    : SHOW === 'permission'
+    ? { ...base, tool: 'Bash', summary: 'wants to run a command', detail: 'bunx wrangler d1 migrations apply eavesy --remote \\\n  && bun run deploy', note: 'Apply the pending migrations and deploy', rules: ['Bash(bunx wrangler d1 migrations apply *) in this project'] }
+    : { ...base, summary: flag.question, questions: SHOW === 'questions' ? [flag, areas] : [flag] };
+  const line = `eavesy: ${request.summary}${/[?!]$/.test(request.summary) ? '' : '.'}`;
+  PREVIEW.items[0] = { ...PREVIEW.items[0], kind: request.questions.length ? 'question' : 'approval', summary: request.summary, suggestion: null, message: null, request, origin: { ...PREVIEW.items[0].origin, agent: SHOW === 'codex' ? 'codex' : 'claude' } };
+  PREVIEW.saying = { token: 1, line, covers: [1], pending: false };
+}
 // The real card floats over any app; preview it over a dark desktop so a card
 // that forgot its own background shows up here too.
 if (preview) document.body.style.background = new URLSearchParams(location.search).get('bg') ?? '#2b2f36';
 
 const KIND_LABEL: Record<Kind, string> = { approval: 'Needs approval', question: 'Asks you', finished: 'Finished' };
+
+/** What the reply box starts from: what you dictated, or Eavesy's suggestion. */
+const given = (item: Item | null) => item?.draft ?? item?.suggestion ?? '';
+
+/** A line without its closing full stop, which only the spoken one has (queue.rs `speech`). */
+const plain = (line: string) => line.trim().replace(/\.+$/, '');
 
 /** “eavesy · claude/fix-hud”: the name, with the branch when the name doesn't already carry it. */
 function Where({ item }: { item: Item }) {
@@ -84,11 +112,12 @@ function Where({ item }: { item: Item }) {
 }
 
 /**
- * The reply card: the Claude Code session at the front of the queue, which
+ * The reply card: the session at the front of the queue, which
  * session it is (folder, branch, the app it runs in), what it needs, the line
  * Eavesy reads aloud, and the reply Eavesy suggests. Eavesy only speaks once
  * this card has drawn the line (`agents_rendered`). Send goes into that session
  * through its waiting hook; nothing is sent until you press it or say “send it”.
+ * A tool it asks to use, or a multiple-choice question, is answered by RequestCard.
  */
 function Agents() {
   const [state, setState] = useState<State>(PREVIEW);
@@ -97,6 +126,8 @@ function Agents() {
   const [busy, setBusy] = useState(false);
   const shownId = useRef<number | null>(null);
   const shownDraft = useRef<string | null>(null);
+  const untouched = useRef<number | null>(null);
+  const typed = useRef(new Map<number, { over: string; text: string }>());
   const card = useRef<HTMLDivElement>(null);
   const { items, saying } = state;
   const head = items[0] ?? null;
@@ -115,7 +146,10 @@ function Agents() {
     if (head?.id === shownId.current && (head?.draft ?? null) === shownDraft.current) return;
     shownId.current = head?.id ?? null;
     shownDraft.current = head?.draft ?? null;
-    setDraft(head?.draft ?? head?.suggestion ?? '');
+    // Something more urgent may have come in front while you were typing.
+    for (const id of typed.current.keys()) if (!items.some((item) => item.id === id)) typed.current.delete(id);
+    const mine = head && typed.current.get(head.id);
+    setDraft(mine && mine.over === given(head) ? mine.text : given(head));
     setNote(null);
   }, [head?.id, head?.suggestion, head?.draft]);
 
@@ -125,6 +159,21 @@ function Agents() {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const headId = head?.id ?? null;
+  // What you typed was for this session: the next one doesn't get the keyboard,
+  // and a field that goes away while you're in it sends no blur.
+  useEffect(() => () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    giveKeysBack(untouched.current);
+  }, [headId]);
+  // Set after the cleanup above has run, so that still sees the session you were on.
+  useEffect(() => { untouched.current = head && draft === given(head) ? head.id : null; });
+  // Switching apps leaves the field focused, and WebKit then sends the window a
+  // blur but the field no focusout, the one React listens for.
+  useEffect(() => {
+    const left = () => leftWindow(untouched.current);
+    window.addEventListener('blur', left);
+    return () => window.removeEventListener('blur', left);
+  }, []);
   const report = () => {
     // The card's 6px margin on each side is part of the window.
     const height = Math.ceil(card.current?.getBoundingClientRect().height ?? 0) + 12;
@@ -148,9 +197,15 @@ function Agents() {
   if (!head) return null;
   // From send_to_human / ask_human on Eavesy's MCP (agents/remote.rs).
   const remote = head.session_id.startsWith('remote:');
-  const canReply = head.kind !== 'approval' && (!remote || head.held);
+  const agent = head.origin?.agent === 'codex' ? 'Codex' : 'Claude';
+  const request = head.request ?? null;
+  const canReply = !request && head.kind !== 'approval' && (!remote || head.held);
   const others = items.slice(1);
+  // A request needs the room to be read.
+  const listed = request ? 2 : 5;
   const heard = saying && saying.covers.includes(head.id) ? saying : null;
+  // “eavesy: wants to run a command.” is the name and the summary or question, both already here.
+  const repeats = !!heard && plain(heard.line) === plain(`${head.name}: ${head.summary ?? ''}`);
   const alsoHeard = saying && !heard && saying.covers.some((id) => others.some((item) => item.id === id)) ? saying : null;
 
   const send = () => {
@@ -169,19 +224,20 @@ function Agents() {
   };
 
   return (
-    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${head.name}: ${KIND_LABEL[head.kind]}`}>
+    <div ref={card} className="launcher-scope ev ag-card" role="dialog" aria-label={`${nameOf(head, items)}: ${KIND_LABEL[head.kind]}`}>
       <div className="ag-head">
         <span className="ag-kind" data-kind={head.kind}>{KIND_LABEL[head.kind]}</span>
-        <span className="ag-name" title={head.name}>{head.name}</span>
+        <span className="ag-name" title={nameOf(head, items)}>{nameOf(head, items)}</span>
         <button type="button" className="ag-icon" title="Say it again" aria-label="Say it again" onClick={() => void invoke('agents_repeat')}><RotateCcw size={13} strokeWidth={1.75} /></button>
         {head.origin?.app && (
           <button type="button" className="ag-icon" title={`Go to this session in ${head.origin.app}`} aria-label={`Go to this session in ${head.origin.app}`} onClick={() => open(head)}><SquareArrowOutUpRight size={13} strokeWidth={1.75} /></button>
         )}
       </div>
       <Where item={head} />
-      <p className="ag-summary">{head.summary}</p>
+      {/* A question says itself, above its choices. */}
+      {!request?.questions.length && <p className="ag-summary">{head.summary}{heard && repeats && <Volume2 size={12} strokeWidth={1.75} data-pending={heard.pending || undefined} aria-label={heard.pending ? 'About to say this' : 'Said this'} />}</p>}
       {head.message && <p className="ag-message" title={head.message}>{head.message}</p>}
-      {heard && (
+      {heard && !repeats && (
         <p className="ag-heard" data-pending={heard.pending || undefined}>
           <Volume2 size={12} strokeWidth={1.75} aria-label={heard.pending ? 'About to say' : 'Said'} />
           <span>“{heard.line}”</span>
@@ -191,28 +247,34 @@ function Agents() {
         <textarea
           className="ag-reply"
           value={draft}
-          placeholder={remote ? `Your answer to ${head.name}` : 'Your reply to Claude'}
+          placeholder={remote ? `Your answer to ${head.name}` : `Your reply to ${agent}`}
           rows={3}
           maxLength={20000}
-          onFocus={() => void invoke('agents_edit', { id: head.id })}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
+          {...cardField(head.id, draft === given(head))}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            // You may have come back to a field you'd left as it was.
+            if (untouched.current === head.id) startedTyping(head.id);
+            typed.current.set(head.id, { over: given(head), text: event.target.value });
+          }}
+          onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.blur(); if (event.key === 'Enter' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && draft.trim()) send(); }}
         />
-      ) : head.kind === 'approval' ? (
-        <p className="ag-note">Approve or deny it in {head.origin?.app ?? 'Claude'}. Eavesy never approves tools for you.</p>
+      ) : head.kind === 'approval' && !request ? (
+        <p className="ag-note">Answer it in {head.origin?.app ?? agent}. It can’t be answered from here.</p>
       ) : null}
       {remote && canReply && <p className="ag-note">Your answer goes back to {head.name} as text. It never approves anything.</p>}
       {canReply && head.draft && !head.typing && !head.declined && !note && <p className="ag-note">Say “send it” to send this, or say something else to change it.</p>}
       {note && <p className="ag-note">{note}</p>}
-      <div className="ag-actions">
+      {request && <RequestCard key={head.id} id={head.id} sessionId={head.session_id} agent={agent} app={head.origin?.app ?? agent} request={request} draft={head.draft} sendable={!!head.draft && !head.typing && !head.declined} />}
+      {!request && <div className="ag-actions">
         <button type="button" className="ag-btn" onClick={() => void invoke('agents_dismiss', { id: head.id })}><X size={13} strokeWidth={1.75} />{head.held && !remote ? 'Let it stop' : 'Dismiss'}</button>
         {head.kind !== 'finished' && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}><Clock size={13} strokeWidth={1.75} />Later</button>}
         {canReply && (
-          <button type="button" className="ag-btn" data-primary disabled={busy || !draft.trim()} onClick={send} title={remote ? `Send to ${head.name} (⌘↩)` : head.held ? 'Send to Claude (⌘↩)' : 'Copy your reply (⌘↩)'}>
+          <button type="button" className="ag-btn" data-primary disabled={busy || !draft.trim()} onClick={send} title={remote ? `Send to ${head.name} (⌘↩)` : head.held ? `Send to ${agent} (⌘↩)` : 'Copy your reply (⌘↩)'}>
             <Send size={13} strokeWidth={1.75} />{head.held || remote ? 'Send' : 'Copy'}
           </button>
         )}
-      </div>
+      </div>}
       {others.length > 0 && (
         <div className="ag-others">
           <p className="ag-others-title">{others.length === 1 ? '1 more session' : `${others.length} more sessions`}</p>
@@ -223,7 +285,7 @@ function Agents() {
             </p>
           )}
           <ul>
-            {others.slice(0, 5).map((item) => (
+            {others.slice(0, listed).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
@@ -233,14 +295,14 @@ function Agents() {
                   onClick={() => open(item)}
                 >
                   <span className="ag-dot" data-kind={item.kind} aria-label={KIND_LABEL[item.kind]} />
-                  <span className="ag-other-name">{item.name}</span>
+                  <span className="ag-other-name">{nameOf(item, items)}</span>
                   <span className="ag-other-summary">{item.summary}</span>
                   {item.origin?.app && <span className="ag-other-app">{item.origin.app}</span>}
                 </button>
               </li>
             ))}
           </ul>
-          {others.length > 5 && <p className="ag-note">and {others.length - 5} more</p>}
+          {others.length > listed && <p className="ag-note">and {others.length - listed} more</p>}
         </div>
       )}
     </div>

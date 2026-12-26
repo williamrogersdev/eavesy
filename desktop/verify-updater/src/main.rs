@@ -17,16 +17,16 @@ fn main() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     let archive = args
         .next()
-        .ok_or("usage: verify_updater_signature <archive> <signature> <tauri.conf.json>")?;
+        .ok_or("usage: verify-updater <archive> <signature> <tauri.conf.json>")?;
     let signature_path = args
         .next()
-        .ok_or("usage: verify_updater_signature <archive> <signature> <tauri.conf.json>")?;
+        .ok_or("usage: verify-updater <archive> <signature> <tauri.conf.json>")?;
     let config_path = args
         .next()
-        .ok_or("usage: verify_updater_signature <archive> <signature> <tauri.conf.json>")?;
+        .ok_or("usage: verify-updater <archive> <signature> <tauri.conf.json>")?;
     if args.next().is_some() {
         return Err(
-            "usage: verify_updater_signature <archive> <signature> <tauri.conf.json>".into(),
+            "usage: verify-updater <archive> <signature> <tauri.conf.json>".into(),
         );
     }
 

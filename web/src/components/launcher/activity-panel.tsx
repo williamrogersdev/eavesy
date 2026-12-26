@@ -9,6 +9,7 @@ import { loadRecordingDetails, loadRecordingPage } from '@/lib/launcher/data';
 import type { Recording } from '@/lib/launcher/types';
 import { kindLabel } from './history-model';
 import { activities, compose, newest, template, type Activity } from './activity-model';
+import { AS_TYPED } from '@/lib/as-typed';
 
 const chip = 'rounded-lg px-3 py-1.5 text-[13px] hover:bg-[var(--sp-row-hover)] aria-pressed:bg-[var(--sp-row-active)] disabled:opacity-50';
 const field = 'w-full rounded-lg border border-[var(--sp-border)] bg-[var(--sp-chip-bg)] px-3 py-2 text-sm';
@@ -142,7 +143,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
       if (live) setDetails([
         'Setup and diagnostics · ' + (info?.version ?? 'Eavesy'),
         permissions?.mic ? '✓ Microphone allowed' : 'Check Microphone in Permissions to record.',
-        permissions?.accessibility ? '✓ Accessibility allowed' : 'Check Accessibility for automatic paste on Mac.',
+        permissions?.accessibility ? '✓ Pasting allowed' : 'Eavesy can’t paste for you yet: allow it in Settings, Permissions.',
         permissions?.speech ? '✓ Speech recognition allowed' : 'Check Speech Recognition for live captions on Mac.',
         Object.keys(failures).length ? 'Shortcut registration failed for ' + Object.keys(failures).join(', ') + '. Open Test shortcuts.'
           : Object.values(conflicts).some(Boolean) ? 'Check possible shortcut conflicts in Settings.' : '✓ No known shortcut conflicts',
@@ -217,7 +218,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
     </>}
     {activity === 'Find' && <>
       <div className="flex items-center gap-2">
-        <input className={field} aria-label="Find captures and clipboard" placeholder="Search captures and local clipboard" value={query} onChange={e => { setQuery(e.target.value); setPreview(false); }} />
+        <input {...AS_TYPED} className={field} aria-label="Find captures and clipboard" placeholder="Search captures and local clipboard" value={query} onChange={e => { setQuery(e.target.value); setPreview(false); }} />
         {button('History', () => leave(showLauncher))}
       </div>
       {!preview && <div className="mt-2 grid">

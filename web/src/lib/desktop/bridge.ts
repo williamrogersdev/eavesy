@@ -260,9 +260,10 @@ export interface CaptureSession {
 /**
  * Where a macOS permission stands. `notDetermined` means never asked, so requesting it shows the
  * system prompt; `denied` means only System Settings can change it. Accessibility and Screen
- * Recording can't tell those apart and report `notGranted` until granted.
+ * Recording can't tell those apart and report `notGranted` until granted. `limited` is only for
+ * Accessibility: on, but in chosen apps alone (macOS 27.3's "Choose Apps").
  */
-export type PermissionStatus = 'granted' | 'denied' | 'notDetermined' | 'restricted' | 'notGranted';
+export type PermissionStatus = 'granted' | 'denied' | 'notDetermined' | 'restricted' | 'notGranted' | 'limited';
 
 export interface PermissionStatuses {
   mic: PermissionStatus;
@@ -283,6 +284,8 @@ export interface Permissions {
   /** Input Monitoring, for the Fn / Globe shortcut. */
   inputMonitoring?: boolean;
   notifications?: boolean;
+  /** What this macOS calls the list `accessibility` is about (Rust `ControlList`). Missing from older Mac apps. */
+  controlList?: string;
   status?: PermissionStatuses;
 }
 
@@ -326,6 +329,11 @@ export async function setAutoRecordMeetings(enabled: boolean): Promise<void> {
 /** Turns talking with Claude Code sessions on or off; this adds or removes Eavesy's hooks in `~/.claude/settings.json`. */
 export async function setAgentVoice(enabled: boolean): Promise<void> {
   await invoke('set_agent_voice', { enabled });
+}
+
+/** The same for Codex sessions; this adds or removes Eavesy's hooks in `~/.codex/hooks.json`. */
+export async function setAgentCodex(enabled: boolean): Promise<void> {
+  await invoke('set_agent_codex', { enabled });
 }
 
 /** Shows and says what agents send through your Eavesy connection (`send_to_human`, `ask_human`). */
@@ -1096,6 +1104,8 @@ export interface Settings {
   type_as_you_talk?: boolean;
   /** Talk with Claude Code sessions. Absent means off. */
   agent_voice?: boolean;
+  /** Codex sessions too. Absent means off. */
+  agent_codex?: boolean;
   /** Seconds a finished session waits for your reply. Absent means 300. */
   agent_hold_secs?: number;
   /** Messages from agents on your Eavesy connection. Absent means off. */
@@ -1318,10 +1328,11 @@ export async function onLauncherRecordings(cb: () => void): Promise<UnlistenFn> 
   if (!t) return () => {};
   return t.event.listen<unknown>('launcher:recordings', () => cb());
 }
-export async function onLauncherSearch(cb: (query: string) => void): Promise<UnlistenFn> {
+/** The library asked for with a search, one kind of capture, or neither (everything). */
+export async function onLauncherSearch(cb: (request: { query: string; filter: string }) => void): Promise<UnlistenFn> {
   const t = tauri();
   if (!t) return () => {};
-  return t.event.listen<{ query?: string }>('launcher:search', (event) => cb(event.payload?.query ?? ''));
+  return t.event.listen<{ query?: string; filter?: string }>('launcher:search', (event) => cb({ query: event.payload?.query ?? '', filter: event.payload?.filter ?? 'all' }));
 }
 /** Open on a finished capture: the panel should show that one. */
 export async function onLauncherCapture(cb: (id: string) => void): Promise<UnlistenFn> {

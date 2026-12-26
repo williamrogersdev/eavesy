@@ -19,6 +19,8 @@ pub enum PermissionStatus {
     NotDetermined,
     /// Blocked by a device-management profile or parental controls.
     Restricted,
+    /// On, but only in the apps the user chose ([`ControlAccess::SomeApps`]).
+    Limited,
     /// Not granted, and macOS doesn't say whether it was asked.
     #[default]
     NotGranted,
@@ -79,17 +81,19 @@ pub struct PermissionStatuses {
 
 /// Fills in the permissions the sidecar can't see, and every status.
 pub fn complete(permissions: &mut Permissions, mic_status: Option<&str>, speech_status: Option<&str>) {
-    let accessibility = accessibility_granted();
+    let control = control_access();
+    let accessibility = control == ControlAccess::AllApps;
     let input_monitoring = input_monitoring_status();
     let notifications = notification_status();
     permissions.accessibility = accessibility;
+    permissions.control_list = ControlList::current().name().to_string();
     permissions.input_monitoring = input_monitoring.granted();
     permissions.notifications = notifications.granted();
     permissions.status = PermissionStatuses {
         mic: PermissionStatus::from_sidecar(mic_status, permissions.mic),
         speech: PermissionStatus::from_sidecar(speech_status, permissions.speech),
         screen: PermissionStatus::from_flag(permissions.screen),
-        accessibility: PermissionStatus::from_flag(accessibility),
+        accessibility: control.status(),
         input_monitoring,
         notifications,
     };
@@ -97,6 +101,78 @@ pub fn complete(permissions: &mut Permissions, mic_status: Option<&str>, speech_
     // status settles; trust whichever says granted.
     if permissions.mic {
         permissions.status.mic = PermissionStatus::Granted;
+    }
+}
+
+/// The System Settings list that lets an app type and click for you. Apple has renamed it twice,
+/// and in 27.3 changed how an app gets onto it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlList {
+    /// macOS 26 and earlier.
+    Accessibility,
+    /// macOS 27.0 to 27.2.
+    DeviceControl,
+    /// macOS 27.3 and later. macOS shows no prompt for it and apps can't be dragged in: they are
+    /// added with +, for every app ("Override System Protections") or for chosen ones. A separate
+    /// list keeps the name Accessibility, for assistive apps only.
+    ProtectionOverride,
+}
+
+impl ControlList {
+    pub fn current() -> Self {
+        static CURRENT: std::sync::OnceLock<ControlList> = std::sync::OnceLock::new();
+        *CURRENT.get_or_init(|| Self::on(imp::os_version()))
+    }
+
+    fn on((major, minor): (u32, u32)) -> Self {
+        match (major, minor) {
+            (27, 0..=2) => Self::DeviceControl,
+            (27.., _) => Self::ProtectionOverride,
+            _ => Self::Accessibility,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Accessibility => "Accessibility",
+            Self::DeviceControl => "Device Control and Data Access",
+            Self::ProtectionOverride => "System & App Protection Override",
+        }
+    }
+
+    /// Where it is, for a message that can't open it.
+    pub fn path(self) -> String {
+        format!("System Settings → Privacy & Security → {}", self.name())
+    }
+}
+
+/// How far macOS lets Eavesy read, type and click in other apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlAccess {
+    Off,
+    /// macOS 27.3's "Choose Apps": keys sent to any other app are dropped without an error, and
+    /// a key tap for the whole Mac hears nothing.
+    SomeApps,
+    AllApps,
+}
+
+impl ControlAccess {
+    /// `every_app`: macOS's answer about all apps, or None before 27.3, where access is all or
+    /// nothing. `trusted` alone is true as soon as one app is chosen.
+    fn from_answers(trusted: bool, every_app: Option<bool>) -> Self {
+        match (trusted, every_app) {
+            (false, _) => Self::Off,
+            (true, Some(false)) => Self::SomeApps,
+            (true, _) => Self::AllApps,
+        }
+    }
+
+    fn status(self) -> PermissionStatus {
+        match self {
+            Self::Off => PermissionStatus::NotGranted,
+            Self::SomeApps => PermissionStatus::Limited,
+            Self::AllApps => PermissionStatus::Granted,
+        }
     }
 }
 
@@ -140,11 +216,18 @@ pub fn request_screen(app: AppHandle) -> Result<Permissions, String> {
 }
 
 /// Shows the Accessibility prompt ("Eavesy would like to control this computer"), which offers
-/// to open System Settings. Returns whether Accessibility is already granted.
+/// to open System Settings. macOS 27.3 has no such prompt, so there the list opens right away.
+/// Returns whether Eavesy can already work in every app.
 #[tauri::command(async)]
 pub fn request_accessibility(app: AppHandle) -> bool {
     if accessibility_granted() {
         return true;
+    }
+    if ControlList::current() == ControlList::ProtectionOverride {
+        if let Err(error) = crate::commands::open_privacy_settings(app, "accessibility".into()) {
+            tracing::warn!("couldn't open System Settings: {error}");
+        }
+        return false;
     }
     crate::panel::yield_while_prompt_shows(&app, accessibility_granted);
     let granted = imp::prompt_accessibility();
@@ -191,8 +274,31 @@ pub async fn request_notifications(app: AppHandle) -> PermissionStatus {
     notification_status()
 }
 
+/// Whether Eavesy can read, type and click in every app.
 pub fn accessibility_granted() -> bool {
-    imp::accessibility_granted()
+    control_access() == ControlAccess::AllApps
+}
+
+pub fn control_access() -> ControlAccess {
+    ControlAccess::from_answers(imp::accessibility_granted(), imp::every_app_allowed())
+}
+
+/// Whether keys Eavesy presses now reach the app in front.
+#[cfg(target_os = "macos")]
+pub fn can_type_in_front_app() -> bool {
+    match control_access() {
+        ControlAccess::Off => false,
+        ControlAccess::AllApps => true,
+        ControlAccess::SomeApps => crate::app_menu::frontmost_bundle().is_some_and(|bundle| imp::app_allowed(&bundle)),
+    }
+}
+
+/// Asks macOS 27.3 for access just before its list opens. It shows nothing, but puts Eavesy under
+/// "Recently Requested" behind the + button for a short while, which saves looking for it.
+pub fn list_as_recently_requested() {
+    if ControlList::current() == ControlList::ProtectionOverride {
+        imp::prompt_accessibility();
+    }
 }
 
 pub fn input_monitoring_status() -> PermissionStatus {
@@ -209,7 +315,15 @@ pub fn notification_status() -> PermissionStatus {
     imp::notification_status()
 }
 
-/// The System Settings anchor for each pane `open_privacy_settings` accepts.
+/// "27.3.1" as (27, 3).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_version(version: &str) -> (u32, u32) {
+    let mut parts = version.trim_end_matches('\0').split('.').map(|part| part.trim().parse().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+}
+
+/// The System Settings anchor for each pane `open_privacy_settings` accepts. Accessibility's
+/// opens whichever [`ControlList`] this macOS has.
 pub fn privacy_anchor(pane: &str) -> Option<&'static str> {
     Some(match pane {
         "microphone" => "Privacy_Microphone",
@@ -264,6 +378,52 @@ mod imp {
     }
 
     const LISTEN_EVENT: u32 = 1;
+
+    /// (major, minor) of the running macOS; (0, 0) if it can't be read.
+    pub fn os_version() -> (u32, u32) {
+        let mut buf = [0u8; 32];
+        let mut len = buf.len();
+        let read = unsafe {
+            libc::sysctlbyname(c"kern.osproductversion".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+        };
+        if read != 0 {
+            return (0, 0);
+        }
+        super::parse_version(&String::from_utf8_lossy(&buf[..len.min(buf.len())]))
+    }
+
+    /// A string constant that ApplicationServices has only from macOS 27.3 on, so it is looked up
+    /// rather than linked: linking it would stop Eavesy from opening on an older Mac.
+    unsafe fn new_constant(name: &std::ffi::CStr) -> Option<CFTypeRef> {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) as *const CFTypeRef;
+        (!symbol.is_null()).then(|| *symbol).filter(|value| !value.is_null())
+    }
+
+    /// `AXIsProcessTrustedWithOptions` about one target, without a prompt. None before 27.3.
+    unsafe fn trusted_for(target: CFTypeRef) -> Option<bool> {
+        let keys = [new_constant(c"kAXTrustedCheckOptionTargetBundleIdentifier")?];
+        let values = [target];
+        let options = Owned(CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks,
+            &kCFTypeDictionaryValueCallBacks,
+        ));
+        Some(AXIsProcessTrustedWithOptions(options.0))
+    }
+
+    pub fn every_app_allowed() -> Option<bool> {
+        unsafe { trusted_for(new_constant(c"kAXTrustedCheckTargetAllApplications")?) }
+    }
+
+    pub fn app_allowed(bundle_id: &str) -> bool {
+        unsafe {
+            let bundle_id = cf_str(bundle_id);
+            trusted_for(bundle_id.0).unwrap_or(false)
+        }
+    }
 
     pub fn accessibility_granted() -> bool {
         unsafe { AXIsProcessTrusted() }
@@ -356,6 +516,12 @@ mod imp {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::PermissionStatus;
+    pub fn os_version() -> (u32, u32) {
+        (0, 0)
+    }
+    pub fn every_app_allowed() -> Option<bool> {
+        None
+    }
     pub fn accessibility_granted() -> bool {
         crate::linux::paste::allowed()
     }
@@ -386,6 +552,12 @@ mod imp {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::PermissionStatus;
+    pub fn os_version() -> (u32, u32) {
+        (0, 0)
+    }
+    pub fn every_app_allowed() -> Option<bool> {
+        None
+    }
     pub fn accessibility_granted() -> bool {
         true
     }
@@ -418,6 +590,29 @@ mod tests {
         assert_eq!(PermissionStatus::from_sidecar(Some("restricted"), false), PermissionStatus::Restricted);
         assert_eq!(PermissionStatus::from_sidecar(None, true), PermissionStatus::Granted);
         assert_eq!(PermissionStatus::from_sidecar(None, false), PermissionStatus::NotGranted);
+    }
+
+    #[test]
+    fn the_control_list_follows_apples_renames() {
+        let name = |version| ControlList::on(parse_version(version)).name();
+        assert_eq!(name("26.4"), "Accessibility");
+        assert_eq!(name("27.0"), "Device Control and Data Access");
+        assert_eq!(name("27.2.1\0"), "Device Control and Data Access");
+        assert_eq!(name("27.3"), "System & App Protection Override");
+        assert_eq!(name("28.0"), "System & App Protection Override");
+        // Unreadable: the oldest name, whose prompt says what to do.
+        assert_eq!(name(""), "Accessibility");
+    }
+
+    #[test]
+    fn chosen_apps_only_is_not_full_access() {
+        // Trusted turns true as soon as one app is chosen.
+        assert_eq!(ControlAccess::from_answers(true, Some(false)), ControlAccess::SomeApps);
+        assert_eq!(ControlAccess::from_answers(true, Some(true)), ControlAccess::AllApps);
+        assert_eq!(ControlAccess::from_answers(true, None), ControlAccess::AllApps);
+        assert_eq!(ControlAccess::from_answers(false, Some(false)), ControlAccess::Off);
+        assert_eq!(ControlAccess::SomeApps.status(), PermissionStatus::Limited);
+        assert!(!PermissionStatus::Limited.granted());
     }
 
     #[test]

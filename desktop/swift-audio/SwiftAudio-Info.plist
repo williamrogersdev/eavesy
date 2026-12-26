@@ -8,6 +8,9 @@
     <string>Eavesy Audio Capture</string>
     <key>CFBundleDisplayName</key>
     <string>Eavesy</string>
+    <!-- Eavesy's helper, not an app of its own: no second icon in the Dock. -->
+    <key>LSUIElement</key>
+    <true/>
 
     <key>NSMicrophoneUsageDescription</key>
     <string>Eavesy records your microphone so it can transcribe your meetings and dictation.</string>

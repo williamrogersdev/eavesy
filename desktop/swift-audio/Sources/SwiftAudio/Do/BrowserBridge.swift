@@ -42,6 +42,8 @@ struct BridgeRequest: Decodable {
     var index: Int?
     var value: String?
     var after: String?
+    var app: String?
+    var goal: String?
 }
 
 struct ClosedJobs {
@@ -63,7 +65,7 @@ extension DoWindow {
 
     func receive(_ line: String) {
         guard let request = try? JSONDecoder().decode(BridgeRequest.self, from: Data(line.utf8)) else { return }
-        if request.operation == "browser_wait", let id = request.job,
+        if ["browser_wait", "mac_wait"].contains(request.operation), let id = request.job,
            let last = request.after, let result = try? handle(request), result["cursor"] as? String == last {
             // One bounded waiter per job. UI changes flush it immediately.
             if let previous = waiters.updateValue(request, forKey: id) { respond(previous) }
@@ -95,6 +97,14 @@ extension DoWindow {
 
     func handle(_ request: BridgeRequest) throws -> [String: Any] {
         var result = try process(request)
+        if request.operation == "mac_status" || request.operation == "mac_wait" {
+            let window = result["untrustedWindow"] as? [String: Any]
+            let fields: [Any] = [result["state"] ?? "", result["steps"] ?? 0, window?["revision"] ?? ""]
+            let cursor = fields.map { String(describing: $0) }.joined(separator: "/")
+            // A task that's over has nothing more to wait for.
+            if request.operation == "mac_wait", request.after == cursor, result["app"] != nil { return ["cursor": cursor, "unchanged": true] }
+            result["cursor"] = cursor
+        }
         if request.operation == "browser_status" || request.operation == "browser_wait" {
             let page = result["untrustedPage"] as? [String: Any]
             let fields: [Any] = [result["state"] ?? "", result["step"] ?? 0, result["total"] ?? 0,
@@ -108,6 +118,7 @@ extension DoWindow {
     }
 
     func process(_ request: BridgeRequest) throws -> [String: Any] {
+        if request.operation.hasPrefix("mac_") { return try handleMac(request) }
         if request.operation.hasPrefix("virtual_mac_") { return try handleGuest(request) }
         if request.operation == "browser_propose", let steps = request.steps {
             guard proposals.count + guests.pending.count < 4 else { throw DoError("Review existing requests in Do first.") }

@@ -76,7 +76,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let spotlight_item = MenuItem::with_id(app, "spotlight", "Spotlight Search", true, None::<&str>)?;
     let record_item = MenuItem::with_id(app, "record", "Start or Stop Recording", true, menu_accel(&settings.dictation_hotkey))?;
     let meeting_item = MenuItem::with_id(app, "record_meeting", "Record a Meeting", true, None::<&str>)?;
-    let open_item = MenuItem::with_id(app, "open", "Open Eavesy", true, menu_accel(&settings.toggle_hotkey))?;
+    let open_item = MenuItem::with_id(app, "open", "Open Library", true, menu_accel(&settings.toggle_hotkey))?;
+    let notes_item = MenuItem::with_id(app, "notes", "Open Notes", true, None::<&str>)?;
     #[cfg(target_os = "macos")]
     let do_item = MenuItem::with_id(app, "eavesy_do", "Eavesy Do…", true, None::<&str>)?;
     let control_item = MenuItem::with_id(app, "show_control", "Show Capture Control", true, None::<&str>)?;
@@ -102,6 +103,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &record_item,
             &meeting_item,
             &open_item,
+            &notes_item,
             #[cfg(target_os = "macos")]
             &do_item,
             &control_item,
@@ -188,7 +190,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "spotlight" => crate::spotlight::open(app),
             "record" => hotkeys::trigger_dictation(app),
             "record_meeting" => crate::meeting_watch::record_now(app),
-            "open" => hotkeys::show_launcher(app),
+            "open" => crate::commands::show_library(app, "all"),
+            "notes" => crate::commands::show_library(app, "notes"),
             #[cfg(target_os = "macos")]
             "eavesy_do" => crate::assistant::desktop_control::show(app),
             #[cfg(target_os = "macos")]

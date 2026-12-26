@@ -19,7 +19,9 @@ pub const CHECK_FOR_UPDATES: &str = "app_check_for_updates";
 pub const SETTINGS: &str = "app_settings";
 pub const DICTIONARY: &str = "app_dictionary";
 pub const RECORD: &str = "app_record";
-pub const SHOW_RECORDINGS: &str = "app_show_recordings";
+pub const LIBRARY: &str = "app_library";
+pub const NOTES: &str = "app_notes";
+const WINDOW_LIBRARY: &str = "app_window_library";
 pub const OPEN_WEB_APP: &str = "app_open_web_app";
 pub const SHOW_CONTROL: &str = "app_show_control";
 pub const HIDE_CONTROL: &str = "app_hide_control";
@@ -84,7 +86,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(app, RECORD, "Start or Stop Recording", true, None::<&str>)?,
             &separator()?,
-            &MenuItem::with_id(app, SHOW_RECORDINGS, "Show Recordings", true, None::<&str>)?,
             &MenuItem::with_id(app, OPEN_WEB_APP, "Open Eavesy on the Web", true, None::<&str>)?,
         ],
     )?;
@@ -93,6 +94,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "View",
         true,
         &[
+            &MenuItem::with_id(app, LIBRARY, "Library", true, None::<&str>)?,
+            &MenuItem::with_id(app, NOTES, "Notes", true, None::<&str>)?,
+            &separator()?,
             &MenuItem::with_id(app, SHOW_CONTROL, "Show Capture Control", true, None::<&str>)?,
             &MenuItem::with_id(app, HIDE_CONTROL, "Hide Capture Control", true, None::<&str>)?,
         ],
@@ -105,6 +109,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, Some("Zoom"))?,
+            &separator()?,
+            &MenuItem::with_id(app, WINDOW_LIBRARY, "Library", true, None::<&str>)?,
             &separator()?,
             &PredefinedMenuItem::bring_all_to_front(app, None)?,
         ],
@@ -161,7 +167,8 @@ pub fn handle(app: &AppHandle, id: &str) -> bool {
             let _ = crate::settings_window::show_section(app, "dictionary");
         }
         RECORD => crate::hotkeys::trigger_dictation(app),
-        SHOW_RECORDINGS => crate::commands::show_launcher(app.clone()),
+        LIBRARY | WINDOW_LIBRARY => crate::commands::show_library(app, "all"),
+        NOTES => crate::commands::show_library(app, "notes"),
         OPEN_WEB_APP => {
             if let Err(error) = crate::commands::open_web_app(app.clone(), None) {
                 crate::telemetry::capture("app_menu.open_web_app", &error);
@@ -219,8 +226,16 @@ pub fn present(app: &AppHandle) {
 
 static KEEP_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Makes Eavesy the active app, remembering which app was in front. Main thread only.
+/// Makes Eavesy the active app for a window it's opening, remembering which app was in front.
+/// Main thread only.
 pub fn activate() {
+    // You may have left the reply card with a reply half typed. This window hands focus back now.
+    crate::agents::card::lose_keys();
+    activate_for_card();
+}
+
+/// [`activate`], for the reply card itself. Main thread only.
+pub fn activate_for_card() {
     imp::remember_frontmost();
     imp::activate_app();
 }
@@ -228,7 +243,8 @@ pub fn activate() {
 /// Hands focus back to the app that was in front before [`activate`], if Eavesy is still the
 /// active app (when the user clicked another app, that app is already in front). Main thread only.
 pub fn return_focus() {
-    if KEEP_FOCUS.load(std::sync::atomic::Ordering::SeqCst) {
+    // You may have gone straight to the reply card, which hands focus back itself.
+    if KEEP_FOCUS.load(std::sync::atomic::Ordering::SeqCst) || crate::agents::card::has_keys() {
         return;
     }
     imp::return_focus();
@@ -237,6 +253,12 @@ pub fn return_focus() {
 /// The app in front right now (pid and name), unless it is Eavesy.
 pub fn frontmost() -> Option<(i32, Option<String>)> {
     imp::frontmost()
+}
+
+/// The bundle id of the app in front, Eavesy included.
+#[cfg(target_os = "macos")]
+pub fn frontmost_bundle() -> Option<String> {
+    imp::frontmost_bundle()
 }
 
 /// Whether Eavesy is the active app.
@@ -283,6 +305,18 @@ mod imp {
             }
             let name: id = msg_send![front, localizedName];
             Some((pid, ns_string(name)))
+        }
+    }
+
+    pub fn frontmost_bundle() -> Option<String> {
+        unsafe {
+            let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: id = msg_send![workspace, frontmostApplication];
+            if front == nil {
+                return None;
+            }
+            let bundle: id = msg_send![front, bundleIdentifier];
+            ns_string(bundle)
         }
     }
 

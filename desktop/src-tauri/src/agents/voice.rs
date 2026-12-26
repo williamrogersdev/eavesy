@@ -171,7 +171,9 @@ pub fn read_back(draft: &str) -> String {
 /// `quiet_since` is when it stopped, and whether the line played to its end.
 pub fn answers(head: Option<&Item>, last_said: Option<u64>, speaking: bool, quiet_since: Option<(Instant, bool)>, now: Instant) -> Option<Claim> {
     let head = head?;
-    if head.kind != Kind::Question || head.typing || last_said != Some(head.id) {
+    // One reply can't answer several questions: those need the card.
+    let several = head.request.as_ref().is_some_and(|request| request.questions.len() > 1);
+    if head.kind != Kind::Question || several || head.typing || last_said != Some(head.id) {
         return None;
     }
     let since = |window: Duration| quiet_since.filter(|(at, _)| now.saturating_duration_since(*at) <= window);

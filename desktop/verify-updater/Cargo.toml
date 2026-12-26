@@ -1,0 +1,15 @@
+[package]
+name = "verify-updater"
+version = "0.0.0"
+description = "Checks an updater package's signature against the public key in tauri.conf.json"
+license = "Apache-2.0"
+publish = false
+edition = "2021"
+
+# On its own rather than an example of the app crate: an example compiles the
+# whole app first, which took over five minutes in every Linux release.
+
+[dependencies]
+base64 = "0.23"
+minisign-verify = "0.3.0"
+serde_json = "1.0"

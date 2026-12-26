@@ -106,7 +106,7 @@ impl Outcome {
         match self {
             Outcome::Filled(_) => None,
             Outcome::NoField if !on_mac => say("Fill field works on macOS only", "Say the snippet’s phrase while you dictate instead."),
-            Outcome::NoField if !accessibility => say("Fill field needs Accessibility", "Allow Eavesy in System Settings → Privacy & Security → Accessibility, then try again."),
+            Outcome::NoField if !accessibility => say("Eavesy can’t fill fields yet", &format!("Allow it in {}, then try again.", crate::permissions::ControlList::current().path())),
             Outcome::NoField => say("Nothing to fill", "Click into a text field first. Password fields are never filled."),
             Outcome::Unknown => say("Eavesy couldn’t tell what this field asks for", "Say the snippet’s phrase while you dictate instead."),
             Outcome::NothingSaved(kind) => Some((
@@ -269,7 +269,7 @@ mod tests {
     fn every_outcome_but_a_fill_says_why() {
         assert_eq!(Outcome::Filled("email").notice(true, true), None);
         assert_eq!(Outcome::NoField.notice(false, false).unwrap().0, "Fill field works on macOS only");
-        assert_eq!(Outcome::NoField.notice(true, false).unwrap().0, "Fill field needs Accessibility");
+        assert_eq!(Outcome::NoField.notice(true, false).unwrap().0, "Eavesy can’t fill fields yet");
         assert_eq!(Outcome::NoField.notice(true, true).unwrap().0, "Nothing to fill");
         assert_eq!(Outcome::NothingSaved("phone").notice(true, true).unwrap().0, "No phone number saved");
         assert_eq!(Outcome::FocusMoved.notice(true, true).unwrap().0, "Nothing was filled");
