@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { applyD1Migrations } from 'cloudflare:test';
 import type { D1Database, Queue, R2Bucket } from '@cloudflare/workers-types';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import type { Env } from '../../../workers/processing/src/index';
 import type { ProcessingMessage } from '../../src/server/processing-worker';
 
@@ -126,4 +126,13 @@ export function runtimeEnv(
 
 export function requestBody(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+/**
+ * Holds the clock still until the test ends. Rate limits count per clock minute, so a
+ * test that fills one would otherwise fail when a new minute starts halfway through.
+ */
+export function holdClock(): void {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  onTestFinished(() => clock.mockRestore());
 }

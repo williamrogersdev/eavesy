@@ -44,7 +44,7 @@ import { EffortPicker, ModelPicker } from './model-picker';
 import { ScreenContextView } from './screen-context-view';
 import { ASK_CAPTURES, askMessage, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
-import { usesFnKey } from './permission-checklist';
+import { controlListName, isLimited, usesFnKey } from './permission-checklist';
 import { ResizeHandles } from './resize-handles';
 import { SetupView } from './setup-view';
 import { TitleBar } from './title-bar';
@@ -289,7 +289,12 @@ export function DesktopPanel() {
   const permissionNudge: { text: string; pane: PrivacyPane } | null = !setupPermissions
     ? null
     : setupPermissions.accessibility === false
-      ? { text: 'Dictation is copied, not pasted: Accessibility is off for Eavesy.', pane: 'accessibility' }
+      ? {
+          text: isLimited(setupPermissions, 'accessibility')
+            ? 'Eavesy can type only in the apps you chose. Elsewhere, dictation is copied.'
+            : `Dictation is copied, not pasted: ${controlListName(setupPermissions)} is off for Eavesy.`,
+          pane: 'accessibility',
+        }
       : setupPermissions.inputMonitoring === false && fnInUse
         ? { text: 'fn can’t start dictation: Input Monitoring is off for Eavesy.', pane: 'input_monitoring' }
         : null;

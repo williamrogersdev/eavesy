@@ -219,8 +219,16 @@ pub fn present(app: &AppHandle) {
 
 static KEEP_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Makes Eavesy the active app, remembering which app was in front. Main thread only.
+/// Makes Eavesy the active app for a window it's opening, remembering which app was in front.
+/// Main thread only.
 pub fn activate() {
+    // You may have left the reply card with a reply half typed. This window hands focus back now.
+    crate::agents::card::lose_keys();
+    activate_for_card();
+}
+
+/// [`activate`], for the reply card itself. Main thread only.
+pub fn activate_for_card() {
     imp::remember_frontmost();
     imp::activate_app();
 }
@@ -238,6 +246,12 @@ pub fn return_focus() {
 /// The app in front right now (pid and name), unless it is Eavesy.
 pub fn frontmost() -> Option<(i32, Option<String>)> {
     imp::frontmost()
+}
+
+/// The bundle id of the app in front, Eavesy included.
+#[cfg(target_os = "macos")]
+pub fn frontmost_bundle() -> Option<String> {
+    imp::frontmost_bundle()
 }
 
 /// Whether Eavesy is the active app.
@@ -284,6 +298,18 @@ mod imp {
             }
             let name: id = msg_send![front, localizedName];
             Some((pid, ns_string(name)))
+        }
+    }
+
+    pub fn frontmost_bundle() -> Option<String> {
+        unsafe {
+            let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: id = msg_send![workspace, frontmostApplication];
+            if front == nil {
+                return None;
+            }
+            let bundle: id = msg_send![front, bundleIdentifier];
+            ns_string(bundle)
         }
     }
 
