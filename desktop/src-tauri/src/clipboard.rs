@@ -807,22 +807,22 @@ fn show_on_main(app: &AppHandle, view: View, toggle: bool) {
 
 fn present(app: &AppHandle, window: &tauri::WebviewWindow, Request { view, target }: Request) {
     let was_visible = is_visible(app);
-    if !was_visible { place(app, window); }
+    if !was_visible {
+        place(app, window);
+        crate::came_from::note(app);
+    }
     imp::show(app, window);
     crate::app_menu::activate();
     let _ = app.emit_to(LABEL, "clipboard:opened", serde_json::json!({ "view": view, "target": target, "fresh": !was_visible }));
 }
 
 /// Closes the panel and hands the keyboard back to the app it opened over,
-/// unless Eavesy's own panel is what took it.
+/// unless that was Eavesy's own window.
 fn hide_on_main(app: &AppHandle) {
     GATE.dismissed();
     if !is_visible(app) { return; }
     crate::frame::remember(app, LABEL);
-    imp::hide(app);
-    if !crate::panel::is_visible(app) {
-        crate::app_menu::return_focus();
-    }
+    crate::came_from::close(app, !crate::came_from::keeps_keyboard(app, LABEL), imp::hide);
 }
 
 pub fn is_visible(app: &AppHandle) -> bool {
