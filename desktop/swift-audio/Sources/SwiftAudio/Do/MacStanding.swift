@@ -93,6 +93,14 @@ struct MacRange: Equatable {
         return next
     }
 
+    /// Where a scroll bar goes, from 0 to 1, to move what it scrolls by most of
+    /// a screen. Nil when everything already fits.
+    static func scrollBar(from value: Double, down: Bool, visible: Double, content: Double) -> Double? {
+        guard visible > 0, content > visible else { return nil }
+        let page = visible * 0.9 / (content - visible)
+        return min(max(value + (down ? page : -page), 0), 1)
+    }
+
     func wants(_ text: String...) -> Bool {
         guard let find else { return true }
         return text.contains { $0.range(of: find, options: [.caseInsensitive, .diacriticInsensitive]) != nil }

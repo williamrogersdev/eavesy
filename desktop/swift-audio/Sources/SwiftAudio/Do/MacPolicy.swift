@@ -47,7 +47,8 @@ enum MacPolicy {
         "com.google.antigravity", "dev.kiro.", "com.trae.", "com.voideditor.", "com.rstudio.", "org.gnu.Emacs", "org.vim.", "com.qvacua.VimR", "com.neovide.",
         "com.barebones.bbedit", "com.macromates.TextMate",
         // Things that run or press other things.
-        "com.apple.ScriptEditor", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.ScreenSharing",
+        // Script Editor's ID really ends in 2.
+        "com.apple.ScriptEditor", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.ScreenSharing",
         "com.raycast.", "com.runningwithcrayons.", "com.hegenberg.", "org.hammerspoon.", "com.stairways.keyboardmaestro",
         // Other computers, real and virtual, each with a shell of its own.
         "com.docker.", "com.electron.dockerdesktop", "dev.kdrag0n.MacVirt", "com.parallels.", "com.utmapp.UTM", "com.vmware.fusion",

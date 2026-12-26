@@ -13,7 +13,7 @@ final class MacTaskTests: XCTestCase {
     func testAppsNoAgentGets() {
         for bundle in ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
                        "com.todesktop.230313mzl4w4u92", "com.jetbrains.intellij", "com.1password.1password", "com.apple.keychainaccess",
-                       "com.apple.systempreferences", "com.eavesy.desktop", "com.anthropic.claudefordesktop", "com.openai.codex", "COM.APPLE.TERMINAL",
+                       "com.apple.systempreferences", "com.apple.ScriptEditor2", "com.eavesy.desktop", "com.anthropic.claudefordesktop", "com.openai.codex", "COM.APPLE.TERMINAL",
                        "com.google.antigravity", "org.gnu.Emacs", "org.vim.MacVim", "dev.kiro.desktop", "dev.commandline.waveterm", "com.docker.docker",
                        "com.parallels.desktop.console", "com.lemonmojo.RoyalTSX.App", "com.microsoft.rdc.macos", "com.nordsec.nordpass", "org.keepassx.keepassxc"] {
             XCTAssertNotNil(MacPolicy.refusal(bundle: bundle), bundle)
@@ -139,6 +139,10 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(try MacRange(part: 3, find: "tea", menus: nil).scrolled(down: false, more: true), try MacRange(part: 2, find: "tea", menus: nil))
         XCTAssertEqual(try MacRange(part: 5, find: nil, menus: nil).scrolled(down: true, more: true).part, 5)
         XCTAssertEqual(try MacRange(part: nil, find: nil, menus: true).scrolled(down: true, more: true), .first)
+        XCTAssertEqual(try XCTUnwrap(MacRange.scrollBar(from: 0, down: true, visible: 100, content: 1000)), 0.1, accuracy: 0.0001)
+        XCTAssertEqual(MacRange.scrollBar(from: 0.95, down: true, visible: 100, content: 1000), 1)
+        XCTAssertEqual(MacRange.scrollBar(from: 0.05, down: false, visible: 100, content: 1000), 0)
+        XCTAssertNil(MacRange.scrollBar(from: 0, down: true, visible: 100, content: 80))
         let range = try MacRange(part: nil, find: "cafe", menus: nil)
         XCTAssertTrue(range.wants("Order", "Le Café"))
         XCTAssertFalse(range.wants("Order", ""))

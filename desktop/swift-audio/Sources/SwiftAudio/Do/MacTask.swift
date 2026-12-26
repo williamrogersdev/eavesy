@@ -570,7 +570,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
         note = "Scrolled \(down ? "down" : "up")."
         if let area = try await scroller(action, around: node, in: source) {
-            guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
+            switch Self.turnPage(of: area, down: down) {
+            case .moved: break
+            case .atEnd: note = Self.stuck(down)
+            case .noBar:
+                guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
+            }
         } else if let edge, Self.can("AXScrollToVisible", edge) {
             // Chrome has no scroll areas, but brings what you name into view,
             // which also makes a page that loads as you scroll load more.
@@ -580,7 +585,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // Go on from where it got to: the first part would aim at the same control again.
             let next = range.scrolled(down: down, more: more)
             if next == range, let before, before == Self.frame(edge) {
-                note = "Nothing moved. This is as far \(down ? "down" : "up") as Eavesy can scroll here."
+                note = Self.stuck(down)
             }
             return try await look(next)
         } else {
@@ -785,6 +790,28 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             queue.append(contentsOf: attribute(here, "AXChildren") as? [AXUIElement] ?? [])
         }
         return best?.area
+    }
+
+    private static func stuck(_ down: Bool) -> String {
+        "Nothing moved. This is as far \(down ? "down" : "up") as Eavesy can scroll here."
+    }
+
+    private enum Turn { case moved, atEnd, noBar }
+
+    /// Moves a scroll area with its scroll bar. On macOS 27.3 the area's own
+    /// page actions go the wrong way and report an error, so they come last.
+    private static func turnPage(of area: AXUIElement, down: Bool) -> Turn {
+        guard let bar = element(area, "AXVerticalScrollBar"), let value = (attribute(bar, "AXValue") as? NSNumber)?.doubleValue else { return .noBar }
+        if value >= 1, down { return .atEnd }
+        if value <= 0, !down { return .atEnd }
+        let content = (attribute(area, "AXContents") as? [AXUIElement] ?? []).compactMap { frame($0)?.height }.max()
+        if let visible = frame(area)?.height, let content,
+           let next = MacRange.scrollBar(from: value, down: down, visible: visible, content: content),
+           AXUIElementSetAttributeValue(bar, "AXValue" as CFString, next as CFNumber) == .success { return .moved }
+        let part = down ? "AXIncrementPage" : "AXDecrementPage"
+        guard let press = (attribute(bar, "AXChildren") as? [AXUIElement])?.first(where: { string($0, "AXSubrole") == part }),
+              AXUIElementPerformAction(press, "AXPress" as CFString) == .success else { return .noBar }
+        return .moved
     }
 
     private static func area(_ node: AXUIElement) -> CGFloat {
