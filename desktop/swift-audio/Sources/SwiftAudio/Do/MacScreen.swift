@@ -130,6 +130,8 @@ enum MacKey: String, CaseIterable {
     /// and the next keys would go nowhere.
     static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?) async throws -> Bool {
         var secret = false
+        // Asked before the app comes forward: once it has, macOS keeps it there.
+        if field == nil, let now = focus(in: app), MacTask.isSecretField(now) { throw inSecret }
         try await with(app, window) {
             if let field {
                 AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
@@ -140,10 +142,7 @@ enum MacKey: String, CaseIterable {
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
             let start = focus(in: app)
-            if let start, MacTask.isSecretField(start) {
-                leave(start, for: nil)
-                throw DoError("The cursor is in a field for a secret, so no key was pressed. Ask the person to fill it in, or pass the index of another field.")
-            }
+            if let start, MacTask.isSecretField(start) { throw inSecret }
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
                 event.flags = []
@@ -157,6 +156,10 @@ enum MacKey: String, CaseIterable {
             }
         }
         return secret
+    }
+
+    private static var inSecret: DoError {
+        DoError("The cursor is in a field for a secret, so no key was pressed. Ask the person to fill it in, or pass the index of another field.")
     }
 
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {
