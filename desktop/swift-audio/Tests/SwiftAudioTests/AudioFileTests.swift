@@ -45,7 +45,7 @@ final class AudioFileTests: XCTestCase {
 
     func testAWriterThatFailsAtTheStartLosesOnlyOneBuffer() throws {
         var lost = 0
-        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in lost += 1 }))
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onProblem: { _ in lost += 1 }))
         queue.sync {
             file.append(self.buffer(0))
             // Like macOS rejecting the first buffer: the writer is over.
@@ -59,7 +59,7 @@ final class AudioFileTests: XCTestCase {
     }
 
     func testAShortRecordingWhoseWriterFailedIsRestartedAtTheEnd() throws {
-        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in }))
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onProblem: { _ in }))
         queue.sync {
             for i in 0..<30 { file.append(self.buffer(i)) }
             self.writers[0].cancelWriting()
@@ -68,9 +68,25 @@ final class AudioFileTests: XCTestCase {
         XCTAssertEqual(try seconds(), 0.29, accuracy: 0.1)
     }
 
+    /// Wherever the refused buffer is, dropping the first and last taken in
+    /// turn reaches it without giving up the file.
+    func testARefusedBufferIsFoundWhereverItIs() {
+        for culprit in 0..<100 {
+            var buffers = Array(0..<100)
+            var restarts = 0
+            while let at = buffers.firstIndex(of: culprit) {
+                restarts += 1
+                let rest = buffers[(at + 1)...]
+                buffers = AudioFile.withoutSuspect(Array(buffers[...at]), restart: restarts) + rest
+            }
+            XCTAssertLessThanOrEqual(restarts, 2)
+            XCTAssertGreaterThanOrEqual(buffers.count, 98)
+        }
+    }
+
     func testALaterFailureIsReportedOnce() throws {
         var lost = 0
-        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onLost: { _ in lost += 1 }))
+        let file = try XCTUnwrap(AudioFile(queue: queue, make: pair, onProblem: { _ in lost += 1 }))
         for i in 0..<150 { queue.sync { file.append(self.buffer(i)) } }
         // Let the encoder take everything, so the replay window has passed.
         var next = 150
@@ -80,6 +96,7 @@ final class AudioFileTests: XCTestCase {
             next += 1
             usleep(5_000)
         }
+        XCTAssertFalse(queue.sync { file.canReplay }, "the replay window never passed")
         queue.sync {
             self.writers[0].cancelWriting()
             for i in next..<(next + 9) { file.append(self.buffer(i)) }
@@ -92,6 +109,7 @@ final class AudioFileTests: XCTestCase {
     func testACopyKeepsFormatTimeAndSound() throws {
         let original = buffer(3)
         let copy = try XCTUnwrap(AudioFile.copy(original))
+        XCTAssertFalse(copy === original)
         XCTAssertEqual(CMSampleBufferGetNumSamples(copy), 480)
         XCTAssertEqual(
             CMSampleBufferGetPresentationTimeStamp(copy), CMSampleBufferGetPresentationTimeStamp(original))

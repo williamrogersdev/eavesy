@@ -17,7 +17,8 @@ final class AudioFile {
 
     private let queue: DispatchQueue
     private let make: () -> Pair?
-    private let onLost: (String) -> Void
+    /// Told of any sound that didn't make it into the file, once for each cause.
+    private let onProblem: (String) -> Void
     private var pair: Pair
     private var started = false
     /// Buffers the writer has not taken yet.
@@ -27,20 +28,29 @@ final class AudioFile {
     var canReplay: Bool { early != nil }
     private(set) var restarts = 0
     private(set) var lost = false
+    private var overflowed = false
+    private var failure: String?
 
-    init?(queue: DispatchQueue, make: @escaping () -> Pair?, onLost: @escaping (String) -> Void) {
+    init?(queue: DispatchQueue, make: @escaping () -> Pair?, onProblem: @escaping (String) -> Void) {
         guard let pair = make() else { return nil }
         self.queue = queue
         self.make = make
-        self.onLost = onLost
+        self.onProblem = onProblem
         self.pair = pair
     }
 
     func append(_ buffer: CMSampleBuffer) {
         guard !lost else { return }
-        // The capture's own buffer goes back to its pool; keep a copy.
+        // The capture's own buffer should go back to its pool, so keep a copy.
+        // One that can't be copied is still valid for as long as it is held.
         pending.append(Self.copy(buffer) ?? buffer)
-        if pending.count > Self.maxPending { pending.removeFirst() }
+        if pending.count > Self.maxPending {
+            pending.removeFirst()
+            if !overflowed {
+                overflowed = true
+                onProblem("the audio encoder fell behind, so part of the recording is missing")
+            }
+        }
         pump()
     }
 
@@ -60,6 +70,10 @@ final class AudioFile {
             queue.asyncAfter(deadline: .now() + 0.005) { self.drain(until: deadline, done) }
             return
         }
+        if !pending.isEmpty {
+            onProblem("the audio encoder fell behind, so the end of the recording is missing")
+            pending = []
+        }
         let (writer, input) = pair
         input.markAsFinished()
         writer.finishWriting {
@@ -76,7 +90,7 @@ final class AudioFile {
         }
     }
 
-    private var reason: String? { pair.0.error?.localizedDescription }
+    private var reason: String? { pair.0.error?.localizedDescription ?? failure }
 
     private func pump() {
         while !lost {
@@ -112,22 +126,30 @@ final class AudioFile {
         if elapsed > Self.replayWindowSec { early = nil } else { early?.append(buffer) }
     }
 
-    /// Start the file again without its first buffer, the likely culprit.
+    /// Which buffer was refused can't be told: the writer fails a moment later,
+    /// and then turns away good ones. It has been the first every time so far,
+    /// so that one goes first, then the last one taken, and so on in turn.
+    static func withoutSuspect<T>(_ taken: [T], restart: Int) -> [T] {
+        Array(restart % 2 == 1 ? taken.dropFirst() : taken.dropLast())
+    }
+
+    /// Start the file again without the buffer that likely broke it.
     private func restart() -> Bool {
         guard !lost else { return false }
         let failed = pair.0
         let detail = failed.error.map { String(describing: $0) } ?? "status \(failed.status.rawValue)"
+        failure = failed.error?.localizedDescription ?? failure
         guard let early, restarts < Self.maxRestarts, let fresh = make() else {
             lost = true
             pending = []
             self.early = nil
-            onLost(reason ?? "the audio file could not be written")
+            onProblem(reason ?? "the audio file could not be written")
             return false
         }
         restarts += 1
         FileHandle.standardError.write(Data(
             "audio writer failed, starting it again (\(restarts)), first buffer \(early.first.map(Self.describe) ?? "none"): \(detail)\n".utf8))
-        pending = Array(early.dropFirst()) + pending
+        pending = Self.withoutSuspect(early, restart: restarts) + pending
         self.early = []
         pair = fresh
         started = false

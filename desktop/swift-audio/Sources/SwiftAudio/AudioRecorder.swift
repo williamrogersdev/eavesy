@@ -117,7 +117,7 @@ final class AudioRecorder: NSObject, Recorder {
         let url = URL(fileURLWithPath: outPath)
         try? FileManager.default.removeItem(at: url)
         archive = AudioFile(queue: writerQueue, make: { Self.makeWriter(url: url) }) { reason in
-            EventEmitter.warning("Audio writing stopped: \(reason)")
+            EventEmitter.warning("Audio is missing from the recording: \(reason)")
         }
         guard archive != nil else {
             fail("could not create an AAC/M4A AVAssetWriter for \(outPath)")
@@ -333,9 +333,12 @@ final class AudioRecorder: NSObject, Recorder {
                     String(format: "segment-%06d-%@.m4a", segmentIndex, track.rawValue)
                 ).path
             let url = URL(fileURLWithPath: path)
-            // A lost segment is reported when it is closed.
             guard let file = AudioFile(
-                queue: writerQueue, make: { Self.makeWriter(url: url) }, onLost: { _ in })
+                queue: writerQueue, make: { Self.makeWriter(url: url) },
+                // A segment that is lost whole is also reported when it is closed.
+                onProblem: { reason in
+                    FileHandle.standardError.write(Data("segment audio missing: \(reason)\n".utf8))
+                })
             else {
                 FileHandle.standardError.write(Data("could not create segment writer at \(path)\n".utf8))
                 continue
@@ -497,7 +500,7 @@ final class AudioRecorder: NSObject, Recorder {
                         FileHandle.standardError.write(Data(
                             "audio file not finished: \(reason ?? "unknown error")\n".utf8))
                     }
-                    completion(max(duration, 0))
+                    completion(complete ? max(duration, 0) : 0)
                 }
             }
         }

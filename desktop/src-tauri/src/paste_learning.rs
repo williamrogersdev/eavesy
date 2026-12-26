@@ -868,23 +868,26 @@ mod mac {
         let focused = if let Some(application) = application {
             AXUIElementSetMessagingTimeout(application, 0.25);
             let mut pid = 0;
-            if AXUIElementGetPid(application, &mut pid) == 0 {
-                // One of Eavesy's panels can have the keyboard while another app is in front.
-                if pid == std::process::id() as i32 {
-                    CFRelease(application);
-                    CFRelease(root);
-                    return Focused::Eavesy;
-                }
-                crate::dictation::expose_text_fields(application, pid);
+            let known = AXUIElementGetPid(application, &mut pid) == 0;
+            // One of Eavesy's panels can have the keyboard while another app is in front.
+            if !known || pid == std::process::id() as i32 {
+                CFRelease(application);
+                CFRelease(root);
+                return if known { Focused::Eavesy } else { Focused::Unknown };
             }
+            crate::dictation::expose_text_fields(application, pid);
             let field = attribute(application, "AXFocusedUIElement");
             CFRelease(application);
             field
         } else {
             None
         };
-        // Eavesy may have come forward during the reads above.
-        let focused = focused.or_else(|| if crate::app_menu::is_active() { None } else { attribute(root, "AXFocusedUIElement") });
+        // This one can be answered by Eavesy itself: it may have come forward during the reads
+        // above, or one of its panels may have the keyboard over an app that didn't answer.
+        let focused = focused.or_else(|| {
+            let ours = crate::app_menu::is_active() || crate::app_menu::has_key_window();
+            if ours { None } else { attribute(root, "AXFocusedUIElement") }
+        });
         CFRelease(root);
         focused.map_or(Focused::Unknown, Focused::Element)
     }
