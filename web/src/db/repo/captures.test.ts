@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 mock.module('cloudflare:workers', () => ({ env: {}, waitUntil: () => undefined }));
 import { createFakeEnv } from '@/server/testing/fake-env';
-import { claimTranscript, create, get, listNoteChanges, replaceNote, setTranscript, TRANSCRIPT_CLAIM_TTL_MS } from './captures';
+import { claimTranscript, create, get, listForDevice, listNoteChanges, replaceNote, setTranscript, TRANSCRIPT_CLAIM_TTL_MS } from './captures';
 
 async function setup() {
   const fake = createFakeEnv();
@@ -191,5 +191,23 @@ describe('screen context captures', () => {
     expect(row?.axText).toBe('export const captures = sqliteTable');
     expect(row?.userNote).toBe('Check migration 0062');
     expect(row?.contextMd).toBe('# Cursor — schema.ts\n');
+  });
+});
+
+test('a device is told which agent saved a note, and never an app name as an agent', async () => {
+  const fake = createFakeEnv();
+  const db = drizzle(fake.env.DB, { schema });
+  fake.sqlite.run(`INSERT INTO users (id, email, created_at, updated_at) VALUES ('u1', 'owner@example.com', 1, 1)`);
+  const save = (title: string, kind: 'note' | 'image', source: 'web' | 'desktop', appName: string | null) => create(db, {
+    userId: 'u1', kind, captureMode: kind === 'note' ? 'note' : 'screenshot', source, title, appName,
+    r2Key: `cap/${title}`, contentType: kind === 'note' ? 'text/markdown' : 'image/png', bytes: 4,
+  });
+  await save('by an agent', 'note', 'web', 'Claude Code');
+  await save('typed on the web', 'note', 'web', null);
+  await save('typed on a Mac', 'note', 'desktop', 'Notes');
+  await save('a screenshot', 'image', 'web', 'Safari');
+  const rows = await listForDevice(db, { userId: 'u1', limit: 10, offset: 0 });
+  expect(Object.fromEntries(rows.map((row) => [row.title, row.savedBy]))).toEqual({
+    'by an agent': 'Claude Code', 'typed on the web': null, 'typed on a Mac': null, 'a screenshot': null,
   });
 });

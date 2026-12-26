@@ -21,6 +21,7 @@ import { changeOutcome, needsRewrite, PLAIN, toneRow, type TonePick, type Writte
 import { findLanguages, loadRecentLanguages, rememberLanguage, saveRecentLanguages } from './hud-language';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { AS_TYPED } from '@/lib/as-typed';
 
 type Phase = 'idle' | 'saved' | 'recording' | 'transcribing' | 'done' | 'failed' | 'prompt';
 
@@ -1550,12 +1551,12 @@ function Hud() {
   const languageFinder = (
     <div className="ctl-finder">
       <input
+        {...AS_TYPED}
         autoFocus
         className="ctl-find"
         type="search"
         aria-label="Search languages"
         placeholder="Search languages"
-        spellCheck={false}
         value={languageQuery}
         role="combobox"
         aria-expanded
@@ -1680,9 +1681,11 @@ function Hud() {
   // The command bar's fixed places: the same buttons in the same spots whether
   // it is resting, recording or showing a result, so your screenshots and
   // everything you copied are one click away without stopping anything.
+  const libraryTitle = `Open your library: notes, recordings and screenshots${toggleShortcut ? ` (${toggleShortcut})` : ''}`;
+  // Named at rest, where it is looked for; its icon alone while a capture needs the room.
   const home = (
-    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home">
-      <House className="h-3.5 w-3.5" />
+    <button type="button" onClick={() => { closeCaptureMenu(); void act('show_launcher'); }} aria-label="Open Library" title={libraryTitle} className="ctl-btn ctl-icon ctl-home" data-named={state.phase === 'idle' || undefined}>
+      <House className="h-3.5 w-3.5" />{state.phase === 'idle' && <span>Library</span>}
     </button>
   );
   const places = (
@@ -1964,7 +1967,7 @@ function Hud() {
     // Classic compact 300×36 pill (Settings → Pill → Compact pill).
     top = (
       <>
-        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Eavesy" title={`Open Eavesy${toggleShortcut ? ` (${toggleShortcut})` : ''}`} className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
+        <button type="button" onClick={() => act('show_launcher')} aria-label="Open Library" title={libraryTitle} className="ctl-btn ctl-icon ctl-home"><House className="h-3.5 w-3.5" /></button>
         <button type="button" disabled={busy} onClick={() => void startRecording()} aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} className="ctl-btn ctl-talk">
           <AudioLines className="h-3.5 w-3.5" />Talk{shortcut && <kbd className="ctl-kbd">{shortcut}</kbd>}
         </button>
@@ -2286,6 +2289,7 @@ function Hud() {
             : pillText
               ? <button type="button" className="ctl-mini-go" disabled={pillBusy} onClick={() => submitPill(false)}>{waiting ? 'Send' : 'Save'}</button>
               : <button type="button" className="ctl-mini-btn" disabled={busy} aria-label="Talk" title={`Talk (${shortcut || 'fn'})`} onClick={() => void startRecording()}><Mic className="h-3.5 w-3.5" /></button>}
+          {!waiting && !pillText && <button type="button" className="ctl-mini-lib" aria-label="Open Library" title={libraryTitle} onClick={() => void act('show_launcher')}>Library</button>}
           <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
         </div>
       ) : <div className="ctl-top">

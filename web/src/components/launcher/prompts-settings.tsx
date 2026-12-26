@@ -8,6 +8,7 @@ import { flaggedLabel, ItemFeedbackCard, PromptFeedbackCard } from './prompt-fee
 import { Button, Card } from './ui';
 import { useAgentFeedback, type AgentFeedbackState } from './use-agent-feedback';
 import { usePromptSuggestions, type SavedPromptsState } from './use-saved-prompts';
+import { AS_TYPED } from '@/lib/as-typed';
 
 function Status({ error }: { error: string | null }) {
   return error ? <p role="alert" className="ev-set-hint mt-2 text-[var(--ev-warn-ink)]">{error}</p> : null;
@@ -74,6 +75,7 @@ function PromptPage({ prompt, initial, state, feedback, onBack }: {
           <div className="ev-field">
             <label htmlFor="prompt-name">Name</label>
             <input
+              {...AS_TYPED}
               id="prompt-name"
               autoFocus={!prompt}
               className="ev-field-input"

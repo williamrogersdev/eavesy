@@ -49,11 +49,11 @@ export function ProjectChip({ choice, runTask, onManage }: { choice: ProjectChoi
     <Menu
       align="end"
       items={items}
-      header={projects.length ? <div className="ev-menu-header-sub">Next recording’s project</div> : undefined}
+      header={projects.length ? <div className="ev-menu-header-sub">New recordings go into. Doesn’t filter the library.</div> : undefined}
       trigger={
-        <button type="button" className="ev-chip ev-proj" aria-label={`Project: ${active?.name ?? 'none'}`} title={title}>
+        <button type="button" className="ev-chip ev-proj" aria-label={`Record to: ${active?.name ?? 'no project'}`} title={title}>
           <FolderOpen size={13} strokeWidth={1.75} aria-hidden />
-          <span className="ev-proj-name">{active?.name ?? (projects.length ? 'No project' : 'Project')}</span>
+          <span className="ev-proj-name">{active?.name ?? (projects.length ? 'No project' : 'Choose a project')}</span>
           {mode === 'auto' && active && <span className="ev-proj-auto">auto</span>}
           <ChevronDown size={11} strokeWidth={2} aria-hidden />
         </button>

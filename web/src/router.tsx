@@ -1,11 +1,17 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router';
+import { appContent, keepPlaces, restoresItself } from './lib/scroll-places';
 import { routeTree } from './routeTree.gen';
 
 export function getRouter() {
+  // A filter or a tab changes the address of the page it is on, which then stays where it is.
+  let anotherPage = true;
   const router = createTanStackRouter({
     routeTree,
     defaultPreload: 'intent',
-    scrollRestoration: true,
+    scrollRestoration: ({ location }) => !restoresItself(location),
+    // The app scrolls inside its shell. Named here, another page opens at its top instead of taking
+    // over the last one's position. Back still returns to where it was.
+    scrollToTopSelectors: [() => (anotherPage ? appContent() : null)],
     defaultPreloadStaleTime: 0,
     defaultNotFoundComponent: () => (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-16 text-center">
@@ -19,6 +25,12 @@ export function getRouter() {
       </div>
     ),
   });
+  if (typeof window !== 'undefined') {
+    router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
+      anotherPage = !fromLocation || pathChanged;
+    });
+    keepPlaces(router);
+  }
   return router;
 }
 

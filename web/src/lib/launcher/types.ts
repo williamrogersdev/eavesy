@@ -17,6 +17,10 @@ export interface Recording {
   hasVideo?: boolean;
   /** The other device it was recorded on, when it came from the cloud. */
   device?: string;
+  /** The agent that saved it, for a note written over MCP. */
+  savedBy?: string;
+  /** When a note last changed on another device or through an agent, epoch ms. */
+  updatedAt?: number;
   /** A note edit the server refused for good: it is on this Mac only. */
   unsynced?: boolean;
 }

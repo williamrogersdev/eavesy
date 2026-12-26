@@ -1244,3 +1244,74 @@ export const browserJobs = sqliteTable(
   },
   (t) => [index('browser_jobs_user_idx').on(t.userId, t.createdAt), index('browser_jobs_expiry_idx').on(t.expiresAt)],
 );
+
+/**
+ * Work the user's agents share: one creates a task, any of them claims it, and
+ * its log is how they brief, hand off and report to each other
+ * (server/agent-tasks.ts, docs/shared-tasks.md).
+ */
+export const agentTasks = sqliteTable(
+  'agent_tasks',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** The task this one is a part of. Its log hears when this one finishes, blocks or changes hands. */
+    parentId: text('parent_id'),
+    title: text('title').notNull(),
+    brief: text('brief').notNull(),
+    /** The repository or folder it is about, as agents there name it: what an agent still knows after its context is reset. */
+    workspace: text('workspace'),
+    status: text('status', { enum: ['open', 'working', 'blocked', 'done', 'cancelled'] }).notNull(),
+    /** The agent it is meant for, by name. A hint: any agent may claim it. */
+    forAgent: text('for_agent'),
+    createdBy: text('created_by').notNull(),
+    /** Who has it now. The claim id tells its session from others and is shown to nobody else; it guards against mix-ups, and is no credential. It lapses at `leaseUntil`. */
+    holder: text('holder'),
+    holderConnectionId: text('holder_connection_id'),
+    claimId: text('claim_id'),
+    leaseUntil: integer('lease_until'),
+    /** The number of the newest log entry, and its id: an entry is written only if the change to the task landed. */
+    seq: integer('seq').notNull(),
+    lastEntryId: text('last_entry_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
+);
+
+/** A shared task's log, oldest first by `seq`. Entries are never edited. */
+export const agentTaskEntries = sqliteTable(
+  'agent_task_entries',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind', {
+      enum: ['created', 'claimed', 'note', 'progress', 'blocked', 'handoff', 'released', 'done', 'cancelled', 'reopened', 'subtask'],
+    }).notNull(),
+    /** What the writer called itself, and its connection's name then. A person has no connection. */
+    agent: text('agent').notNull(),
+    connection: text('connection'),
+    connectionId: text('connection_id'),
+    text: text('text').notNull(),
+    /** Ids of library items it points at. */
+    refsJson: text('refs_json').notNull().default('[]'),
+    /** What the next agent must know, kept apart from the prose: decisions, constraints, next steps, and earlier ones this entry retires. */
+    factsJson: text('facts_json'),
+    requestId: text('request_id'),
+    argsHash: text('args_hash'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('agent_task_entries_seq_uq').on(t.taskId, t.seq),
+    uniqueIndex('agent_task_entries_request_uq').on(t.userId, t.connectionId, t.requestId),
+  ],
+);
