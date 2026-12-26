@@ -95,8 +95,13 @@ final class AudioFileTests: XCTestCase {
         XCTAssertEqual(CMSampleBufferGetNumSamples(copy), 480)
         XCTAssertEqual(
             CMSampleBufferGetPresentationTimeStamp(copy), CMSampleBufferGetPresentationTimeStamp(original))
-        let a = try XCTUnwrap(AudioRecorder.toFloatBuffer(original)?.floatChannelData)
-        let b = try XCTUnwrap(AudioRecorder.toFloatBuffer(copy)?.floatChannelData)
-        XCTAssertEqual(a[0][100], b[0][100])
+        // The channel pointers are only good while their buffers live.
+        let before = try XCTUnwrap(AudioRecorder.toFloatBuffer(original))
+        let after = try XCTUnwrap(AudioRecorder.toFloatBuffer(copy))
+        try withExtendedLifetime((before, after)) {
+            let a = try XCTUnwrap(before.floatChannelData)
+            let b = try XCTUnwrap(after.floatChannelData)
+            XCTAssertEqual(a[0][100], b[0][100])
+        }
     }
 }
