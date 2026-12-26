@@ -14,6 +14,7 @@ import {
 } from '@/db/schema';
 import { DROP_TTL_MS } from '@/db/repo/drops';
 import { RETAIN_MS as AGENT_MESSAGE_RETAIN_MS } from '@/server/agent-inbox';
+import { LINK_RETAIN_MS } from '@/server/mac-requests';
 import { type Db, type ProcessingEnv, runBatched } from './shared';
 import { deleteEmbeddings, deletePrefix } from './embed';
 import { chunked, D1_IN_LIST_SIZE, sendMessages } from './queue-batch';
@@ -102,6 +103,8 @@ export const ACCOUNT_TABLES = [
   'agent_messages',
   'agent_feedback',
   'agent_listeners',
+  'mac_requests',
+  'mac_links',
   'personal_dictionary',
   'snippets',
   'webhook_endpoints',
@@ -163,6 +166,8 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
   // Agent messages are only useful while someone waits on them.
   const oldMessages = await env.DB.prepare('DELETE FROM agent_messages WHERE expires_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
   await env.DB.prepare('DELETE FROM agent_listeners WHERE seen_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
+  await env.DB.prepare('DELETE FROM mac_requests WHERE expires_at <= ?').bind(now).run();
+  await env.DB.prepare('DELETE FROM mac_links WHERE seen_at <= ?').bind(now - LINK_RETAIN_MS).run();
 
   return {
     meetings: deletedMeetings.length,

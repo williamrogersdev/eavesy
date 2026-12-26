@@ -119,14 +119,26 @@ fn socket_url(base: &str, ticket: &Ticket) -> Result<String> {
     Ok(url.into())
 }
 
-/// Whether a message from the hub says the user's captures changed. Anything
-/// else (a keepalive answer, a drop meant for browser tabs) is ignored.
-fn is_sync_notice(text: &str) -> bool {
+#[derive(Debug, PartialEq)]
+enum Notice {
+    /// The user's captures changed.
+    Sync,
+    /// A cloud agent asked for something on a Mac.
+    Mac,
+}
+
+/// What a message from the hub is about. Anything this Mac doesn't act on (a
+/// keepalive answer, a drop meant for browser tabs) is none.
+fn notice(text: &str) -> Option<Notice> {
     #[derive(Deserialize)]
     struct Event {
         r#type: String,
     }
-    serde_json::from_str::<Event>(text).is_ok_and(|event| event.r#type == "sync")
+    match serde_json::from_str::<Event>(text).ok()?.r#type.as_str() {
+        "sync" => Some(Notice::Sync),
+        "mac" => Some(Notice::Mac),
+        _ => None,
+    }
 }
 
 async fn ticket(credential: &Credential) -> Result<Ticket> {
@@ -161,6 +173,7 @@ async fn connected(app: &AppHandle, credential: &Credential) -> Result<()> {
     // Whatever was saved elsewhere while this Mac was not listening. Not
     // `nudge_now`: a connection that keeps dropping must not add a pass each time.
     crate::capture_sync::nudge();
+    crate::mac_link::connected();
 
     let mut next_ping = Instant::now() + PING_EVERY;
     let mut pong_due: Option<Instant> = None;
@@ -174,7 +187,11 @@ async fn connected(app: &AppHandle, credential: &Credential) -> Result<()> {
                 // Anything arriving shows the connection is alive.
                 pong_due = None;
                 match message {
-                    Message::Text(text) if is_sync_notice(text.as_str()) => crate::capture_sync::nudge_now(),
+                    Message::Text(text) => match notice(text.as_str()) {
+                        Some(Notice::Sync) => crate::capture_sync::nudge_now(),
+                        Some(Notice::Mac) => crate::mac_link::asked(),
+                        None => {}
+                    },
                     Message::Close(_) => return Err(anyhow!("live sync: the server closed the connection")),
                     _ => {}
                 }
@@ -230,12 +247,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_sync_notice_asks_for_a_pass() {
-        assert!(is_sync_notice(r#"{"type":"sync","what":"captures"}"#));
-        assert!(!is_sync_notice(r#"{"type":"drop","drop":{"id":"drp_1"},"origin":null}"#));
-        assert!(!is_sync_notice(r#"{"type":"delete","id":"drp_1","origin":null}"#));
-        assert!(!is_sync_notice("pong"));
-        assert!(!is_sync_notice(""));
+    fn only_known_notices_are_acted_on() {
+        assert_eq!(notice(r#"{"type":"sync","what":"captures"}"#), Some(Notice::Sync));
+        assert_eq!(notice(r#"{"type":"mac"}"#), Some(Notice::Mac));
+        assert_eq!(notice(r#"{"type":"drop","drop":{"id":"drp_1"},"origin":null}"#), None);
+        assert_eq!(notice(r#"{"type":"delete","id":"drp_1","origin":null}"#), None);
+        assert_eq!(notice("pong"), None);
+        assert_eq!(notice(""), None);
     }
 
     #[test]

@@ -825,6 +825,41 @@ export const agentListeners = sqliteTable(
   (t) => [index('agent_listeners_user_idx').on(t.userId, t.seenAt)],
 );
 
+/** Macs whose owner lets cloud agents reach them (docs/plans/agent-architecture.md, Mac link). */
+export const macLinks = sqliteTable(
+  'mac_links',
+  {
+    deviceId: text('device_id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    seenAt: integer('seen_at').notNull(),
+  },
+  (t) => [index('mac_links_user_idx').on(t.userId, t.seenAt)],
+);
+
+/** What a cloud agent asked one of the user's Macs to do. One Mac takes it, once. */
+export const macRequests = sqliteTable(
+  'mac_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    /** The MCP connection that asked. */
+    mcpTokenId: text('mcp_token_id').notNull(),
+    /** The connection's name when it asked ("Claude"). */
+    source: text('source').notNull(),
+    operation: text('operation', { enum: ['check'] }).notNull(),
+    status: text('status', { enum: ['pending', 'taken', 'done', 'failed'] }).notNull(),
+    /** The Mac that took it. */
+    deviceId: text('device_id'),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [index('mac_requests_user_status_idx').on(t.userId, t.status, t.createdAt)],
+);
+
 /**
  * What an agent said about something it got over MCP: a typo, something that
  * doesn't make sense, or a saved prompt that could be better. Only a

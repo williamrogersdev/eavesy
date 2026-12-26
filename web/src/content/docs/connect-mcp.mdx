@@ -84,6 +84,14 @@ cancel and configure the client to request `workspace`. Sign in again to replace
 Select **Read and change library plus cloud workspace** only for apps you trust to make
 changes to your library and send text to your devices.
 
+### Let an app reach your Mac
+
+An app that asks for the `mac` scope shows one more choice, **Let it reach your
+Mac**. It is off unless you tick it, and does nothing until you also turn on
+**Settings → AI and agents → Agent sessions → Cloud access** in the Mac app.
+Today such an app can only check whether your Mac is awake. An app you
+connected before this existed has to be disconnected and connected again.
+
 Every approved app is listed in **Settings → AI apps and API keys** on the web
 and in **Settings → AI and agents → Connections** in the Mac app, where you can revoke it. Revoking cuts it off at once. An app you haven't used for
 90 days has to be approved again.
@@ -135,6 +143,7 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Needs write access. |
 | `send_to_human` | Show a message on your Mac and read a one-sentence version aloud. Needs *Claude chat and ChatGPT* turned on in the Mac app. |
 | `ask_human` | Ask you a question on your Mac and wait (2 minutes by default) for the answer you type. Returns `mac_offline` at once when no Mac is listening. |
+| `mac_check` | Check whether your Mac is awake and lets cloud agents reach it. It sees and changes nothing there. Needs [Mac access](#let-an-app-reach-your-mac). |
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |

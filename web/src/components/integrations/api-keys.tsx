@@ -154,6 +154,7 @@ export function ApiKeysCard({ onError }: { onError: (message: string | null) => 
                   {token.name}
                   <span className="ml-2 text-xs text-ev-ink-2">
                     {token.workspaceOnly ? 'cloud workspace only · ' : token.canWrite ? 'read & write · ' : 'read-only · '}
+                    {token.canReachMac ? 'can reach your Mac · ' : ''}
                     {token.lastUsedAt ? `used ${new Date(token.lastUsedAt).toLocaleDateString()}` : 'not used yet'}
                     {token.expiresAt
                       ? token.expiresAt <= Date.now()
