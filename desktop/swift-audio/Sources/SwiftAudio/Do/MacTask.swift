@@ -635,13 +635,18 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func cursor(in front: AXUIElement) async throws -> (inSecret: Bool, spare: AXUIElement?) {
         var inSecret = false
         var spare: AXUIElement?
+        var spareInPage = false
         do {
             try await walk(front, tooBig: "This window is too big to look through.") { node in
                 if Self.isSecretField(node) {
                     if attribute(node, "AXFocused") as? Bool == true { inSecret = true }
                     return false
                 }
-                if spare == nil, Self.isPlainField(node) { spare = node }
+                // A browser's address bar leaves the page's own cursor where it is.
+                if !spareInPage, Self.isPlainField(node) {
+                    spareInPage = Self.isInPage(node)
+                    if spareInPage || spare == nil { spare = node }
+                }
                 return true
             }
         } catch is DoError {
