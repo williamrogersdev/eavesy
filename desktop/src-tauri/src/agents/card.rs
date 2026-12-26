@@ -11,9 +11,6 @@ use tauri::AppHandle;
 pub const LABEL: &str = "agents";
 /// Whether you're typing in the card, the only time it may have the keyboard.
 static TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Whether you came to the card from one of Eavesy's own windows.
-#[cfg(target_os = "macos")]
-static FROM_EAVESY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const WIDTH: f64 = 380.0;
 /// Where the card starts before it has measured itself.
 const HEIGHT: f64 = 260.0;
@@ -187,7 +184,7 @@ pub fn take_keys(app: &AppHandle) {
             return;
         }
         if !TYPING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            FROM_EAVESY.store(crate::app_menu::is_active(), std::sync::atomic::Ordering::SeqCst);
+            crate::came_from::note(&handle);
         }
         crate::app_menu::activate_for_card();
         panel.make_key_window();
@@ -229,11 +226,11 @@ fn in_another_window(app: &AppHandle) -> bool {
 #[cfg(target_os = "macos")]
 fn release(app: &AppHandle, moved_on: bool) {
     use std::sync::atomic::Ordering::SeqCst;
-    if !TYPING.swap(false, SeqCst) || moved_on || (FROM_EAVESY.load(SeqCst) && crate::panel::is_visible(app)) {
+    if !TYPING.swap(false, SeqCst) || moved_on || crate::came_from::go_back(app) {
         return;
     }
     crate::key_window::hand_back();
-    crate::app_menu::return_focus();
+    crate::app_menu::return_focus(app);
 }
 
 /// The keyboard is another Eavesy window's now, and so is handing it back.
