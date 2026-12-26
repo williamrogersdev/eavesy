@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -24,8 +25,18 @@ const SIZE: (f64, f64) = (680.0, 470.0);
 const MIN_SIZE: (f64, f64) = (620.0, 380.0);
 /// The bar, a line below it and the foot.
 const MIN_FIT: f64 = 150.0;
-/// The height you gave the window, while it is fitted to an answer.
-static FULL_HEIGHT: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+/// Set while the window is fitted to an answer.
+static FIT: std::sync::Mutex<Option<Fit>> = std::sync::Mutex::new(None);
+/// Whether the window is on screen with the conversation in it, not the search or another tool.
+static ANSWERING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    /// The height you gave the window.
+    full: f64,
+    /// The height the answer gave it.
+    shown: f64,
+}
 
 /// Refresh full app discovery at most once every 5 minutes unless forced.
 const APP_CACHE_TTL_MS: i64 = 5 * 60 * 1_000;
@@ -233,14 +244,10 @@ pub fn is_visible(app: &AppHandle) -> bool {
     imp::is_visible(app)
 }
 
-/// Whether the window is on screen, asked from any thread but the main one.
-pub fn is_open(app: &AppHandle) -> bool {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handle = app.clone();
-    let asked = app.run_on_main_thread(move || {
-        let _ = sender.send(is_visible(&handle));
-    });
-    asked.is_ok() && receiver.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+/// Whether an answer would be seen in the search window. Its page says so whenever the
+/// conversation comes and goes (`spotlight_fit`), and closing the window ends it.
+pub fn shows_answers() -> bool {
+    ANSWERING.load(Ordering::SeqCst)
 }
 
 /// Opens the window for a Talk to Eavesy, unless you're already in the panel's own conversation.
@@ -298,25 +305,34 @@ fn fitted(wanted: f64, full: f64) -> f64 {
     if wanted.is_finite() { wanted.clamp(MIN_FIT.min(full), full) } else { full }
 }
 
+/// The height you gave the window: the one from before the answer, or the one you dragged it to since.
+fn full_height(fit: Option<Fit>, height: f64) -> f64 {
+    match fit {
+        Some(fit) if (height - fit.shown).abs() < 1.5 => fit.full,
+        Some(_) => height.max(MIN_SIZE.1),
+        None => height,
+    }
+}
+
 /// Fits the window to Eavesy's answer, its top edge staying put, or with none gives it back its
 /// own height. Main thread only. On Linux a window's size comes later, or not at all, so there
 /// it keeps the one it has.
 fn fit_on_main(app: &AppHandle, wanted: Option<f64>) {
+    ANSWERING.store(wanted.is_some(), Ordering::SeqCst);
     if cfg!(target_os = "linux") {
         return;
     }
     let Some(window) = app.get_webview_window(LABEL) else { return };
     let Some((_, _, width, height)) = window.frame() else { return };
-    let mut full = FULL_HEIGHT.lock().unwrap_or_else(|e| e.into_inner());
-    let (height, least) = match wanted {
-        Some(wanted) => (fitted(wanted, *full.get_or_insert(height)), MIN_FIT),
-        None => match full.take() {
-            Some(full) => (full, MIN_SIZE.1),
-            None => return,
-        },
-    };
-    // Its least height would hold it open.
-    let _ = window.set_min_size(Some(tauri::LogicalSize::new(MIN_SIZE.0, least)));
+    let mut fit = FIT.lock().unwrap_or_else(|e| e.into_inner());
+    if fit.is_none() && wanted.is_none() {
+        return;
+    }
+    let full = full_height(*fit, height);
+    let height = wanted.map_or(full, |wanted| fitted(wanted, full));
+    *fit = wanted.map(|_| Fit { full, shown: height });
+    // Its least height would hold it open. You can't drag it shorter than a short answer.
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(MIN_SIZE.0, height.min(MIN_SIZE.1))));
     let _ = window.resize_to(width, height);
 }
 
@@ -1869,6 +1885,16 @@ mod tests {
         assert_eq!(fitted(20.0, 470.0), MIN_FIT);
         assert_eq!(fitted(2_000.0, 470.0), 470.0);
         assert_eq!(fitted(f64::NAN, 470.0), 470.0);
+    }
+
+    #[test]
+    fn the_window_gets_back_the_height_you_gave_it_last() {
+        assert_eq!(full_height(None, 470.0), 470.0);
+        let fit = Some(Fit { full: 470.0, shown: 220.0 });
+        assert_eq!(full_height(fit, 220.4), 470.0);
+        // Dragged while the answer was up.
+        assert_eq!(full_height(fit, 600.0), 600.0);
+        assert_eq!(full_height(fit, 260.0), MIN_SIZE.1);
     }
 
     #[test]

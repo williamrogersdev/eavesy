@@ -1744,7 +1744,7 @@ export async function hideSpotlight(): Promise<void> {
   await invoke('spotlight_hide');
 }
 
-/** Makes the search window as tall as Eavesy's answer needs, up to the height you gave it; null gives that height back. */
+/** Makes the search window as tall as Eavesy's answer needs, up to the height you gave it; null gives that height back. Also how Eavesy knows whether an answer shows here or on the pill. */
 export async function fitSpotlight(height: number | null): Promise<void> {
   if (!isDesktop()) return;
   await invoke('spotlight_fit', { height });

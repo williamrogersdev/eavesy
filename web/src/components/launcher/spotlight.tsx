@@ -583,12 +583,12 @@ export function Spotlight() {
   const listeningTo = live?.mode === 'assistant' ? live.sessionId : null;
   const writing = capture?.mode === 'assistant' && capture.phase === 'transcribing' && !conversation.thread.busy;
 
-  /** Asks Eavesy here: the answer grows below the bar. The words come back if they couldn't be sent. */
+  /** Asks Eavesy here: the answer grows below the bar. The words come back if they couldn't be sent. False: nothing was asked. */
   const ask = useCallback((text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim()) return false;
     if (busy.current) {
       flash('Eavesy is still answering.', 4000);
-      return;
+      return false;
     }
     setActivity(null);
     setVoicePrompt(undefined);
@@ -599,6 +599,7 @@ export function Spotlight() {
       setQuery((typed) => typed || text);
       flash(errMsg(error, 'Couldn’t send that'), 5000);
     });
+    return true;
   }, [flash, focusSearch]);
 
   const talk = useCallback(() => {

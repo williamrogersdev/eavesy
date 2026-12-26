@@ -101,7 +101,7 @@ async function prepare(kind: 'codex' | 'meeting' | 'device', draft: string, excl
     ? Array.from(text).slice(0, limit).join('') + '… [excerpt]' : text));
 }
 
-export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft, voicePrompt, back, ask }: { ask: (text: string) => void; voicePrompt?: VoicePrompt; activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
+export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft, voicePrompt, back, ask }: { ask: (text: string) => boolean; voicePrompt?: VoicePrompt; activity: Activity; initial: string; draft: string; setDraft: React.Dispatch<React.SetStateAction<string>>; back: () => void }) {
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -262,7 +262,7 @@ export function ActivityPanel({ activity, initial, draft, setDraft: updateDraft,
         {button('Copy', () => run(() => copyText(draft), 'Copied.'), empty)}
         {button('Paste', () => leave(() => pasteToFrontmost(draft, false)), empty)}
         {button('Save note', () => run(() => saveNote(draft), 'Saved. Notes follow account sync settings.'), empty)}
-        {button('Send to Ask · cloud', () => { ask(draft); setDraft(''); }, awaitingSources || empty || count(draft) > 4000)}
+        {button('Send to Ask · cloud', () => run(() => { if (!ask(draft)) throw new Error('Eavesy is still answering. Your text is still here.'); setDraft(''); }), awaitingSources || empty || count(draft) > 4000)}
         <small>{count(draft)} / 4,000 for Ask</small>
       </div>
       {activity !== 'Ask' && <div className="flex flex-wrap gap-1">

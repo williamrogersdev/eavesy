@@ -153,8 +153,9 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
         fail(app, session_id, reply);
         return;
     }
-    // The search window shows the answer and any card, so neither the pill nor the panel repeats it.
-    let in_search = crate::spotlight::is_open(app);
+    // With the conversation up in the search window, the answer and any card show there, so
+    // neither the pill nor the panel repeats them.
+    let in_search = crate::spotlight::shows_answers();
     let shown = if in_search {
         HudState { session_id: Some(session_id.to_string()), ..HudState::idle() }
     } else {

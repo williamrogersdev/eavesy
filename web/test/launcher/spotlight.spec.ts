@@ -172,11 +172,27 @@ test('the window fits the answer, and gets its own height back with the search',
   await page.keyboard.press('Enter');
   await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Under $20.')] });
   await expect(page.getByText('Under $20.')).toBeVisible();
-  await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(150);
+  // What's on the page needs this much; the panel's border is the 2.
+  const needed = () => page.evaluate(() => ['header', 'footer', '.sp-answer > div'].reduce((sum, part) => sum + (document.querySelector(part)?.getBoundingClientRect().height ?? NaN), 2));
+  await expect.poll(async () => Math.abs(((await heights()).at(-1) ?? 0) - await needed())).toBeLessThan(2);
   const short = (await heights()).at(-1) ?? 0;
-  expect(short).toBeLessThan(300);
   await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Line\n'.repeat(30))] });
   await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(short + 300);
   await page.getByRole('button', { name: 'Back to search' }).click();
   await expect.poll(async () => (await heights()).at(-1)).toBe(null);
+});
+
+test('a prepared request keeps its words while Eavesy is still answering', async ({ page }) => {
+  await emit(page, 'assistant:thread', { busy: true, turns: [turn(0, 'you', 'first')] });
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Prepare a request', exact: true }).click();
+  await page.getByLabel('Review text').fill('a long prepared request');
+  await page.getByRole('button', { name: 'Send to Ask · cloud' }).click();
+  await expect(page.getByText('Eavesy is still answering. Your text is still here.')).toBeVisible();
+  await expect(page.getByLabel('Review text')).toHaveValue('a long prepared request');
+  expect(await called(page, 'assistant_send')).toBe(0);
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'first')] });
+  await page.getByRole('button', { name: 'Send to Ask · cloud' }).click();
+  await expect.poll(() => called(page, 'assistant_send')).toBe(1);
+  await expect(page.getByRole('button', { name: 'Back to search' })).toBeVisible();
 });

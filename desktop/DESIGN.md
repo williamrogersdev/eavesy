@@ -931,11 +931,14 @@ people's apps. The mic turns red only while it listens.
 
 **Asking:** the answer grows below the bar, in place, and nothing else
 opens. The window is as tall as what it says, up to the size you gave it, and
-gets that size back with the search. Its top edge never moves. It shows your last question, what Eavesy did, its
-answer, and any card that waits for your click; "Whole conversation" opens the
-rest in the panel. While you talk, your words show where the answer will. If
-the window is closed by the time the answer is ready, the pill shows it; the
-two never show it at once.
+gets that size back with the search. Its top edge never moves.
+
+It shows your last question, what Eavesy did, its answer, and any card that
+waits for your click; "Whole conversation" in the footer opens the rest in the
+panel. Eavesy's mode, memory and rules can't be changed here. While you talk,
+your words show where the answer will. If the window is closed, or showing
+something else, by the time a spoken question is answered, the pill shows the
+answer; the two never show it at once.
 
 **Everything else** (Capture, Find, Prepare a request, Rework some text,
 What's new, Setup) is in the footer's More menu, so the bar stays a bar.

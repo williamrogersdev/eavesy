@@ -215,19 +215,23 @@ pub fn run_clicked(action: &dyn Action, rows: &[String]) -> Ran {
 
 /// Mode changes, card decisions and the log only answer Eavesy's panel and Settings.
 pub(crate) fn from_ui(window: &WebviewWindow) -> Result<(), String> {
-    match window.label() {
-        "main" | "settings" => Ok(()),
-        _ => Err("This only works from Eavesy's panel or Settings.".into()),
-    }
+    if is_ui(window.label()) { Ok(()) } else { Err("This only works from Eavesy's panel or Settings.".into()) }
+}
+
+fn is_ui(label: &str) -> bool {
+    matches!(label, "main" | "settings")
 }
 
 /// The conversation itself is also held in the search window: what you ask there is
-/// answered there. Eavesy's mode, memory and rules stay with the panel and Settings.
+/// answered there, and a card it leads to is clicked there. The page is Eavesy's own and
+/// draws everything as text, as the panel does, and a card runs only the action stored
+/// here. Eavesy's mode, memory and rules stay with the panel and Settings (`from_ui`).
 pub(crate) fn from_conversation(window: &WebviewWindow) -> Result<(), String> {
-    match window.label() {
-        crate::spotlight::LABEL => Ok(()),
-        _ => from_ui(window),
-    }
+    if holds_conversation(window.label()) { Ok(()) } else { from_ui(window) }
+}
+
+fn holds_conversation(label: &str) -> bool {
+    is_ui(label) || label == crate::spotlight::LABEL
 }
 
 /// A native alert, brought to the front the way updates.rs does it (Eavesy is an
@@ -417,6 +421,17 @@ pub fn assistant_activity(window: WebviewWindow, limit: Option<usize>) -> Result
 mod tests {
     use super::*;
     use policy::{Effective, Tier};
+
+    #[test]
+    fn the_search_window_holds_the_conversation_but_not_the_rules() {
+        assert!(holds_conversation(crate::spotlight::LABEL) && !is_ui(crate::spotlight::LABEL));
+        for label in ["main", "settings"] {
+            assert!(is_ui(label) && holds_conversation(label));
+        }
+        for label in ["hud", "agent-card", ""] {
+            assert!(!is_ui(label) && !holds_conversation(label));
+        }
+    }
 
     #[test]
     fn unattended_runs_trip_the_breaker_for_the_next_one() {

@@ -56,13 +56,18 @@ function Answer({ opened, top, children }: { opened: number; /** Changes when re
   useLayoutEffect(() => {
     const [outer, inner] = [scroller.current, content.current];
     if (!outer || !inner) return;
+    const parts = [...(outer.parentElement?.children ?? [])].filter((part) => part !== outer);
+    let last = 0;
     const fit = () => {
-      const around = [...(outer.parentElement?.children ?? [])].reduce((sum, part) => sum + (part === outer ? 0 : part.getBoundingClientRect().height), 0);
+      const around = parts.reduce((sum, part) => sum + part.getBoundingClientRect().height, 0);
       // 2: the panel's border.
-      void fitSpotlight(Math.ceil(around + inner.getBoundingClientRect().height) + 2).catch(() => undefined);
+      const height = Math.ceil(around + inner.getBoundingClientRect().height) + 2;
+      if (height === last) return;
+      last = height;
+      void fitSpotlight(height).catch(() => undefined);
     };
     const watch = new ResizeObserver(fit);
-    watch.observe(inner);
+    for (const part of [inner, ...parts]) watch.observe(part);
     return () => watch.disconnect();
     // Each opening starts at the window's own height.
   }, [opened]);
