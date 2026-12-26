@@ -104,13 +104,16 @@ extension AudioRecorder {
         return outBuffer
     }
 
-    static func toCMSampleBuffer(_ pcm: AVAudioPCMBuffer, pts: CMTime) -> CMSampleBuffer? {
-        let format = pcm.format
-        var asbd = format.streamDescription.pointee
+    /// `format` describes `pcm` where the caller already has it, with any
+    /// channel layout; otherwise one is made from the buffer.
+    static func toCMSampleBuffer(
+        _ pcm: AVAudioPCMBuffer, pts: CMTime, format: CMAudioFormatDescription? = nil
+    ) -> CMSampleBuffer? {
+        var asbd = pcm.format.streamDescription.pointee
 
-        var formatDesc: CMAudioFormatDescription?
+        var formatDesc = format
         guard
-            CMAudioFormatDescriptionCreate(
+            formatDesc != nil || CMAudioFormatDescriptionCreate(
                 allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
                 magicCookieSize: 0, magicCookie: nil, extensions: nil,
                 formatDescriptionOut: &formatDesc) == noErr,

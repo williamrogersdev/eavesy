@@ -836,7 +836,21 @@ mod mac {
             unsafe { CFRelease(self.0 as Ref) }
         }
     }
-    unsafe fn focused_element() -> Option<Ref> {
+    /// What has the keyboard.
+    enum Focused {
+        Element(Ref),
+        /// Eavesy itself: nothing is typed or learned there.
+        Eavesy,
+        /// Couldn't be read right now.
+        Unknown,
+    }
+    /// Never reads Eavesy's own fields. macOS answers those inside this process, on the calling
+    /// thread, and its window code only runs on the main one: on macOS 27.3 that crashed Eavesy
+    /// when a recording stopped with one of its windows in front. So it's asked beforehand.
+    unsafe fn focused_element() -> Focused {
+        if crate::app_menu::is_active() {
+            return Focused::Eavesy;
+        }
         let root = AXUIElementCreateSystemWide();
         // Match the existing dictation AX budget. On the system-wide element this
         // bounds this process's default; app and field elements also get explicit bounds.
@@ -846,7 +860,11 @@ mod mac {
         // Electron apps with a long page (Claude, Slack) can miss the timeout
         // for the focused application: then ask the frontmost app, read from
         // NSWorkspace, as delivery does.
-        let application = attribute(root, "AXFocusedApplication").or_else(|| {
+        let answered = attribute(root, "AXFocusedApplication");
+        // Only macOS's own answer says who has the keyboard: the frontmost app can sit under one
+        // of Eavesy's panels.
+        let theirs = answered.is_some();
+        let application = answered.or_else(|| {
             let (pid, _) = crate::app_menu::frontmost()?;
             let application = AXUIElementCreateApplication(pid);
             (!application.is_null()).then_some(application)
@@ -854,22 +872,32 @@ mod mac {
         let focused = if let Some(application) = application {
             AXUIElementSetMessagingTimeout(application, 0.25);
             let mut pid = 0;
-            if AXUIElementGetPid(application, &mut pid) == 0 {
-                crate::dictation::expose_text_fields(application, pid);
+            let known = AXUIElementGetPid(application, &mut pid) == 0;
+            // One of Eavesy's panels can have the keyboard while another app is in front.
+            if !known || pid == std::process::id() as i32 {
+                CFRelease(application);
+                CFRelease(root);
+                return if known { Focused::Eavesy } else { Focused::Unknown };
             }
+            crate::dictation::expose_text_fields(application, pid);
             let field = attribute(application, "AXFocusedUIElement");
             CFRelease(application);
             field
         } else {
             None
         };
-        let focused = focused.or_else(|| attribute(root, "AXFocusedUIElement"));
+        // Eavesy itself can answer this one, so it's asked only when another app is known to have
+        // the keyboard, and Eavesy hasn't come forward during the reads above.
+        let focused = focused.or_else(|| {
+            let safe = theirs && !crate::app_menu::is_active();
+            if safe { attribute(root, "AXFocusedUIElement") } else { None }
+        });
         CFRelease(root);
-        focused
+        focused.map_or(Focused::Unknown, Focused::Element)
     }
     pub fn capture() -> Option<Target> {
         unsafe {
-            let field = focused_element()?;
+            let Focused::Element(field) = focused_element() else { return None };
             AXUIElementSetMessagingTimeout(field, 0.25);
             let role = string(field, "AXRole").unwrap_or_default();
             let subrole = string(field, "AXSubrole").unwrap_or_default();
@@ -936,7 +964,12 @@ mod mac {
             fn CFEqual(a: Ref, b: Ref) -> bool;
         }
         unsafe {
-            let focused = focused_element()?;
+            let focused = match focused_element() {
+                Focused::Element(focused) => focused,
+                // A target is never one of Eavesy's own fields.
+                Focused::Eavesy => return Some(false),
+                Focused::Unknown => return None,
+            };
             let equal = CFEqual(focused, target.0 as Ref);
             CFRelease(focused);
             Some(equal)

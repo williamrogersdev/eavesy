@@ -901,6 +901,12 @@ fn front_app_and_role() -> Option<(Target, Option<String>)> {
         if !AXIsProcessTrusted() {
             return None;
         }
+        // Asked before the accessibility calls: Eavesy's own answers are only safe to read on the
+        // main thread (see `paste_learning::focused_element`).
+        if crate::app_menu::is_active() {
+            tracing::info!("no paste target: Eavesy is in front");
+            return None;
+        }
         let system = Owned(AXUIElementCreateSystemWide());
         AXUIElementSetMessagingTimeout(system.0, 0.25);
         let (app, pid) = match copy_attribute(system.0, "AXFocusedApplication").map(Owned) {
