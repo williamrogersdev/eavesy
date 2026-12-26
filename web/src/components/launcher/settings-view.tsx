@@ -56,6 +56,7 @@ import {
 } from '@/lib/desktop/bridge';
 import { cn } from '@/lib/utils';
 import { AGENT_INSTRUCTIONS } from '@/lib/agent-instructions';
+import { isLinuxDesktop } from '@/lib/visitor-platform';
 import type { SetupPermissionKind } from './use-setup-permissions';
 import { DictionarySettings } from '@/components/dictionary/dictionary-settings';
 import { SnippetsSettings } from '@/components/snippets/snippets-settings';
@@ -1071,16 +1072,16 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   </ul>
                 </details>
               </Section>
-              <Section title="Cloud access">
+              {!isLinuxDesktop(navigator.userAgent) && <Section title="Cloud access">
                 <Switch
                   checked={cloudAccess}
                   onCheckedChange={toggleCloudAccess}
                   disabled={!settings || !account || cloudBusy}
-                  label="Let cloud agents reach this computer"
-                  hint={account ? 'A Claude project you’ve connected can check that this computer is awake. It can’t see or use anything here.' : 'Sign in first: requests come through your Eavesy account.'}
+                  label="Let cloud agents reach this Mac"
+                  hint={account ? 'A Claude project you’ve connected can check that this Mac is awake. It can’t see or use anything here.' : 'Sign in first: requests come through your Eavesy account.'}
                 />
                 {cloudNote && <p role="status" className="ev-set-hint mt-2">{cloudNote}</p>}
-              </Section>
+              </Section>}
               </>
             )}
         </div>

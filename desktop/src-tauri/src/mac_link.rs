@@ -24,8 +24,9 @@ const ERROR_PAUSE: Duration = Duration::from_secs(15);
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
-/// The server may think cloud access is on here: it asked, or you just changed it.
-static TELL: AtomicBool = AtomicBool::new(false);
+/// The server may think cloud access is on here: it asked, you just changed it,
+/// or the app just started and an earlier "off" may never have got through.
+static TELL: AtomicBool = AtomicBool::new(true);
 
 #[derive(Debug, Deserialize)]
 struct Pickup {
@@ -44,7 +45,8 @@ pub fn asked() {
     WAKE.notify_one();
 }
 
-/// The live connection is up: pick up anything that came while it wasn't.
+/// The live connection is up: pick up anything that came while it wasn't. One
+/// small request per connection, and reconnecting already slows down.
 pub fn connected() {
     WAKE.notify_one();
 }
@@ -73,10 +75,15 @@ pub async fn run(app: AppHandle) {
     }
 }
 
+/// Agents ask about a Mac, so other computers never answer.
+fn is_on(app: &AppHandle) -> bool {
+    cfg!(target_os = "macos") && settings::load(app).cloud_access()
+}
+
 async fn pass(app: &AppHandle) -> Result<(), String> {
     let told = TELL.swap(false, Ordering::SeqCst);
     let Some(credential) = settings::device_credential(app) else { return Ok(()) };
-    let on = settings::load(app).cloud_access();
+    let on = is_on(app);
     if !on && !told {
         return Ok(());
     }
@@ -92,7 +99,7 @@ async fn pick_up(app: &AppHandle, credential: &Credential) -> Result<(), String>
     let pickup: Pickup = response.json().await.map_err(|error| error.without_url().to_string())?;
     for request in pickup.requests {
         // Checked again for each: turned off meanwhile, nothing more is answered.
-        let status = outcome(&request.operation, settings::load(app).cloud_access());
+        let status = outcome(&request.operation, is_on(app));
         let path = format!("/api/agents/mac/{}", request.id);
         if let Err(error) = send(credential, reqwest::Method::POST, &path, Some(serde_json::json!({ "status": status }))).await {
             // The agent stopped waiting, or the network went. Never tried again.

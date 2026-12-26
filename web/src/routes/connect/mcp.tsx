@@ -277,7 +277,7 @@ function ConnectMcpPage() {
                         Save notes, update tasks, rename and file recordings, and send text to your devices.
                       </Permission>}
                       {mac && <Permission title="Check whether your Mac is awake">
-                        It can’t see or use anything there. Any task on your Mac will need your yes on the Mac each time.
+                        It can’t see or use anything there.
                       </Permission>}
                     </>}
                     {access !== 'read' && <>

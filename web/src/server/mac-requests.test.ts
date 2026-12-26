@@ -50,6 +50,18 @@ describe('checking the Mac', () => {
     expect(await t.db.select().from(schema.macRequests)).toEqual([]);
   });
 
+  test('a Mac that refuses ends the wait', async () => {
+    const t = setup();
+    await joinLink(t.db, 'u1', 'mac-a', NOW);
+    const time = clock();
+    const wake = async (userId: string) => {
+      const [request] = await takeRequests(t.db, userId, 'mac-a', NOW);
+      await finishRequest(t.db, userId, 'mac-a', request.id, 'failed', NOW);
+    };
+    expect(await checkMac(t.db, from, wake, time)).toEqual({ status: 'not_enabled' });
+    expect(time.now()).toBe(NOW);
+  });
+
   test('a Mac that stays quiet is offline once the wait is over', async () => {
     const t = setup();
     await joinLink(t.db, 'u1', 'mac-a', NOW - 60_000);

@@ -4,7 +4,7 @@
  * the MCP Worker uses this module directly.
  */
 
-/** `mac` lets a connection reach the user's Mac. It is asked for on its own and never comes with another scope. */
+/** `mac` lets a connection reach the user's Mac. No other scope brings it along; like write, it comes with read. */
 export const MCP_SCOPES = ['read', 'write', 'workspace', 'mac'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 

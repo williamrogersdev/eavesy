@@ -68,7 +68,7 @@ export async function takeRequests(db: Db, userId: string, deviceId: string, now
     gt(schema.macRequests.expiresAt, now),
     sql`EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.id = ${schema.macRequests.mcpTokenId} AND t.user_id = ${userId}
       AND t.revoked_at IS NULL AND COALESCE(t.refresh_expires_at, t.expires_at, t.created_at + 7776000000) > ${now}
-      AND EXISTS (SELECT 1 FROM json_each(t.scopes_json) WHERE value = 'mac'))`,
+      AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.scopes_json) THEN t.scopes_json ELSE '[]' END) WHERE value = 'mac'))`,
   );
   const waiting = await db
     .select({ id: schema.macRequests.id })
@@ -117,7 +117,9 @@ export interface CheckOptions {
 
 /**
  * Asks the user's Macs to answer, and waits a few seconds for one that does.
- * A real round trip, not a guess from when a Mac was last seen.
+ * A real round trip, not a guess from when a Mac was last seen. Access is
+ * checked when a Mac takes the request; one revoked in the seconds after that
+ * learns only that a Mac was awake.
  */
 export async function checkMac(
   db: Db,
@@ -157,6 +159,8 @@ export async function checkMac(
     for (;;) {
       const [row] = await db.select({ status: schema.macRequests.status }).from(schema.macRequests).where(eq(schema.macRequests.id, id)).limit(1);
       if (row?.status === 'done') return { status: 'ready' };
+      // It refused: cloud access was turned off there meanwhile.
+      if (row?.status === 'failed') return { status: 'not_enabled' };
       if (now() >= deadline) return { status: 'offline', last_seen: new Date(link.seenAt).toISOString() };
       await sleep(CHECK_EVERY_MS);
     }
