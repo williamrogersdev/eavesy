@@ -14,6 +14,7 @@
     "typecheck": "tsrs --noEmit",
     "test": "bun run test:unit && bun run test:workers",
     "test:ux": "playwright test --config playwright.ux.config.ts",
+    "test:launcher": "playwright test --config playwright.launcher.config.ts",
     "test:unit": "bun test src",
     "test:workers": "tsrs --noEmit -p test/tsconfig.json && vitest run --config vitest.workers.config.ts",
     "typecheck:tsrs": "tsrs --noEmit",

@@ -43,6 +43,7 @@ import {
 import { claudeCodeConnected, claudeCodeStage, type ClaudeCodeStage } from './connections-model';
 import type { CaptureMode } from '@/lib/meetings/capture-plan';
 import { meetingTime } from './meeting-model';
+import { AS_TYPED } from '@/lib/as-typed';
 
 /** Text to copy (a URL, a command or a whole prompt), with a Copy button that says when it worked. */
 function CopyField({ label, text, block = false }: { label: string; text: string; block?: boolean }) {
@@ -419,6 +420,7 @@ function MeetingCapture({ prefs, onChange }: { prefs: MeetingCapturePrefs; onCha
             <span className="ev-set-hint block">What people see in the call. Joins as “{prefs.joinsAs}”.</span>
           </label>
           <input
+            {...AS_TYPED}
             id="ev-notetaker-name"
             className="ev-field-input ev-notetaker-name"
             value={name}

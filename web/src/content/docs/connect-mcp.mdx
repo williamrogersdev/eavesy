@@ -135,7 +135,7 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |
-| `save_note` | Save Markdown as a note in your library, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
+| `save_note` | Save Markdown as a note in your library, or keep adding to one running note per topic, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
 | `update_note` | Add to a note this same connection saved, or rewrite it. It cannot change notes you wrote or another connection saved. Needs write access. |
 | `update_action_item` | Mark an action item done or open again, by the recording's ID and the item's `index` from `get_action_items`. Needs write access. |
 | `set_project` | File a recording, note or capture under a project, or take it out of one. Needs write access. |
@@ -226,6 +226,11 @@ there:
   the answer saying which happened. A note needs no project at all.
   Without a `title`, the first line is used. Notes are up to 1 MB and count
   against your daily capture limit.
+  To take notes as it works, an agent sends the same `title` each time with
+  `add_to_existing` set to true. The first call starts the note and each later
+  one adds a paragraph, in a new session too, so a task ends up as one titled
+  note instead of many small ones. Only notes the same connection saved are
+  added to. If you rename the note, the old title starts a new one.
 - `update_note` adds a paragraph to the end of a note the same connection
   saved, so an agent can keep adding to a note instead of saving a new one
   each time. Notes can be filed under a project or left unfiled. Rewriting the

@@ -3,6 +3,7 @@
 #![allow(deprecated, unexpected_cfgs)]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 static PINNED: AtomicBool = AtomicBool::new(false);
 static YIELDS: AtomicUsize = AtomicUsize::new(0);
@@ -134,20 +135,53 @@ fn remember_size(app: &tauri::AppHandle) {
     let Some(main) = app.get_webview_window("main") else { return };
     let Some((_, _, width, height)) = crate::frame::Framed::frame(&main) else { return };
     let size = crate::settings::PanelSize { width: width.round(), height: height.round() };
+    // As it was opened: nobody chose this, and a small screen may have made it shorter.
+    if *given_size() == Some(size) { return; }
     if crate::settings::load(app).panel_size != Some(size) {
         let _ = crate::settings::update(app, |config| config.panel_size = Some(size));
     }
 }
 
-fn restore_size(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let (Some(main), Some(size)) = (app.get_webview_window("main"), crate::settings::load(app).panel_size) else { return };
-    let _ = crate::frame::Framed::resize_to(&main, size.width, size.height);
+/// The size the panel was last given by the app. Any other size at closing is one the person chose.
+static GIVEN_SIZE: Mutex<Option<crate::settings::PanelSize>> = Mutex::new(None);
+fn given_size() -> std::sync::MutexGuard<'static, Option<crate::settings::PanelSize>> {
+    GIVEN_SIZE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-const MIN_SIZE: (f64, f64) = (360.0, 320.0);
+/// The size the person chose, or the default. Older builds saved their own default on every close,
+/// so that exact size means nobody chose one.
+fn wanted_size(saved: Option<crate::settings::PanelSize>) -> (f64, f64) {
+    saved.map(|size| (size.width, size.height)).filter(|size| *size != OLD_DEFAULT_SIZE).unwrap_or(DEFAULT_SIZE)
+}
+
+/// `size` on a screen with this work area, clear of its top and bottom edges.
+fn fitted_size(size: (f64, f64), area: (f64, f64, f64, f64)) -> (f64, f64) {
+    (size.0.min(area.2).max(MIN_SIZE.0).round(), size.1.min(area.3 - 2.0 * SCREEN_MARGIN).max(MIN_SIZE.1).round())
+}
+
+/// Gives the panel its size for the screen it is about to open on, and returns it: the window may
+/// only take it a moment later, so it is placed by this and not by what it measures now.
+pub fn size_for_screen(app: &tauri::AppHandle, area: (f64, f64, f64, f64)) -> Option<(f64, f64)> {
+    use crate::frame::Framed;
+    use tauri::Manager;
+    let main = app.get_webview_window("main")?;
+    // On screen, or in setup's own size, it stays as it is.
+    if SETUP_LAYOUT.load(Ordering::SeqCst) || main.is_visible().unwrap_or(false) { return None; }
+    let (width, height) = fitted_size(wanted_size(crate::settings::load(app).panel_size), area);
+    main.resize_to(width, height).ok()?;
+    *given_size() = Some(crate::settings::PanelSize { width, height });
+    Some((width, height))
+}
+
+/// The smallest size with every filter readable and a whole capture in view (tauri.conf.json).
+const MIN_SIZE: (f64, f64) = (420.0, 440.0);
 /// The panel's size before anyone resizes it (tauri.conf.json).
-const DEFAULT_SIZE: (f64, f64) = (420.0, 440.0);
+/// Tall enough for a few captures; `fitted_size` shortens it on a small screen.
+const DEFAULT_SIZE: (f64, f64) = (420.0, 700.0);
+/// The default up to 0.26, which showed about one capture.
+const OLD_DEFAULT_SIZE: (f64, f64) = (420.0, 440.0);
+/// Kept clear above and below the panel, as `placement` keeps beside the control.
+const SCREEN_MARGIN: f64 = 16.0;
 /// First-run setup: room for a step without crowding, still clear of most of the screen.
 const SETUP_SIZE: (f64, f64) = (540.0, 600.0);
 static SETUP_LAYOUT: AtomicBool = AtomicBool::new(false);
@@ -161,14 +195,17 @@ pub fn set_setup_layout(app: tauri::AppHandle, active: bool) -> Result<(), Strin
     let (width, height) = if active {
         SETUP_SIZE
     } else {
-        crate::settings::load(&app).panel_size.map_or(DEFAULT_SIZE, |size| (size.width, size.height))
+        wanted_size(crate::settings::load(&app).panel_size)
     };
-    let resized = resize_panel(app, width, height);
+    let resized = resize_and_measure(&app, width, height);
     if resized.is_err() {
         // Not resized: the next call tries again, and the person's size can still be saved.
         SETUP_LAYOUT.store(!active, Ordering::SeqCst);
+    } else if !active {
+        // Where it stands may have left it less room than it asked for: still not a chosen size.
+        *given_size() = resized.as_ref().ok().copied();
     }
-    resized
+    resized.map(|_| ())
 }
 const MAX_SIZE: (f64, f64) = (960.0, 1200.0);
 
@@ -191,18 +228,23 @@ fn resized_frame(current: (f64, f64, f64, f64), requested: (f64, f64), area: Opt
 
 #[tauri::command]
 pub fn resize_panel(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    resize_and_measure(&app, width, height).map(|_| ())
+}
+
+/// Resizes the panel where it stands, and returns the size the screen left it.
+fn resize_and_measure(app: &tauri::AppHandle, width: f64, height: f64) -> Result<crate::settings::PanelSize, String> {
     use crate::frame::Framed;
     use tauri::Manager;
     let main = app.get_webview_window("main").ok_or("main window not found")?;
     let current = main.frame().ok_or("couldn't read where the panel is")?;
-    let area = crate::placement::work_area_at(&app, current.0 + current.2 / 2.0, current.1 + 1.0);
+    let area = crate::placement::work_area_at(app, current.0 + current.2 / 2.0, current.1 + 1.0);
     let (x, y, w, h) = resized_frame(current, (width, height), area);
     if let Err(error) = main.place((x, y, w, h), false) {
         // All or nothing: a caller that sees the error can trust the size is unchanged.
         let _ = main.resize_to(current.2, current.3);
         return Err(error);
     }
-    Ok(())
+    Ok(crate::settings::PanelSize { width: w, height: h })
 }
 
 #[cfg(test)]
@@ -245,10 +287,37 @@ mod tests {
     }
 
     #[test]
+    fn opens_at_the_chosen_size_or_a_default_that_fits_the_screen() {
+        let saved = |width, height| Some(crate::settings::PanelSize { width, height });
+        assert_eq!(wanted_size(None), DEFAULT_SIZE);
+        assert_eq!(wanted_size(saved(420.0, 440.0)), DEFAULT_SIZE, "an older build's default was never a choice");
+        assert_eq!(wanted_size(saved(420.0, 520.0)), (420.0, 520.0));
+        assert_eq!(wanted_size(saved(640.0, 440.0)), (640.0, 440.0));
+        assert_eq!(fitted_size((360.0, 520.0), AREA.unwrap()), (420.0, 520.0), "saved when the panel could be narrower");
+        assert_eq!(fitted_size(DEFAULT_SIZE, AREA.unwrap()), DEFAULT_SIZE);
+        // A 1280 by 800 laptop with the Dock showing, and a screen shorter than the panel can be.
+        assert_eq!(fitted_size(DEFAULT_SIZE, (0.0, 25.0, 1280.0, 695.0)), (420.0, 663.0));
+        assert_eq!(fitted_size(DEFAULT_SIZE, (0.0, 0.0, 1024.0, 300.0)), MIN_SIZE);
+    }
+
+    #[test]
     fn clamps_to_limits_and_the_screen() {
-        assert_eq!(resized_frame((500.0, 60.0, 420.0, 440.0), (100.0, 100.0), AREA), (530.0, 60.0, 360.0, 320.0));
+        assert_eq!(resized_frame((500.0, 60.0, 420.0, 440.0), (100.0, 100.0), AREA), (500.0, 60.0, 420.0, 440.0));
         assert_eq!(resized_frame((500.0, 60.0, 420.0, 440.0), (420.0, 2000.0), AREA).3, 840.0);
         assert_eq!(resized_frame((0.0, 60.0, 420.0, 440.0), (700.0, 440.0), AREA).0, 0.0);
+    }
+}
+
+/// Shows a panel and gives it the keyboard. `RawNSPanel::show` takes the keys from the page and
+/// they only come back when the window becomes key, so a panel already open is just brought forward.
+#[cfg(target_os = "macos")]
+pub fn show_with_keyboard(panel: &tauri_nspanel::Panel) {
+    crate::key_window::take();
+    if panel.is_visible() {
+        panel.order_front_regardless();
+        panel.make_key_window();
+    } else {
+        panel.show();
     }
 }
 
@@ -313,7 +382,6 @@ mod imp {
         crate::key_window::guard(&panel);
 
         panel.set_style_mask(NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL | NS_WINDOW_STYLE_MASK_RESIZABLE);
-        super::restore_size(app);
         panel.set_level(PANEL_WINDOW_LEVEL);
 
         panel.set_collection_behaviour(
@@ -348,9 +416,7 @@ mod imp {
             .map_err(|e| format!("panel not found: {e:?}"))?;
         let was_visible = panel.is_visible();
         if !was_visible { set_alpha(window, 0.0, false); }
-        crate::key_window::take();
-        panel.show();
-        panel.make_key_window();
+        super::show_with_keyboard(&panel);
         crate::app_menu::activate();
         if was_visible {
             crate::hud::hide_on_main(app);
@@ -421,7 +487,6 @@ mod imp {
     }
 
     pub fn install(app: &AppHandle) -> Result<(), String> {
-        super::restore_size(app);
         Ok(())
     }
 

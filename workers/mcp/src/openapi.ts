@@ -185,6 +185,12 @@ export function openApiDocument(origin: string) {
             properties: {
               text: { type: 'string', description: 'Markdown, up to 1 MB.' },
               title: { type: 'string', maxLength: 200, description: 'Defaults to the first line.' },
+              add_to_existing: {
+                type: 'boolean',
+                default: false,
+                description:
+                  'Add the text to the end of the note this key already keeps under `title` (in `project`, if given), or start that note. Needs `title`. `added_to_existing` in the answer says which happened.',
+              },
               project: { type: 'string', description: 'A project name to file it under.' },
               context: {
                 type: 'string',
