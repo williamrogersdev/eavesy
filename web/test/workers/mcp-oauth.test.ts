@@ -171,7 +171,7 @@ describe('MCP OAuth discovery', () => {
       registration_endpoint: `${MCP}/register`,
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['read', 'write', 'workspace'],
+      scopes_supported: ['read', 'write', 'workspace', 'mac'],
     });
     expect((await mcp('/token', { method: 'OPTIONS' })).status).toBe(204);
   });
@@ -413,6 +413,19 @@ describe('MCP OAuth tokens', () => {
       const tools = await (await toolsList(auth.access_token)).json<{result:{tools:{name:string}[]}}>();
       expect(tools.result.tools.some(t=>t.name==='remember')).toBe(scopes.includes('write'));
     }
+  });
+
+  it('grants the Mac only when the person ticks it', async () => {
+    const names = async (auth: Tokens) =>
+      (await (await toolsList(auth.access_token)).json<{ result: { tools: { name: string }[] } }>()).result.tools.map((tool) => tool.name);
+    const without = await tokens(await clientId(), ['read'], { scope: 'read write mac' });
+    expect(without.scope).toBe('read');
+    expect(await names(without)).not.toContain('mac_check');
+    const withMac = await tokens(await clientId(), ['read', 'mac'], { scope: 'read write mac' });
+    expect(withMac.scope).toBe('read mac');
+    expect(await names(withMac)).toContain('mac_check');
+    // Ticked, but the client never asked for it.
+    expect((await tokens(await clientId(), ['read', 'mac'], { scope: 'read' })).scope).toBe('read');
   });
 
   it('refuses a consent mismatch without issuing a default library grant', async () => {

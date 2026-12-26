@@ -1318,6 +1318,14 @@ describe('MCP messages to the human', () => {
     ]);
   });
 
+  it('check the Mac only with Mac access, and say when cloud access is off', async () => {
+    const plain = await mint(['read', 'write']);
+    expect(await call(plain.token, 'mac_check', {})).toEqual({ error: expect.stringContaining("access to the user's Mac") });
+    const linked = await mint(['mac']);
+    expect(linked.scopes).toEqual(['read', 'mac']);
+    expect(await call(linked.token, 'mac_check', {})).toEqual({ status: 'not_enabled' });
+  });
+
   it('say the Mac is offline at once when none is listening', async () => {
     const { token } = await mint();
     expect(await call(token, 'ask_human', { question: 'Ship it?' })).toEqual({ status: 'mac_offline' });
@@ -1592,7 +1600,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.7.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.8.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 

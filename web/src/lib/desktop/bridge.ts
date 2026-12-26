@@ -341,6 +341,11 @@ export async function setAgentMessages(enabled: boolean): Promise<void> {
   await invoke('set_agent_messages', { enabled });
 }
 
+/** Lets agents on your Eavesy connection reach this computer from the cloud (`mac_check`). */
+export async function setCloudAccess(enabled: boolean): Promise<void> {
+  await invoke('set_cloud_access', { enabled });
+}
+
 /** Whether Eavesy also says sessions that finished without needing you (otherwise they only show on the card). */
 export async function setAgentSpeakFinished(enabled: boolean): Promise<void> {
   await invoke('set_agent_speak_finished', { enabled });
@@ -1115,6 +1120,8 @@ export interface Settings {
   agent_hold_secs?: number;
   /** Messages from agents on your Eavesy connection. Absent means off. */
   agent_messages?: boolean;
+  /** Agents on your Eavesy connection can reach this computer. Absent means off. */
+  cloud_access?: boolean;
   /** Also say sessions that finished without needing you. Absent means off. */
   agent_speak_finished?: boolean;
   /** Absent means the default style. */

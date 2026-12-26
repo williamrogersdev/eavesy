@@ -534,9 +534,10 @@ function markFor(name: string): LucideIcon {
 
 function usedLine(token: McpToken): string {
   const access = token.workspaceOnly ? 'Cloud browser only' : token.canWrite ? 'Can read and add to your library' : 'Can read your library';
+  const reach = token.canReachMac ? `${access}, and reach your Mac` : access;
   const used = token.lastUsedAt ? `used ${formatRelative(token.lastUsedAt, Date.now())}` : 'not used yet';
   const expired = token.expiresAt !== null && token.expiresAt <= Date.now();
-  return `${access} · ${used}${expired ? ' · expired, sign in again from the app' : ''}`;
+  return `${reach} · ${used}${expired ? ' · expired, sign in again from the app' : ''}`;
 }
 
 /** The account's MCP sign-ins, loaded once for both lists so they agree. */
