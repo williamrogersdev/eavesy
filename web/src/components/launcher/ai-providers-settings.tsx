@@ -4,7 +4,7 @@ import { KeyRound, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { isDesktop } from '@/lib/desktop/bridge';
 import type { AccountPrefsState, ProviderKeyField } from './account-settings';
-import { Button, Card, Row } from './ui';
+import { Button, Card, Fold, Row } from './ui';
 
 interface ProviderSpec {
   id: 'anthropic' | 'openai' | 'gemini' | 'openrouter';
@@ -24,7 +24,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
     field: 'byoAnthropicKey',
     hasKey: (p) => p.hasAnthropicKey,
     hint: (p) => p.anthropicKeyHint,
-    defaultBlurb: 'Built-in by default; add your own key to bill summaries and chat directly to Anthropic.',
+    defaultBlurb: 'Built in. Add a key to be billed by Anthropic directly.',
   },
   {
     id: 'openai',
@@ -33,7 +33,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
     field: 'byoOpenAiKey',
     hasKey: (p) => p.hasOpenAiKey,
     hint: (p) => p.openAiKeyHint,
-    defaultBlurb: 'Unlock GPT-5.4, GPT-5.4 mini, o3, and GPT-4.1 in Eavesy chat.',
+    defaultBlurb: 'Adds GPT-5.4, GPT-5.4 mini, o3 and GPT-4.1.',
   },
   {
     id: 'gemini',
@@ -42,7 +42,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
     field: 'byoGeminiKey',
     hasKey: (p) => p.hasGeminiKey,
     hint: (p) => p.geminiKeyHint,
-    defaultBlurb: 'Unlock Gemini 2.5 Pro and Gemini 2.5 Flash in Eavesy chat.',
+    defaultBlurb: 'Adds Gemini 2.5 Pro and Gemini 2.5 Flash.',
   },
   {
     id: 'openrouter',
@@ -51,7 +51,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
     field: 'byoOpenRouterKey',
     hasKey: (p) => p.hasOpenRouterKey,
     hint: (p) => p.openRouterKeyHint,
-    defaultBlurb: 'Route chat, translation, or custom OpenRouter model IDs through one API key.',
+    defaultBlurb: 'One key for many models, including custom ones.',
   },
 ];
 
@@ -62,6 +62,7 @@ export function AiProvidersCard({ account }: { account: AccountPrefsState }) {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const added = prefs ? PROVIDERS.filter((spec) => spec.hasKey(prefs)).length : 0;
   const submit = async (spec: ProviderSpec, next: string | null) => {
     setSaving(true);
     try {
@@ -76,7 +77,7 @@ export function AiProvidersCard({ account }: { account: AccountPrefsState }) {
   };
 
   return (
-    <Card title="AI models & API keys">
+    <Card>
       {!prefs ? (
         <div className="ev-set-body">
           {error ? (
@@ -89,18 +90,17 @@ export function AiProvidersCard({ account }: { account: AccountPrefsState }) {
           )}
         </div>
       ) : (
-        <>
-          <div className="ev-set-body pb-1">
-            <p className="ev-set-hint">
-              Keys are encrypted at rest and never shown back. Built-in Claude models work out of the box; adding your own keys unlocks GPT-5, o3, Gemini, and OpenRouter right in the chat model picker.
-            </p>
-          </div>
+        <Fold
+          label="Use your own API keys"
+          hint="Optional. Claude is built in; a key adds other models, billed to you."
+          value={added ? `${added} added` : 'None'}
+        >
           {PROVIDERS.map((spec) => {
             const connected = spec.hasKey(prefs);
             const masked = spec.hint(prefs);
             const isEditing = editing === spec.id;
             const hint = connected
-              ? `Connected${masked ? ` (${masked})` : ''}. Keys stay encrypted on the server.`
+              ? `Key ${masked ?? 'saved'}`
               : spec.defaultBlurb;
 
             return (
@@ -188,7 +188,8 @@ export function AiProvidersCard({ account }: { account: AccountPrefsState }) {
               <p role="alert" className="ev-set-hint text-[var(--ev-warn-ink)]">{error}</p>
             </div>
           )}
-        </>
+          <p className="ev-set-hint">Keys are encrypted on the server and never shown again.</p>
+        </Fold>
       )}
     </Card>
   );

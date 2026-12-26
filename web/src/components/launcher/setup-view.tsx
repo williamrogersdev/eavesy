@@ -1,10 +1,10 @@
 'use client';
 
-import { Check } from 'lucide-react';
+import { AudioLines, Bot, Check, Mic, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Kbd, Mascot, type MascotState } from '@/components/launcher/ui';
 import { ackDictationText, onDictationText, setDictationInPanel, type AccountInfo, type Permissions, type PrivacyPane } from '@/lib/desktop/bridge';
-import { PermissionChecklist, setupPermissionsReady, usesFnKey, useOnGrant } from './permission-checklist';
+import { isGranted, PermissionChecklist, setupPermissionsReady, usesFnKey, useOnGrant } from './permission-checklist';
 import { ShortcutRow, useShortcuts } from './shortcut-row';
 import type { SetupPermissionKind } from './use-setup-permissions';
 import { useLiveLines } from './use-live-lines';
@@ -19,6 +19,15 @@ export const STEPS = ['Sign in', 'Permissions', 'Try it'] as const;
 const SIGN_IN = 0;
 const PERMISSIONS = 1;
 const TRY_IT = 2;
+/** Where setup picks up when Eavesy reopens partway through, already signed in. */
+export const AFTER_SIGN_IN = PERMISSIONS;
+
+/** What Eavesy is for, on the first screen: nobody signs in to an app they can't picture. */
+const PROMISES: { icon: LucideIcon; title: string; text: string }[] = [
+  { icon: Mic, title: 'Talk instead of typing', text: 'Your words land where your cursor is, in any app.' },
+  { icon: AudioLines, title: 'Keep up with meetings', text: 'Calls are recorded and written up, with what to do next.' },
+  { icon: Bot, title: 'Stay on top of your AI agents', text: 'Claude, Codex and others ask you here instead of waiting unseen.' },
+];
 
 export function SetupView({
   step,
@@ -120,6 +129,12 @@ export function SetupView({
     return () => window.clearTimeout(id);
   }, [cheer]);
 
+  // The fn key works only once Eavesy has reopened, if it was allowed on this screen.
+  const fnOn = isGranted(permissions, 'inputMonitoring');
+  const [fnOnAtStart, setFnOnAtStart] = useState(fnOn);
+  if (fnOnAtStart === undefined && fnOn !== undefined) setFnOnAtStart(fnOn);
+  const mustReopen = fnInUse && fnOnAtStart === false && permissions?.inputMonitoring === true;
+
   const heard = pasted && tried.trim().length > 0;
   const mascot: MascotState = listening
     ? 'listening'
@@ -149,9 +164,17 @@ export function SetupView({
       </>
     ) : (
       <>
-        <h2 className="ev-onb-title">Sign in to Eavesy</h2>
-        <p className="ev-onb-lead">Your recordings sync to your account, with summaries you can share or hand to an AI agent.</p>
-        <p className="ev-onb-note">New to Eavesy? You can create an account on the same page.</p>
+        <h2 className="ev-onb-title">Hi, I’m Eavesy</h2>
+        <p className="ev-onb-lead">I listen when you ask me to, and take care of the typing. Setup takes about two minutes.</p>
+        <ul className="ev-onb-promises">
+          {PROMISES.map(({ icon: Icon, title, text }) => (
+            <li key={title}>
+              <span className="ev-onb-promise-icon" aria-hidden><Icon size={17} strokeWidth={1.75} /></span>
+              <span><b>{title}</b>{text}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="ev-onb-note">Sign in or create an account on the same page. It keeps your recordings and notes in one place.</p>
       </>
     );
     footer = paired ? (
@@ -168,16 +191,24 @@ export function SetupView({
     const kinds: SetupPermissionKind[] = ['mic', 'accessibility'];
     if (fnInUse) kinds.push('inputMonitoring');
     if (!paired) kinds.splice(1, 0, 'speech');
+    const done = kinds.every((kind) => isGranted(permissions, kind));
     body = (
       <>
-        <h2 className="ev-onb-title">Let Eavesy hear you</h2>
-        <p className="ev-onb-lead">macOS asks once for each. Only the microphone is required.</p>
+        <h2 className="ev-onb-title">{!done ? 'Let Eavesy help' : mustReopen ? 'One last thing' : 'All set'}</h2>
+        <p className="ev-onb-lead">
+          {done
+            ? mustReopen
+              ? 'Reopen Eavesy so the fn key works. Setup carries on from here.'
+              : 'Eavesy asks for anything else the first time you use it.'
+            : 'Your Mac asks you to allow each of these. You can turn them off again at any time.'}
+        </p>
         <div className="ev-card">
           <PermissionChecklist
             permissions={permissions}
             checking={checking}
             fnInUse={fnInUse}
             speechRequired={!paired}
+            setup
             only={kinds}
             onRequest={onRequest}
             onOpenSettings={onOpenPrivacy}
@@ -187,7 +218,16 @@ export function SetupView({
       </>
     );
     const why = ready ? undefined : permissions?.mic === true ? 'Allow Speech Recognition first' : 'Allow the microphone first';
-    footer = <>{back}{next(!ready, why)}</>;
+    footer = (
+      <>
+        {back}
+        {ready && !done
+          ? <Button variant="outline" size="md" title="You can allow the rest later, in Settings" onClick={() => setStep(step + 1)}>Skip the rest</Button>
+          : mustReopen
+            ? <Button variant="outline" size="md" title="The fn key won’t work until Eavesy reopens" onClick={() => setStep(step + 1)}>Continue</Button>
+            : next(!ready, why)}
+      </>
+    );
   } else {
     body = (
       <>
@@ -211,7 +251,7 @@ export function SetupView({
             if (inputType === 'insertFromPaste') setPasted(true);
             else if (!event.target.value.trim()) setPasted(false);
           }}
-          placeholder={listening ? 'Listening…' : 'Optional: try it here'}
+          placeholder={listening ? 'Listening…' : 'Try it here. Say: “Lunch on Friday works for me.”'}
           rows={3}
           aria-label="Try dictation here"
         />
@@ -221,7 +261,7 @@ export function SetupView({
           ) : listening ? (
             <span className="ev-onb-hearing"><span className="ev-onb-rec" aria-hidden />{hearing ? <bdi>{hearing}</bdi> : 'Listening…'}</span>
           ) : pasteOn ? null : (
-            <>Eavesy can’t paste for you yet, so press <Kbd keys="⌘V" /> to paste.</>
+            <>Eavesy can’t paste for you yet, so press <Kbd keys="⌘V" /> after you talk. <button type="button" className="ev-link" onClick={() => setStep(PERMISSIONS)}>Allow it</button></>
           )}
         </p>
         <div className="ev-card">
@@ -233,10 +273,10 @@ export function SetupView({
   }
 
   return (
-    <div className="ev-onb">
+    <div className="ev-onb" data-step={step === SIGN_IN ? 'welcome' : undefined}>
       <div className="ev-onb-scroll">
         <div className="ev-onb-head">
-          <Mascot state={mascot} size={44} recording={listening} />
+          <Mascot state={mascot} size={step === SIGN_IN ? 88 : 44} recording={listening} />
           <div className="ev-steps" role="img" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
             {STEPS.map((name, i) => (
               <i key={name} data-state={i < step ? 'done' : i === step ? 'on' : undefined} />

@@ -689,9 +689,33 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
       ],
     }],
   };
-  return {
+  let talking = false;
+  const mock: Record<string, unknown> = {
     assistant_thread: () => thread,
     assistant_state: () => ({ ...state }),
+    assistant_open: () => null,
+    // The mic for Eavesy: it hears one sentence, then the thread answers it.
+    assistant_talk: () => {
+      talking = !talking;
+      if (talking) {
+        emit('capture:state', { phase: 'recording', sessionId: 'talk-1', mode: 'assistant', startedAtMs: Date.now() });
+        setTimeout(() => emit('recording:caption', { sessionId: 'talk-1', track: 'mic', startMs: 0, endMs: 1500, text: 'What did I agree with Priya about the onboarding deck', isFinal: false }), 300);
+        return;
+      }
+      emit('capture:state', { phase: 'transcribing', sessionId: 'talk-1', mode: 'assistant' });
+      setTimeout(() => {
+        emit('capture:state', { phase: 'idle', sessionId: 'talk-1' });
+        void (mock.assistant_send as (args: Record<string, unknown>) => unknown)({ text: 'What did I agree with Priya about the onboarding deck?' });
+      }, 600);
+    },
+    spotlight_search_files: () => [],
+    spotlight_snapshot: () => ({
+      apps: ['Safari', 'Slack', 'Mail', 'Figma', 'Terminal', 'Notes'].map((name, i) => ({
+        id: `app:/Applications/${name}.app`, name, path: `/Applications/${name}.app`, bundleId: null, category: null, iconPath: null, isRunning: i < 3, isActive: false, pid: null,
+        lastUsedMs: now - i * 60_000, useCount: 50 - i, launchCount: 5, frecency: 5, isFavorite: i === 0, favoriteOrder: i === 0 ? 0 : null, queryAffinities: {}, smartScore: 100 - i,
+      })),
+      usage: {}, favorites: ['app:/Applications/Safari.app'], refreshedAtMs: now,
+    }),
     assistant_send: ({ text }: Record<string, unknown>) => {
       thread.turns.push({ id: thread.turns.length * 2, who: 'you', spoken: false, at_ms: Date.now(), text: String(text), steps: [] });
       thread.busy = true;
@@ -840,6 +864,7 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
       { at_ms: now - 7_200_000, requester: 'You', tool: 'assistant.mode', summary: 'Auto', decision: 'ran', outcome: 'for 60 min' },
     ],
   };
+  return mock;
 }
 
 function sampleDownloads(now: number) {

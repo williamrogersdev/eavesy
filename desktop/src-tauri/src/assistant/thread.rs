@@ -742,7 +742,7 @@ pub fn note(app: &AppHandle, text: String) {
 
 #[tauri::command]
 pub fn assistant_thread(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
-    super::from_ui(&window)?;
+    super::from_conversation(&window)?;
     let state = app.state::<Mutex<Thread>>();
     let view = view(&state.lock().unwrap());
     Ok(view)
@@ -752,7 +752,7 @@ pub fn assistant_thread(app: AppHandle, window: WebviewWindow) -> Result<View, S
 /// the thread updates as it goes through `assistant:thread`.
 #[tauri::command]
 pub async fn assistant_send(app: AppHandle, window: WebviewWindow, text: String, spoken: Option<bool>) -> Result<(), String> {
-    super::from_ui(&window)?;
+    super::from_conversation(&window)?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || send(&handle, text, spoken.unwrap_or(false))).await.map_err(|error| error.to_string())?
 }
@@ -846,7 +846,7 @@ pub fn mark_spoken(app: &AppHandle, id: u64) {
 /// Says one of Eavesy's replies again (B3).
 #[tauri::command]
 pub fn assistant_repeat(app: AppHandle, window: WebviewWindow, id: u64) -> Result<(), String> {
-    super::from_ui(&window)?;
+    super::from_conversation(&window)?;
     let text = {
         let state = app.state::<Mutex<Thread>>();
         let thread = state.lock().unwrap();

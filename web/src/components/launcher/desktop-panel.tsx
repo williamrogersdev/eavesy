@@ -49,7 +49,7 @@ import { ASK_CAPTURES, askMessage, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
 import { controlListName, isLimited, usesFnKey } from './permission-checklist';
 import { ResizeHandles } from './resize-handles';
-import { SetupView } from './setup-view';
+import { AFTER_SIGN_IN, SetupView } from './setup-view';
 import { TitleBar } from './title-bar';
 import { ProjectChip } from './project-chip';
 import { Button, Composer, IconButton, type ComposerHandle } from './ui';
@@ -230,6 +230,8 @@ export function DesktopPanel() {
     try {
       const status = await getSetupStatus();
       if (status) setSetupPaired(status.paired);
+      // Eavesy reopened partway through (some permissions need that): carry on after signing in.
+      if (status?.paired && !status.completed && !setupForced.current) setSetupStep((step) => Math.max(step, AFTER_SIGN_IN));
       if (chooseView) {
         setView((current) =>
           current === 'setup' && setupForced.current
@@ -270,7 +272,7 @@ export function DesktopPanel() {
           updatePrefs({ assistantModel: nextModel }, { assistantModel: nextModel });
         }}
         onManageKeys={() => {
-          void openSettingsWindow('connections');
+          void openSettingsWindow('assistant');
         }}
       />
       {activeAssistantModelInfo.supportsThinking ? (

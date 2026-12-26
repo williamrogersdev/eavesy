@@ -17,8 +17,8 @@ tools itself:
 
 ## Set it up
 
-1. **On the Mac:** Settings → Connections → *Messages from your agents* → turn on
-   *Show and say what your agents send you*. It's off until you turn it on. The
+1. **On the Mac:** Settings → AI and agents → Agent sessions → *Messages from
+   your AI apps* → turn on *Show and say what my AI apps send me*. It's off until you turn it on. The
    Mac then checks your Eavesy account every few seconds.
 2. **In Claude or ChatGPT:** add Eavesy's MCP server (`https://mcp.eavesy.com`)
    as a connector and sign in. Every connection can use these two tools; they

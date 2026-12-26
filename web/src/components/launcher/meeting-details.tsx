@@ -8,7 +8,7 @@ import { errMsg } from '@/lib/desktop/bridge';
 import { attendeeList, choiceFor, linkHost, meetingSpan, recordHint, recordsMeeting } from './meeting-model';
 
 /**
- * One meeting's record switch: Settings → Connections lists one per meeting,
+ * One meeting's record switch: Settings → Meetings lists one per meeting,
  * and the menu bar's meeting card shows the one it names. Left as the
  * "record all" setting says, it stores nothing.
  */

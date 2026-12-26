@@ -206,7 +206,7 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
 }
 
 /** A card: exactly what will happen, row by row. Only these buttons run it (C1, C2). */
-function ActionCard({ card, flash, onDone }: { card: AssistantCard; flash: Flash; onDone: () => void }) {
+export function ActionCard({ card, flash, onDone }: { card: AssistantCard; flash: Flash; onDone: () => void }) {
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(card.rows.map((row) => row.id)));
   const [busy, setBusy] = useState(false);
 

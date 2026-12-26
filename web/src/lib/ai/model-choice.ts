@@ -96,7 +96,7 @@ export const ASSISTANT_MODEL_CATALOG: readonly AssistantModelSpec[] = [
     model: 'claude-opus-5-5',
     name: 'Claude Opus 5.5',
     badge: 'Deepest',
-    note: 'Most thorough across multi-meeting synthesis.',
+    note: 'Most thorough, for questions that span many meetings.',
     supportsThinking: true,
   },
   {
