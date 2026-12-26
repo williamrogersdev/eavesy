@@ -22,6 +22,7 @@ mod local_mcp;
 #[cfg(target_os = "macos")]
 mod workspace_mcp;
 mod visual;
+mod came_from;
 mod commands;
 mod diagnostics;
 mod fs_writer;
