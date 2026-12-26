@@ -349,6 +349,8 @@ fn start(app: &AppHandle, pressed_at: Instant, purpose: Purpose, can_hold: bool)
         Ok(session) => {
             if for_eavesy {
                 crate::assistant::voice::bind(&session.session_id);
+                // Once the mic is open, so a failure stays on the pill, over the app you're in.
+                crate::spotlight::open_to_talk(app);
             }
             if let Some(claim) = answering {
                 crate::agents::answer_with(&session.session_id, claim);

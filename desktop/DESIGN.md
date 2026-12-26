@@ -918,16 +918,36 @@ the synced calendars (every connected account, merged by
 
 ### The search window (Spotlight)
 
-There is one search box. ⌘Space opens it; the floating bar's "Search,
-capture, or ask…" opens it; the Quick note shortcut opens it with "Save as
-note" first. It finds Eavesy's actions, your captures (searched in the local
-store, transcripts included), apps and files, and it can ask Eavesy or save
-the text as a note.
+One bar: you search in it, type to Eavesy in it and talk to Eavesy in it.
+⌘Space opens it; the floating bar's "Search, capture, or ask…" opens it; Talk
+to Eavesy opens it already listening; the Quick note shortcut opens it as a
+note. It finds Eavesy's actions, your captures (searched in the local store,
+transcripts included), apps and files.
+
+**Look:** the bar you answer agents in (`.ag-card`, §5), with something below
+it. White or near-black, neutral greys, one solid round button: the mic, or
+Send once a follow-up is typed. No brand colour, because it floats over other
+people's apps. The mic turns red only while it listens.
+
+**Asking:** the answer grows below the bar, in place, and nothing else
+opens. The window is as tall as what it says, up to the size you gave it, and
+gets that size back with the search. Its top edge never moves.
+
+It shows your last question, what Eavesy did, its answer, and any card that
+waits for your click; "Whole conversation" in the footer opens the rest in the
+panel. Eavesy's mode, memory and rules can't be changed here. While you talk,
+your words show where the answer will. If the window is closed, or showing
+something else, by the time a spoken question is answered, the pill shows the
+answer; the two never show it at once.
+
+**Everything else** (Capture, Find, Prepare a request, Rework some text,
+What's new, Setup) is in the footer's More menu, so the bar stays a bar.
 
 Order: a recording in progress (Enter stops it), then Ask or save when the
 text reads as a question (ends in "?" or has four or more words), then the
 top hit, Eavesy actions, your captures, Ask or save otherwise, apps, files,
-the web.
+the web. Enter asks only when Ask Eavesy is the highlighted row: a word or
+two, or a pasted note, is never sent by Enter alone.
 
 Keys:
 
@@ -939,6 +959,8 @@ Keys:
 | Tab or ⇧Tab in actions, Esc | Back to the search box |
 | Esc | Clear the search, then close. A quick note closes at once and keeps its words for the next one |
 | ⌘, | Settings |
+| Enter, while asking | Send, or finish talking |
+| Esc, while asking | Throw away what you're saying, then clear what's typed, then close |
 
 Focus stays in the search box; results are a listbox it points to
 (`aria-activedescendant`), so result rows are never Tab stops.

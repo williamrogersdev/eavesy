@@ -108,6 +108,12 @@ export function sortVoices(voices: readonly AssistantVoice[], language: string):
   return [...voices].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
+/** What the search window shows of the conversation: your last message and everything Eavesy has done about it. */
+export function latestExchange(turns: AssistantThread['turns']): { asked: AssistantThread['turns'][number] | null; answer: AssistantThread['turns'] } {
+  const at = turns.map((turn) => turn.who).lastIndexOf('you');
+  return { asked: turns[at] ?? null, answer: turns.slice(at + 1) };
+}
+
 /** One line of the Activity list: what happened, by whom, and how it ended. */
 export function activityLine(entry: AssistantActivity): string {
   const decision = { ran: 'Ran', accepted: 'Accepted', declined: 'Declined', refused: 'Refused', card: 'Asked first' }[entry.decision] ?? entry.decision;

@@ -153,23 +153,30 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
         fail(app, session_id, reply);
         return;
     }
-    let shown = HudState {
-        phase: Phase::Done,
-        session_id: Some(session_id.to_string()),
-        mode: Some(MODE.to_string()),
-        started_at_ms: None,
-        message: Some(reply.clone()),
-        notice: None,
+    // With the conversation up in the search window, the answer and any card show there, so
+    // neither the pill nor the panel repeats them.
+    let in_search = crate::spotlight::shows_answers();
+    let shown = if in_search {
+        HudState { session_id: Some(session_id.to_string()), ..HudState::idle() }
+    } else {
+        HudState {
+            phase: Phase::Done,
+            session_id: Some(session_id.to_string()),
+            mode: Some(MODE.to_string()),
+            started_at_ms: None,
+            message: Some(reply.clone()),
+            notice: None,
+        }
     };
     let on_pill = hud::advance_from(app, session_id, &[Phase::Transcribing], shown);
     report("answered");
     // A card waiting for your click is in the panel; open it there (voice can open a
     // card, never press it).
-    if super::conversation_cards(app).iter().any(|id| !existing_cards.contains(id)) {
+    if !in_search && super::conversation_cards(app).iter().any(|id| !existing_cards.contains(id)) {
         crate::hotkeys::show_launcher_and_emit(app, Some(super::EVENT_SHOW));
     }
     let said = say(app, Some(turn), &reply).is_ok();
-    if on_pill {
+    if on_pill && !in_search {
         let app = app.clone();
         let session_id = session_id.to_string();
         std::thread::spawn(move || {
@@ -230,8 +237,16 @@ pub fn hud_assistant(app: AppHandle, window: WebviewWindow, action: String) -> R
 /// that's open, exactly as tapping the Talk to Eavesy shortcut does.
 #[tauri::command]
 pub fn assistant_talk(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    super::from_ui(&window)?;
+    super::from_conversation(&window)?;
     crate::dictate::toggle_talk(&app);
+    Ok(())
+}
+
+/// Opens the whole conversation in the panel, from the answer in the search window.
+#[tauri::command]
+pub fn assistant_open(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    super::from_conversation(&window)?;
+    crate::hotkeys::show_launcher_and_emit(&app, Some(super::EVENT_SHOW));
     Ok(())
 }
 
