@@ -16,11 +16,9 @@ final class AudioRecorder: NSObject, Recorder {
 
     private let writerQueue = DispatchQueue(label: "com.eavesy.swiftaudio.writer")
 
-    private var writer: AVAssetWriter?
-    private var audioInput: AVAssetWriterInput?
+    private var archive: AudioFile?
     private struct OpenSegment {
-        let writer: AVAssetWriter
-        let input: AVAssetWriterInput
+        let file: AudioFile
         let path: String
         var level = TrackLevel()
     }
@@ -118,11 +116,12 @@ final class AudioRecorder: NSObject, Recorder {
     private func setupWriter() {
         let url = URL(fileURLWithPath: outPath)
         try? FileManager.default.removeItem(at: url)
-        guard let pair = makeWriter(url: url) else {
+        archive = AudioFile(queue: writerQueue, make: { Self.makeWriter(url: url) }) { reason in
+            EventEmitter.warning("Audio is missing from the recording: \(reason)")
+        }
+        guard archive != nil else {
             fail("could not create an AAC/M4A AVAssetWriter for \(outPath)")
         }
-        writer = pair.0
-        audioInput = pair.1
         if let segmentDir {
             do {
                 try FileManager.default.createDirectory(
@@ -133,7 +132,7 @@ final class AudioRecorder: NSObject, Recorder {
         }
     }
 
-    private func makeWriter(url: URL) -> (AVAssetWriter, AVAssetWriterInput)? {
+    static func makeWriter(url: URL) -> (AVAssetWriter, AVAssetWriterInput)? {
         let encodings: [[String: Any]] = [
             [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -280,23 +279,16 @@ final class AudioRecorder: NSObject, Recorder {
         let rms = rmsLevel(sampleBuffer)
         writerQueue.async { [weak self] in
             guard let self, !self.finished else { return }
-            guard let writer = self.writer, let input = self.audioInput else { return }
+            guard let archive = self.archive else { return }
 
-            if writer.status == .unknown {
-                let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                writer.startWriting()
-                writer.startSession(atSourceTime: pts)
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            if !self.sessionStarted {
                 self.firstPTS = pts
                 self.sessionStarted = true
             }
-            guard writer.status == .writing else { return }
+            archive.append(sampleBuffer)
+            self.lastPTS = pts
 
-            if input.isReadyForMoreMediaData {
-                input.append(sampleBuffer)
-                self.lastPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-            }
-
-            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             if !self.captions.isEmpty {
                 let atMs = Int64(CMTimeGetSeconds(CMTimeSubtract(pts, self.firstPTS)) * 1000)
                 for (track, _, samples) in tracks {
@@ -306,11 +298,8 @@ final class AudioRecorder: NSObject, Recorder {
             self.ensureSegmentWriters(at: pts, tracks: tracks.map(\.0))
             if !self.segments.isEmpty {
                 for (track, buffer, samples) in tracks {
-                    guard var open = self.segments[track],
-                        open.writer.status == .writing,
-                        open.input.isReadyForMoreMediaData
-                    else { continue }
-                    open.input.append(buffer)
+                    guard var open = self.segments[track], !open.file.lost else { continue }
+                    open.file.append(buffer)
                     open.level.observe(samples)
                     self.segments[track] = open
                 }
@@ -343,13 +332,18 @@ final class AudioRecorder: NSObject, Recorder {
                 .appendingPathComponent(
                     String(format: "segment-%06d-%@.m4a", segmentIndex, track.rawValue)
                 ).path
-            guard let pair = makeWriter(url: URL(fileURLWithPath: path)) else {
+            let url = URL(fileURLWithPath: path)
+            guard let file = AudioFile(
+                queue: writerQueue, make: { Self.makeWriter(url: url) },
+                // A segment that is lost whole is also reported when it is closed.
+                onProblem: { reason in
+                    FileHandle.standardError.write(Data("segment audio missing: \(reason)\n".utf8))
+                })
+            else {
                 FileHandle.standardError.write(Data("could not create segment writer at \(path)\n".utf8))
                 continue
             }
-            pair.0.startWriting()
-            pair.0.startSession(atSourceTime: pts)
-            segments[track] = OpenSegment(writer: pair.0, input: pair.1, path: path)
+            segments[track] = OpenSegment(file: file, path: path)
         }
         segmentFirstPTS = pts
         segmentLastPTS = pts
@@ -378,15 +372,13 @@ final class AudioRecorder: NSObject, Recorder {
         let group = DispatchGroup()
         for (track, open) in closing {
             group.enter()
-            open.input.markAsFinished()
-            open.writer.finishWriting {
+            open.file.finish { complete, reason in
                 defer { group.leave() }
                 let path = open.path
                 let bytes = ((try? FileManager.default.attributesOfItem(atPath: path)[.size])
                     as? NSNumber)?.int64Value ?? 0
-                guard open.writer.status == .completed, bytes > 0 else {
-                    let message = open.writer.error?.localizedDescription ?? "segment finalization failed"
-                    EventEmitter.segmentError(message)
+                guard complete, bytes > 0 else {
+                    EventEmitter.segmentError(reason ?? "segment finalization failed")
                     return
                 }
                 EventEmitter.segment(
@@ -495,7 +487,7 @@ final class AudioRecorder: NSObject, Recorder {
             }
             self.finished = true
 
-            guard let writer = self.writer, self.sessionStarted, writer.status == .writing else {
+            guard let archive = self.archive, self.sessionStarted else {
                 completion(0)
                 return
             }
@@ -503,9 +495,12 @@ final class AudioRecorder: NSObject, Recorder {
             let duration = CMTimeGetSeconds(
                 CMTimeSubtract(self.lastPTS, self.firstPTS))
             self.rotateSegment {
-                self.audioInput?.markAsFinished()
-                writer.finishWriting {
-                    completion(max(duration, 0))
+                archive.finish { complete, reason in
+                    if !complete {
+                        FileHandle.standardError.write(Data(
+                            "audio file not finished: \(reason ?? "unknown error")\n".utf8))
+                    }
+                    completion(complete ? max(duration, 0) : 0)
                 }
             }
         }
