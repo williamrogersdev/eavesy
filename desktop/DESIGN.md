@@ -1004,7 +1004,7 @@ at the top.
 
 ## 7. Onboarding (in the panel)
 
-Three numbered steps. Setup gets a roomier panel (540×600, clamped to the
+Four numbered steps, three on a computer with no AI agents. Setup gets a roomier panel (540×600, clamped to the
 screen) and gives the person's own panel size back when it ends. The head is
 a 44px mascot with the step dots and the step's name; below it a title, one
 line of lead, and the step's content. The footer always has the one primary
@@ -1035,7 +1035,10 @@ lead say it once.
    System Settings moves the panel aside and drops it to the normal window
    level while Settings is open, so it never covers the switch being turned
    on. Continue needs the microphone.
-3. **You're ready**: how to Talk in one line, an optional practice field, and
+3. **Agents** (Mac only, and only when some are installed): the same rows as
+   Settings, Connections, with one button that sets them all up. The footer
+   says "Not now" until they're connected, then Continue.
+4. **You're ready**: how to Talk in one line, an optional practice field, and
    the Talk shortcut row (to fix a clash). [Start using Eavesy] is always
    enabled: trying it is never required.
 

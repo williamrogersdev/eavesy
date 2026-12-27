@@ -3,7 +3,8 @@
 import { AudioLines, Bot, Check, Mic, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Kbd, Mascot, type MascotState } from '@/components/launcher/ui';
-import { ackDictationText, onDictationText, setDictationInPanel, type AccountInfo, type Permissions, type PrivacyPane } from '@/lib/desktop/bridge';
+import { ackDictationText, configureAgents, getLocalMcpInfo, onDictationText, setDictationInPanel, type AccountInfo, type AgentDefault, type Permissions, type PrivacyPane } from '@/lib/desktop/bridge';
+import { AgentSetup, agentsToSetUp } from './agent-setup';
 import { isGranted, PermissionChecklist, setupPermissionsReady, usesFnKey, useOnGrant } from './permission-checklist';
 import { ShortcutRow, useShortcuts } from './shortcut-row';
 import type { SetupPermissionKind } from './use-setup-permissions';
@@ -11,14 +12,15 @@ import { useLiveLines } from './use-live-lines';
 
 /**
  * Sign in first: an account is what makes Eavesy useful (sync, summaries, agents), so it is the
- * way in, not an option at the end. Then access, then an optional try. Each step has one primary
- * button, always in the same place. The order is also the analytics order (`SETUP_STEPS` in
- * desktop/src-tauri/src/commands.rs).
+ * way in, not an option at the end. Then access, then the AI agents already on this Mac (skipped
+ * when there are none), then an optional try. Each step has one primary button, always in the same
+ * place. The order is also the analytics order (`SETUP_STEPS` in desktop/src-tauri/src/commands.rs).
  */
-export const STEPS = ['Sign in', 'Permissions', 'Try it'] as const;
+export const STEPS = ['Sign in', 'Permissions', 'Agents', 'Try it'] as const;
 const SIGN_IN = 0;
 const PERMISSIONS = 1;
-const TRY_IT = 2;
+const AGENTS = 2;
+const TRY_IT = 3;
 /** Where setup picks up when Eavesy reopens partway through, already signed in. */
 export const AFTER_SIGN_IN = PERMISSIONS;
 
@@ -73,6 +75,25 @@ export function SetupView({
   onFinish: () => void;
 }) {
   const setStep = onStep;
+  // Read as setup opens, so the step is there, or not, before anyone reaches it.
+  const [agents, setAgents] = useState<AgentDefault[]>([]);
+  const [agentAccess, setAgentAccess] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const info = await getLocalMcpInfo();
+      // Only the Mac app can give agents its tools.
+      if (!info?.workspaceCommand) return;
+      const found = await configureAgents('status', []);
+      if (!live) return;
+      setAgentAccess(info.workspaceEnabled === true);
+      setAgents(found);
+    })().catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const steps = STEPS.map((_, i) => i).filter((i) => i !== AGENTS || agents.length > 0 || step === AGENTS);
+  const at = steps.indexOf(step);
+  const onward = () => setStep(steps[at + 1] ?? step);
   const [cheer, setCheer] = useState(false);
   const [tried, setTried] = useState('');
   // Only a paste proves dictation reached the cursor; typing in the box doesn't count.
@@ -135,18 +156,19 @@ export function SetupView({
   if (fnOnAtStart === undefined && fnOn !== undefined) setFnOnAtStart(fnOn);
   const mustReopen = fnInUse && fnOnAtStart === false && permissions?.inputMonitoring === true;
 
+  const agentsReady = agentAccess && agents.some((agent) => agent.ready) && agentsToSetUp(agents).length === 0;
   const heard = pasted && tried.trim().length > 0;
   const mascot: MascotState = listening
     ? 'listening'
-    : cheer || heard || (step === SIGN_IN && paired)
+    : cheer || heard || (step === SIGN_IN && paired) || (step === AGENTS && agentsReady)
       ? 'happy'
       : connecting
         ? 'thinking'
         : 'idle';
 
-  const back = step > 0 ? <Button variant="ghost" size="md" onClick={() => setStep(step - 1)}>Back</Button> : <span />;
+  const back = step > 0 ? <Button variant="ghost" size="md" onClick={() => setStep(steps[at - 1] ?? step)}>Back</Button> : <span />;
   const next = (disabled = false, title?: string) => (
-    <Button variant="primary" size="md" disabled={disabled} title={title} onClick={() => setStep(step + 1)}>Continue</Button>
+    <Button variant="primary" size="md" disabled={disabled} title={title} onClick={onward}>Continue</Button>
   );
 
   let body: ReactNode;
@@ -222,10 +244,27 @@ export function SetupView({
       <>
         {back}
         {ready && !done
-          ? <Button variant="outline" size="md" title="You can allow the rest later, in Settings" onClick={() => setStep(step + 1)}>Skip the rest</Button>
+          ? <Button variant="outline" size="md" title="You can allow the rest later, in Settings" onClick={onward}>Skip the rest</Button>
           : mustReopen
-            ? <Button variant="outline" size="md" title="The fn key won’t work until Eavesy reopens" onClick={() => setStep(step + 1)}>Continue</Button>
+            ? <Button variant="outline" size="md" title="The fn key won’t work until Eavesy reopens" onClick={onward}>Continue</Button>
             : next(!ready, why)}
+      </>
+    );
+  } else if (step === AGENTS) {
+    body = (
+      <>
+        <h2 className="ev-onb-title">{agentsReady ? 'Your agents are connected' : 'Connect your agents'}</h2>
+        <p className="ev-onb-lead">They’re already on your Mac. Eavesy lets them do more for you, and they ask before they use one of your apps.</p>
+        <div className="ev-card">
+          <AgentSetup active allowed={agentAccess} onAllowed={setAgentAccess} onAgents={setAgents} />
+        </div>
+        <p className="ev-onb-note">You can change this at any time in Settings, under Connections.</p>
+      </>
+    );
+    footer = (
+      <>
+        {back}
+        {agentsReady ? next() : <Button variant="outline" size="md" onClick={onward}>Not now</Button>}
       </>
     );
   } else {
@@ -277,9 +316,9 @@ export function SetupView({
       <div className="ev-onb-scroll">
         <div className="ev-onb-head">
           <Mascot state={mascot} size={step === SIGN_IN ? 88 : 44} recording={listening} />
-          <div className="ev-steps" role="img" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
-            {STEPS.map((name, i) => (
-              <i key={name} data-state={i < step ? 'done' : i === step ? 'on' : undefined} />
+          <div className="ev-steps" role="img" aria-label={`Step ${at + 1} of ${steps.length}: ${STEPS[step]}`}>
+            {steps.map((i) => (
+              <i key={STEPS[i]} data-state={i < step ? 'done' : i === step ? 'on' : undefined} />
             ))}
             <span>{STEPS[step]}</span>
           </div>

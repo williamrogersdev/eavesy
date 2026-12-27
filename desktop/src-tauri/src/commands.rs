@@ -677,7 +677,7 @@ pub fn complete_setup(app: AppHandle) -> Result<(), String> {
 }
 
 /// Setup's steps, in the launcher's order.
-const SETUP_STEPS: [&str; 3] = ["sign_in", "permissions", "try_it"];
+const SETUP_STEPS: [&str; 4] = ["sign_in", "permissions", "agents", "try_it"];
 
 /// The launcher showed a setup step. The last one an install reports is where
 /// it stopped, which `app_launched` alone (`setup_completed: false`) can't say.
@@ -693,8 +693,9 @@ pub fn setup_step_shown(app: AppHandle, step: u8) -> Result<(), String> {
         serde_json::json!({
             "step": step,
             "step_name": name,
-            // `step` numbers changed meaning when sign-in moved first: compare by name, or by this.
-            "step_order": 2,
+            // `step` numbers changed meaning when sign-in moved first (2) and when agents came in (3):
+            // compare by name, or by this.
+            "step_order": 3,
             "from_step_name": from_name,
             "went_back": from_name.is_some() && from > step,
             "paired": settings::device_token(&app).is_some(),
@@ -1377,8 +1378,8 @@ mod tests {
     #[test]
     fn setup_steps_are_named_in_the_launchers_order() {
         // The launcher's setupStep numbering (STEPS in setup-view.tsx) must match.
-        let names: Vec<_> = (0..4).map(setup_step_name).collect();
-        assert_eq!(names, [Some("sign_in"), Some("permissions"), Some("try_it"), None]);
+        let names: Vec<_> = (0..5).map(setup_step_name).collect();
+        assert_eq!(names, [Some("sign_in"), Some("permissions"), Some("agents"), Some("try_it"), None]);
     }
 
     #[test]
