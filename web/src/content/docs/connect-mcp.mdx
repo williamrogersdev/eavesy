@@ -89,8 +89,26 @@ changes to your library and send text to your devices.
 An app that asks for the `mac` scope shows one more choice, **Let it reach your
 Mac**. It is off unless you tick it, and does nothing until you also turn on
 **Settings → AI and agents → Agent sessions → Cloud access** in the Mac app.
-Today such an app can only check whether your Mac is awake. An app you
-connected before this existed has to be disconnected and connected again.
+An app you connected before this existed has to be disconnected and connected
+again.
+
+Such an app can check whether your Mac is awake, and ask to use one of the
+apps on it, such as Linear or Notes, signed in as you are:
+
+- A card on your Mac names the app that asks, the Mac app it wants and what
+  for. Nothing happens until you choose **Yes, for this task** or **Only let it
+  look**, so you have to be at the Mac.
+- It asks again, every time, before anything that sends, saves or deletes, and
+  before it takes a picture of a window. A cloud agent never gets a yes for the
+  rest of a task, which an agent running on your Mac can.
+- Shells, code editors, password managers, System Settings and agent apps are
+  never available.
+- The task ends when you press **Stop**, when the agent is done or goes quiet for
+  15 minutes, when you turn off cloud access, and when you revoke the app.
+
+What the agent reads in the window passes through Eavesy's servers to reach it.
+Eavesy deletes it from its database once it is delivered, or within about an hour if
+it never is.
 
 Every approved app is listed in **Settings → AI apps and API keys** on the web
 and in **Settings → AI and agents → Connections** in the Mac app, where you can revoke it. Revoking cuts it off at once. An app you haven't used for
@@ -144,6 +162,10 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `send_to_human` | Show a message on your Mac and read a one-sentence version aloud. Needs *Claude chat and ChatGPT* turned on in the Mac app. |
 | `ask_human` | Ask you a question on your Mac and wait (2 minutes by default) for the answer you type. Returns `mac_offline` at once when no Mac is listening. |
 | `mac_check` | Check whether your Mac is awake and lets cloud agents reach it. It sees and changes nothing there. Needs [Mac access](#let-an-app-reach-your-mac). |
+| `mac_propose` | Ask to use one app on your Mac for one task. You answer on the Mac. Needs [Mac access](#let-an-app-reach-your-mac), like the rest of the `mac_` tools. |
+| `mac_status`, `mac_wait`, `mac_look`, `mac_scroll`, `mac_picture` | Follow the task, and read the app's window once you said yes. A picture needs its own yes. |
+| `mac_act`, `mac_click`, `mac_key` | Press, fill, click or press a key in the app. You're asked before anything that sends, saves or deletes. |
+| `mac_stop` | Give the app back. |
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |

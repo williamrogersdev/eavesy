@@ -126,7 +126,7 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     unauthenticated: SIGNED_IN,
     scopedToCaller: 'Paired devices only; turns cloud access on or off for the calling device and hands it only its own user’s requests (mac-requests tests cover other users and other Macs)',
   }])),
-  '/api/agents/mac/$id': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Paired devices only; finishes a request only when it belongs to the caller’s user and was taken by the calling device' } },
+  '/api/agents/mac/$id': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Paired devices only; finishes a request only when it belongs to the caller’s user and was taken by the calling device (mac-requests tests)' } },
   '/api/translation': { POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Translates only the caller-submitted text or bounded audio, using the authenticated browser or paired-device quota; reads and stores no recording data' } },
   '/api/dictionary': Object.fromEntries(['GET', 'POST', 'PUT', 'DELETE'].map(method => [method, {
     unauthenticated: SIGNED_IN,

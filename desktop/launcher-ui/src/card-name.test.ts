@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nameOf, repeatsCard, titleOf } from './card-name';
+import { laterMoves, nameOf, repeatsCard, titleOf } from './card-name';
 
 const session = (id: number, name: string, agent: string | null, cwd: string | null = null) => ({ id, name, origin: { agent, cwd } });
 
@@ -63,4 +63,13 @@ test('writes out a spoken line only when it says more than the card', () => {
   expect(repeatsCard('eavesy: Ship it? 2 questions, on the card. Friday is a holiday.', two, false)).toBe(false);
   // What Eavesy would answer is more than the choices.
   expect(repeatsCard("eavesy: Ship it? Yes, or No. I'd say: Yes. Send that?", { ...question, suggestion: 'Yes.' }, false)).toBe(false);
+});
+
+test('offers Later only when it would show another session', () => {
+  const approval = { kind: 'approval' }, question = { kind: 'question' }, finished = { kind: 'finished' };
+  expect(laterMoves([])).toBe(false);
+  expect(laterMoves([question])).toBe(false);
+  expect(laterMoves([approval, question])).toBe(false);
+  expect(laterMoves([approval, question, approval])).toBe(true);
+  expect(laterMoves([finished, finished])).toBe(false);
 });

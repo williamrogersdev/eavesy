@@ -1079,7 +1079,7 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   onCheckedChange={toggleCloudAccess}
                   disabled={!settings || !account || cloudBusy}
                   label="Let cloud agents reach this Mac"
-                  hint={account ? 'A Claude project you’ve connected can check that this Mac is awake. It can’t see or use anything here.' : 'Sign in first: requests come through your Eavesy account.'}
+                  hint={account ? 'A Claude project you’ve connected can check that this Mac is awake and ask to use your apps. You say yes here for each task.' : 'Sign in first: requests come through your Eavesy account.'}
                 />
                 {cloudNote && <p role="status" className="ev-set-hint mt-2">{cloudNote}</p>}
               </Section>}

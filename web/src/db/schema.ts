@@ -834,11 +834,32 @@ export const macLinks = sqliteTable(
       .notNull()
       .references(() => users.id),
     seenAt: integer('seen_at').notNull(),
+    /** Its Eavesy is new enough to let cloud agents ask for its apps. */
+    apps: integer('apps', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [index('mac_links_user_idx').on(t.userId, t.seenAt)],
 );
 
-/** What a cloud agent asked one of the user's Macs to do. One Mac takes it, once. */
+/** What the Mac link carries: a check that a Mac answers, and the app tools of the same names. */
+export const MAC_OPERATIONS = [
+  'check',
+  'mac_propose',
+  'mac_status',
+  'mac_wait',
+  'mac_look',
+  'mac_scroll',
+  'mac_act',
+  'mac_picture',
+  'mac_click',
+  'mac_key',
+  'mac_stop',
+] as const;
+
+/**
+ * What a cloud agent asked one of the user's Macs to do. One Mac takes it, once.
+ * A `mac_propose` row stays on as the app task it started, and says which
+ * connection and which Mac it belongs to.
+ */
 export const macRequests = sqliteTable(
   'mac_requests',
   {
@@ -850,10 +871,13 @@ export const macRequests = sqliteTable(
     mcpTokenId: text('mcp_token_id').notNull(),
     /** The connection's name when it asked ("Claude"). */
     source: text('source').notNull(),
-    operation: text('operation', { enum: ['check'] }).notNull(),
+    operation: text('operation', { enum: MAC_OPERATIONS }).notNull(),
     status: text('status', { enum: ['pending', 'taken', 'done', 'failed'] }).notNull(),
-    /** The Mac that took it. */
+    /** The Mac that took it, or the only one that may. */
     deviceId: text('device_id'),
+    /** What the agent passed, and what the Mac answered: both gone once the answer is read. */
+    argsJson: text('args_json'),
+    resultJson: text('result_json'),
     createdAt: integer('created_at').notNull(),
     expiresAt: integer('expires_at').notNull(),
   },

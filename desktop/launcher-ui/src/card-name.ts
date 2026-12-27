@@ -48,3 +48,12 @@ export function repeatsCard(line: string, item: { name: string; summary: string 
   if (questions.length) return rest === `${(questions[0].options ?? []).map((option) => option.label).join(', or ')}.`;
   return replies && !!item.suggestion && rest === `I'd say: ${plain(item.suggestion)}. Send that?`;
 }
+
+/**
+ * Whether Later would show another session. It moves the first one behind the
+ * others of its kind, so alone it would do nothing you can see.
+ */
+export function laterMoves(items: { kind: string }[]): boolean {
+  const [head, ...others] = items;
+  return !!head && head.kind !== 'finished' && others.some((item) => item.kind === head.kind);
+}

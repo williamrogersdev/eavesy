@@ -13,6 +13,9 @@ use uuid::Uuid;
 type Replies = HashMap<Uuid, oneshot::Sender<Value>>;
 static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 
+/// How the answer starts when Do didn't confirm a request in time.
+const UNCERTAIN: &str = "Submission uncertain";
+
 /// The keys `mac_key` takes, as MacKey in MacScreen.swift spells them.
 pub const KEYS: [&str; 9] = ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"];
 
@@ -29,8 +32,8 @@ pub fn tool_result(mut result: Value) -> Value {
     json!({"content": blocks, "structuredContent": result})
 }
 
-/// `agent` is who's asking, worked out from its process. Nothing in `args` can
-/// set it.
+/// `agent` is who's asking, worked out from its process or its connection.
+/// Nothing in `args` can set it.
 fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&Caller>) -> Result<String, String> {
     let mut message = json!({"request":request_id,"operation":name});
     match name {
@@ -50,6 +53,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
             if let Some(agent) = agent {
                 message["agent"] = json!(agent.name);
                 if let Some(folder) = &agent.folder { message["folder"] = json!(folder); }
+                if agent.cloud { message["cloud"] = json!(true); }
             }
         }
         "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" => {
@@ -127,20 +131,29 @@ pub fn only_reads(name: &str) -> bool {
 }
 
 pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
-    dispatch(app, name, args, false, None).await
+    dispatch(app, name, args, Uuid::new_v4(), false, None).await
+}
+
+/// One of the app tools, for an agent in the cloud. `id` becomes the job's.
+pub async fn cloud(app: &AppHandle, name: &str, args: &Value, id: Uuid, source: String) -> Result<Value, String> {
+    let agent = Caller { name: source, folder: None, cloud: true };
+    match dispatch(app, name, args, id, false, Some(agent)).await {
+        // Its card may be up all the same, so the agent gets the job to ask about.
+        Err(error) if error.starts_with(UNCERTAIN) => Ok(json!({"job": id, "state": "uncertain", "next": "Do not ask again. Use mac_status."})),
+        result => result,
+    }
 }
 
 /// The same, for a program on this Mac whose process Eavesy could look up.
 pub async fn browser_for(app: &AppHandle, name: &str, args: &Value, agent: Option<Caller>) -> Result<Value, String> {
-    dispatch(app, name, args, false, agent).await
+    dispatch(app, name, args, Uuid::new_v4(), false, agent).await
 }
 
 pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> Result<Value, String> {
-    dispatch(app, name, args, true, None).await
+    dispatch(app, name, args, Uuid::new_v4(), true, None).await
 }
 
-async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool, agent: Option<Caller>) -> Result<Value, String> {
-    let id = Uuid::new_v4();
+async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant: bool, agent: Option<Caller>) -> Result<Value, String> {
     let line = request(name, args, id, assistant, agent.as_ref())?;
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
@@ -168,7 +181,7 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, assistant: bool, ag
             "browser_status"
         };
         if name.ends_with("_propose") {
-            format!("Submission uncertain. Do not resubmit. Check {status} for job {id} and inspect Do.")
+            format!("{UNCERTAIN}. Do not resubmit. Check {status} for job {id} and inspect Do.")
         } else if !only_reads(name) {
             format!("Action uncertain. Do not repeat it. Check {status} for the original job and inspect Do.")
         } else {
@@ -240,12 +253,13 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
-                let actor = if event.starts_with("agent.") {
-                    "Local agent"
+                let (actor, event) = if let Some(event) = event.strip_prefix("agent.") {
+                    ("Local agent", event)
+                } else if let Some(event) = event.strip_prefix("cloud.") {
+                    ("Cloud agent", event)
                 } else {
-                    "You"
+                    ("You", event.as_str())
                 };
-                let event = event.strip_prefix("agent.").unwrap_or(&event);
                 if let Ok(reply) = serde_json::from_str::<Value>(event) {
                     if let Some(id) = reply["request"]
                         .as_str()
@@ -344,12 +358,16 @@ mod tests {
         }
         assert!(request("mac_wait", &json!({"job":id}), id, false, None).is_err());
         // Who's asking comes from its process, never from what it sends.
-        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work"});
+        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true});
         let sent = |agent: Option<&Caller>| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
         assert!(sent(None).get("agent").is_none());
         assert!(sent(None).get("folder").is_none());
-        let codex = Caller { name: "Codex".into(), folder: Some("eavesy".into()) };
+        assert!(sent(None).get("cloud").is_none());
+        let codex = Caller { name: "Codex".into(), folder: Some("eavesy".into()), cloud: false };
         let codex = sent(Some(&codex));
+        assert!(codex.get("cloud").is_none());
+        let claude = Caller { name: "Claude".into(), folder: None, cloud: true };
+        assert_eq!(sent(Some(&claude))["cloud"], json!(true));
         assert_eq!((&codex["agent"], &codex["folder"]), (&json!("Codex"), &json!("eavesy")));
         let look = json!({"job":id,"part":2,"find":" Invoices ","menus":false,"access":"use"});
         let message: Value = serde_json::from_str(&request("mac_look", &look, id, false, None).unwrap()).unwrap();

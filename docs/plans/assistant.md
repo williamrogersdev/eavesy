@@ -612,8 +612,10 @@ in front of you, under one set of rules.
 
   *Changed 2026-12-26:* William decided that Claude projects may ask to use
   the signed-in Mac apps, with a yes on the Mac for every task and never a
-  standing one. Secrets and process control stay barred. The link itself is
-  built (`mac_check`); app tasks over it are not yet.
+  standing one. Secrets and process control stay barred. Built: a cloud agent
+  uses the same app tools and cards as a local one, without the "don't ask
+  again in this task" answer (`MacTask.cloud`). Eavesy's own browser isn't
+  offered to it: `cloud_browser_propose` does that job.
 
 - **N5. One queue.** Agent requests join the attention queue (A3) like
   everything else, so you see them in the pill and the thread, in order.
