@@ -5,7 +5,7 @@ import { errMsg } from '@/lib/desktop/errors';
 import { RequestCard, type Request } from './agent-request';
 import { Field, Row, Rows, useArmed } from './bar';
 import { giveKeysBack, leftWindow } from './card-keys';
-import { nameOf, repeatsCard, titleOf } from './card-name';
+import { laterMoves, nameOf, repeatsCard, titleOf } from './card-name';
 import { invoke, useEvent } from './marking';
 import './styles.css';
 
@@ -261,7 +261,7 @@ function Agents() {
       </div>
       {more && (
         <div className="ag-more">
-          {head.kind !== 'finished' && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}>Later</button>}
+          {laterMoves(items) && <button type="button" className="ag-btn" onClick={() => void invoke('agents_later', { id: head.id })}>Later</button>}
           <button type="button" className="ag-btn" onClick={() => void invoke('agents_repeat')}>Say it again</button>
           {app && <button type="button" className="ag-btn" onClick={go}>{request ? 'Answer in' : 'Go to'} {app}</button>}
         </div>

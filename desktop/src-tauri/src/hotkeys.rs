@@ -1446,7 +1446,18 @@ pub fn watch_apps(app: &AppHandle) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let _ = PROFILE_REFRESH.set(tx.clone());
     let _ = tx.try_send(());
-    let block = block2::RcBlock::new(move |_: *mut objc2::runtime::AnyObject| { let _ = tx.try_send(()); });
+    crate::app_menu::note_activated(std::ptr::null_mut());
+    let block = block2::RcBlock::new(move |notification: *mut objc2::runtime::AnyObject| {
+        let notification = notification as id;
+        unsafe {
+            let info: id = msg_send![notification, userInfo];
+            let key = NSString::alloc(nil).init_str("NSWorkspaceApplicationKey");
+            let application: id = msg_send![info, objectForKey: key];
+            let _: () = msg_send![key, release];
+            if application != nil { crate::app_menu::note_activated(application.cast()); }
+        }
+        let _ = tx.try_send(());
+    });
     unsafe {
         let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
         let center: id = msg_send![workspace, notificationCenter];

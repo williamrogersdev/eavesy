@@ -286,6 +286,48 @@ fn make_sure(app: &AppHandle, pid: i32) {
     });
 }
 
+/// Looks for longer than [`RETURN_CHECKS_MS`]: macOS can finish bringing an app it's starting
+/// forward well after the app itself is ready.
+#[cfg(target_os = "macos")]
+const IDLE_CHECKS_MS: [u64; 4] = [150, 250, 500, 700];
+
+/// Goes back to the app that was in front before Eavesy, if Eavesy is left in front with nothing
+/// to type in but the pill: it just started, or its last window closed. Does nothing once
+/// Eavesy is asked for again.
+#[cfg(target_os = "macos")]
+pub fn go_back_when_idle(app: &AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let asked = ACTIVATIONS.load(SeqCst);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for wait in IDLE_CHECKS_MS {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let (done, answer) = std::sync::mpsc::channel();
+            let main = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let wanted = ACTIVATIONS.load(SeqCst) != asked;
+                if !wanted && imp::is_active() && nothing_open(&main) {
+                    crate::key_window::hand_back();
+                    imp::go_back();
+                }
+                let _ = done.send(wanted);
+            });
+            if answer.recv().unwrap_or(true) {
+                return;
+            }
+        }
+    });
+}
+
+/// Whether the pill is all there is of Eavesy on screen, so far as the keyboard goes.
+#[cfg(target_os = "macos")]
+fn nothing_open(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    let pill = app.get_webview_window("hud").and_then(|window| window.ns_window().ok());
+    let pill_has_keys = pill.is_some() && imp::key_window() == pill;
+    !crate::panel::is_visible(app) && (pill_has_keys || !holds_keyboard(app))
+}
+
 /// Whether one of Eavesy's windows or dialogs has the keyboard. The reply card can still be named
 /// as the one that does after you're done typing in it, when it takes no keys.
 #[cfg(target_os = "macos")]
@@ -304,6 +346,13 @@ fn holds_keyboard(_app: &AppHandle) -> bool {
 /// The app in front right now (pid and name), unless it is Eavesy.
 pub fn frontmost() -> Option<(i32, Option<String>)> {
     imp::frontmost()
+}
+
+/// Notes the app that just came forward, so Eavesy can hand focus back to it later. Null means
+/// the app in front now.
+#[cfg(target_os = "macos")]
+pub fn note_activated(application: *mut std::ffi::c_void) {
+    imp::note_activated(application);
 }
 
 /// The bundle id of the app in front, Eavesy included.
@@ -330,16 +379,50 @@ mod imp {
     };
 
     static PREVIOUS: AtomicI32 = AtomicI32::new(0);
+    /// The last app other than Eavesy to come forward, kept by [`note_activated`].
+    static LAST_OTHER: AtomicI32 = AtomicI32::new(0);
     const ACTIVATE_IGNORING_OTHER_APPS: usize = 1 << 1;
 
     fn own_pid() -> i32 {
         std::process::id() as i32
     }
 
+    /// A click on one of Eavesy's own panels can make it the active app before this runs, so then
+    /// it's the app that was in front before Eavesy.
     pub fn remember_frontmost() {
-        if let Some((pid, name)) = frontmost() {
+        if let Some((pid, name)) = frontmost().or_else(last_other) {
             PREVIOUS.store(pid, Ordering::SeqCst);
             crate::front_window::capture(pid, name);
+        }
+    }
+
+    /// An app came forward: `application` is its NSRunningApplication, or null for the app in
+    /// front now.
+    pub fn note_activated(application: *mut std::ffi::c_void) {
+        let application: id = application.cast();
+        let pid = if application == nil {
+            frontmost().map_or(0, |(pid, _)| pid)
+        } else {
+            unsafe { msg_send![application, processIdentifier] }
+        };
+        if pid > 0 && pid != own_pid() {
+            LAST_OTHER.store(pid, Ordering::SeqCst);
+        }
+    }
+
+    /// The app that was in front before Eavesy, if it's still running.
+    fn last_other() -> Option<(i32, Option<String>)> {
+        let pid = LAST_OTHER.load(Ordering::SeqCst);
+        if pid <= 0 {
+            return None;
+        }
+        unsafe {
+            let app: id = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if app == nil {
+                return None;
+            }
+            let name: id = msg_send![app, localizedName];
+            Some((pid, ns_string(name)))
         }
     }
 
@@ -415,6 +498,13 @@ mod imp {
         }
         bring_forward(pid);
         Some(pid)
+    }
+
+    /// Brings back the app that was in front before Eavesy.
+    pub fn go_back() {
+        if let Some((pid, _)) = last_other() {
+            bring_forward(pid);
+        }
     }
 
     pub fn bring_forward(pid: i32) {

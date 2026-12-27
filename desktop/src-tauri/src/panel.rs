@@ -462,11 +462,9 @@ mod imp {
         crate::hud::collapse_from_panel_on_main(app);
         // Asked first: once this window is gone, macOS may pick any other.
         let stays = crate::came_from::keeps_keyboard(app, "main");
-        panel.order_out(None);
         // The clipboard panel taking the keyboard closes this one: it keeps the focus.
-        if !stays && !crate::clipboard::is_visible(app) {
-            crate::app_menu::return_focus(app);
-        }
+        let returns = !stays && !crate::clipboard::is_visible(app);
+        crate::came_from::close(app, returns, |_| panel.order_out(None));
         Ok(())
     }
 
