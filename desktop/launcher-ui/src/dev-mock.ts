@@ -2,9 +2,10 @@ import { version } from '../../src-tauri/tauri.conf.json';
 // Dev-only stand-in for the Tauri bridge, so the capture panel can be looked
 // at in a plain browser: `vite dev` → /?mock (add &empty for the empty state,
 // &live for a recording in progress, &setup for first-run onboarding with
-// nothing allowed yet, &noagents for a Mac without AI agents, &perms-missing for Screen Recording off, &fn=ready for
+// nothing allowed yet, &perms-missing for Screen Recording off, &fn=ready for
 // a Mac where fn is fully set up). Settings is its own page: /settings.html?mock
 // (&noclaude for a Mac without Claude Code, &mcpserver for one with the bare server).
+// Either takes &agents=none|connected|problem|unread|slow-none|no-switch for the AI agents on the Mac.
 // Never active in a production build.
 
 type Handler = (e: { payload: unknown }) => void;
@@ -409,19 +410,22 @@ function mockAgentSetup(): Record<string, (args: Record<string, unknown>) => Pro
     running: true, address: '127.0.0.1:47631', url: 'http://127.0.0.1:47631/mock', token: 'mock',
     workspaceCommand: '/Applications/Eavesy.app/Contents/MacOS/eavesy', workspaceEnabled: false,
   };
-  const agents = new URLSearchParams(location.search).has('noagents') ? [] : [
-    { id: 'codex', configured: false, ready: false, problem: null },
+  const mode = new URLSearchParams(location.search).get('agents');
+  const agents = mode?.endsWith('none') ? [] : [
+    { id: 'codex', configured: false, ready: false, problem: mode === 'problem' ? 'Its settings file can’t be read' : null },
     { id: 'claude', configured: true, ready: true, problem: null },
     { id: 'claude-app', configured: false, ready: false, problem: null },
   ];
+  if (mode === 'connected') for (const agent of agents) agent.configured = agent.ready = true;
   return {
     get_local_mcp_info: () => Promise.resolve({ ...info }),
-    set_workspace_stdio: ({ enabled }) => { info.workspaceEnabled = enabled === true; return Promise.resolve(null); },
+    set_workspace_stdio: ({ enabled }) => { if (mode === 'no-switch') return Promise.reject(new Error('no switch')); info.workspaceEnabled = enabled === true; return Promise.resolve(null); },
     agent_defaults: ({ action, clients }) => {
+      if (mode === 'unread') return Promise.reject(new Error('unread'));
       for (const agent of agents) {
         if (action !== 'status' && (clients as string[]).includes(agent.id)) agent.configured = agent.ready = action === 'enable';
       }
-      return Promise.resolve(agents.map((agent) => ({ ...agent })));
+      return later(mode === 'slow-none' ? 3000 : 0, agents.map((agent) => ({ ...agent })));
     },
   };
 }
