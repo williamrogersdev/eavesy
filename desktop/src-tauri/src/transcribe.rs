@@ -1122,12 +1122,14 @@ mod tests {
                 .mount(&server),
         );
         let credential = credential(&server);
+        // Only the slow reply may run out of time: a busy machine can need 100 ms for the others.
+        let plenty = std::time::Duration::from_secs(10);
         let short = std::time::Duration::from_millis(100);
-        assert!(polish_with(&credential, "words", None, short)
+        assert!(polish_with(&credential, "words", None, plenty)
             .unwrap_err()
             .contains("429"));
         assert_eq!(
-            polish_with(&credential, "words", None, short),
+            polish_with(&credential, "words", None, plenty),
             Err("empty polish".to_string())
         );
         assert!(polish_with(&credential, "words", None, short).is_err());
