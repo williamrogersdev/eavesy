@@ -263,6 +263,28 @@ test('a pick the filter hides is let go, and the line never offers to open nothi
   await expect(status).toContainText('to pick one');
 });
 
+for (const [state, query, extra] of [
+  ['signed in', '', []],
+  ['signed out', 'signedout', ['Sign in']],
+  ['with an update', 'update', ['Update']],
+  ['signed out with an update', 'signedout&update', ['Update', 'Sign in']],
+] as const) {
+  test(`the title bar’s buttons stay clear of the tabs ${state}`, async ({ page }) => {
+    await page.goto(`/?mock&${query}`);
+    const end = page.locator('.ev-tb-end');
+    await expect(end.getByRole('button')).toHaveCount(extra.length + 2);
+    let edge = (await page.getByRole('group', { name: 'Panel view' }).boundingBox())!;
+    for (const name of ['Agent sessions', ...extra, 'Settings and account']) {
+      const button = end.getByRole('button', { name });
+      const box = (await button.boundingBox())!;
+      expect(box.x, name).toBeGreaterThanOrEqual(edge.x + edge.width);
+      expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth), `${name}, whole label`).toBe(true);
+      edge = box;
+    }
+    expect(edge.x + edge.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  });
+}
+
 test('the panel opens with several captures in view', async ({ page }, info) => {
   test.skip(info.project.name !== 'opening size', 'only at the size it opens at');
   // Midday: just after midnight, a heading for yesterday comes between these captures.

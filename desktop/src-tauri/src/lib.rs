@@ -552,7 +552,8 @@ pub fn run() {
                 }),
             );
 
-            if !settings.setup_completed && settings::device_token(&handle).is_none() {
+            // Signed in or not: some permissions restart Eavesy partway through setup.
+            if !settings.setup_completed {
                 hotkeys::show_launcher(&handle);
             }
 

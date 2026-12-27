@@ -270,6 +270,11 @@ async fn install(app: AppHandle) -> Result<(), InstallError> {
         record(&app, UpdateState::Installed { version });
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || crate::app_menu::step_back(&handle)).await;
+    }
     app.restart();
 }
 
