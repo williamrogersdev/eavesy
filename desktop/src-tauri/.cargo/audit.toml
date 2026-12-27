@@ -3,6 +3,7 @@
 # Ignores apply on every target, so re-check each one after a Cargo.lock change:
 #   cargo tree -e normal,build --target aarch64-apple-darwin -i zip
 #   cargo tree -e normal,build --target aarch64-apple-darwin -i quick-xml@0.39.4
+#   cargo tree -e normal,build --target aarch64-apple-darwin -i zbus@5.17.0
 # Each must print only "warning: nothing to print." (also for x86_64-apple-darwin).
 [advisories]
 ignore = [
@@ -21,6 +22,12 @@ ignore = [
   "RUSTSEC-2026-0429",
   "RUSTSEC-2026-0545",
   "RUSTSEC-2026-0548",
+  # zbus talks to D-Bus, so only the Linux app has it. There, another program on
+  # the same computer can cut Eavesy off from D-Bus: its notifications, keyring
+  # and one-copy check stop until it restarts. zbus 6 is on the fixed release.
+  # tauri-plugin-notification and tauri-plugin-single-instance still need zbus 5,
+  # which has no fix. Remove this once both move to zbus 6. Checked 2026-12-27.
+  "RUSTSEC-2026-0724",
 ]
 # Unmaintained, unsound and yanked notices are reported but don't fail the build.
 informational_warnings = ["unmaintained", "unsound", "yanked"]
