@@ -22,6 +22,7 @@ pub const RECORD: &str = "app_record";
 pub const LIBRARY: &str = "app_library";
 pub const NOTES: &str = "app_notes";
 const WINDOW_LIBRARY: &str = "app_window_library";
+const CLOSE_WINDOW: &str = "app_close_window";
 pub const OPEN_WEB_APP: &str = "app_open_web_app";
 pub const SHOW_CONTROL: &str = "app_show_control";
 pub const HIDE_CONTROL: &str = "app_hide_control";
@@ -107,6 +108,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Window",
         true,
         &[
+            &MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, Some("CmdOrCtrl+W"))?,
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, Some("Zoom"))?,
             &separator()?,
@@ -167,6 +169,7 @@ pub fn handle(app: &AppHandle, id: &str) -> bool {
             let _ = crate::settings_window::show_section(app, "dictionary");
         }
         RECORD => crate::hotkeys::trigger_dictation(app),
+        CLOSE_WINDOW => close_window(app),
         LIBRARY | WINDOW_LIBRARY => crate::commands::show_library(app, "all"),
         NOTES => crate::commands::show_library(app, "notes"),
         OPEN_WEB_APP => {
@@ -182,6 +185,18 @@ pub fn handle(app: &AppHandle, id: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Closes the window you're in. The system's own Close item can't: the library has no close
+/// button of its own, so macOS only beeps.
+fn close_window(app: &AppHandle) {
+    use tauri::Manager;
+    let focused = |label: &str| app.get_webview_window(label).filter(|window| window.is_focused().unwrap_or(false));
+    if let Some(settings) = focused("settings") {
+        let _ = settings.close();
+    } else if focused("main").is_some() {
+        let _ = crate::panel::hide(app);
+    }
 }
 
 // Shell::open is deprecated in favour of tauri-plugin-opener; migrating adds a plugin and capability change, so it is left for a separate change.
@@ -317,6 +332,27 @@ pub fn go_back_when_idle(app: &AppHandle) {
             }
         }
     });
+}
+
+/// Brings back the app you were in before Eavesy restarts to finish an update. Restarted from in
+/// front, it can't tell which app that was. Not for the main thread.
+#[cfg(target_os = "macos")]
+pub fn step_back(app: &AppHandle) {
+    let (done, answer) = std::sync::mpsc::channel();
+    let main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if crate::panel::is_visible(&main) {
+            let _ = crate::panel::hide(&main);
+        }
+        if imp::is_active() {
+            crate::key_window::hand_back();
+            imp::go_back();
+        }
+        let _ = done.send(());
+    });
+    let _ = answer.recv_timeout(std::time::Duration::from_secs(1));
+    // Long enough for macOS to bring it forward.
+    std::thread::sleep(std::time::Duration::from_millis(250));
 }
 
 /// Whether the pill is all there is of Eavesy on screen, so far as the keyboard goes.

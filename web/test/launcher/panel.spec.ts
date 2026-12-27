@@ -263,6 +263,21 @@ test('a pick the filter hides is let go, and the line never offers to open nothi
   await expect(status).toContainText('to pick one');
 });
 
+test('Update and Sign in together stay clear of the tabs', async ({ page }) => {
+  await page.goto('/?mock&signedout&update');
+  const update = page.getByRole('button', { name: 'Update' });
+  await expect(update).toBeVisible();
+  const signIn = page.locator('.ev-tb-end').getByRole('button', { name: 'Sign in' });
+  let edge = (await page.getByRole('group', { name: 'Panel view' }).boundingBox())!;
+  for (const next of [page.getByRole('button', { name: 'Agent sessions' }), update, signIn, page.getByRole('button', { name: 'Settings and account' })]) {
+    const box = (await next.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(edge.x + edge.width);
+    expect(await next.evaluate((node) => node.scrollWidth <= node.clientWidth), 'whole label').toBe(true);
+    edge = box;
+  }
+  expect(edge.x + edge.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test('the panel opens with several captures in view', async ({ page }, info) => {
   test.skip(info.project.name !== 'opening size', 'only at the size it opens at');
   // Midday: just after midnight, a heading for yesterday comes between these captures.

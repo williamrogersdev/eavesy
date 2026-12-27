@@ -16,6 +16,15 @@ pub fn open_existing_installation() -> Result<bool, String> {
         return Ok(false);
     }
     let Ok(exe) = std::env::current_exe() else { return Ok(false) };
+    let translocated = is_translocated(&exe);
+    // Judged by where it really is. Taken for a second copy, the installed app would open itself
+    // again and again. When macOS won't say, running from here beats that.
+    let exe = if translocated {
+        let Some(bundle) = original_bundle(&exe) else { return Ok(false) };
+        bundle.join("Contents/MacOS/eavesy")
+    } else {
+        exe
+    };
     let mut directories = vec![PathBuf::from(APPLICATIONS)];
     if let Some(home) = dirs::home_dir() {
         directories.push(home.join("Applications"));
@@ -37,6 +46,11 @@ pub fn open_existing_installation() -> Result<bool, String> {
             return Err(error);
         }
     }
+    let installed = installed.or_else(|| {
+        // The installed app itself, run from macOS's read-only copy, where it can't update.
+        let bundle = app_bundle(&exe).filter(|bundle| translocated && is_installed_at(bundle, &directories))?;
+        settle_in_place(bundle).then(|| bundle.to_path_buf())
+    });
     // Both copies have the same bundle ID. Without -n, Launch Services may
     // reactivate this loose copy instead of starting the installed executable.
     // The installed app's single-instance plugin handles an already running app.
@@ -49,6 +63,58 @@ pub fn open_existing_installation() -> Result<bool, String> {
             }
         }
     })
+}
+
+/// macOS runs a downloaded app from a random read-only copy ("app translocation") until someone
+/// moves it with Finder. A script that puts Eavesy in Applications doesn't count as that.
+fn is_translocated(path: &Path) -> bool {
+    path.to_string_lossy().contains("/AppTranslocation/")
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_installed_at(bundle: &Path, directories: &[PathBuf]) -> bool {
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    directories.iter().any(|dir| resolved(&dir.join(APP_NAME)) == resolved(bundle))
+}
+
+/// Where the app behind a translocated copy really is. The call isn't in the SDK's headers, so
+/// it's looked up while running and may be missing.
+#[cfg(target_os = "macos")]
+fn original_bundle(exe: &Path) -> Option<PathBuf> {
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSString, NSURL};
+    type OriginalPath = unsafe extern "C" fn(*const NSURL, *mut *mut std::ffi::c_void) -> *mut NSURL;
+    let bundle = app_bundle(exe)?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&bundle.to_string_lossy()));
+    let original = unsafe {
+        let security = libc::dlopen(c"/System/Library/Frameworks/Security.framework/Security".as_ptr(), libc::RTLD_LAZY);
+        if security.is_null() {
+            return None;
+        }
+        let symbol = libc::dlsym(security, c"SecTranslocateCreateOriginalPathForURL".as_ptr());
+        if symbol.is_null() {
+            crate::telemetry::capture("install_location.original", "macOS no longer says where a translocated app came from");
+            return None;
+        }
+        let original_path: OriginalPath = std::mem::transmute(symbol);
+        // CFURL and NSURL are the same object, and "Create" hands over a reference.
+        Retained::from_raw(original_path(Retained::as_ptr(&url), std::ptr::null_mut()))
+    }?;
+    Some(PathBuf::from(original.path()?.to_string()))
+}
+
+/// Takes the download mark off the installed app, as moving it here ourselves does, so it runs
+/// from where it is. macOS has checked it by now: it's running. False if the mark is still there.
+#[cfg(target_os = "macos")]
+fn settle_in_place(bundle: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let result = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(bundle).output();
+    let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else { return false };
+    let marked = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0) } >= 0;
+    if marked {
+        crate::telemetry::capture("install_location.settle", &format!("{result:?}"));
+    }
+    !marked
 }
 
 #[cfg(target_os = "macos")]
@@ -175,7 +241,7 @@ fn location_label(exe: &Path) -> &'static str {
         return "unbundled";
     };
     let path = bundle.to_string_lossy();
-    if path.contains("/AppTranslocation/") {
+    if is_translocated(bundle) {
         "translocated"
     } else if bundle.parent() == Some(Path::new(APPLICATIONS)) {
         "applications"
@@ -200,7 +266,7 @@ fn is_cargo_bundle(bundle: &Path) -> bool {
 /// `/Volumes` path is assumed to be another drive, and anything else is not.
 fn classify(exe: &Path, on_temp_volume: impl FnOnce(&Path) -> Option<bool>) -> Option<Misplaced> {
     let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|ext| ext == "app"))?;
-    let translocated = bundle.to_string_lossy().contains("/AppTranslocation/");
+    let translocated = is_translocated(bundle);
     if !translocated && on_temp_volume(bundle).unwrap_or_else(|| volume_root(bundle).is_none()) {
         return None;
     }
@@ -228,6 +294,14 @@ fn same_volume(a: &Path, b: &Path) -> Option<bool> {
 /// updates, permissions and login items all point at one stable copy.
 pub fn offer_move_on_launch(app: &AppHandle) {
     let user_applications = dirs::home_dir().map(|home| home.join("Applications"));
+    // Already in Applications, so there's nowhere to move it.
+    #[cfg(target_os = "macos")]
+    if let Some(bundle) = std::env::current_exe().ok().filter(|exe| is_translocated(exe)).and_then(|exe| original_bundle(&exe)) {
+        let directories: Vec<_> = std::iter::once(PathBuf::from(APPLICATIONS)).chain(user_applications.clone()).collect();
+        if is_installed_at(&bundle, &directories) {
+            return;
+        }
+    }
     let loose = std::env::current_exe().ok().and_then(|exe| loose_bundle(&exe, user_applications.as_deref()));
     if let Some(misplaced) = misplaced().or_else(|| loose.map(|bundle| Misplaced { bundle, volume: None })) {
         offer_move(app, misplaced, "Keep one Eavesy app in Applications, whether you installed it with Homebrew or downloaded it. Move this copy to Applications?");
@@ -510,6 +584,17 @@ mod tests {
         assert!(source.is_dir());
         assert!(!applications.join(APP_NAME).exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_installed_app_is_known_wherever_macos_runs_it_from() {
+        assert!(is_translocated(Path::new("/private/var/folders/x/T/AppTranslocation/ABC/d/Eavesy.app")));
+        assert!(!is_translocated(Path::new("/Applications/Eavesy.app")));
+        let directories = [PathBuf::from("/nowhere/Applications"), PathBuf::from("/nowhere/dana/Applications")];
+        assert!(is_installed_at(Path::new("/nowhere/Applications/Eavesy.app"), &directories));
+        assert!(is_installed_at(Path::new("/nowhere/dana/Applications/Eavesy.app"), &directories));
+        assert!(!is_installed_at(Path::new("/nowhere/dana/Downloads/Eavesy.app"), &directories));
+        assert!(!is_installed_at(Path::new("/nowhere/Applications/Eavesy 2.app"), &directories));
     }
 
     #[test]
