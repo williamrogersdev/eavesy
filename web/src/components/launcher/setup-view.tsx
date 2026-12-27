@@ -12,9 +12,10 @@ import { useLiveLines } from './use-live-lines';
 
 /**
  * Sign in first: an account is what makes Eavesy useful (sync, summaries, agents), so it is the
- * main way in, with a quiet link under it for staying on this Mac. Then access, then the AI agents already on this Mac (skipped
- * when there are none), then an optional try. Each step has one primary button, always in the same
- * place. The order is also the analytics order (`SETUP_STEPS` in desktop/src-tauri/src/commands.rs).
+ * main way in, with a quiet link under it for staying on this Mac. Then access, then the AI agents
+ * already on this Mac (skipped when there are none), then an optional try. Each step has one
+ * primary button, always in the same place. The order is also the analytics order (`SETUP_STEPS` in
+ * desktop/src-tauri/src/commands.rs).
  */
 export const STEPS = ['Sign in', 'Permissions', 'Agents', 'Try it'] as const;
 const SIGN_IN = 0;
