@@ -105,11 +105,25 @@ fn original_bundle(exe: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(original.path()?.to_string()))
 }
 
-/// Takes the download mark off the installed app, as moving it here ourselves does, so it runs
-/// from where it is. macOS has checked it by now: it's running. False if the mark is still there.
+/// Whether Gatekeeper itself would let this app run: signed, notarized and unchanged.
+#[cfg(target_os = "macos")]
+fn gatekeeper_accepts(bundle: &Path) -> Result<(), String> {
+    let args = ["--assess".as_ref(), "--type".as_ref(), "execute".as_ref(), bundle.as_os_str()];
+    let result = crate::cmd::output("/usr/sbin/spctl", &args, std::time::Duration::from_secs(15))?;
+    if result.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&result.stderr).trim().to_string()) }
+}
+
+/// Takes the download mark off the installed app so it runs from where it is. The mark is what
+/// makes macOS check a download, so it only comes off an app that passes that check now; any
+/// other keeps it and runs from the read-only copy. Every file in the app carries the mark, so
+/// it comes off all of them, as COPY_SCRIPT does. False if the mark is still there.
 #[cfg(target_os = "macos")]
 fn settle_in_place(bundle: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
+    if let Err(error) = gatekeeper_accepts(bundle) {
+        crate::telemetry::capture("install_location.assess", &error);
+        return false;
+    }
     let result = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(bundle).output();
     let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else { return false };
     let found = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
@@ -554,6 +568,13 @@ mod tests {
         for entry in std::fs::read_dir(parent).unwrap() {
             assert!(!entry.unwrap().file_name().to_string_lossy().starts_with(".eavesy-install."));
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn asks_gatekeeper_before_trusting_an_app() {
+        assert_eq!(gatekeeper_accepts(Path::new("/System/Applications/Calculator.app")), Ok(()));
+        assert!(gatekeeper_accepts(Path::new("/nonexistent/Eavesy.app")).is_err());
     }
 
     #[test]
