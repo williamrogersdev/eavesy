@@ -28,8 +28,9 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 /// The server takes 1.5 MB, and a picture of a window is well under it.
 const ANSWER_LIMIT: usize = 1_400_000;
 const ERROR_CHARS: usize = 1000;
-/// How many app tasks are remembered. Four can be open at once, and the server
-/// says to forget one after two hours. Past this, no new ones start.
+/// How many app tasks are remembered. Four can be open at once; the rest ended
+/// without this Mac being asked about them since, and the server says to forget
+/// those after two hours. Past this, no new ones start.
 const JOBS_KEPT: usize = 64;
 /// The app tools a cloud agent can call here. Shells, secrets and the rest of
 /// what a local agent has aren't among them.
@@ -141,12 +142,12 @@ async fn serve(app: AppHandle, credential: Credential, request: Request) {
             let asks = request.operation == "mac_propose";
             // Before it asks, so turning cloud access off ends this one too.
             if asks && !remember(request.id) {
-                Err("Too many app requests lately. Ask again in an hour.".to_owned())
+                Err("Too many app requests were left unfinished. End yours with mac_stop, or ask again later.".to_owned())
             } else {
                 let result = use_app(&app, &request).await;
-                // Refused: there's no task.
-                if asks && result.is_err() {
-                    forget(request.id);
+                let task = if asks { Some(request.id) } else { job(&request) };
+                if let Some(id) = task.filter(|_| over(asks, &result)) {
+                    forget(id);
                 }
                 result
             }
@@ -164,6 +165,8 @@ async fn serve(app: AppHandle, credential: Credential, request: Request) {
     }
 }
 
+/// What Do says about a task it doesn't have (MacTask.swift).
+const UNKNOWN: &str = "Unknown or expired task.";
 const OFF: &str = "Cloud access was turned off on the Mac.";
 
 /// Why this Mac won't do it. Anything it doesn't know is refused, never guessed at.
@@ -175,10 +178,24 @@ fn refusal(request: &Request, on: bool, jobs: &[Uuid]) -> Option<&'static str> {
         "check" | "mac_propose" => None,
         // Only tasks that came this way: never a local agent's.
         name if APP_TOOLS.contains(&name) => {
-            let job = request.args["job"].as_str().and_then(|id| Uuid::parse_str(id).ok());
-            job.is_none_or(|id| !jobs.contains(&id)).then_some("Unknown or expired task.")
+            job(request).is_none_or(|id| !jobs.contains(&id)).then_some(UNKNOWN)
         }
         _ => Some("This Mac doesn't know how to do that. Its Eavesy may need an update."),
+    }
+}
+
+/// The task a call is about.
+fn job(request: &Request) -> Option<Uuid> {
+    request.args["job"].as_str().and_then(|id| Uuid::parse_str(id).ok())
+}
+
+/// Whether there's no task after this answer: it was refused, or it ended.
+fn over(asks: bool, result: &Result<Value, String>) -> bool {
+    match result {
+        // MacTask.swift names the app of an open task, and only says how a closed one ended.
+        Ok(result) => !asks && result["state"].is_string() && result["app"].is_null(),
+        // A call that failed leaves the task as it was, unless Do no longer has it.
+        Err(error) => asks || error == UNKNOWN,
     }
 }
 
@@ -296,6 +313,23 @@ mod tests {
         forget(kept[3]);
         assert!(remember(Uuid::new_v4()));
         jobs().into_iter().for_each(forget);
+    }
+
+    #[test]
+    fn a_task_is_forgotten_once_it_ended() {
+        for state in ["stopped", "stopped by the person", "declined", "given to another agent", "failed: no window"] {
+            assert!(over(false, &Ok(json!({ "state": state }))));
+        }
+        for open in [json!({ "state": "ready", "app": "Linear" }), json!({ "state": "a new one", "app": "Linear" }), json!({ "cursor": "a", "unchanged": true })] {
+            assert!(!over(false, &Ok(open)));
+        }
+        for asked in ["awaiting_user", "uncertain"] {
+            assert!(!over(true, &Ok(json!({ "job": Uuid::new_v4(), "state": asked }))));
+        }
+        assert!(over(false, &Err(UNKNOWN.into())));
+        // A refused call leaves the task as it was. A refused request never made one.
+        assert!(!over(false, &Err("That view is out of date.".into())));
+        assert!(over(true, &Err("No app with that name.".into())));
     }
 
     #[test]
