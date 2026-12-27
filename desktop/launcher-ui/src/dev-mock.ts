@@ -2,7 +2,7 @@ import { version } from '../../src-tauri/tauri.conf.json';
 // Dev-only stand-in for the Tauri bridge, so the capture panel can be looked
 // at in a plain browser: `vite dev` → /?mock (add &empty for the empty state,
 // &live for a recording in progress, &setup for first-run onboarding with
-// nothing allowed yet, &perms-missing for Screen Recording off, &fn=ready for
+// nothing allowed yet, &noagents for a Mac without AI agents, &perms-missing for Screen Recording off, &fn=ready for
 // a Mac where fn is fully set up). Settings is its own page: /settings.html?mock
 // (&noclaude for a Mac without Claude Code, &mcpserver for one with the bare server).
 // Never active in a production build.
@@ -403,13 +403,13 @@ function mockHotkeys(settings: Bindings, fnReady: boolean): Record<string, (args
   };
 }
 
-/** Settings → Connections: the agents found on this Mac and the switch for them. */
+/** Setup and Settings → Connections: the agents found on this Mac and the switch for them. */
 function mockAgentSetup(): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
   const info = {
     running: true, address: '127.0.0.1:47631', url: 'http://127.0.0.1:47631/mock', token: 'mock',
     workspaceCommand: '/Applications/Eavesy.app/Contents/MacOS/eavesy', workspaceEnabled: false,
   };
-  const agents = [
+  const agents = new URLSearchParams(location.search).has('noagents') ? [] : [
     { id: 'codex', configured: false, ready: false, problem: null },
     { id: 'claude', configured: true, ready: true, problem: null },
     { id: 'claude-app', configured: false, ready: false, problem: null },
