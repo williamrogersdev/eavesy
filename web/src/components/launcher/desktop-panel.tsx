@@ -411,7 +411,7 @@ export function DesktopPanel() {
           setContextOpenId(null);
           setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, open: true, kind: null }));
         }),
-        onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
+        onLauncherSetup(() => { setupForced.current = true; setWentWithoutAccount(false); setSetupStep(0); setView('setup'); }),
       ]);
       if (disposed) listeners.forEach((off) => off()); else unlisteners.push(...listeners);
     });

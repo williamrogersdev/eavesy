@@ -26,11 +26,24 @@ const TRY_IT = 3;
 export const AFTER_SIGN_IN = PERMISSIONS;
 
 const WITHOUT_ACCOUNT = 'eavesy.setup.without-account';
-/** Chose to go on without an account: kept while setup runs, since a permission can make Eavesy reopen. */
-export const wentWithoutAccount = () => localStorage.getItem(WITHOUT_ACCOUNT) === 'true';
+/**
+ * Chose to go on without an account. Kept until setup is finished, started again or taken back to
+ * the sign-in screen, even across a quit: a permission can make Eavesy reopen partway through.
+ */
+export function wentWithoutAccount(): boolean {
+  try {
+    return window.localStorage.getItem(WITHOUT_ACCOUNT) === 'true';
+  } catch {
+    return false;
+  }
+}
 export function setWentWithoutAccount(on: boolean): void {
-  if (on) localStorage.setItem(WITHOUT_ACCOUNT, 'true');
-  else localStorage.removeItem(WITHOUT_ACCOUNT);
+  try {
+    if (on) window.localStorage.setItem(WITHOUT_ACCOUNT, 'true');
+    else window.localStorage.removeItem(WITHOUT_ACCOUNT);
+  } catch {
+    // No storage: reopening partway through starts at the sign-in screen again.
+  }
 }
 
 /** What Eavesy is for, on the first screen: nobody signs in to an app they can't picture. */
@@ -84,8 +97,6 @@ export function SetupView({
   onFinish: () => void;
 }) {
   const setStep = onStep;
-  // Back on the sign-in screen, the choice is open again.
-  useEffect(() => { if (step === SIGN_IN) setWentWithoutAccount(false); }, [step]);
   // Read as setup opens. Until it's known that there are none (null), the step stays: it looks for
   // itself and says so when it can't.
   const [agents, setAgents] = useState<AgentDefault[] | null>(null);
@@ -185,7 +196,13 @@ export function SetupView({
         ? 'thinking'
         : 'idle';
 
-  const back = step > 0 ? <Button variant="ghost" size="md" onClick={() => setStep(steps[at - 1] ?? step)}>Back</Button> : <span />;
+  const goBack = () => {
+    const to = steps[at - 1] ?? step;
+    // On the sign-in screen, the choice is open again.
+    if (to === SIGN_IN) setWentWithoutAccount(false);
+    setStep(to);
+  };
+  const back = step > 0 ? <Button variant="ghost" size="md" onClick={goBack}>Back</Button> : <span />;
   const next = (disabled = false, title?: string) => (
     <Button variant="primary" size="md" disabled={disabled} title={title} onClick={onward}>Continue</Button>
   );

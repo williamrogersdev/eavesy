@@ -89,6 +89,11 @@ test('setup can be finished without an account, and says what dictation then nee
   await go(page, 'Skip the rest');
   await go(page, 'Not now');
   await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeVisible();
+  await go(page, 'Start using Eavesy');
+  await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeHidden();
+  // The preview always reopens into setup: finishing forgot the choice, so it starts over.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hi, I’m Eavesy' })).toBeVisible();
 });
 
 test('without an account, setup picks up after the sign-in screen when Eavesy reopens', async ({ page }) => {
