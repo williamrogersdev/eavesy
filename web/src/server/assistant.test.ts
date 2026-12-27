@@ -7,6 +7,7 @@ import {
   BRIEF_SYSTEM_PROMPT,
   DEFAULT_STYLE,
   MAX_CHECK_BYTES,
+  MAX_TURN_BYTES,
   briefInput,
   briefUserMessage,
   checkInput,
@@ -122,7 +123,15 @@ describe('runTurn', () => {
       { role: 'assistant', content: [{ type: 'tool_use', id: `t${i}`, name: 'app_look', input: { app: 'Linear' } }] },
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: 'x'.repeat(i > 56 ? 42_000 : 100) }] },
     ]).flat();
-    expect(turnInput.safeParse({ messages: [{ role: 'user', content: [{ type: 'text', text: 'Go' }] }, ...steps] }).success).toBe(true);
+    const task = (features: string[], messages: unknown[]) => turnInput.safeParse({ features, messages: [{ role: 'user', content: [{ type: 'text', text: 'Go' }] }, ...messages] }).success;
+    expect(task(['mac_apps'], steps)).toBe(true);
+    // Everything else keeps the shorter limits.
+    expect(task([], steps)).toBe(false);
+    expect(task([], steps.slice(0, 20))).toBe(true);
+    expect(task([], steps.slice(-2))).toBe(false);
+    const looked = [steps[0], { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't0', content: '', picture: { mediaType: 'image/jpeg', data: '/9j/4AAQ' } }] }];
+    expect(task(['mac_apps'], looked)).toBe(true);
+    expect(task([], looked)).toBe(false);
   });
 
   test('works in your apps only on a Mac that can, and without commands once it has read one', () => {
@@ -192,6 +201,7 @@ describe('runCheck', () => {
 describe('readJson and respond', () => {
   test('caps, parses and validates the body', async () => {
     expect(((await readJson(post('x'.repeat(MAX_CHECK_BYTES + 1)), checkInput, MAX_CHECK_BYTES)) as Response).status).toBe(413);
+    expect(((await readJson(post('x'.repeat(MAX_TURN_BYTES + 1)), turnInput, MAX_TURN_BYTES)) as Response).status).toBe(413);
     expect(((await readJson(post('{'), checkInput, MAX_CHECK_BYTES)) as Response).status).toBe(400);
     expect(((await readJson(post({ request: '' }), checkInput, MAX_CHECK_BYTES)) as Response).status).toBe(400);
     const ok = await readJson(post({ request: 'go', action: { tool: 't', title: 'T', rows: [] } }), checkInput, MAX_CHECK_BYTES);

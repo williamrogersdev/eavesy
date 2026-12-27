@@ -24,7 +24,8 @@ import { TOO_LARGE, keepStart, readCapped } from '@/server/agent-reply';
 export const MAX_TURN_BYTES = 2 * 1024 * 1024;
 export const MAX_CHECK_BYTES = 16 * 1024;
 /** A task in one of the user's apps is up to 60 steps, two messages each. */
-const MAX_MESSAGES = 200;
+const MAX_APP_MESSAGES = 200;
+const MAX_MESSAGES = 60;
 const TEXT_CHARS = 8_000;
 const RESULT_CHARS = 12_000;
 /** What a tool on the Mac can send back: the window of an app is longer than a library result. */
@@ -472,7 +473,7 @@ export const APP_TOOLS: Anthropic.Tool[] = [
     index: CONTROL,
   }, ['key']),
   appTool('app_picture', 'Takes a picture of the window, for what its words and controls don\'t show, such as a chart or a canvas. The user is asked first. Prefer the words when they\'re enough.'),
-  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. Prefer app_act.', { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['x', 'y']),
+  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. The user is asked first unless they already allowed that click. Prefer app_act.', { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['x', 'y']),
   appTool('app_done', 'Gives the app back when you\'re done with it and still have other work to do. It goes back by itself when you answer.'),
 ];
 
@@ -698,7 +699,12 @@ export const turnInput = z.object({
   model: z.string().max(120).refine(isAssistantModelId, 'unsupported model').optional(),
   /** Optional reasoning effort override for this turn. */
   effort: z.enum(ASSISTANT_EFFORTS).optional(),
-  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(20) })).min(1).max(MAX_MESSAGES),
+  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(20) })).min(1).max(MAX_APP_MESSAGES),
+}).superRefine(({ features, messages }, ctx) => {
+  // Only a Mac that can work in the user's apps sends whole windows and long tasks.
+  if (features.includes('mac_apps')) return;
+  const long = messages.some((message) => message.content.some((part) => part.type === 'tool_result' && (part.picture || part.content.length > RESULT_CHARS)));
+  if (long || messages.length > MAX_MESSAGES) ctx.addIssue({ code: 'custom', path: ['messages'], message: 'too long' });
 });
 
 export type TurnInput = z.infer<typeof turnInput>;

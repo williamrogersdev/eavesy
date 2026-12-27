@@ -148,7 +148,7 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
           {foldAppWork(thread.turns).map(({ turn, work }) => {
             if (work) {
               return (
-                <li key={work.id} className="ev-turn" data-who="eavesy">
+                <li key={`work-${work.id}`} className="ev-turn" data-who="eavesy">
                   <details className="ev-work">
                     <summary>{workLabel(work)}</summary>
                     <ol>

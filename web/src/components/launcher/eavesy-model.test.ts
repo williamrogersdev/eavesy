@@ -60,6 +60,11 @@ describe('eavesy model', () => {
     ]);
     expect(workLabel(items[4].work!)).toBe('Worked in Linear · 1 step');
     expect(items[4].work!.lines).toEqual([{ text: 'Looked…', ok: true }]);
+
+    // Nothing came after these steps, so what it last wrote stays in view.
+    const ended = foldAppWork([...turns.slice(0, 3), turn(6, 'you', 'Thanks')]);
+    expect(ended.map((item) => item.turn?.text ?? 'work')).toEqual(['Close the login bug in Linear and note it', 'work', 'It is ENG-12.', 'Thanks']);
+    expect(ended[1].work!.lines.map((line) => line.text)).not.toContain('It is ENG-12.');
   });
 
   test('says what it is doing in your apps, and first what needs you', () => {

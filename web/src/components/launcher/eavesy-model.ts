@@ -270,27 +270,30 @@ export type ConversationItem = { turn: Turn; work?: undefined } | { work: AppWor
 
 /**
  * The conversation with each run of steps in your apps folded into one item. A task is up to 60 steps,
- * and what you came for is the answer under them.
+ * and what you came for is the answer under them. When nothing came after the steps, as when you stopped it,
+ * what Eavesy last wrote stays in view.
  */
 export function foldAppWork(turns: readonly Turn[]): ConversationItem[] {
   const items: ConversationItem[] = [];
-  for (const turn of turns) {
+  turns.forEach((turn, i) => {
     if (turn.who !== 'eavesy' || turn.steps.length === 0 || !turn.steps.every((step) => step.app)) {
       items.push({ turn });
-      continue;
+      return;
     }
     let work = items.at(-1)?.work;
     if (!work) {
       work = { id: turn.id, apps: [], lines: [], steps: 0 };
       items.push({ work });
     }
-    if (turn.text.trim()) work.lines.push({ text: turn.text.trim(), ok: true });
+    const last = turns[i + 1]?.who !== 'eavesy';
+    if (turn.text.trim() && !last) work.lines.push({ text: turn.text.trim(), ok: true });
     for (const step of turn.steps) {
       if (step.app && !work.apps.includes(step.app)) work.apps.push(step.app);
       work.lines.push({ text: step.line ?? `${toolLabel(step.tool)}…`, ok: step.ok });
       work.steps += 1;
     }
-  }
+    if (turn.text.trim() && last) items.push({ turn: { ...turn, steps: [] } });
+  });
   return items;
 }
 

@@ -159,7 +159,10 @@ pub fn decide(facts: &Facts, requester: &Requester, policy: &Effective, check: &
     match facts.tier {
         Tier::Look if unasked => return Decision::Refuse(NOT_ASKED),
         Tier::Look => return Decision::Run,
-        Tier::Do if unasked => return Decision::Card { warning: Some(AFTER_APP.into()) },
+        Tier::Do if unasked => {
+            let why = if let Check::Flagged(reason) = check { reason.as_str() } else { AFTER_APP };
+            return Decision::Card { warning: Some(why.into()) };
+        }
         Tier::Do => {
             return match requester {
                 Requester::LocalAgent { .. } if facts.you_only => Decision::Card { warning: None },
@@ -318,6 +321,10 @@ mod tests {
                 let asked = check == Check::Pass;
                 assert_eq!(decide(&after(Tier::Look), check.clone()), if asked { Decision::Run } else { Decision::Refuse(NOT_ASKED) });
                 assert_eq!(matches!(decide(&after(Tier::Do), check.clone()), Decision::RunWithUndo { .. }), asked);
+                // The card says why the check stopped it, when it did.
+                if let Check::Flagged(why) = &check {
+                    assert_eq!(decide(&after(Tier::Do), check.clone()), Decision::Card { warning: Some(why.clone()) });
+                }
                 // Working in the app itself is held to its own card and rules.
                 assert!(matches!(decide(&Facts { own_words: false, ..after(Tier::Do) }, check), Decision::RunWithUndo { .. }));
             }
