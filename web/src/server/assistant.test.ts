@@ -112,7 +112,7 @@ describe('runTurn', () => {
       ],
     }]);
     // The same tools go with each of a task's many steps.
-    expect((calls[0].tools?.at(-1) as Anthropic.Tool).cache_control).toEqual({ type: 'ephemeral' });
+    expect(calls[0].tools?.at(-1)).toMatchObject({ cache_control: { type: 'ephemeral' } });
     const other = { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '', picture: { mediaType: 'image/svg+xml', data: 'PHN2Zz4=' } }] }] };
     expect(turnInput.safeParse(other).success).toBe(false);
   });
