@@ -77,3 +77,28 @@ test('when access can’t be turned on, that is what it says, with the button to
   await expect(page.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Set up Claude app' })).toBeVisible();
 });
+
+test('setup can be finished without an account, and says what dictation then needs', async ({ page }) => {
+  await page.goto('/?mock&setup');
+  await go(page, 'Use without an account');
+  await expect(page.getByRole('heading', { name: 'Let Eavesy help' })).toBeVisible();
+  await expect(page.getByText(/dictation works without an account/)).toBeVisible();
+  await page.getByRole('button', { name: /^Allow/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await page.getByRole('button', { name: /^Allow/ }).first().click();
+  await go(page, 'Skip the rest');
+  await go(page, 'Not now');
+  await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeVisible();
+});
+
+test('without an account, setup picks up after the sign-in screen when Eavesy reopens', async ({ page }) => {
+  await page.goto('/?mock&setup');
+  await go(page, 'Use without an account');
+  await expect(page.getByRole('heading', { name: 'Let Eavesy help' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Let Eavesy help' })).toBeVisible();
+  await go(page, 'Back');
+  await expect(page.getByRole('heading', { name: 'Hi, I’m Eavesy' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hi, I’m Eavesy' })).toBeVisible();
+});

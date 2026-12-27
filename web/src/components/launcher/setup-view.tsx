@@ -12,7 +12,7 @@ import { useLiveLines } from './use-live-lines';
 
 /**
  * Sign in first: an account is what makes Eavesy useful (sync, summaries, agents), so it is the
- * way in, not an option at the end. Then access, then the AI agents already on this Mac (skipped
+ * main way in, with a quiet link under it for staying on this Mac. Then access, then the AI agents already on this Mac (skipped
  * when there are none), then an optional try. Each step has one primary button, always in the same
  * place. The order is also the analytics order (`SETUP_STEPS` in desktop/src-tauri/src/commands.rs).
  */
@@ -21,8 +21,16 @@ const SIGN_IN = 0;
 const PERMISSIONS = 1;
 const AGENTS = 2;
 const TRY_IT = 3;
-/** Where setup picks up when Eavesy reopens partway through, already signed in. */
+/** Where setup picks up when Eavesy reopens partway through, past the sign-in screen. */
 export const AFTER_SIGN_IN = PERMISSIONS;
+
+const WITHOUT_ACCOUNT = 'eavesy.setup.without-account';
+/** Chose to go on without an account: kept while setup runs, since a permission can make Eavesy reopen. */
+export const wentWithoutAccount = () => localStorage.getItem(WITHOUT_ACCOUNT) === 'true';
+export function setWentWithoutAccount(on: boolean): void {
+  if (on) localStorage.setItem(WITHOUT_ACCOUNT, 'true');
+  else localStorage.removeItem(WITHOUT_ACCOUNT);
+}
 
 /** What Eavesy is for, on the first screen: nobody signs in to an app they can't picture. */
 const PROMISES: { icon: LucideIcon; title: string; text: string }[] = [
@@ -75,6 +83,8 @@ export function SetupView({
   onFinish: () => void;
 }) {
   const setStep = onStep;
+  // Back on the sign-in screen, the choice is open again.
+  useEffect(() => { if (step === SIGN_IN) setWentWithoutAccount(false); }, [step]);
   // Read as setup opens. Until it's known that there are none (null), the step stays: it looks for
   // itself and says so when it can't.
   const [agents, setAgents] = useState<AgentDefault[] | null>(null);
@@ -215,7 +225,10 @@ export function SetupView({
         <Button variant="primary" size="md" loading disabled>Waiting for you in the browser…</Button>
       </>
     ) : (
-      <><span /><Button variant="primary" size="md" onClick={onConnect}>Sign in at eavesy.com</Button></>
+      <div className="ev-onb-ways">
+        <Button variant="primary" size="md" onClick={onConnect}>Sign in at eavesy.com</Button>
+        <button type="button" className="ev-link" onClick={() => { setWentWithoutAccount(true); onward(); }}>Use without an account</button>
+      </div>
     );
   } else if (step === PERMISSIONS) {
     const kinds: SetupPermissionKind[] = ['mic', 'accessibility'];

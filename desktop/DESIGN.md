@@ -1014,8 +1014,10 @@ lead say it once.
 1. **Sign in** (`idle`, `thinking` while waiting): the first screen introduces
    Eavesy before it asks for anything. An 88px mascot, "Hi, I'm Eavesy", three
    things it does, in words that need no explaining, and a note that the same
-   page creates an account. [Sign in at eavesy.com]. There is no skip: the account is what
-   makes Eavesy useful, and a skip next to it is the button everyone presses.
+   page creates an account. [Sign in at eavesy.com]. Under it, a quiet "Use without
+   an account" link, never a second button: the account is what makes Eavesy
+   useful, but the Mac app works without one. Taking it asks for Speech
+   Recognition too, and setup carries on from there if Eavesy has to reopen.
    Waiting: "Approve this Mac in your browser", Cancel and "Waiting for you in
    the browser…". Once the browser approves, setup moves on by itself.
 2. **Permissions**: Microphone (required), Accessibility (paste at cursor),
