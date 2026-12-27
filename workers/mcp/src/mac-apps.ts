@@ -121,7 +121,7 @@ export function isMacAppTool(name: string): name is AppOperation {
 /** Only what the tool takes, without the nulls some clients send for what they left out. The Mac checks each value. */
 function passedOn(name: AppOperation, args: Record<string, unknown>): Record<string, unknown> {
   const kept = Object.fromEntries((FIELDS.get(name) ?? []).filter((key) => args[key] !== undefined && args[key] !== null).map((key) => [key, args[key]]));
-  if (JSON.stringify(kept).length > ARGS_MAX_CHARS) throw new UserFacingError(`That is too long for ${name}. Its schema has the limits.`);
+  if (JSON.stringify(kept).length > ARGS_MAX_CHARS) throw new UserFacingError(`That is too long for ${name}. Send less text.`);
   return kept;
 }
 
