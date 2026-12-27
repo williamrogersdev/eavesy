@@ -15,6 +15,8 @@ import type { ToolDef } from './index';
 /** Each puts a card in front of the user, so a looping agent can't keep asking. */
 const PROPOSALS_PER_10_MIN = 10;
 const CALLS_PER_10_MIN = 300;
+/** Room for the longest text mac_act takes, escaped. */
+const ARGS_MAX_CHARS = 16_000;
 
 const ID = { type: 'string', format: 'uuid' };
 const CONTROL = { type: 'integer', minimum: 0, maximum: 119 };
@@ -110,10 +112,17 @@ export const MAC_APP_TOOLS: ToolDef[] = [
   tool('mac_stop', 'Give a Mac app back', 'Withdraw the request or give the app back. Do this as soon as you\'re done. Cannot undo actions.'),
 ];
 
-const NAMES: ReadonlySet<string> = new Set(MAC_APP_TOOLS.map((def) => def.name));
+const FIELDS = new Map(MAC_APP_TOOLS.map((def) => [def.name, Object.keys(def.inputSchema.properties as object)]));
 
 export function isMacAppTool(name: string): name is AppOperation {
-  return NAMES.has(name);
+  return FIELDS.has(name);
+}
+
+/** Only what the tool takes, without the nulls some clients send for what they left out. The Mac checks each value. */
+function passedOn(name: AppOperation, args: Record<string, unknown>): Record<string, unknown> {
+  const kept = Object.fromEntries((FIELDS.get(name) ?? []).filter((key) => args[key] !== undefined && args[key] !== null).map((key) => [key, args[key]]));
+  if (JSON.stringify(kept).length > ARGS_MAX_CHARS) throw new UserFacingError('That is too long. Text to fill in goes up to 2,000 characters.');
+  return kept;
 }
 
 interface Context {
@@ -131,13 +140,14 @@ export interface MacPicture {
 /** The Mac's answer, with a picture apart so the model sees it rather than reading its bytes. */
 export async function callMacApp({ db, d1, from, wake }: Context, name: AppOperation, args: Record<string, unknown>): Promise<{ value: Record<string, unknown>; picture?: MacPicture }> {
   const [kind, limit] = name === 'mac_propose' ? ['ask', PROPOSALS_PER_10_MIN] as const : ['call', CALLS_PER_10_MIN] as const;
+  const passed = passedOn(name, args);
   // Giving an app back is never held up.
   if (name !== 'mac_stop') {
     const limited = await consumeRateLimit(d1, { key: `mcp-mac-${kind}:${from.mcpTokenId}`, limit, windowSec: 600, failMode: 'closed' });
     if (!limited.allowed) throw new UserFacingError(`This connection has asked the Mac for too much. Try again in ${Math.ceil(limited.retryAfterSec / 60)} minutes.`);
   }
   try {
-    const { untrustedPicture, ...value } = await askMacApp(db, from, name, args, wake);
+    const { untrustedPicture, ...value } = await askMacApp(db, from, name, passed, wake);
     const picture = untrustedPicture as (MacPicture & { width: number; height: number }) | undefined;
     if (!picture) return { value };
     return { value: { ...value, picture: { width: picture.width, height: picture.height } }, picture: { data: picture.data, mimeType: picture.mimeType } };

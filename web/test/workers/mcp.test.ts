@@ -1297,6 +1297,17 @@ Then debug each one.', ?, ?),
 });
 
 describe('MCP messages to the human', () => {
+  const blocks = async (token: string, name: string, args: Record<string, unknown>) => {
+    const response = await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      mcpEnv(),
+    );
+    return (await response.json<{ result: { content: { type: string; text?: string }[] } }>()).result.content;
+  };
   const call = async (token: string, name: string, args: Record<string, unknown>) => {
     const body = await (await mcpWorker.fetch(
       new Request('https://mcp.eavesy.com/', {
@@ -1335,27 +1346,43 @@ describe('MCP messages to the human', () => {
     expect(await call(linked.token, 'mac_propose', ask)).toEqual({ error: expect.stringContaining('Cloud access is off') });
     const at = Date.now();
     await testEnv.DB.batch([
-      testEnv.DB.prepare("INSERT OR IGNORE INTO devices(id,user_id,name,platform,root_folder_path,last_seen_at,created_at) VALUES ('mac-link','user_mcp','Mac','macos','/',?,?)").bind(at, at),
-      testEnv.DB.prepare("INSERT OR IGNORE INTO device_tokens(id,user_id,device_id,name,token_hash,created_at) VALUES ('t-mac-link','user_mcp','mac-link','Mac','h-mac-link',?)").bind(at),
+      testEnv.DB.prepare("INSERT INTO devices(id,user_id,name,platform,root_folder_path,last_seen_at,created_at) VALUES ('mac-link','user_mcp','Mac','macos','/',?,?)").bind(at, at),
+      testEnv.DB.prepare("INSERT INTO device_tokens(id,user_id,device_id,name,token_hash,created_at) VALUES ('t-mac-link','user_mcp','mac-link','Mac','h-mac-link',?)").bind(at),
     ]);
-    await joinLink(db(), 'user_mcp', 'mac-link', true);
-    const answered = async (name: string, args: Record<string, unknown>, result: Record<string, unknown>) => {
-      const reply = call(linked.token, name, args);
-      for (;;) {
-        const [request] = await takeRequests(db(), 'user_mcp', 'mac-link', true);
-        if (request) {
-          await finishRequest(db(), 'user_mcp', 'mac-link', request.id, { status: 'done', result: { job: request.id, ...result } });
-          return reply;
+    try {
+      await joinLink(db(), 'user_mcp', 'mac-link', true);
+      /** Calls a tool while the Mac answers it, and returns what the Mac was passed and the call's result. */
+      const answered = async (name: string, args: Record<string, unknown>, result: Record<string, unknown>) => {
+        const reply = blocks(linked.token, name, args);
+        for (let tries = 0; tries < 200; tries++) {
+          const [request] = await takeRequests(db(), 'user_mcp', 'mac-link', true);
+          if (request) {
+            await finishRequest(db(), 'user_mcp', 'mac-link', request.id, { status: 'done', result: { job: request.id, ...result } });
+            return { passed: request.args, content: await reply };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
         }
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    };
-    const { job } = await answered('mac_propose', ask, { state: 'awaiting_user' });
-    // A picture comes as its own block, not as text.
-    const picture = { data: 'QUJD', mimeType: 'image/jpeg', width: 4, height: 3 };
-    expect(await answered('mac_status', { job }, { state: 'ready', untrustedPicture: picture })).toMatchObject({ state: 'ready', picture: { width: 4, height: 3 } });
-    await leaveLink(db(), 'user_mcp', 'mac-link');
-    await testEnv.DB.batch(['mac_requests', 'device_tokens', 'devices'].map((table) => testEnv.DB.prepare(`DELETE FROM ${table}`)));
+        throw new Error(`the Mac was never asked: ${JSON.stringify(await reply)}`);
+      };
+      const proposed = await answered('mac_propose', { ...ask, approve: true }, { state: 'awaiting_user' });
+      expect(proposed.passed).toEqual(ask);
+      const { job } = JSON.parse(proposed.content[0].text ?? '');
+      // A picture comes as its own block, not as text.
+      const picture = { data: 'QUJD', mimeType: 'image/jpeg', width: 4, height: 3 };
+      const looked = await answered('mac_look', { job, part: null }, { state: 'ready', untrustedPicture: picture });
+      expect(looked.passed).toEqual({ job });
+      expect(JSON.parse(looked.content[0].text ?? '')).toMatchObject({ state: 'ready', picture: { width: 4, height: 3 } });
+      expect(looked.content[0].text).not.toContain('QUJD');
+      expect(looked.content.slice(1)).toEqual([{ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' }]);
+      expect(await call(linked.token, 'mac_act', { job, value: 'x'.repeat(20_000) })).toEqual({ error: expect.stringContaining('too long') });
+    } finally {
+      await leaveLink(db(), 'user_mcp', 'mac-link');
+      await testEnv.DB.batch([
+        testEnv.DB.prepare("DELETE FROM mac_requests WHERE user_id = 'user_mcp'"),
+        testEnv.DB.prepare("DELETE FROM device_tokens WHERE id = 't-mac-link'"),
+        testEnv.DB.prepare("DELETE FROM devices WHERE id = 'mac-link'"),
+      ]);
+    }
   });
 
   it('say the Mac is offline at once when none is listening', async () => {

@@ -28,7 +28,8 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 /// The server takes 1.5 MB, and a picture of a window is well under it.
 const ANSWER_LIMIT: usize = 1_400_000;
 const ERROR_CHARS: usize = 1000;
-/// How many app tasks are remembered. Four can be open at once.
+/// How many app tasks are remembered. Four can be open at once, and the server
+/// says to forget one after two hours. Past this, no new ones start.
 const JOBS_KEPT: usize = 64;
 /// The app tools a cloud agent can call here. Shells, secrets and the rest of
 /// what a local agent has aren't among them.
@@ -137,10 +138,18 @@ async fn serve(app: AppHandle, credential: Credential, request: Request) {
         Some(why) => Err(why.to_owned()),
         None if request.operation == "check" => Ok(Value::Null),
         None => {
-            if request.operation == "mac_propose" {
-                remember(request.id);
+            let asks = request.operation == "mac_propose";
+            // Before it asks, so turning cloud access off ends this one too.
+            if asks && !remember(request.id) {
+                Err("Too many app requests lately. Ask again in an hour.".to_owned())
+            } else {
+                let result = use_app(&app, &request).await;
+                // Refused: there's no task.
+                if asks && result.is_err() {
+                    forget(request.id);
+                }
+                result
             }
-            use_app(&app, &request).await
         }
     };
     // Turned off meanwhile: nothing more leaves this Mac, and the task ends.
@@ -188,19 +197,26 @@ fn jobs() -> Vec<Uuid> {
     JOBS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-fn remember(id: Uuid) {
+/// False when there's no room: a task that may be open is never dropped, or
+/// nothing could end it.
+fn remember(id: Uuid) -> bool {
     let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-    if jobs.len() == JOBS_KEPT {
-        jobs.remove(0);
+    let room = jobs.len() < JOBS_KEPT;
+    if room {
+        jobs.push(id);
     }
-    jobs.push(id);
+    room
+}
+
+fn forget(id: Uuid) {
+    JOBS.lock().unwrap_or_else(|e| e.into_inner()).retain(|job| *job != id);
 }
 
 /// Gives the apps back and forgets the tasks.
 async fn end(app: &AppHandle, ended: Vec<Uuid>) {
     for id in ended {
         stop_app(app, id).await;
-        JOBS.lock().unwrap_or_else(|e| e.into_inner()).retain(|job| *job != id);
+        forget(id);
     }
 }
 
@@ -269,6 +285,17 @@ mod tests {
         assert_eq!(refusal(&asked_for("mac_act", own), true, &[mine]), None);
         assert!(refusal(&asked_for("mac_act", json!({ "job": local })), true, &[mine]).is_some());
         assert!(refusal(&asked_for("mac_look", json!({})), true, &[mine]).is_some());
+    }
+
+    #[test]
+    fn a_task_that_may_be_open_is_never_dropped() {
+        let kept: Vec<Uuid> = (0..JOBS_KEPT).map(|_| Uuid::new_v4()).collect();
+        assert!(kept.iter().all(|id| remember(*id)));
+        assert!(!remember(Uuid::new_v4()));
+        assert_eq!(jobs(), kept);
+        forget(kept[3]);
+        assert!(remember(Uuid::new_v4()));
+        jobs().into_iter().for_each(forget);
     }
 
     #[test]

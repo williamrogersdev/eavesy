@@ -16,6 +16,7 @@
  */
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import { z } from 'zod';
 import * as schema from '../db/schema';
 import { sourceLabel } from './agent-inbox';
 
@@ -66,6 +67,11 @@ export type MacCheck =
   | { status: 'ready'; apps: boolean }
   | { status: 'offline'; last_seen: string }
   | { status: 'not_enabled' };
+
+const poll = z.object({ apps: z.boolean().catch(false), jobs: z.array(z.uuid()).max(64).catch([]) }).catch({ apps: false, jobs: [] });
+
+/** What a Mac says when it asks for requests. An older one says nothing: it only answers checks. */
+export const readPoll = (body: unknown): { apps: boolean; jobs: string[] } => poll.parse(body);
 
 /** Turns cloud access on for a Mac, or notes that it is still there. */
 export async function joinLink(db: Db, userId: string, deviceId: string, apps: boolean, now = Date.now()): Promise<void> {
@@ -205,6 +211,11 @@ async function ask(
   const mine = eq(schema.macRequests.id, id);
   const started = now();
   const deadline = started + request.waitMs;
+  /** Read once it's there: a picture is large, and the wait looks often. */
+  const answer = async (): Promise<unknown> => {
+    const [row] = await db.select({ json: schema.macRequests.resultJson }).from(schema.macRequests).where(mine).limit(1);
+    return row?.json ? JSON.parse(row.json) : null;
+  };
   /** The task it started, which later calls look up. */
   let keep = false;
   await db.insert(schema.macRequests).values({
@@ -223,16 +234,16 @@ async function ask(
     await wake(from.userId);
     for (;;) {
       const [row] = await db
-        .select({ status: schema.macRequests.status, deviceId: schema.macRequests.deviceId, result: schema.macRequests.resultJson })
+        .select({ status: schema.macRequests.status, deviceId: schema.macRequests.deviceId })
         .from(schema.macRequests)
         .where(mine)
         .limit(1);
-      const result: unknown = row?.result ? JSON.parse(row.result) : null;
       if (row?.status === 'done') {
+        const result = await answer();
         keep = request.operation === 'mac_propose';
         return { status: 'done', deviceId: row.deviceId, result };
       }
-      if (row?.status === 'failed') return { status: 'failed', error: result };
+      if (row?.status === 'failed') return { status: 'failed', error: await answer() };
       if (now() >= deadline) {
         // Taken back in one statement: a Mac can't take it after this.
         const unsent = await db.delete(schema.macRequests).where(and(mine, eq(schema.macRequests.status, 'pending'))).returning({ id: schema.macRequests.id });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import { createFakeEnv } from '@/server/testing/fake-env';
-import { APP_WAIT_MS, CHANGE_WAIT_MS, CHECK_WAIT_MS, checkMac, endedJobs, finishRequest, joinLink, leaveLink, type MacAnswer, type MacRequest, takeRequests, askMacApp } from './mac-requests';
+import { APP_WAIT_MS, CHANGE_WAIT_MS, CHECK_WAIT_MS, checkMac, endedJobs, finishRequest, joinLink, leaveLink, readPoll, type MacAnswer, type MacRequest, takeRequests, askMacApp } from './mac-requests';
 
 const NOW = 1_000_000;
 
@@ -127,6 +127,15 @@ describe('taking a request', () => {
     expect(await finishRequest(t.db, 'u1', 'mac-a', 'r1', { status: 'done' }, NOW)).toBe(true);
     expect(await finishRequest(t.db, 'u1', 'mac-a', 'r1', { status: 'failed' }, NOW)).toBe(false);
   });
+});
+
+test('one bad part of what a Mac says doesn’t lose the rest', () => {
+  const id = crypto.randomUUID();
+  expect(readPoll({ apps: true, jobs: [id] })).toEqual({ apps: true, jobs: [id] });
+  expect(readPoll({ apps: true, jobs: Array(65).fill(id) })).toEqual({ apps: true, jobs: [] });
+  expect(readPoll({ apps: true, jobs: ['x'] })).toEqual({ apps: true, jobs: [] });
+  expect(readPoll({ jobs: [id] })).toEqual({ apps: false, jobs: [id] });
+  expect(readPoll(null)).toEqual({ apps: false, jobs: [] });
 });
 
 describe('using an app', () => {
