@@ -26,6 +26,7 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
   const [agents, setAgents] = useState<AgentDefault[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [unread, setUnread] = useState(false);
   const [turnOnError, setTurnOnError] = useState('');
   useEffect(() => { if (agents) onAgents?.(agents); }, [agents, onAgents]);
 
@@ -34,8 +35,8 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
     if (!active) return;
     let live = true;
     const read = () => void configureAgents('status', [])
-      .then((found) => { if (live) setAgents(found); })
-      .catch(() => { if (live) setMessage('Couldn’t look for agents on this Mac.'); });
+      .then((found) => { if (live) { setAgents(found); setUnread(false); } })
+      .catch(() => { if (live) setUnread(true); });
     read();
     window.addEventListener('focus', read);
     return () => { live = false; window.removeEventListener('focus', read); };
@@ -44,13 +45,21 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
   const run = async (action: 'enable' | 'remove', ids: AgentDefault['id'][]) => {
     setBusy(true);
     setMessage('');
+    setTurnOnError('');
     try {
       const result = await configureAgents(action, ids);
       setAgents(result);
       const done = result.filter((agent) => ids.includes(agent.id) && !agent.problem);
       if (action === 'enable' && done.length && !allowed) {
-        await setWorkspaceStdio(true);
-        onAllowed(true);
+        try {
+          await setWorkspaceStdio(true);
+          onAllowed(true);
+        } catch {
+          // They are set up; only the switch is left, and its button comes up for it.
+          setTurnOnError('Couldn’t turn on workspace access. Try again.');
+          setMessage('Set up, but workspace access couldn’t be turned on.');
+          return;
+        }
       }
       const names = new Intl.ListFormat('en').format(done.map((agent) => (agent.id === 'claude-app' ? 'the Claude app' : agentNames[agent.id])));
       if (names && action === 'remove') setMessage(`Removed from ${names}. Restart it to finish.`);
@@ -84,7 +93,9 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
   const pending = agentsToSetUp(agents ?? []);
   // Set up, yet nothing they ask for would get through.
   const blocked = !allowed && !pending.length && !!agents?.some((agent) => agent.ready);
-  const about = agents?.length === 0
+  const about = !agents
+    ? unread ? 'Couldn’t look for agents. Switch to another app and back to try again.' : 'Looking for agents…'
+    : agents.length === 0
     ? 'No agents found on this Mac. Eavesy works with Claude, Codex, Gemini CLI, Cursor and OpenClaw.'
     : blocked
       ? 'Workspace access is off, so they can’t ask for a browser or your apps.'

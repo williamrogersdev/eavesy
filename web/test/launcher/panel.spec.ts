@@ -265,6 +265,10 @@ test('a pick the filter hides is let go, and the line never offers to open nothi
 
 test('the panel opens with several captures in view', async ({ page }, info) => {
   test.skip(info.project.name !== 'opening size', 'only at the size it opens at');
+  // Midday: just after midnight, a heading for yesterday comes between these captures.
+  await page.clock.setFixedTime(new Date(2026, 5, 10, 12));
+  await page.reload();
+  await expect(row(page, /^Voice note, Remind me/)).toBeVisible();
   for (const kept of await page.locator('.ev-row').all().then((rows) => rows.slice(0, 3))) await expect(kept).toBeInViewport({ ratio: 1 });
   const third = (await page.locator('.ev-row').nth(2).boundingBox())!;
   expect(third.y + third.height).toBeLessThanOrEqual((await note(page).boundingBox())!.y);

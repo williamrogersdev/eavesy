@@ -75,23 +75,26 @@ export function SetupView({
   onFinish: () => void;
 }) {
   const setStep = onStep;
-  // Read as setup opens, so the step is there, or not, before anyone reaches it.
-  const [agents, setAgents] = useState<AgentDefault[]>([]);
+  // Read as setup opens. Until it's known that there are none (null), the step stays: it looks for
+  // itself and says so when it can't.
+  const [agents, setAgents] = useState<AgentDefault[] | null>(null);
   const [agentAccess, setAgentAccess] = useState(false);
   useEffect(() => {
     let live = true;
     void (async () => {
       const info = await getLocalMcpInfo();
       // Only the Mac app can give agents its tools.
-      if (!info?.workspaceCommand) return;
-      const found = await configureAgents('status', []);
-      if (!live) return;
+      if (!info?.workspaceCommand) {
+        if (live) setAgents([]);
+        return;
+      }
       setAgentAccess(info.workspaceEnabled === true);
-      setAgents(found);
+      const found = await configureAgents('status', []);
+      if (live) setAgents(found);
     })().catch(() => {});
     return () => { live = false; };
   }, []);
-  const steps = STEPS.map((_, i) => i).filter((i) => i !== AGENTS || agents.length > 0 || step === AGENTS);
+  const steps = STEPS.map((_, i) => i).filter((i) => i !== AGENTS || agents?.length !== 0 || step === AGENTS);
   const at = steps.indexOf(step);
   const onward = () => setStep(steps[at + 1] ?? step);
   const [cheer, setCheer] = useState(false);
@@ -156,7 +159,9 @@ export function SetupView({
   if (fnOnAtStart === undefined && fnOn !== undefined) setFnOnAtStart(fnOn);
   const mustReopen = fnInUse && fnOnAtStart === false && permissions?.inputMonitoring === true;
 
-  const agentsReady = agentAccess && agents.some((agent) => agent.ready) && agentsToSetUp(agents).length === 0;
+  const agentsReady = agentAccess && !!agents?.length && agents.every((agent) => agent.ready && !agent.problem);
+  // Nothing on the Agents step is left to press, whatever still needs you elsewhere.
+  const agentsDone = !!agents && !agentsToSetUp(agents).length && (agentAccess || !agents.some((agent) => agent.ready));
   const heard = pasted && tried.trim().length > 0;
   const mascot: MascotState = listening
     ? 'listening'
@@ -264,7 +269,7 @@ export function SetupView({
     footer = (
       <>
         {back}
-        {agentsReady ? next() : <Button variant="outline" size="md" onClick={onward}>Not now</Button>}
+        {agentsDone ? next() : <Button variant="outline" size="md" onClick={onward}>Not now</Button>}
       </>
     );
   } else {
