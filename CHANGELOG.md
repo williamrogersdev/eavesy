@@ -6,6 +6,17 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-27 - desktop
+
+### Added
+
+- Mac app: let Claude projects use your Mac's apps, with a yes for each task ([#642](https://github.com/williamrogersdev/eavesy/pull/642))
+
+### Fixed
+
+- Mac app: start when a script installed it, and four smaller faults ([#644](https://github.com/williamrogersdev/eavesy/pull/644))
+- Mac app: forget a cloud agent's app task once it ends ([#643](https://github.com/williamrogersdev/eavesy/pull/643))
+
 ## [0.27.1] - 2026-12-27 - desktop
 
 ### Added

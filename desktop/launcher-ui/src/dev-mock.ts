@@ -208,7 +208,7 @@ export function installDevMock(): void {
       : { phase: 'idle', sessionId: null },
     get_screenshot_folder: '~/Desktop',
     ...assistantMock(params.has('eavesy-empty'), (event, payload) => emit(event, payload)),
-    get_app_info: { name: 'Eavesy', version, update: { state: 'upToDate', currentVersion: version } },
+    get_app_info: { name: 'Eavesy', version, update: params.has('update') ? { state: 'available', version: '9.9.9', notes: null, currentVersion: version } : { state: 'upToDate', currentVersion: version } },
     capture_media: '/mock/shot.png',
     capture_thumbnail: '/mock/shot.png',
     list_projects: params.has('noprojects') ? [] : [

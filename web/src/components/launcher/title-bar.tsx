@@ -29,9 +29,10 @@ function UpdateButton({ runTask }: { runTask: RunTask }) {
       loading={installing}
       disabled={installing}
       onClick={install}
+      aria-label={installing ? 'Updating…' : 'Update'}
       title={`Eavesy ${status.version} is ready (you have ${status.currentVersion}). Install and relaunch.`}
     >
-      {installing ? 'Updating…' : 'Update'}
+      <span className="ev-tb-update-label">{installing ? 'Updating…' : 'Update'}</span>
     </Button>
   );
 }
