@@ -114,6 +114,9 @@ pub fn run() {
             return;
         }
     }
+    // Before Eavesy comes forward as it starts, so it can give the keyboard back.
+    #[cfg(target_os = "macos")]
+    app_menu::note_activated(std::ptr::null_mut());
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             hotkeys::show_launcher(app);
@@ -578,8 +581,13 @@ pub fn run() {
         .expect("error while running Eavesy")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                hotkeys::show_launcher(app);
+            match event {
+                tauri::RunEvent::Reopen { .. } => hotkeys::show_launcher(app),
+                tauri::RunEvent::Ready => app_menu::go_back_when_idle(app),
+                tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "settings" => {
+                    app_menu::go_back_when_idle(app);
+                }
+                _ => {}
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
