@@ -26,10 +26,54 @@ test('setup connects the agents on this Mac in one press', async ({ page }) => {
 });
 
 test('with no agents on this Mac, setup never mentions them', async ({ page }) => {
-  await page.goto('/?mock&setup&noagents');
+  await page.goto('/?mock&setup&agents=none');
   await expect(page.getByRole('img', { name: 'Step 1 of 3: Sign in' })).toBeVisible();
   await pastPermissions(page);
+  await expect(page.getByRole('img', { name: 'Step 3 of 3: Try it' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeVisible();
   await go(page, 'Back');
   await expect(page.getByRole('heading', { name: 'Let Eavesy help' })).toBeVisible();
+});
+
+test('agents that are set up but not let in are one press from connected', async ({ page }) => {
+  await page.goto('/?mock&setup&agents=connected');
+  await pastPermissions(page);
+  await expect(page.getByRole('heading', { name: 'Connect your agents' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Not now' })).toBeVisible();
+  await go(page, 'Turn on');
+  await expect(page.getByRole('heading', { name: 'Your agents are connected' })).toBeVisible();
+});
+
+test('an agent with a problem is never called connected, and does not hold you up', async ({ page }) => {
+  await page.goto('/?mock&setup&agents=problem');
+  await pastPermissions(page);
+  await go(page, 'Set up Claude app');
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await expect(page.getByText('Its settings file can’t be read')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect your agents' })).toBeVisible();
+});
+
+test('when agents can’t be looked for, the step says so and can be passed', async ({ page }) => {
+  await page.goto('/?mock&setup&agents=unread');
+  await pastPermissions(page);
+  await expect(page.getByText(/^Couldn’t look for agents\./)).toBeVisible();
+  await go(page, 'Not now');
+  await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeVisible();
+});
+
+test('getting to the step before the look for agents ends moves on when there are none', async ({ page }) => {
+  await page.goto('/?mock&setup&agents=slow-none');
+  await pastPermissions(page);
+  await expect(page.getByText('Looking for agents…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You’re ready' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Step 3 of 3: Try it' })).toBeVisible();
+});
+
+test('when access can’t be turned on, that is what it says, with the button to try again', async ({ page }) => {
+  await page.goto('/?mock&setup&agents=no-switch');
+  await pastPermissions(page);
+  await go(page, 'Set up Codex');
+  await expect(page.getByText('Set up, but workspace access couldn’t be turned on. Try again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Set up Claude app' })).toBeVisible();
 });
