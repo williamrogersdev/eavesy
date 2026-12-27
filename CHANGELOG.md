@@ -6,6 +6,25 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-27 - desktop
+
+### Added
+
+- Mac app: connect your AI agents as you set up Eavesy ([#637](https://github.com/williamrogersdev/eavesy/pull/637))
+- Mac app: let one yes cover a whole app task, and reach more of each app ([#623](https://github.com/williamrogersdev/eavesy/pull/623))
+- Mac app: let a cloud agent check that your Mac is awake ([#634](https://github.com/williamrogersdev/eavesy/pull/634))
+- Mac app: ask Eavesy in the search bar and read the answer there ([#632](https://github.com/williamrogersdev/eavesy/pull/632))
+- Mac app: one bar where agents ask, calmer Settings, and an easier first run ([#627](https://github.com/williamrogersdev/eavesy/pull/627))
+- Mac app: let agents share tasks and pick them up again ([#610](https://github.com/williamrogersdev/eavesy/pull/610))
+- Mac app: easier panel navigation, and one running note per topic for agents ([#609](https://github.com/williamrogersdev/eavesy/pull/609))
+
+### Fixed
+
+- Mac app: give the keyboard back to the app you were in ([#635](https://github.com/williamrogersdev/eavesy/pull/635))
+- Mac app: say truthfully where each agent stands in setup ([#638](https://github.com/williamrogersdev/eavesy/pull/638))
+- Mac app: stop crashes and empty recordings when Eavesy is in front ([#633](https://github.com/williamrogersdev/eavesy/pull/633))
+- Mac app: send the keyboard back to the app you were in ([#631](https://github.com/williamrogersdev/eavesy/pull/631))
+
 ## [0.27.0] - 2026-12-25 - desktop
 
 After updating, restart Claude Code, Codex and any other agent connected to Eavesy. Until then, an agent that was already running may say that Workspace access is off.
