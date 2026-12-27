@@ -14,6 +14,7 @@ import { MCP_TOKEN_TTL_MS } from '../../src/server/mcp-token-policy';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../src/db/schema';
 import { pollForDevice, resolveForDevice } from '../../src/server/agent-inbox';
+import { finishRequest, joinLink, leaveLink, takeRequests } from '../../src/server/mac-requests';
 
 interface TestEnv {
   DB: D1Database;
@@ -1326,6 +1327,37 @@ describe('MCP messages to the human', () => {
     expect(await call(linked.token, 'mac_check', {})).toEqual({ status: 'not_enabled' });
   });
 
+  it('ask for a Mac app only with Mac access, and hand on what the Mac says', async () => {
+    const plain = await mint(['read', 'write']);
+    const ask = { app: 'Linear', goal: 'Read my issues' };
+    expect(await call(plain.token, 'mac_propose', ask)).toEqual({ error: expect.stringContaining("access to the user's Mac") });
+    const linked = await mint(['mac']);
+    expect(await call(linked.token, 'mac_propose', ask)).toEqual({ error: expect.stringContaining('Cloud access is off') });
+    const at = Date.now();
+    await testEnv.DB.batch([
+      testEnv.DB.prepare("INSERT OR IGNORE INTO devices(id,user_id,name,platform,root_folder_path,last_seen_at,created_at) VALUES ('mac-link','user_mcp','Mac','macos','/',?,?)").bind(at, at),
+      testEnv.DB.prepare("INSERT OR IGNORE INTO device_tokens(id,user_id,device_id,name,token_hash,created_at) VALUES ('t-mac-link','user_mcp','mac-link','Mac','h-mac-link',?)").bind(at),
+    ]);
+    await joinLink(db(), 'user_mcp', 'mac-link', true);
+    const answered = async (name: string, args: Record<string, unknown>, result: Record<string, unknown>) => {
+      const reply = call(linked.token, name, args);
+      for (;;) {
+        const [request] = await takeRequests(db(), 'user_mcp', 'mac-link', true);
+        if (request) {
+          await finishRequest(db(), 'user_mcp', 'mac-link', request.id, { status: 'done', result: { job: request.id, ...result } });
+          return reply;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    const { job } = await answered('mac_propose', ask, { state: 'awaiting_user' });
+    // A picture comes as its own block, not as text.
+    const picture = { data: 'QUJD', mimeType: 'image/jpeg', width: 4, height: 3 };
+    expect(await answered('mac_status', { job }, { state: 'ready', untrustedPicture: picture })).toMatchObject({ state: 'ready', picture: { width: 4, height: 3 } });
+    await leaveLink(db(), 'user_mcp', 'mac-link');
+    await testEnv.DB.batch(['mac_requests', 'device_tokens', 'devices'].map((table) => testEnv.DB.prepare(`DELETE FROM ${table}`)));
+  });
+
   it('say the Mac is offline at once when none is listening', async () => {
     const { token } = await mint();
     expect(await call(token, 'ask_human', { question: 'Ship it?' })).toEqual({ status: 'mac_offline' });
@@ -1600,7 +1632,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.8.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.9.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 

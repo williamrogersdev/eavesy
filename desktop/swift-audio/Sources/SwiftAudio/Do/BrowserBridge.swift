@@ -48,6 +48,8 @@ struct BridgeRequest: Decodable {
     var agent: String?
     /// The project folder that process works in.
     var folder: String?
+    /// Set by Eavesy when a cloud agent asked, over your Eavesy connection.
+    var cloud: Bool?
     var part: Int?
     var find: String?
     var menus: Bool?

@@ -33,9 +33,11 @@ them when adding a tool; `web/test/workers/mcp.test.ts` checks most of them.
 
 ## The tools
 
-Listed (19): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
+Listed (29): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
 `get_action_items`, `list_projects`, `get_account_info`, `send_to_human`,
-`ask_human`, `report_feedback`, `sign_out`, with Mac access `mac_check`, and with write access
+`ask_human`, `report_feedback`, `sign_out`, with Mac access `mac_check`, `mac_propose`,
+`mac_status`, `mac_wait`, `mac_look`, `mac_scroll`, `mac_act`, `mac_picture`, `mac_click`, `mac_key`
+and `mac_stop`, and with write access
 `send_to_my_devices`, `save_note`, `update_note`, `update_action_item`, `set_project`,
 `rename`.
 

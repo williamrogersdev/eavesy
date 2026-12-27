@@ -234,6 +234,19 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(how, "declined")
     }
 
+    @MainActor func testACloudAgentIsNamedAndNeverGetsAYesForTheWholeTask() throws {
+        let line = #"{"request":"\#(UUID().uuidString)","operation":"mac_propose","app":"Calculator","goal":"Add","agent":"Claude","cloud":true}"#
+        let request = try JSONDecoder().decode(BridgeRequest.self, from: Data(line.utf8))
+        XCTAssertEqual(request.cloud, true)
+        let cloud = try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: "Claude", cloud: true)
+        XCTAssertEqual(cloud.agent, "Claude")
+        XCTAssertNil(cloud.offered("“Save”"))
+        XCTAssertEqual(try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: " ", cloud: true).agent, "A cloud agent")
+        let local = try MacTask(app: "calculator", goal: "Add", id: UUID(), agent: "Codex")
+        XCTAssertFalse(local.cloud)
+        XCTAssertEqual(local.offered("“Save”"), "“Save”")
+    }
+
     @MainActor func testItsCardKeepsClearOfTheOthers() {
         let area = NSRect(x: 0, y: 0, width: 1400, height: 800), size = NSSize(width: 500, height: 200)
         XCTAssertEqual(MacPrompt.origin(for: size, in: area, around: []), NSPoint(x: 450, y: 594))

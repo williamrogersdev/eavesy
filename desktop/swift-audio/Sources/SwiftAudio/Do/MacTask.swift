@@ -47,6 +47,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     let agent: String
     /// The project folder it works in, to tell two sessions of one agent apart.
     let folder: String?
+    /// It works in the cloud, such as a Claude project, and may be asking while
+    /// you're not looking. It never gets a yes for the whole task.
+    let cloud: Bool
     private let url: URL
     private let bundle: String
     @Published private(set) var state = State.proposed
@@ -78,7 +81,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, cloud: Bool = false) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
@@ -87,9 +90,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let documents = app?.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] ?? []
         if let refusal = MacPolicy.refusal(bundle: bundle, roles: documents.compactMap { $0["CFBundleTypeRole"] as? String }) { throw DoError(refusal) }
         self.id = id
+        self.cloud = cloud
         self.goal = shown
         let asking = MacPolicy.plain(agent ?? "", limit: 60)
-        self.agent = asking.isEmpty ? Self.unnamed : asking
+        self.agent = !asking.isEmpty ? asking : cloud ? Self.unnamedCloud : Self.unnamed
         let place = MacPolicy.plain(folder ?? "", limit: 40)
         self.folder = place.isEmpty ? nil : place
         self.url = url
@@ -551,13 +555,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             note = try await type(value, into: node)
                 ? "Typed into “\(control.name)”."
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
-            Self.log("agent.typed")
+            log("typed")
         } else {
             let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
             note = status == .success ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
-            Self.log("agent.pressed")
+            log("pressed")
             try await Task.sleep(for: .milliseconds(700))
         }
         // Typing leaves the window as it was, so the agent keeps its place.
@@ -764,13 +768,14 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard try await !cursor(in: source).inSecret else { throw Self.inSecret }
         try await MacFront.click(point, app: app, window: source)
         note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
-        Self.log("agent.pressed")
+        log("pressed")
         try await Task.sleep(for: .milliseconds(500))
         try await look()
     }
 
     /// What the agent is called when its program can't be told.
     static let unnamed = "A local agent"
+    static let unnamedCloud = "A cloud agent"
 
     private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
         let place = field.map { Self.site(of: $0.node) } ?? ""
@@ -798,7 +803,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
         let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Ask the person to fill it in." : "Check the view for what it did.")
-        Self.log("agent.pressed")
+        log("pressed")
         try await Task.sleep(for: .milliseconds(700))
         try await look()
     }
@@ -910,9 +915,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return nil
     }
 
+    /// What a yes for the whole task would cover, if this agent can get one.
+    func offered(_ every: String?) -> String? { cloud ? nil : every }
+
     private func approve(_ step: String, every: String?) async throws -> Answer {
         answer = nil
-        change(to: .review(step, every: every))
+        change(to: .review(step, every: offered(every)))
         for _ in 0..<6000 {
             try await Task.sleep(for: .milliseconds(100))
             guard let answer else { continue }
@@ -933,8 +941,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         throw DoError("The person is using \(name), so nothing was done. Try again later.")
     }
 
-    private static func log(_ event: String) {
-        FileHandle.standardOutput.write(Data((event + "\n").utf8))
+    private func log(_ event: String) {
+        FileHandle.standardOutput.write(Data(((cloud ? "cloud." : "agent.") + event + "\n").utf8))
     }
 }
 
@@ -947,7 +955,7 @@ extension DoWindow {
             guard let app = request.app, let goal = request.goal else { throw DoError("Name an app and say what you need it for.") }
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
-            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder)
+            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder, cloud: request.cloud ?? false)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -1084,9 +1092,10 @@ struct MacTaskRow: View {
     }
 
     private var proposed: some View {
-        question("Let \(task.agent == MacTask.unnamed ? "a local agent" : task.agent) use \(task.name)?") {
+        question("Let \(task.agent == MacTask.unnamed ? "a local agent" : task.agent == MacTask.unnamedCloud ? "a cloud agent" : task.agent) use \(task.name)?") {
             // Marked as the agent's words: they could claim anything.
             Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if task.cloud { small("It works in the cloud, over your Eavesy account. What it sees in \(task.name) is sent there.") }
             if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
             if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
             if !task.note.isEmpty { Text(verbatim: task.note).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true) }

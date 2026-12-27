@@ -4,6 +4,7 @@ import { mcpTokens } from '@/db/schema';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import * as mcpRepo from '@/db/repo/mcp';
+import { wakeMacs } from '@/server/drops-hub';
 import { resolveActor } from '@/server/auth';
 import { resolveIngestActor } from '@/server/device-auth';
 import { MCP_SCOPES, normalizeMcpScopes, parseMcpScopes } from '@/server/mcp-scopes';
@@ -106,6 +107,8 @@ export const Route = createFileRoute('/api/mcp-tokens')({
         const parsed = revokeSchema.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
         await mcpRepo.revoke(getDb(), { userId: actor.userId, id: parsed.data.id });
+        // A Mac app it was using is given back now, not at the Mac's next look.
+        await wakeMacs(actor.userId);
         return Response.json({ ok: true });
       },
     },
