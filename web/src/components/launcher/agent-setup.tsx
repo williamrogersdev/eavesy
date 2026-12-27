@@ -56,8 +56,7 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
           onAllowed(true);
         } catch {
           // They are set up; only the switch is left, and its button comes up for it.
-          setTurnOnError('Couldn’t turn on workspace access. Try again.');
-          setMessage('Set up, but workspace access couldn’t be turned on.');
+          setTurnOnError('Set up, but workspace access couldn’t be turned on. Try again.');
           return;
         }
       }
@@ -92,9 +91,11 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
 
   const pending = agentsToSetUp(agents ?? []);
   // Set up, yet nothing they ask for would get through.
-  const blocked = !allowed && !pending.length && !!agents?.some((agent) => agent.ready);
-  const about = !agents
-    ? unread ? 'Couldn’t look for agents. Switch to another app and back to try again.' : 'Looking for agents…'
+  const blocked = !allowed && (!pending.length || !!turnOnError) && !!agents?.some((agent) => agent.ready);
+  const about = unread
+    ? 'Couldn’t look for agents. Switch to another app and back to try again.'
+    : !agents
+    ? 'Looking for agents…'
     : agents.length === 0
     ? 'No agents found on this Mac. Eavesy works with Claude, Codex, Gemini CLI, Cursor and OpenClaw.'
     : blocked
@@ -108,7 +109,7 @@ export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: b
         label="Use Eavesy in your agents"
         hint={<span role="status">{(blocked ? turnOnError : message) || about}</span>}
       >
-        {pending.length > 1 && (
+        {pending.length > 1 && !blocked && (
           <Button variant="primary" size="sm" disabled={busy} onClick={() => void run('enable', pending.map((agent) => agent.id))}>Set up all</Button>
         )}
         {blocked && <Button variant="primary" size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on</Button>}

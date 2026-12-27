@@ -97,6 +97,9 @@ export function SetupView({
   const steps = STEPS.map((_, i) => i).filter((i) => i !== AGENTS || agents?.length !== 0 || step === AGENTS);
   const at = steps.indexOf(step);
   const onward = () => setStep(steps[at + 1] ?? step);
+  // Reached before the look for agents ended, and there are none: nothing to do here.
+  const noAgents = step === AGENTS && agents?.length === 0;
+  useEffect(() => { if (noAgents) setStep(TRY_IT); }, [noAgents, setStep]);
   const [cheer, setCheer] = useState(false);
   const [tried, setTried] = useState('');
   // Only a paste proves dictation reached the cursor; typing in the box doesn't count.
