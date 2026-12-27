@@ -132,6 +132,24 @@ test('a question is answered under the bar, and a follow-up goes on from it', as
   expect(await called(page, 'spotlight_hide')).toBe(0);
 });
 
+test('Return pressed the moment the answer shows sends the follow-up', async ({ page }) => {
+  await page.keyboard.type('what did Sam say about pricing');
+  await page.keyboard.press('Enter');
+  await emit(page, 'assistant:thread', { busy: true, turns: [turn(0, 'you', 'what did Sam say about pricing')] });
+  await expect(page.getByRole('img', { name: 'Eavesy is working on it' })).toBeVisible();
+  await followUp(page).fill('and Ann?');
+  // Pressed from inside the page, as soon as the answer is in it: a key sent from here arrives too late to tell.
+  await followUp(page).evaluate((box) => {
+    new MutationObserver((_, watch) => {
+      if (!document.body.textContent?.includes('Sam wants it under $20.')) return;
+      watch.disconnect();
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Sam wants it under $20.')] });
+  await expect.poll(() => sent(page)).toEqual(['what did Sam say about pricing', 'and Ann?']);
+});
+
 test('Return on a word or two never sends it to Eavesy', async ({ page }) => {
   await page.keyboard.type('pricing');
   await expect(page.getByRole('option').first()).toBeVisible();

@@ -427,7 +427,8 @@ export function Spotlight() {
   const [opened, setOpened] = useState(0);
   const conversation = useConversation();
   const busy = useRef(false);
-  useEffect(() => { busy.current = conversation.thread.busy; }, [conversation.thread.busy]);
+  // As the answer is drawn, not after: Return pressed the moment it shows is sent, not refused.
+  useLayoutEffect(() => { busy.current = conversation.thread.busy; }, [conversation.thread.busy]);
   // The note just saved, kept on screen with the way back to it until the next save or Dismiss.
   const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
