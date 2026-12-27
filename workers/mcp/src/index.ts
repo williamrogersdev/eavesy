@@ -67,6 +67,7 @@ import {
   withQuery,
 } from '../../../web/src/server/mcp-oauth';
 import { relatedTasks } from '../../../web/src/server/agent-tasks';
+import { callMacApp, isMacAppTool, MAC_APP_TOOLS } from './mac-apps';
 import { callSharedTask, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS } from './shared-tasks';
 import { UserFacingError } from './errors';
 import { apiError, apiJson, CORS_HEADERS as API_CORS_HEADERS, routeApi } from './rest';
@@ -95,7 +96,7 @@ interface Env extends ComputerEnv {
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
 /** What `initialize` and the GET listing report. Bump it when the tool list changes. */
-const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.8.0', websiteUrl: 'https://eavesy.com' };
+const SERVER_INFO = { name: 'eavesy', title: 'Eavesy', version: '0.9.0', websiteUrl: 'https://eavesy.com' };
 /** Set by the REST API on a call's arguments: it returns whole items, where MCP pages long text. A JSON client can't send a symbol. */
 /** The longest context save_note reads to choose a project. */
 const CONTEXT_MAX_CHARS = 300;
@@ -1006,7 +1007,7 @@ const TOOL_DEFS: ToolDef[] = [
     name: 'mac_check',
     title: 'Check the user\'s Mac',
     description:
-      'Check whether the user\'s Mac is awake and lets cloud agents reach it. Takes up to 8 seconds. Returns {status: "ready"}, ' +
+      'Check whether the user\'s Mac is awake and lets cloud agents reach it. Takes up to 8 seconds. Returns {status: "ready", apps} (apps: whether mac_propose works there), ' +
       '{status: "offline", last_seen} when no Mac answers (it is asleep, or Eavesy is not open), or {status: "not_enabled"} when ' +
       'the user has not turned on cloud access in Eavesy on their Mac. It only checks: it reads and changes nothing there.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -1281,6 +1282,7 @@ const TOOL_DEFS: ToolDef[] = [
     annotations: UPDATES,
     scope: 'write',
   },
+  ...MAC_APP_TOOLS,
   ...SHARED_TASK_TOOLS,
   // Older names from before search, recent and get covered every kind. They still answer, so a client or a
   // saved instruction that names one keeps working, but tools/list leaves them out.
@@ -1791,6 +1793,10 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
       folderId: async () => (await projectArg(db, userId, args.project)).project?.id,
       background: (topic) => callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token),
     }, name, args);
+  }
+  if (isMacAppTool(name)) {
+    const { value, picture } = await callMacApp({ db, d1: env.DB, from: { userId, mcpTokenId: token.id, source: token.name }, wake: wakeMacs }, name, args);
+    return picture ? new ToolOutput(value, [{ type: 'image', ...picture }]) : value;
   }
   switch (name) {
     case 'agent_context': {
@@ -2457,6 +2463,8 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
         .update(schema.mcpTokens)
         .set({ revokedAt: Date.now() })
         .where(and(eq(schema.mcpTokens.id, token.id), eq(schema.mcpTokens.userId, userId), isNull(schema.mcpTokens.revokedAt)));
+      // A Mac app it was using is given back now.
+      if (parseMcpScopes(token.scopesJson).includes('mac')) await wakeMacs(userId);
       return {
         status: 'signed_out',
         note: 'This connection no longer works. To use Eavesy again, connect it again from this app or from Eavesy settings.',

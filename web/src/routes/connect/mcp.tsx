@@ -276,8 +276,8 @@ function ConnectMcpPage() {
                       {access === 'write' && <Permission title="Make changes">
                         Save notes, update tasks, rename and file recordings, and send text to your devices.
                       </Permission>}
-                      {mac && <Permission title="Check whether your Mac is awake">
-                        It can’t see or use anything there.
+                      {mac && <Permission title="Ask to use apps on your Mac">
+                        You say yes on the Mac for each task, and again before anything is sent, saved or deleted. What it sees in an app passes through Eavesy.
                       </Permission>}
                     </>}
                     {access !== 'read' && <>

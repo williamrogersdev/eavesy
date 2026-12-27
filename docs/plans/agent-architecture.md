@@ -216,7 +216,10 @@ test fails CI if either server's tool list or schemas drift from the spec.
 > `DropsHub` socket only tells the Mac to come and look. The Mac takes each
 > request over HTTPS with its device token, once. The connection needs the
 > `mac` scope, and the Mac needs cloud access on in Settings (off by default).
-> `mac_check` is the only operation so far. Code: `web/src/server/mac-requests.ts`,
+> `mac_check` and the app tools (`mac_propose` and the rest) go over it. An app
+> task belongs to the connection that asked and the Mac that took it, a request
+> is never sent twice, and answers are deleted once read. Code:
+> `web/src/server/mac-requests.ts`, `workers/mcp/src/mac-apps.ts`,
 > `desktop/src-tauri/src/mac_link.rs`.
 
 The Mac link is the most exposed surface, so its rules are explicit:

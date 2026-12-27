@@ -14,6 +14,8 @@ const FURTHEST: usize = 8;
 pub struct Caller {
     pub name: String,
     pub folder: Option<String>,
+    /// It asks from the cloud (mac_link.rs), so it has no process here.
+    pub cloud: bool,
 }
 
 /// "Claude Code" in "eavesy", or none if none of the processes is an agent
@@ -29,7 +31,7 @@ fn describe(pid: u32, read: impl Fn(u32) -> Option<Proc>) -> Option<Caller> {
         if let Some(kind) = kind(&proc) {
             // An app runs in / or the home folder, which says nothing.
             let folder = kind.1.then(|| proc.cwd.as_deref().and_then(folder)).flatten();
-            return Some(Caller { name: kind.0.to_owned(), folder });
+            return Some(Caller { name: kind.0.to_owned(), folder, cloud: false });
         }
         next = proc.ppid;
     }
@@ -70,7 +72,7 @@ mod tests {
     }
 
     fn caller(name: &str, folder: Option<&str>) -> Option<Caller> {
-        Some(Caller { name: name.into(), folder: folder.map(Into::into) })
+        Some(Caller { name: name.into(), folder: folder.map(Into::into), cloud: false })
     }
 
     #[test]
