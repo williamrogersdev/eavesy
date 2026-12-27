@@ -16,12 +16,18 @@ function agentState(agent: AgentDefault, allowed: boolean): { hint: string; acti
   return agent.configured ? { hint: 'Needs a repair', action: 'enable', label: 'Repair' } : { hint: 'Not set up', action: 'enable', label: 'Set up' };
 }
 
+/** The agents that one press would still set up. */
+export function agentsToSetUp(agents: AgentDefault[]): AgentDefault[] {
+  return agents.filter((agent) => !agent.ready && !agent.problem);
+}
+
 /** The agents found on this Mac, one row each, and what they need to work with Eavesy. */
-export function AgentSetup({ active, allowed, onAllowed }: { active: boolean; allowed: boolean; onAllowed: (allowed: boolean) => void }) {
+export function AgentSetup({ active, allowed, onAllowed, onAgents }: { active: boolean; allowed: boolean; onAllowed: (allowed: boolean) => void; /** Told each time the agents are read or change. */ onAgents?: (agents: AgentDefault[]) => void }) {
   const [agents, setAgents] = useState<AgentDefault[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [turnOnError, setTurnOnError] = useState('');
+  useEffect(() => { if (agents) onAgents?.(agents); }, [agents, onAgents]);
 
   // Setup can change outside Eavesy, so it's read again each time you come back.
   useEffect(() => {
@@ -29,7 +35,7 @@ export function AgentSetup({ active, allowed, onAllowed }: { active: boolean; al
     let live = true;
     const read = () => void configureAgents('status', [])
       .then((found) => { if (live) setAgents(found); })
-      .catch(() => { if (live) setMessage('Couldn’t look for agents. Reopen Settings to try again.'); });
+      .catch(() => { if (live) setMessage('Couldn’t look for agents on this Mac.'); });
     read();
     window.addEventListener('focus', read);
     return () => { live = false; window.removeEventListener('focus', read); };
@@ -75,7 +81,7 @@ export function AgentSetup({ active, allowed, onAllowed }: { active: boolean; al
     }
   };
 
-  const pending = (agents ?? []).filter((agent) => !agent.ready && !agent.problem);
+  const pending = agentsToSetUp(agents ?? []);
   // Set up, yet nothing they ask for would get through.
   const blocked = !allowed && !pending.length && !!agents?.some((agent) => agent.ready);
   const about = agents?.length === 0
