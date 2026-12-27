@@ -20,7 +20,10 @@ pub fn open_existing_installation() -> Result<bool, String> {
     // Judged by where it really is. Taken for a second copy, the installed app would open itself
     // again and again. When macOS won't say, running from here beats that.
     let exe = if translocated {
-        let Some(bundle) = original_bundle(&exe) else { return Ok(false) };
+        let Some(bundle) = original_bundle(&exe) else {
+            crate::telemetry::capture("install_location.original", "macOS didn't say where a translocated app came from");
+            return Ok(false);
+        };
         bundle.join("Contents/MacOS/eavesy")
     } else {
         exe
@@ -93,7 +96,6 @@ fn original_bundle(exe: &Path) -> Option<PathBuf> {
         }
         let symbol = libc::dlsym(security, c"SecTranslocateCreateOriginalPathForURL".as_ptr());
         if symbol.is_null() {
-            crate::telemetry::capture("install_location.original", "macOS no longer says where a translocated app came from");
             return None;
         }
         let original_path: OriginalPath = std::mem::transmute(symbol);
@@ -110,11 +112,13 @@ fn settle_in_place(bundle: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let result = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(bundle).output();
     let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else { return false };
-    let marked = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0) } >= 0;
-    if marked {
+    let found = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+    // Only "no such attribute" says it's gone. Reopening on any other answer could go on forever.
+    let gone = found < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOATTR);
+    if !gone {
         crate::telemetry::capture("install_location.settle", &format!("{result:?}"));
     }
-    !marked
+    gone
 }
 
 #[cfg(target_os = "macos")]
