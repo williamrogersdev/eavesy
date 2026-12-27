@@ -102,6 +102,8 @@
 @media (max-width: 640px) {
   .ev-tb:has(.ev-tb-end > :nth-child(4)) :is(.ev-tb-word, .ev-tb-agents-label, .ev-tb-update-label) { display: none; }
   .ev-tb:has(.ev-tb-end > :nth-child(4)) .ev-tb-end > .ev-btn:has(.ev-tb-agents-label, .ev-tb-update-label) { padding: 0 6px; }
+  .ev-tb:has(.ev-tb-end > :nth-child(4)) .ev-tb-tab { padding: 0 8px; }
+  .ev-tb:has(.ev-tb-end > :nth-child(4)) .ev-tb-tab > svg { display: none; }
 }
 .ev-tb-word { font: 700 13.5px/1 var(--ev-font-round); letter-spacing: 0.005em; }
 
