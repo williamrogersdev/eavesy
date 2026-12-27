@@ -141,12 +141,12 @@ async fn serve(app: AppHandle, credential: Credential, request: Request) {
             let asks = request.operation == "mac_propose";
             // Before it asks, so turning cloud access off ends this one too.
             if asks && !remember(request.id) {
-                Err("Too many app requests lately. Ask again in an hour.".to_owned())
+                Err("Too many app requests were left unfinished. End yours with mac_stop, or ask again later.".to_owned())
             } else {
                 let result = use_app(&app, &request).await;
-                // Refused: there's no task.
-                if asks && result.is_err() {
-                    forget(request.id);
+                let task = if asks { Some(request.id) } else { job(&request) };
+                if let Some(id) = task.filter(|_| over(asks, &result)) {
+                    forget(id);
                 }
                 result
             }
@@ -175,10 +175,23 @@ fn refusal(request: &Request, on: bool, jobs: &[Uuid]) -> Option<&'static str> {
         "check" | "mac_propose" => None,
         // Only tasks that came this way: never a local agent's.
         name if APP_TOOLS.contains(&name) => {
-            let job = request.args["job"].as_str().and_then(|id| Uuid::parse_str(id).ok());
-            job.is_none_or(|id| !jobs.contains(&id)).then_some("Unknown or expired task.")
+            job(request).is_none_or(|id| !jobs.contains(&id)).then_some("Unknown or expired task.")
         }
         _ => Some("This Mac doesn't know how to do that. Its Eavesy may need an update."),
+    }
+}
+
+/// The task a call is about.
+fn job(request: &Request) -> Option<Uuid> {
+    request.args["job"].as_str().and_then(|id| Uuid::parse_str(id).ok())
+}
+
+/// Whether there's no task after this answer: it was refused, or it ended.
+fn over(asks: bool, result: &Result<Value, String>) -> bool {
+    match result {
+        // The states MacTask.swift has for an open task. A wait without a change names none.
+        Ok(result) => result["state"].as_str().is_some_and(|state| !["awaiting_user", "opening", "ready", "working", "uncertain"].contains(&state)),
+        Err(_) => asks,
     }
 }
 
@@ -296,6 +309,19 @@ mod tests {
         forget(kept[3]);
         assert!(remember(Uuid::new_v4()));
         jobs().into_iter().for_each(forget);
+    }
+
+    #[test]
+    fn a_task_is_forgotten_once_it_ended() {
+        for state in ["stopped", "declined", "expired", "failed: no window"] {
+            assert!(over(false, &Ok(json!({ "state": state }))));
+        }
+        for open in [json!({ "state": "ready" }), json!({ "state": "uncertain" }), json!({ "cursor": "a", "unchanged": true })] {
+            assert!(!over(false, &Ok(open)));
+        }
+        // A refused call leaves the task as it was. A refused request never made one.
+        assert!(!over(false, &Err("That view is out of date.".into())));
+        assert!(over(true, &Err("No app with that name.".into())));
     }
 
     #[test]
