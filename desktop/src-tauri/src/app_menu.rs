@@ -306,6 +306,13 @@ pub fn frontmost() -> Option<(i32, Option<String>)> {
     imp::frontmost()
 }
 
+/// Notes the app that just came forward, so Eavesy can hand focus back to it later. Null means
+/// the app in front now.
+#[cfg(target_os = "macos")]
+pub fn note_activated(application: *mut std::ffi::c_void) {
+    imp::note_activated(application);
+}
+
 /// The bundle id of the app in front, Eavesy included.
 #[cfg(target_os = "macos")]
 pub fn frontmost_bundle() -> Option<String> {
@@ -330,16 +337,50 @@ mod imp {
     };
 
     static PREVIOUS: AtomicI32 = AtomicI32::new(0);
+    /// The last app other than Eavesy to come forward, kept by [`note_activated`].
+    static LAST_OTHER: AtomicI32 = AtomicI32::new(0);
     const ACTIVATE_IGNORING_OTHER_APPS: usize = 1 << 1;
 
     fn own_pid() -> i32 {
         std::process::id() as i32
     }
 
+    /// A click on one of Eavesy's own panels can make it the active app before this runs, so then
+    /// it's the app that was in front before Eavesy.
     pub fn remember_frontmost() {
-        if let Some((pid, name)) = frontmost() {
+        if let Some((pid, name)) = frontmost().or_else(last_other) {
             PREVIOUS.store(pid, Ordering::SeqCst);
             crate::front_window::capture(pid, name);
+        }
+    }
+
+    /// An app came forward: `application` is its NSRunningApplication, or null for the app in
+    /// front now.
+    pub fn note_activated(application: *mut std::ffi::c_void) {
+        let application: id = application.cast();
+        let pid = if application == nil {
+            frontmost().map_or(0, |(pid, _)| pid)
+        } else {
+            unsafe { msg_send![application, processIdentifier] }
+        };
+        if pid > 0 && pid != own_pid() {
+            LAST_OTHER.store(pid, Ordering::SeqCst);
+        }
+    }
+
+    /// The app that was in front before Eavesy, if it's still running.
+    fn last_other() -> Option<(i32, Option<String>)> {
+        let pid = LAST_OTHER.load(Ordering::SeqCst);
+        if pid <= 0 {
+            return None;
+        }
+        unsafe {
+            let app: id = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if app == nil {
+                return None;
+            }
+            let name: id = msg_send![app, localizedName];
+            Some((pid, ns_string(name)))
         }
     }
 
