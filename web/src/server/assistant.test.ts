@@ -132,6 +132,8 @@ describe('runTurn', () => {
     const looked = [steps[0], { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't0', content: '', picture: { mediaType: 'image/jpeg', data: '/9j/4AAQ' } }] }];
     expect(task(['mac_apps'], looked)).toBe(true);
     expect(task([], looked)).toBe(false);
+    expect(task(['mac_apps'], [...looked, ...looked])).toBe(false);
+    expect(task(['mac_apps'], Array.from({ length: 5 }, () => steps.slice(-4)).flat())).toBe(false);
   });
 
   test('works in your apps only on a Mac that can, and without commands once it has read one', () => {

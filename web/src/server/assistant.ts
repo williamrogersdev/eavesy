@@ -31,6 +31,8 @@ const RESULT_CHARS = 12_000;
 /** What a tool on the Mac can send back: the window of an app is longer than a library result. */
 const MAC_RESULT_CHARS = 48_000;
 const PICTURE_CHARS = 1_600_000;
+/** The results in a turn that works in apps: the thread the Mac sends (180 KB) and its three latest windows. */
+const MAX_APP_RESULTS_CHARS = 400_000;
 const REPLY_TOKENS = 4_000;
 const SMART_REPLY_TOKENS = 8_000;
 const MAX_SERVER_LIBRARY_STEPS = 4;
@@ -701,10 +703,13 @@ export const turnInput = z.object({
   effort: z.enum(ASSISTANT_EFFORTS).optional(),
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(20) })).min(1).max(MAX_APP_MESSAGES),
 }).superRefine(({ features, messages }, ctx) => {
-  // Only a Mac that can work in the user's apps sends whole windows and long tasks.
-  if (features.includes('mac_apps')) return;
-  const long = messages.some((message) => message.content.some((part) => part.type === 'tool_result' && (part.picture || part.content.length > RESULT_CHARS)));
-  if (long || messages.length > MAX_MESSAGES) ctx.addIssue({ code: 'custom', path: ['messages'], message: 'too long' });
+  const results = messages.flatMap((message) => message.content.filter((part) => part.type === 'tool_result'));
+  const pictures = results.filter((part) => part.picture).length;
+  // Only a Mac that can work in the user's apps sends whole windows, one picture and long tasks.
+  const fits = features.includes('mac_apps')
+    ? pictures <= 1 && results.reduce((sum, part) => sum + part.content.length, 0) <= MAX_APP_RESULTS_CHARS
+    : pictures === 0 && messages.length <= MAX_MESSAGES && results.every((part) => part.content.length <= RESULT_CHARS);
+  if (!fits) ctx.addIssue({ code: 'custom', path: ['messages'], message: 'too long' });
 });
 
 export type TurnInput = z.infer<typeof turnInput>;
