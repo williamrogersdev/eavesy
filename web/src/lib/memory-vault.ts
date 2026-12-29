@@ -47,7 +47,9 @@ export function sectionFor(text: string) {
   return /\b(?:project|decided|decision|launch|release)\b/i.test(text) ? 'Projects' : 'Daily memory';
 }
 function literal(value: string) {
-  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&');
+  return value
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&');
 }
 export function markdown(cards: Card[]) {
   return (

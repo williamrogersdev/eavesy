@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { appButton, appInput, AppSection } from '@/components/ui/app-page';
 import { clients, sections, markdown, type Card, type Dashboard } from '@/lib/memory-vault';
 import { parseMcpTokens, type McpToken } from '@/lib/mcp-tokens';
@@ -245,15 +245,40 @@ export function MemoryDashboard() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
-  const [page, setPage] = useState(0);
+  const [limit, setLimit] = useState(50);
+  const current = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all(
-      ['/api/memory?page=' + page, '/api/mcp-tokens'].map((url) => fetch(url, { cache: 'no-store' })),
-    );
-    if (!a.ok || !b.ok) throw Error('Could not refresh memory. Try again.');
-    setData(await a.json<Dashboard>());
-    setTokens(parseMcpTokens(await b.json()));
-  }, [page]);
+    current.current?.abort();
+    const controller = new AbortController();
+    current.current = controller;
+    const options = { cache: 'no-store', signal: controller.signal } as const;
+    const b = await fetch('/api/mcp-tokens', options);
+    if (!b.ok) throw Error('Could not refresh connections.');
+    const connections = parseMcpTokens(await b.json());
+    const cards: Card[] = [],
+      notes: Card[] = [];
+    for (;;) {
+      const params = new URLSearchParams({ card: cards.at(-1)?.id ?? '', note: notes.at(-1)?.id ?? '' });
+      const response = await fetch('/api/memory?' + params.toString(), options);
+      if (!response.ok) throw Error('Could not refresh memory.');
+      const batch = await response.json<Dashboard>();
+      if (controller.signal.aborted) return;
+      if (
+        batch.more &&
+        ((!batch.cards.length && !batch.notes.length) ||
+          (cards.length && batch.cards[0]?.id === cards.at(-1)?.id) ||
+          (notes.length && batch.notes[0]?.id === notes.at(-1)?.id))
+      )
+        throw Error('Could not load the next page.');
+      cards.push(...batch.cards);
+      notes.push(...batch.notes);
+      if (!batch.more) {
+        setData({ ...batch, cards, notes });
+        setTokens(connections);
+        return;
+      }
+    }
+  }, []);
   useEffect(() => {
     void load().catch(() => setMessage('Could not load memory. Try refreshing.'));
   }, [load]);
@@ -273,7 +298,7 @@ export function MemoryDashboard() {
       const result = await response.json<{ added?: number; more?: boolean }>();
       await load();
       if (result.added !== undefined) {
-        setPage(0);
+        setLimit(50);
         setFilter('All');
         setQuery('');
         setMessage(
@@ -294,7 +319,7 @@ export function MemoryDashboard() {
       setBusy(false);
     }
   };
-  const all = [...(data?.cards ?? []), ...(data?.notes ?? [])];
+  const all = [...(data?.cards ?? []), ...(data?.notes ?? [])].sort((a, b) => b.updated - a.updated);
   const shared = all.filter((c) => c.state === 'shared' || c.state === 'note');
   const list = all.filter(
     (c) =>
@@ -323,20 +348,9 @@ export function MemoryDashboard() {
           disabled={!shared.length}
           onClick={() => void download(shared).catch(() => setMessage('Export failed.'))}
         >
-          {page || data?.more ? 'Export shared on this page' : 'Export shared Markdown'}
+          Export shared Markdown
         </button>
       </div>
-      {(page > 0 || data?.more) && (
-        <div className="flex gap-2 items-center text-sm">
-          <button className={small} disabled={!page} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>{' '}
-          Page {page + 1} · Search and totals cover this page{' '}
-          <button className={small} disabled={!data?.more} onClick={() => setPage(page + 1)}>
-            Next
-          </button>
-        </div>
-      )}
       <Connections tokens={tokens} />
       <AppSection
         title="Archivist"
@@ -447,7 +461,7 @@ export function MemoryDashboard() {
             {data ? 'No matching memories. Review your library or import a handoff.' : 'Loading…'}
           </p>
         )}
-        {list.map((card) => (
+        {list.slice(0, limit).map((card) => (
           <Entry
             key={card.id + card.updated}
             card={card}
@@ -459,6 +473,11 @@ export function MemoryDashboard() {
             )}
           />
         ))}
+        {list.length > limit && (
+          <button className={small} onClick={() => setLimit(limit + 50)}>
+            Show more memories
+          </button>
+        )}
       </AppSection>
     </fieldset>
   );

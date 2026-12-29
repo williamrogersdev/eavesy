@@ -33,9 +33,11 @@ async function handle(request: Request) {
   const user = actor.userId;
   const db = getD1();
   if (request.method === 'GET') {
-    const page = Number(new URL(request.url).searchParams.get('page'));
-    if (!Number.isInteger(page) || page < 0 || page > 100000) return Response.json(null, { status: 400 });
-    return Response.json(await dashboard(db, user, page), {
+    const params = new URL(request.url).searchParams;
+    const card = params.get('card') ?? '';
+    const note = params.get('note') ?? '';
+    if (card.length > 100 || note.length > 100) return Response.json(null, { status: 400 });
+    return Response.json(await dashboard(db, user, card, note), {
       headers: { 'cache-control': 'private, no-store' },
     });
   }

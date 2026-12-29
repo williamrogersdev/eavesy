@@ -893,6 +893,20 @@ describe('MCP write tools', () => {
     expect(await (await post(proposal)).json()).toEqual({added:0});
   });
 
+  it('pages memory by stable IDs without losing rows when later cards change',async()=>{
+    const db=testEnv.DB;
+    await db.prepare(`with recursive seq(i) as (select 1 union all select i+1 from seq where i<52)
+      insert into memory_cards(id,user_id,fingerprint,section,topic,body,state,source,created,updated)
+      select printf('card%02d',i),'user_mcp',i,'Projects','Tulip','Test','shared','test',i,i from seq`).run();
+    const first=await dashboard(db,'user_mcp');
+    expect(first.cards).toHaveLength(50);
+    expect(first.more).toBe(true);
+    await db.prepare("update memory_cards set updated=999 where id='card52'").run();
+    const rest=await dashboard(db,'user_mcp',first.cards.at(-1)!.id);
+    expect(rest.cards.map(c=>c.id)).toEqual(['card51','card52']);
+    expect(rest.more).toBe(false);
+  });
+
   it('scans only opted-in libraries and hides suggestions when sources are deleted',async()=>{
     const db=testEnv.DB;
     const now=Date.now()+1000;
