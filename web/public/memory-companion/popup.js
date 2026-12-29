@@ -2,7 +2,7 @@ async function render() {
   const entries = Object.entries(await chrome.storage.local.get(null));
   const counts = document.getElementById('counts');
   counts.replaceChildren();
-  for (const client of ['Claude', 'ChatGPT', 'Gemini', 'Grok']) {
+  for (const client of ['Claude', 'ChatGPT', 'Gemini']) {
     const row = document.createElement('p');
     row.textContent =
       client +

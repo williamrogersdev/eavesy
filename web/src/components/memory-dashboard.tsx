@@ -86,7 +86,7 @@ function Connections({ tokens }: { tokens: McpToken[] }) {
         never call Eavesy are absent here. A session may have nothing to save.
       </p>
       <details className="text-sm">
-        <summary className="cursor-pointer font-semibold">Set up Claude, ChatGPT, Gemini or Grok</summary>
+        <summary className="cursor-pointer font-semibold">Set up Claude, ChatGPT or Gemini</summary>
         <p className="my-2">
           Where custom MCP is available, connect https://mcp.eavesy.com to the same account in each client.
           Choose Recall and remember in Connections to allow automatic saves. Restart the chat and add these
@@ -108,7 +108,7 @@ function Connections({ tokens }: { tokens: McpToken[] }) {
       <details className="text-sm">
         <summary className="cursor-pointer font-semibold">Optional Chrome companion</summary>
         <p className="my-2">
-          Count chat addresses visited on these four sites locally for seven days. Right-click selected text
+          Count chat addresses visited on these three sites locally for seven days. Right-click selected text
           to open a draft in Eavesy. Check the account before saving.
         </p>
         <p className="mb-2">

@@ -7,7 +7,6 @@ async function observe() {
     'claude.ai': /^\/chat\/([\w-]+)/,
     'chatgpt.com': /\/c\/([\w-]+)/,
     'gemini.google.com': /\/(?:app|chat)\/([\w-]+)/,
-    'grok.com': /\/c\/([\w-]+)/,
   }[location.hostname];
   const id = last.match(pattern)?.[1];
   if (!id) return;

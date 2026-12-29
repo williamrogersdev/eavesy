@@ -11,8 +11,7 @@
       "matches": [
         "https://claude.ai/*",
         "https://chatgpt.com/*",
-        "https://gemini.google.com/*",
-        "https://grok.com/*"
+        "https://gemini.google.com/*"
       ],
       "js": ["visit.js"]
     },

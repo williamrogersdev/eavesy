@@ -18,7 +18,7 @@ try {
   );
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   const page = await context.newPage();
-  const sites = ['claude.ai/chat', 'chatgpt.com/c', 'gemini.google.com/app', 'grok.com/c'];
+  const sites = ['claude.ai/chat', 'chatgpt.com/c', 'gemini.google.com/app'];
   for (const [i, site] of sites.entries()) {
     await page.goto('https://' + site + '/fixture-' + i);
     assert.equal(await page.locator('#memory-import').count(), 1);
@@ -38,7 +38,6 @@ try {
     'Claude · 1',
     'ChatGPT · 1',
     'Gemini · 1',
-    'Grok · 1',
   ]);
   const records = await worker.evaluate(() => globalThis.chrome.storage.local.get(null));
   assert(!JSON.stringify(records).includes('fixture'));
@@ -55,7 +54,7 @@ try {
   assert.equal(await page.locator('textarea').inputValue(), 'Synthetic handoff');
   assert.equal(await page.locator('[name=client]').inputValue(), 'Claude');
   assert.deepEqual(await worker.evaluate(() => globalThis.chrome.storage.session.get('draft')), {});
-  console.log('Four distinct chat routes, hashed local counts, clearing and one-use draft passed.');
+  console.log('Three distinct chat routes, hashed local counts, clearing and one-use draft passed.');
 } finally {
   await context.close();
 }

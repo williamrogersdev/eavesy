@@ -39,7 +39,7 @@ Open [Memory](https://eavesy.com/app/memory). Connect each MCP-capable assistant
 2. Open a fresh chat in a different client and ask about that topic without giving the answer. Check the source and the two connections' activity. Repeat with the other clients.
 3. Review and remove the test note. Clients can retain context already received.
 
-Hosted clients can decline a tool, require confirmation, or have no MCP support. Eavesy cannot read private chat histories. For Claude, ChatGPT, Gemini or Grok without a connector, import selected text and review it. Export shared Markdown to give the next assistant a snapshot. Do not upload the whole archive if only one topic should be shared.
+Hosted clients can decline a tool, require confirmation, or have no MCP support. Eavesy cannot read private chat histories. For Claude, ChatGPT or Gemini without a connector, import selected text and review it. Export shared Markdown to give the next assistant a snapshot. Do not upload the whole archive if only one topic should be shared.
 
 ### What the Archivist reviews
 
@@ -49,7 +49,7 @@ Proposals and private cards stay out of MCP and the export. Shared cards appear 
 
 ### Optional Chrome companion
 
-Download from Memory and load the extracted directory as an unpacked extension. Reload open chats. The popup counts distinct recognized conversation paths on the four sites in this profile. Counts use local hashes and last-visit times, are limited to seven days and can be cleared. The companion skips incognito windows. Chats without a recognized URL, other profiles, mobile apps and CLI sessions are outside this count. Visits and MCP check-ins are independent.
+Download from Memory and load the extracted directory as an unpacked extension. Reload open chats. The popup counts distinct recognized conversation paths on the three sites in this profile. Counts use local hashes and last-visit times, are limited to seven days and can be cleared. The companion skips incognito windows. Chats without a recognized URL, other profiles, mobile apps and CLI sessions are outside this count. Visits and MCP check-ins are independent.
 
 Right-click selected text and choose **Review selection in Eavesy**. A single pending selection (up to 50,000 characters) stays in extension session storage until consumed, replaced or the browser session ends. Its retrieval link expires after five minutes. Check the account and edit the draft before submitting. There is no automatic transcript upload.
 

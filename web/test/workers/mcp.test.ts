@@ -854,9 +854,9 @@ describe('MCP write tools', () => {
   const mode = (id:string, setting:string) => tokensRoute('PATCH')({
     request:new Request('https://eavesy.test/api/mcp-tokens',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id,mode:setting})}),params:{},
   });
-  it('round trips check-ins and approved context across four distinct library connections', async()=>{
+  it('round trips check-ins and approved context across three distinct library connections', async()=>{
     const connections=[];
-    for(const name of ['Claude','ChatGPT','Gemini','Grok']){
+    for(const name of ['Claude','ChatGPT','Gemini']){
       const client=await mint(['write'],name);
       expect((await mode(client.id,'remember')).status).toBe(200);
       connections.push(client);

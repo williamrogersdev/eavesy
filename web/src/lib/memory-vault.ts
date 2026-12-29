@@ -1,5 +1,5 @@
 export const sections = ['About me', 'Companies', 'Projects', 'People', 'Daily memory'] as const;
-export const clients = ['Claude', 'ChatGPT', 'Gemini', 'Grok'] as const;
+export const clients = ['Claude', 'ChatGPT', 'Gemini'] as const;
 export interface Card {
   id: string;
   section: string;

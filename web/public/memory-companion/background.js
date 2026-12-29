@@ -2,7 +2,6 @@ const hosts = {
   'claude.ai': 'Claude',
   'chatgpt.com': 'ChatGPT',
   'gemini.google.com': 'Gemini',
-  'grok.com': 'Grok',
 };
 const target = 'https://eavesy.com/app/memory';
 chrome.runtime.onInstalled.addListener(() => {

@@ -11,7 +11,7 @@ test('review, share, export, restrict and forget a conversation handoff', async 
   const key = 'Tulip' + Date.now();
   await page.goto('/app/memory', { waitUntil: 'networkidle' });
   await page.getByText('Import conversation or handoff').click();
-  await page.getByLabel('Assistant', { exact: true }).selectOption('Grok');
+  await page.getByLabel('Assistant', { exact: true }).selectOption('Gemini');
   await page.getByLabel('Conversation topic').fill(key);
   await page.getByLabel('Conversation excerpt').fill('We decided to launch ' + key + ' on Friday.');
   await page.getByRole('button', { name: 'Create proposals' }).click();
