@@ -7,29 +7,34 @@ const visible = `(capture is null or exists(select 1 from captures c where c.id=
 and (meeting is null or exists(select 1 from meetings m where m.id=v.meeting and m.user_id=v.user_id and m.deleted_at is null))`;
 const fields = 'id,section,topic,body,state,source,capture,meeting,created,updated';
 
-export async function dashboard(db: D1Database, user: string): Promise<Dashboard> {
+export async function dashboard(db: D1Database, user: string, page = 0): Promise<Dashboard> {
   const [cards, notes, review] = await Promise.all([
     db
       .prepare(
-        `select ${fields} from memory_cards v where user_id=? and state!='dismissed' and ${visible} order by updated desc`,
+        `select ${fields} from memory_cards v where user_id=? and state!='dismissed' and ${visible} order by updated desc,id desc limit 51 offset ?`,
       )
-      .bind(user)
+      .bind(user, page * 50)
       .all<Card>(),
     db
       .prepare(
-        `select c.id,c.id capture,null meeting,c.title topic,c.transcript body,coalesce(c.app_name,'Agent') source,
+        `select c.id,c.id capture,null meeting,c.title topic,substr(c.transcript,1,600) body,coalesce(c.app_name,'Agent') source,
     case when a.category='preference' then 'About me' when a.category='handoff' then 'Daily memory' else 'Projects' end section,
     'note' state,c.created_at created,c.updated_at updated from captures c join agent_memories a on c.id=a.capture_id
-    where c.user_id=? and c.deleted_at is null and c.transcript is not null order by c.updated_at desc`,
+    where c.user_id=? and c.deleted_at is null and c.transcript is not null order by c.updated_at desc,c.id desc limit 51 offset ?`,
       )
-      .bind(user)
+      .bind(user, page * 50)
       .all<Card>(),
     db
       .prepare('select enabled,reviewed,due from memory_reviews where user_id=?')
       .bind(user)
       .first<NonNullable<Dashboard['review']>>(),
   ]);
-  return { cards: cards.results, notes: notes.results, review };
+  return {
+    cards: cards.results.slice(0, 50),
+    notes: notes.results.slice(0, 50),
+    review,
+    more: cards.results.length > 50 || notes.results.length > 50,
+  };
 }
 
 export async function recallVault(db: D1Database, user: string, query: string) {
