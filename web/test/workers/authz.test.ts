@@ -350,6 +350,10 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
   },
+  '/api/memory': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Only the signed-in owner can list cards, memory notes and preferences.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Review and updates use the authenticated owner. MCP tests cover cross-account writes and reads.' },
+  },
   '/api/mcp-tokens': {
     PATCH: {
       unauthenticated: SIGNED_IN,

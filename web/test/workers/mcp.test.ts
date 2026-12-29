@@ -1,3 +1,5 @@
+import { Route as MemoryRoute } from '../../src/routes/api/memory';
+import { configure,dashboard,runArchivist } from '../../src/server/memory-vault';
 import * as desktopService from '../../src/server/cloud-computer';
 import { Route as ComputerRoute } from '../../src/routes/api/computer';
 import { TabController } from '../../src/server/browser-tab';
@@ -65,12 +67,13 @@ afterEach(() => {
 
 async function mint(
   scopes?: string[],
+  name='Claude',
 ): Promise<{ id: string; token: string; serverUrl: string; expiresAt: number; scopes: string[] }> {
   const response = await tokensRoute('POST')({
     request: new Request('https://eavesy.test/api/mcp-tokens', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Claude', ...(scopes ? { scopes } : {}) }),
+      body: JSON.stringify({ name, ...(scopes ? { scopes } : {}) }),
     }),
     params: {},
   });
@@ -850,6 +853,58 @@ describe('MCP write tools', () => {
 
   const mode = (id:string, setting:string) => tokensRoute('PATCH')({
     request:new Request('https://eavesy.test/api/mcp-tokens',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id,mode:setting})}),params:{},
+  });
+  it('round trips check-ins and approved context across four distinct library connections', async()=>{
+    const connections=[];
+    for(const name of ['Claude','ChatGPT','Gemini','Grok']){
+      const client=await mint(['write'],name);
+      expect((await mode(client.id,'remember')).status).toBe(200);
+      connections.push(client);
+    }
+    const post=(body:unknown)=> (MemoryRoute.options as unknown as {server:{handlers:{POST:RouteHandler}}}).server.handlers.POST({
+      request:new Request('https://eavesy.test/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),params:{}
+    });
+    const review=async()=>dashboard(testEnv.DB,'user_mcp');
+    const proposal={op:'import',topic:'Snowdrop',client:'Gemini',single:false,text:'We decided to launch at dawn. We decided to launch at dawn. Preference: password = unsafe'};
+    expect(await (await post(proposal)).json()).toEqual({added:1});
+    expect(await (await post(proposal)).json()).toEqual({added:0});
+    const [card]=(await review()).cards;
+    const recall=(token:string)=>call(token,'agent_context',{query:'Snowdrop'});
+    expect((await recall(connections[0].token)).reviewed_memories).toBeUndefined();
+    actor.userId='user_other';
+    expect((await post({...card,op:'save',state:'shared'})).status).toBe(409);
+    const outsider=await mint();
+    actor.userId='user_mcp';
+    expect((await post({...card,op:'save',state:'shared'})).status).toBe(200);
+    expect((await post({...card,op:'forget'})).status).toBe(409);
+    expect((await recall(outsider.token)).reviewed_memories).toBeUndefined();
+    for(const [i,client] of connections.entries()){
+      const context=await recall(client.token);
+      expect(context.reviewed_memories[0]).toMatchObject({text:card.body});
+      const saved=await call(client.token,'remember',{topic:'Snowdrop',category:'handoff',text:'Phase '+i+' finished',check_in:context.check_in});
+      const next=connections[(i+1)%connections.length];
+      expect((await recall(next.token)).memories.some((m:{id:string})=>m.id===saved.id)).toBe(true);
+      const activity=await testEnv.DB.prepare('select agent_activity from mcp_tokens where id=?').bind(client.id).first<string>('agent_activity');
+      expect(JSON.parse(activity!).slice(-2)).toMatchObject([{tool:'agent_context',checkIn:context.check_in},{tool:'remember',checkIn:context.check_in}]);
+    }
+    expect((await post({...(await review()).cards[0],op:'save',state:'private'})).status).toBe(200);
+    expect((await recall(connections[0].token)).reviewed_memories).toBeUndefined();
+    expect((await post({...(await review()).cards[0],op:'forget'})).status).toBe(200);
+    expect(await (await post(proposal)).json()).toEqual({added:0});
+  });
+
+  it('scans only opted-in libraries and hides suggestions when sources are deleted',async()=>{
+    const db=testEnv.DB;
+    const now=Date.now()+1000;
+    await db.prepare("update meetings set transcript_override_md='I prefer quiet rooms.', updated_at=?").bind(now).run();
+    await runArchivist(db,now);
+    expect((await dashboard(db,'user_mcp')).cards).toHaveLength(0);
+    await configure(db,'user_mcp',true,now);
+    await runArchivist(db,now+1);
+    expect((await dashboard(db,'user_mcp')).cards).toMatchObject([{body:'I prefer quiet rooms.',meeting:'meet_one',state:'proposed'}]);
+    expect((await dashboard(db,'user_other')).cards).toHaveLength(0);
+    await db.prepare("update meetings set deleted_at=? where id='meet_one'").bind(now+2).run();
+    expect((await dashboard(db,'user_mcp')).cards).toHaveLength(0);
   });
   it('shares editable memories across authorized connections, keeps project boundaries and drops deleted notes',async()=>{
     const writer=await mint(['write']);

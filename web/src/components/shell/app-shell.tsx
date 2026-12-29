@@ -10,7 +10,7 @@ import {
   LogOut,
   Plug,
   Menu,
-  MessageCircleQuestion,
+  Brain,
   Mic,
   Search,
   Settings,
@@ -39,7 +39,7 @@ import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { href: '/app', label: 'Library', icon: LayoutGrid },
-  { href: '/app/memory', label: 'Ask', icon: MessageCircleQuestion },
+  { href: '/app/memory', label: 'Memory', icon: Brain },
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app/agents', label: 'Agent work', icon: ListChecks },
   { href: '/app/notetaker', label: 'Notetaker', icon: Bot },

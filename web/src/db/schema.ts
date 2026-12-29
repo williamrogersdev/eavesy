@@ -1374,3 +1374,31 @@ export const agentTaskEntries = sqliteTable(
     uniqueIndex('agent_task_entries_request_uq').on(t.userId, t.connectionId, t.requestId),
   ],
 );
+
+export const memoryReviews = sqliteTable('memory_reviews', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  enabled: integer('enabled').notNull(),
+  cursor: integer('cursor').notNull(),
+  afterId: text('after_id').notNull(),
+  due: integer('due').notNull(),
+  reviewed: integer('reviewed'),
+}, t => [index('memory_due').on(t.enabled, t.due)]);
+
+// Separate from searchable captures so private drafts can never leak through library search or sync.
+export const memoryCards = sqliteTable('memory_cards', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  fingerprint: text('fingerprint').notNull(),
+  topic: text('topic').notNull(),
+  section: text('section').notNull(),
+  body: text('body').notNull(),
+  state: text('state').notNull(),
+  source: text('source').notNull(),
+  capture: text('capture').references(() => captures.id, { onDelete: 'cascade' }),
+  meeting: text('meeting').references(() => meetings.id, { onDelete: 'cascade' }),
+  created: integer('created').notNull(),
+  updated: integer('updated').notNull(),
+}, t => [
+  uniqueIndex('memory_unique').on(t.userId,t.fingerprint),
+  index('memory_recent').on(t.userId,t.state,t.updated),
+]);
