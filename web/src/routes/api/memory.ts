@@ -32,8 +32,15 @@ async function handle(request: Request) {
   if (!actor || actor.isAnonymous) return Response.json(null, { status: 401 });
   const user = actor.userId;
   const db = getD1();
-  if (request.method === 'GET')
-    return Response.json(await dashboard(db, user), { headers: { 'cache-control': 'private, no-store' } });
+  if (request.method === 'GET') {
+    const params = new URL(request.url).searchParams;
+    const card = params.get('card') ?? '';
+    const note = params.get('note') ?? '';
+    if (card.length > 100 || note.length > 100) return Response.json(null, { status: 400 });
+    return Response.json(await dashboard(db, user, card, note), {
+      headers: { 'cache-control': 'private, no-store' },
+    });
+  }
   const origin = request.headers.get('origin');
   if (
     (origin && origin !== new URL(request.url).origin) ||

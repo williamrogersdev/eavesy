@@ -13,6 +13,7 @@ export interface Card {
   created: number;
 }
 export interface Dashboard {
+  more: boolean;
   cards: Card[];
   notes: Card[];
   review: { enabled: number; reviewed: number | null; due: number } | null;
@@ -45,6 +46,11 @@ export function sectionFor(text: string) {
   if (/\b(?:contact|manager|colleague|reports to)\b/i.test(text)) return 'People';
   return /\b(?:project|decided|decision|launch|release)\b/i.test(text) ? 'Projects' : 'Daily memory';
 }
+function literal(value: string) {
+  return value
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&');
+}
 export function markdown(cards: Card[]) {
   return (
     [
@@ -53,14 +59,14 @@ export function markdown(cards: Card[]) {
       ...cards.map(
         (c) =>
           '## ' +
-          c.topic +
+          literal(c.topic) +
           '\n\n' +
           c.body
             .split('\n')
-            .map((s) => '> ' + s)
+            .map((s) => '> ' + literal(s))
             .join('\n') +
           '\n\nSource — ' +
-          c.source +
+          literal(c.source) +
           ' · ' +
           new Date(c.updated).toISOString() +
           (c.capture
