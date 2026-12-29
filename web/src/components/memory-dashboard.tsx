@@ -247,40 +247,50 @@ export function MemoryDashboard() {
   const [filter, setFilter] = useState('All');
   const [limit, setLimit] = useState(50);
   const current = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async (previous?: Dashboard) => {
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
-    const options = { cache: 'no-store', signal: controller.signal } as const;
-    const b = await fetch('/api/mcp-tokens', options);
-    if (!b.ok) throw Error('Could not refresh connections.');
-    const connections = parseMcpTokens(await b.json());
-    const cards: Card[] = [],
-      notes: Card[] = [];
-    for (;;) {
-      const params = new URLSearchParams({ card: cards.at(-1)?.id ?? '', note: notes.at(-1)?.id ?? '' });
-      const response = await fetch('/api/memory?' + params.toString(), options);
-      if (!response.ok) throw Error('Could not refresh memory.');
-      const batch = await response.json<Dashboard>();
-      if (controller.signal.aborted) return;
-      if (
-        batch.more &&
-        ((!batch.cards.length && !batch.notes.length) ||
-          (cards.length && batch.cards[0]?.id === cards.at(-1)?.id) ||
-          (notes.length && batch.notes[0]?.id === notes.at(-1)?.id))
-      )
-        throw Error('Could not load the next page.');
-      cards.push(...batch.cards);
-      notes.push(...batch.notes);
-      if (!batch.more) {
-        setData({ ...batch, cards, notes });
-        setTokens(connections);
-        return;
+    setLoading(true);
+    try {
+      const options = { cache: 'no-store', signal: controller.signal } as const;
+      const b = await fetch('/api/mcp-tokens', options);
+      if (!b.ok) throw Error('Could not refresh connections.');
+      const connections = parseMcpTokens(await b.json());
+      const cards: Card[] = [...(previous?.cards ?? [])],
+        notes: Card[] = [...(previous?.notes ?? [])];
+      for (let page = 1; page <= 4; page++) {
+        const params = new URLSearchParams({ card: cards.at(-1)?.id ?? '', note: notes.at(-1)?.id ?? '' });
+        const response = await fetch('/api/memory?' + params.toString(), options);
+        if (!response.ok) throw Error('Could not refresh memory.');
+        const batch = await response.json<Dashboard>();
+        if (controller.signal.aborted) return false;
+        if (
+          batch.more &&
+          ((!batch.cards.length && !batch.notes.length) ||
+            (cards.length && batch.cards[0]?.id === cards.at(-1)?.id) ||
+            (notes.length && batch.notes[0]?.id === notes.at(-1)?.id))
+        )
+          throw Error('Could not load the next page.');
+        cards.push(...batch.cards);
+        notes.push(...batch.notes);
+        if (!batch.more || page === 4) {
+          setData({ ...batch, cards, notes });
+          setTokens(connections);
+          return true;
+        }
       }
+    } catch (error) {
+      if (controller.signal.aborted) return false;
+      throw error;
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, []);
   useEffect(() => {
     void load().catch(() => setMessage('Could not load memory. Try refreshing.'));
+    return () => current.current?.abort();
   }, [load]);
   const run: Run = async (action) => {
     setBusy(true);
@@ -296,7 +306,7 @@ export function MemoryDashboard() {
         throw Error(failure?.error ?? 'Could not save. Refresh and try again.');
       }
       const result = await response.json<{ added?: number; more?: boolean }>();
-      await load();
+      if (!(await load())) return false;
       if (result.added !== undefined) {
         setLimit(50);
         setFilter('All');
@@ -328,7 +338,7 @@ export function MemoryDashboard() {
   );
   const enabled = !!data?.review?.enabled;
   return (
-    <fieldset disabled={busy} className="grid min-w-0 gap-6">
+    <fieldset disabled={busy || loading} className="grid min-w-0 gap-6">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <strong className="mr-auto">
           {all.filter((c) => c.state === 'proposed').length} to review · {shared.length} shared
@@ -337,7 +347,9 @@ export function MemoryDashboard() {
           className={small}
           onClick={() =>
             void load()
-              .then(() => setMessage('Refreshed.'))
+              .then((ok) => {
+                if (ok) setMessage('Refreshed.');
+              })
               .catch(() => setMessage('Could not refresh.'))
           }
         >
@@ -345,12 +357,25 @@ export function MemoryDashboard() {
         </button>
         <button
           className={small}
-          disabled={!shared.length}
+          disabled={!shared.length || data?.more}
           onClick={() => void download(shared).catch(() => setMessage('Export failed.'))}
         >
           Export shared Markdown
         </button>
       </div>
+      {data?.more && (
+        <div className="text-sm" role="status">
+          Counts, matches and comparisons cover loaded memories. Load remaining entries before exporting.{' '}
+          <button
+            className={small}
+            onClick={() =>
+              void load(data).catch(() => setMessage('Could not load more memories. Try again.'))
+            }
+          >
+            Load next batch
+          </button>
+        </div>
+      )}
       <Connections tokens={tokens} />
       <AppSection
         title="Archivist"

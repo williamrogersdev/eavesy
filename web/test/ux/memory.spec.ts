@@ -32,3 +32,42 @@ test('review, share, export, restrict and forget a conversation handoff', async 
   await card.getByRole('button', { name: 'Forget' }).click();
   await expect(card).toHaveCount(0);
 });
+
+test('large vault pauses after four pages and never exports a partial archive', async ({
+  context,
+  baseURL,
+  page,
+}) => {
+  await context.addCookies([{ name: 'eavesy_local_test', value: '1', url: baseURL! }]);
+  await page.route('**/api/memory?*', async (route) => {
+    const n = Number(new URL(route.request().url()).searchParams.get('card')) + 1;
+    await route.fulfill({
+      json: {
+        cards: [
+          {
+            id: String(n),
+            body: 'example ' + n,
+            state: 'shared',
+            section: 'Projects',
+            source: 'test',
+            topic: 'Fixture ' + n,
+            updated: n,
+            created: n,
+          },
+        ],
+        notes: [],
+        review: null,
+        more: n < 6,
+      },
+    });
+  });
+  await page.goto('/app/memory');
+  const exportButton = page.getByText('Export shared Markdown');
+  const more = page.getByRole('button', { name: 'Load next batch' });
+  await expect(more).toBeEnabled();
+  await expect(exportButton).toBeDisabled();
+  await more.click();
+  await expect(exportButton).toBeEnabled();
+  await expect(page.getByText('Fixture 6', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fixture 1', { exact: true })).toBeVisible();
+});
