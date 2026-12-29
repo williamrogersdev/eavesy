@@ -2,7 +2,8 @@ import { reportError, withErrorReporting, type ObservabilityEnv } from '@/server
 import { withRequestTiming } from '@/server/perf';
 import { hubNamespace } from '@/server/drops-hub';
 import handler from '@tanstack/react-start/server-entry';
-import { getDb } from '@/db/client';
+import { runArchivist } from '@/server/memory-vault';
+import { getDb, getD1 } from '@/db/client';
 import { purgeExpiredInvites } from '@/db/repo/teams';
 import { BACKGROUND_SYNC_CRON, syncAllDue } from '@/server/calendar-sync';
 
@@ -48,6 +49,7 @@ const worker = {
     if (controller.cron !== BACKGROUND_SYNC_CRON) return;
     const db = getDb();
     await purgeExpiredInvites(db).catch((error: unknown) => reportError('expired team invite sweep failed', error));
+    await runArchivist(getD1()).catch((error: unknown) => reportError('memory review failed', error));
     await syncAllDue(db);
   },
 };

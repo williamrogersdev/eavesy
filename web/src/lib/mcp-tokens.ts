@@ -54,7 +54,7 @@ export interface McpToken {
   /** It may reach the user's Mac, when cloud access is on there. */
   canReachMac?: boolean;
   mode?: 'manual' | 'recall' | 'remember';
-  activity?: {tool:string; at:number; ok:boolean}[];
+  activity?: {tool:string; at:number; ok:boolean; checkIn?:string}[];
   usesLegacyUrl: boolean;
 }
 
@@ -79,7 +79,7 @@ export function parseMcpTokens(value: unknown): McpToken[] {
       ...(item.mode === 'manual' || item.mode === 'recall' || item.mode === 'remember' ? {mode:item.mode} : {}),
       ...(Array.isArray(item.activity) ? {activity:item.activity.flatMap((event:unknown) =>
         isRecord(event) && typeof event.tool === 'string' && typeof event.at === 'number' && typeof event.ok === 'boolean'
-          ? [{tool:event.tool,at:event.at,ok:event.ok}] : [])} : {}),
+          ? [{tool:event.tool,at:event.at,ok:event.ok,...(typeof event.checkIn === "string"?{checkIn:event.checkIn}:{})}] : [])} : {}),
       createdAt: item.createdAt,
       lastUsedAt: nullableNumber(item.lastUsedAt),
       expiresAt: nullableNumber(item.expiresAt),

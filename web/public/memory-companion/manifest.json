@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Eavesy Memory",
+  "version": "1.0.0",
+  "description": "Count recent web chats locally and review text you select in Eavesy.",
+  "permissions": ["storage", "contextMenus"],
+  "action": { "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": ["visit.js"]
+    },
+    { "matches": ["https://eavesy.com/app/memory*"], "js": ["draft.js"] }
+  ],
+  "incognito": "not_allowed"
+}

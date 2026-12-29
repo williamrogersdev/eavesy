@@ -15,7 +15,7 @@ const createSchema = z.object({
   scopes: z.array(z.enum(MCP_SCOPES)).max(MCP_SCOPES.length).optional(),
 });
 const preference = z.object({ id:z.string().min(1).max(100), mode:z.enum(['manual','recall','remember']) }).strict();
-const activity = z.array(z.object({ tool:z.string(), at:z.number(), ok:z.boolean() })).max(30);
+const activity = z.array(z.object({ tool:z.string(), at:z.number(), ok:z.boolean(), checkIn:z.string().optional() })).max(30);
 function history(json:string) {
   try { return activity.parse(JSON.parse(json)).reverse(); } catch { return []; }
 }
