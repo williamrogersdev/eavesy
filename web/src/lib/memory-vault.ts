@@ -48,7 +48,7 @@ export function sectionFor(text: string) {
 }
 function literal(value: string) {
   return value
-    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\p{Cc}\p{Bidi_Control}\u2060\ufeff\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&');
 }
 export function markdown(cards: Card[]) {
