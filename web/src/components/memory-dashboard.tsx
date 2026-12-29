@@ -247,6 +247,7 @@ export function MemoryDashboard() {
   const [filter, setFilter] = useState('All');
   const [limit, setLimit] = useState(50);
   const current = useRef<AbortController | null>(null);
+  const depth = useRef(4);
   const [loading, setLoading] = useState(true);
   const load = useCallback(async (previous?: Dashboard) => {
     current.current?.abort();
@@ -260,7 +261,8 @@ export function MemoryDashboard() {
       const connections = parseMcpTokens(await b.json());
       const cards: Card[] = [...(previous?.cards ?? [])],
         notes: Card[] = [...(previous?.notes ?? [])];
-      for (let page = 1; page <= 4; page++) {
+      const budget = previous ? 4 : depth.current;
+      for (let page = 1; page <= budget; page++) {
         const params = new URLSearchParams({ card: cards.at(-1)?.id ?? '', note: notes.at(-1)?.id ?? '' });
         const response = await fetch('/api/memory?' + params.toString(), options);
         if (!response.ok) throw Error('Could not refresh memory.');
@@ -275,7 +277,8 @@ export function MemoryDashboard() {
           throw Error('Could not load the next page.');
         cards.push(...batch.cards);
         notes.push(...batch.notes);
-        if (!batch.more || page === 4) {
+        if (!batch.more || page === budget) {
+          depth.current = Math.max(4, (previous ? depth.current : 0) + page);
           setData({ ...batch, cards, notes });
           setTokens(connections);
           return true;
@@ -305,9 +308,8 @@ export function MemoryDashboard() {
         const failure = await response.json<{ error?: string }>().catch(() => null);
         throw Error(failure?.error ?? 'Could not save. Refresh and try again.');
       }
-      const result = await response.json<{ added?: number; more?: boolean }>();
-      if (!(await load())) return false;
-      if (result.added !== undefined) {
+      const result = await response.json<{ added?: number; more?: boolean }>().catch(() => null);
+      if (result?.added !== undefined) {
         setLimit(50);
         setFilter('All');
         setQuery('');
@@ -321,6 +323,12 @@ export function MemoryDashboard() {
                 : 'Duplicates and sensitive or unrecognized lines are skipped.'),
         );
       } else setMessage('Saved.');
+      try {
+        await load();
+      } catch {
+        setData(undefined);
+        setMessage('Saved. Refresh to see your changes.');
+      }
       return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Try again.');
@@ -483,7 +491,11 @@ export function MemoryDashboard() {
         </p>
         {!list.length && (
           <p className={muted}>
-            {data ? 'No matching memories. Review your library or import a handoff.' : 'Loading…'}
+            {data
+              ? 'No matching memories. Review your library or import a handoff.'
+              : loading
+                ? 'Loading…'
+                : 'Refresh to load memories.'}
           </p>
         )}
         {list.slice(0, limit).map((card) => (

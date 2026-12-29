@@ -70,4 +70,8 @@ test('large vault pauses after four pages and never exports a partial archive', 
   await expect(exportButton).toBeEnabled();
   await expect(page.getByText('Fixture 6', { exact: true })).toBeVisible();
   await expect(page.getByText('Fixture 1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Refreshed.' })).toBeVisible();
+  await expect(exportButton).toBeEnabled();
+  await expect(page.getByText('Fixture 6', { exact: true })).toBeVisible();
 });
