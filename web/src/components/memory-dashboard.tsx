@@ -245,14 +245,15 @@ export function MemoryDashboard() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
+  const [page, setPage] = useState(0);
   const load = useCallback(async () => {
     const [a, b] = await Promise.all(
-      ['/api/memory', '/api/mcp-tokens'].map((url) => fetch(url, { cache: 'no-store' })),
+      ['/api/memory?page=' + page, '/api/mcp-tokens'].map((url) => fetch(url, { cache: 'no-store' })),
     );
     if (!a.ok || !b.ok) throw Error('Could not refresh memory. Try again.');
     setData(await a.json<Dashboard>());
     setTokens(parseMcpTokens(await b.json()));
-  }, []);
+  }, [page]);
   useEffect(() => {
     void load().catch(() => setMessage('Could not load memory. Try refreshing.'));
   }, [load]);
@@ -265,10 +266,14 @@ export function MemoryDashboard() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(action),
       });
-      const result = await response.json<{ added?: number; more?: boolean; error?: string }>();
-      if (!response.ok) throw Error(result?.error ?? 'Could not save. Refresh and try again.');
+      if (!response.ok) {
+        const failure = await response.json<{ error?: string }>().catch(() => null);
+        throw Error(failure?.error ?? 'Could not save. Refresh and try again.');
+      }
+      const result = await response.json<{ added?: number; more?: boolean }>();
       await load();
       if (result.added !== undefined) {
+        setPage(0);
         setFilter('All');
         setQuery('');
         setMessage(
@@ -318,9 +323,20 @@ export function MemoryDashboard() {
           disabled={!shared.length}
           onClick={() => void download(shared).catch(() => setMessage('Export failed.'))}
         >
-          Export shared Markdown
+          {page || data?.more ? 'Export shared on this page' : 'Export shared Markdown'}
         </button>
       </div>
+      {(page > 0 || data?.more) && (
+        <div className="flex gap-2 items-center text-sm">
+          <button className={small} disabled={!page} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>{' '}
+          Page {page + 1} · Search and totals cover this page{' '}
+          <button className={small} disabled={!data?.more} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
+        </div>
+      )}
       <Connections tokens={tokens} />
       <AppSection
         title="Archivist"
