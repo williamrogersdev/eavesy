@@ -10,7 +10,7 @@ For ChatGPT or another hosted assistant, connect the remote MCP server at https:
 - **Recall and remember** adds permission to keep notes and a log in [the vault](vault.md) while working, and for automatic saves of confirmed decisions, stable preferences and useful handoffs. An agent should skip sensitive details, guesses and duplicates. This requires read and write access. Saved notes can sync to devices and trigger existing note integrations.
 - **Only when asked** hides the automatic tools (`agent_context`, `resume_work` and `remember`) and instructs the agent to wait for a request. Existing search and note permissions remain. Revoke the connection to block access entirely.
 
-Change modes in Integrations and restart the agent session to refresh its tools. Review the last 30 tool names, times and outcomes per connection. Open [the vault](https://eavesy.com/app/vault) for the notes and log an agent keeps, and Memory beside it to review, edit or delete saved facts. Readers of the same account can see those notes. Projects help narrow a search and do not restrict access. Deletion cannot retract context an agent already received.
+Change modes in Integrations and restart the agent session to refresh its tools. Review the last 30 tool names, times and outcomes per connection. Open [Projects](https://eavesy.com/app/projects) for the notes and log an agent keeps, and Memory from there to review, edit or delete saved facts. Readers of the same account can see those notes. Projects help narrow a search and do not restrict access. Deletion cannot retract context an agent already received.
 
 ## What the agent can use
 

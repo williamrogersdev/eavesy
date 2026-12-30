@@ -14,7 +14,6 @@ import {
   Search,
   Settings,
   Users,
-  Vault,
   X,
 } from 'lucide-react';
 import { useLocation } from '@tanstack/react-router';
@@ -38,9 +37,8 @@ import { siteConfig } from '@/lib/site';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
-  { href: '/app', label: 'Library', icon: LayoutGrid },
-  { href: '/app/vault', label: 'Vault', icon: Vault },
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
+  { href: '/app', label: 'Library', icon: LayoutGrid },
   { href: '/app/agents', label: 'Agent work', icon: ListChecks },
   { href: '/app/notetaker', label: 'Notetaker', icon: Bot },
   { href: '/app/team', label: 'Team', icon: Users },
@@ -283,7 +281,7 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
         const Icon = item.icon;
         const active = item.href === '/app'
           ? pathname === '/app' || pathname === '/app/'
-          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/vault' && pathname === '/app/memory');
+          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/projects' && pathname === '/app/memory');
         return (
           <Link
             key={item.href}
@@ -306,13 +304,11 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-/** Each project opens the library narrowed to it, so filing something has an obvious place to find it again. */
+/** Each project opens its page, with everything in it. */
 function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   const { data: projects } = useProjects();
   const pathname = usePathname();
-  const active = useLocation({ select: (location) => (location.search as { project?: string }).project });
   if (!projects || projects.length === 0) return null;
-  const onLibrary = pathname === '/app' || pathname === '/app/';
   return (
     <div className="mt-4 pt-1">
       <div className="flex items-center justify-between px-4 pb-1.5">
@@ -322,16 +318,17 @@ function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           className="rounded-full px-2 py-0.5 font-round text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
         >
-          Manage
+          All
         </Link>
       </div>
       <nav aria-label="Projects" className="max-h-[168px] overflow-y-auto px-2">
         {projects.map((project) => {
-          const current = onLibrary && active === project.id;
+          const href = `/app/projects/${encodeURIComponent(project.id)}`;
+          const current = pathname === href;
           return (
             <Link
               key={project.id}
-              href={`/app?project=${encodeURIComponent(project.id)}`}
+              href={href}
               onClick={onNavigate}
               title={project.name}
               aria-current={current ? 'page' : undefined}

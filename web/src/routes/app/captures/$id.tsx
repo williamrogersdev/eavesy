@@ -15,6 +15,8 @@ import { refreshLibrary } from '@/lib/api/use-library';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
 import { ProjectPicker } from '@/components/meeting/project-picker';
 import { setCaptureProject } from '@/lib/api/projects';
+import { useProjects } from '@/lib/api/use-projects';
+import { GENERAL } from '@/lib/projects';
 
 export const Route = createFileRoute('/app/captures/$id')({
   component: CapturePage,
@@ -48,6 +50,10 @@ function CaptureDetailPage({ id }: { id: string }) {
   const canEdit = data?.canEdit !== false;
   const [projectOverride, setProjectOverride] = useState<string | null | undefined>(undefined);
   const projectId = projectOverride !== undefined ? projectOverride : data?.folderId ?? null;
+
+  // Where the note is kept. One in a project that is no longer the reader's to see is in General.
+  const { data: projects } = useProjects();
+  const home = projects?.find((one) => one.id === projectId);
 
   async function handleCopyForAgent() {
     if (!data) return;
@@ -98,11 +104,11 @@ function CaptureDetailPage({ id }: { id: string }) {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href={isNote ? '/app/vault' : data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
+        href={isNote ? `/app/projects/${encodeURIComponent(home?.id ?? GENERAL)}` : data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        {isNote ? 'Vault' : 'Library'}
+        {isNote ? (home?.name ?? 'General') : 'Library'}
       </Link>
 
       {error ? (

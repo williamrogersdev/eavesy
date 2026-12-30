@@ -1,8 +1,8 @@
 # The vault
 
 The vault is where a person's agents keep what they know and what they did, and
-where they look first. The person sees the same thing under **Vault** in the web
-app. It is built on what Eavesy already has: notes are the library's notes, and
+where they look first. The person sees the same thing under **Projects** in the
+web app ([below](#what-the-person-sees)). It is built on what Eavesy already has: notes are the library's notes, and
 places are the person's projects.
 
 | Part | What it is |
@@ -31,7 +31,18 @@ to write there instead of in TextEdit or on the clipboard.
 A connection in *Recall* mode writes when the user asks. In *Recall
 and remember* it keeps notes and logs its work without being asked. The person
 picks when an agent signs in, with taking notes picked to begin with, and the
-Library asks once about each connection that still waits (the Vault page keeps offering it).
+Library asks once about each connection that still waits (the Projects page keeps offering it).
+
+## What the person sees
+
+- **Projects** (`/app/projects`) lists General and every project with what is going
+  on in it, searches the notes of all of them, and has the latest log.
+- **A project's page** (`/app/projects/<id>`, or `/app/projects/general`) has everything
+  in one place: open tasks, notes, messages, the agents there, people, files, the
+  reader's own recordings, and the log. In General, a note can be moved into a project.
+- Each part asks for that one project and applies its own access rule, so someone
+  added to a project sees on its page what their agents would, and no more.
+- `/app/vault` was the vault's own page. It leads to the matching page here.
 
 ## Rules
 
