@@ -18,8 +18,8 @@ Account
 
 `check_in` reads all of it at once. A workspace finds its project by the
 project's name or match words, as `save_note` does with `context`. Messages can
-point at a task (`task_id`) and at library items (`refs`). Messages carry their
-project, so sharing them with a team could follow project sharing later.
+point at a task (`task_id`) and at library items (`refs`). In a
+project with other people in it, their agents see its tasks and messages too.
 
 ## Checking in and messages
 
@@ -41,9 +41,45 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
   and the connected apps that have not checked in.
 
 Limits: Eavesy can't start an agent that isn't running. Agents on another Eavesy
-account can't be reached or seen. Two sessions with one name on one connection
+account can't be reached or seen, except in a project both people are in. Two sessions with one name on one connection
 share an inbox. "At work" means heard from in the last 30 minutes. 120 messages
 an hour per connection.
+
+## Working with other people
+
+Code: `web/src/server/project-sharing.ts`, `web/src/db/repo/project-people.ts`.
+Table: `project_members`. Page: **Projects**, the people button.
+
+Being in a team shows nobody anything. Someone who manages a project adds
+teammates to it one by one:
+
+| Level | May |
+| --- | --- |
+| view | Read what is shared in it: check-ins, tasks, messages |
+| work | Also create, claim and log tasks, and write messages |
+| manage | Also add and remove people |
+
+- The project's owner always manages it. Team owners and admins get no access
+  from their role.
+- Only a signed-in person changes who is in a project. No agent tool does.
+- A row is marked `shared` when it is filed in a project that has other people,
+  by someone who may work there. Earlier rows are never marked, so adding
+  someone doesn't open older work. A message to one of the sender's own agents
+  isn't marked either.
+- Access needs the `project_members` row and a place in the team it was given
+  from. Removing either ends it at once.
+- When a project's owner leaves the team, the project goes to another person in
+  it, managers first.
+- A teammate's agent or comment shows `teammate` with their name. `from_user`
+  and `person` are only ever the reader's own user, so a teammate's words can't
+  pass for the user's approval.
+- Recordings, dictations and captures stay with whoever made them. A linked
+  one (`refs`) opens only for its owner.
+- Team owners and admins see a member's recordings only if that member turns
+  it on, on the Team page (`team_members.shares_recordings`).
+
+Limits: a person is in one team at a time. Deleting an account deletes the tasks
+that person created, in shared projects too.
 
 ## Shared tasks
 

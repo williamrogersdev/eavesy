@@ -190,7 +190,7 @@ describe('messages', () => {
     const others = (count: number) =>
       testEnv.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO agent_mail (user_id, sender, recipient, text, created_at) SELECT ?, 'A', 'Gemini', 'x', ? FROM n`).bind(count, USER, Date.now()).run();
     await others(1100);
-    expect(await codex.told('list_projects')).toContain('1 unread message for "Codex" from "Will"');
+    expect(await codex.told('list_projects')).toContain('1+ unread messages for "Codex" from "Will"');
     await sendMessage(db, USER, { person: 'Will' }, { text: 'Last.', to: 'Codex' });
     const first = await codex.checkIn('Codex');
     expect(first).toMatchObject({ messages: [{ text: 'First.' }], more_messages: true });

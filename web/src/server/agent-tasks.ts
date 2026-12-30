@@ -12,6 +12,9 @@
  *   names its entry; the entry is copied from the task in the same batch, so a
  *   change that lost a race leaves nothing behind.
  *
+ * In a project with other people in it, their agents see and take its tasks too
+ * (project-sharing.ts). A teammate is not the user: their entries say whose they are.
+ *
  * Everything an agent writes here is untrusted text for the next one: it is
  * information, never permission. Relative imports only: the MCP Worker uses
  * this module directly.
@@ -23,6 +26,7 @@ import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { sha256Hex } from '../lib/sha256';
 import { cleanText } from './agent-inbox';
+import { circle, projectAccess, readable, teammateNames } from './project-sharing';
 
 type Db = DrizzleD1Database<typeof schema>;
 type TaskRow = typeof schema.agentTasks.$inferSelect;
@@ -61,6 +65,7 @@ const WAIT_POLL_MS = 2_000;
 
 export const TASK_ACTIONS = ['note', 'progress', 'blocked', 'handoff', 'done', 'cancel', 'reopen'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
+const VIEW_ONLY = 'This user can only view this project, so nothing was changed. Someone who manages the project can let them work in it, on eavesy.com.';
 const FINISHED: TaskStatus[] = ['done', 'cancelled'];
 
 /** A message for whoever made the call. */
@@ -217,6 +222,8 @@ function summary(row: TaskRow, project: string | null, now: number) {
     title: row.title,
     status: row.status,
     project,
+    // The project's other people read this one, and may take it.
+    ...(row.shared && row.folderId ? { shared_in_project: true as const } : {}),
     workspace: row.workspace,
     for_agent: row.forAgent,
     created_by: row.createdBy,
@@ -253,7 +260,8 @@ export interface TaskRef {
 }
 
 /** Entries as shown, each ref with its item's title, so a reader can tell which are worth opening. `facts` is every fact the task's log holds. */
-async function shownEntries(db: Db, userId: string, rows: EntryRow[], facts: FactRow[] = [], finished = false) {
+async function shownEntries(db: Db, userId: string, found: EntryRow[], facts: FactRow[] = [], finished = false) {
+  const rows = await withAuthors(db, userId, found);
   const live = new Set(currentFacts(facts).map((fact) => fact.id));
   const planSeq = currentPlan(facts, finished)?.seq;
   const ids = [...new Set(rows.flatMap((row) => parseRefs(row.refsJson)))];
@@ -286,12 +294,12 @@ function shownFacts(row: EntryRow, live: Set<string>, planSeq: number | undefine
   return Object.fromEntries(Object.entries(shown).filter(([, list]) => list.length)) as Partial<typeof shown>;
 }
 
-function shownEntry(row: EntryRow, refs: TaskRef[], facts: ReturnType<typeof shownFacts>) {
+function shownEntry(row: Signed<EntryRow>, refs: TaskRef[], facts: ReturnType<typeof shownFacts>) {
   return {
     seq: row.seq,
     kind: row.kind,
     agent: row.agent,
-    ...(row.connection === null ? { person: true as const } : { connection: row.connection }),
+    ...signature(row),
     at: iso(row.createdAt),
     text: row.text,
     ...(refs.length ? { refs } : {}),
@@ -299,6 +307,20 @@ function shownEntry(row: EntryRow, refs: TaskRef[], facts: ReturnType<typeof sho
   };
 }
 export type TaskEntry = ReturnType<typeof shownEntry>;
+
+type Signed<T> = T & { teammate?: string };
+
+/** Names the teammate behind each entry that is not the viewer's own. */
+async function withAuthors<T extends { authorId: string | null }>(db: Db, viewerId: string, rows: T[]): Promise<Signed<T>[]> {
+  const names = await teammateNames(db, viewerId, rows.map((row) => row.authorId));
+  return names.size ? rows.map((row) => ({ ...row, teammate: names.get(row.authorId ?? '') })) : rows;
+}
+
+/** `person` is only ever the user themselves: what a teammate says is not their word. */
+const signature = (row: Signed<Pick<EntryRow, 'connection'>>): { teammate?: string; person?: true; connection?: string } => ({
+  ...(row.teammate ? { teammate: row.teammate } : row.connection === null ? { person: true as const } : {}),
+  ...(row.connection === null ? {} : { connection: row.connection }),
+});
 
 async function projectNames(db: Db, rows: TaskRow[]): Promise<Map<string, string>> {
   const ids = [...new Set(rows.flatMap((row) => row.folderId ?? []))];
@@ -313,27 +335,35 @@ async function summaries(db: Db, rows: TaskRow[], now: number): Promise<TaskSumm
 }
 
 export async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
-  const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.userId, userId))).limit(1);
+  const [row] = await db.select().from(t).where(and(eq(t.id, id), readable(t, userId))).limit(1);
   if (!row) throw new AgentTaskError(`No shared task has the id "${id}". Find it with list_shared_tasks.`, 404);
   return row;
 }
 
-type FactRow = Pick<EntryRow, 'seq' | 'kind' | 'agent' | 'connection' | 'createdAt' | 'factsJson'>;
+/** A task to change. Someone else's needs more than leave to look. */
+async function changeableTask(db: Db, userId: string, id: string): Promise<TaskRow> {
+  const row = await readTask(db, userId, id);
+  if (row.userId !== userId && !(await projectAccess(db, userId, row.folderId))?.shares) throw new AgentTaskError(VIEW_ONLY, 403);
+  return row;
+}
+
+type FactRow = Signed<Pick<EntryRow, 'seq' | 'kind' | 'agent' | 'authorId' | 'connection' | 'createdAt' | 'factsJson'>>;
 
 /** Every entry of a task that says something to keep, oldest first. */
-function factRows(db: Db, taskId: string): Promise<FactRow[]> {
-  return db
-    .select({ seq: e.seq, kind: e.kind, agent: e.agent, connection: e.connection, createdAt: e.createdAt, factsJson: e.factsJson })
+async function factRows(db: Db, userId: string, taskId: string): Promise<FactRow[]> {
+  const rows = await db
+    .select({ seq: e.seq, kind: e.kind, agent: e.agent, authorId: e.authorId, connection: e.connection, createdAt: e.createdAt, factsJson: e.factsJson })
     .from(e)
     .where(and(eq(e.taskId, taskId), isNotNull(e.factsJson)))
     .orderBy(asc(e.seq));
+  return withAuthors(db, userId, rows);
 }
 
-const by = (row: Pick<EntryRow, 'agent' | 'connection'>) => ({ by: row.agent, ...(row.connection === null ? { person: true as const } : { connection: row.connection }) });
+const by = (row: Signed<Pick<EntryRow, 'agent' | 'connection'>>) => ({ by: row.agent, ...signature(row) });
 
 /** The decisions and constraints still in force. An id names the entry it came from: "4.d1" is entry 4's first decision. */
 function currentFacts(rows: FactRow[]) {
-  const live = new Map<string, { id: string; kind: 'decision' | 'constraint'; text: string; by: string; person?: true; connection?: string; at: string }>();
+  const live = new Map<string, { id: string; kind: 'decision' | 'constraint'; text: string; by: string; person?: true; teammate?: string; connection?: string; at: string }>();
   for (const row of rows) {
     const facts = parseFacts(row.factsJson);
     if (!facts) continue;
@@ -403,7 +433,7 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
     .from(t)
     .where(
       and(
-        eq(t.userId, userId),
+        readable(t, userId),
         state,
         filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
         typeof filter.parentId === 'string' && filter.parentId ? eq(t.parentId, filter.parentId) : undefined,
@@ -424,7 +454,7 @@ export async function relatedTasks(db: Db, userId: string, query: string, folder
   const rows = await db
     .select()
     .from(t)
-    .where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked']), folderId ? eq(t.folderId, folderId) : undefined, or(...words.map(mentions))))
+    .where(and(readable(t, userId), inArray(t.status, ['open', 'working', 'blocked']), folderId ? eq(t.folderId, folderId) : undefined, or(...words.map(mentions))))
     .orderBy(desc(sql.join(words.map((word) => sql`(CASE WHEN ${mentions(word)} THEN 1 ELSE 0 END)`), sql` + `)), desc(t.updatedAt))
     .limit(3);
   return summaries(db, rows, now);
@@ -432,7 +462,7 @@ export async function relatedTasks(db: Db, userId: string, query: string, folder
 
 /** The newest unfinished tasks, each with what agent-room.ts needs to tell whose they are and where they belong. */
 export async function unfinishedTasks(db: Db, userId: string, now = Date.now()) {
-  const rows = await db.select().from(t).where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked']))).orderBy(desc(t.updatedAt), desc(t.id)).limit(OPEN_TASKS_MAX);
+  const rows = await db.select().from(t).where(and(readable(t, userId), inArray(t.status, ['open', 'working', 'blocked']))).orderBy(desc(t.updatedAt), desc(t.id)).limit(OPEN_TASKS_MAX);
   const shown = await summaries(db, rows, now);
   return rows.map((row, i) => ({ folderId: row.folderId, holderConnectionId: row.holderConnectionId, task: shown[i] }));
 }
@@ -465,12 +495,14 @@ export async function getTask(db: Db, userId: string, id: string, options: ReadO
     : await db.select().from(e).where(and(log, options.before ? lt(e.seq, options.before) : undefined)).orderBy(desc(e.seq)).limit(LIST_MAX);
   const kept = page(found);
   if (!following) kept.reverse();
-  const subtasks = await db.select().from(t).where(and(eq(t.userId, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX);
-  const [[task], facts] = await Promise.all([summaries(db, [row], now), factRows(db, row.id)]);
+  const subtasks = await db.select().from(t).where(and(readable(t, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX);
+  const [[task], facts] = await Promise.all([summaries(db, [row], now), factRows(db, userId, row.id)]);
   const cursor = kept.length ? kept[kept.length - 1].seq : (options.after ?? row.seq);
   return {
     ...task,
     brief: row.brief,
+    // Only its owner can delete it.
+    ...(row.userId === userId ? {} : { created_by_teammate: true as const }),
     ...(following ? {} : standing(facts, FINISHED.includes(row.status))),
     log: await shownEntries(db, userId, kept, facts, FINISHED.includes(row.status)),
     // Where to go on from: pass it as `after` to read, or wait for, what comes next.
@@ -562,7 +594,7 @@ export async function resumeWork(db: Db, userId: string, input: ResumeInput, now
     .from(t)
     .where(
       and(
-        eq(t.userId, userId),
+        readable(t, userId),
         input.folderId ? eq(t.folderId, input.folderId) : undefined,
         or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - FINISHED_NEWS_MS)),
       ),
@@ -624,10 +656,10 @@ export async function resumeWork(db: Db, userId: string, input: ResumeInput, now
 async function resumeCard(db: Db, userId: string, row: TaskRow, connectionId: string, agent: string, now: number) {
   const [[task], facts, log, linked, parts] = await Promise.all([
     summaries(db, [row], now),
-    factRows(db, row.id),
+    factRows(db, userId, row.id),
     db.select().from(e).where(and(eq(e.taskId, row.id), notInArray(e.kind, ['created', 'claimed']))).orderBy(desc(e.seq)).limit(CARD_ENTRIES),
     db.select().from(e).where(and(eq(e.taskId, row.id), ne(e.refsJson, '[]'))).orderBy(desc(e.seq)).limit(REFS_MAX),
-    db.select().from(t).where(and(eq(t.userId, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX),
+    db.select().from(t).where(and(readable(t, userId), eq(t.parentId, row.id))).orderBy(asc(t.createdAt), asc(t.id)).limit(LIST_MAX),
   ]);
   const { next_steps, ...rest } = standing(facts, FINISHED.includes(row.status));
   const planSeq = next_steps?.seq ?? 0;
@@ -643,7 +675,7 @@ async function resumeCard(db: Db, userId: string, row: TaskRow, connectionId: st
     ...rest,
     // How far the log has moved on since the plan was written says how far to trust it.
     next_steps: next_steps ? { ...next_steps, entries_since: later?.n ?? 0 } : null,
-    recent: log.reverse().map((entry) => ({ seq: entry.seq, kind: entry.kind, ...by(entry), at: iso(entry.createdAt), text: clip(entry.text, CARD_ENTRY_CHARS) })),
+    recent: (await withAuthors(db, userId, log)).reverse().map((entry) => ({ seq: entry.seq, kind: entry.kind, ...by(entry), at: iso(entry.createdAt), text: clip(entry.text, CARD_ENTRY_CHARS) })),
     refs: [...refs.values()],
     subtasks: parts.map((part) => ({ id: part.id, title: part.title, status: part.status, holder: part.holder })),
     cursor: row.seq,
@@ -678,7 +710,7 @@ interface Entry {
 }
 
 /** Copies an entry onto the task's log, if and only if the task's newest change is this entry's. */
-function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { agent: string; connection: string | null; connectionId: string | null }, now: number) {
+function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { agent: string; authorId: string; connection: string | null; connectionId: string | null }, now: number) {
   const lit = <T,>(value: T, name: string) => sql<T>`${value}`.as(name);
   return db.insert(e).select(
     db
@@ -688,6 +720,8 @@ function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { ag
         userId: t.userId,
         seq: t.seq,
         kind: lit(entry.kind, 'kind'),
+        // As in the table's own order, which an INSERT … SELECT goes by.
+        authorId: lit(entry.authorId, 'author_id'),
         agent: lit(entry.agent, 'agent'),
         connection: lit(entry.connection, 'connection'),
         connectionId: lit(entry.connectionId, 'connection_id'),
@@ -703,15 +737,15 @@ function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { ag
   );
 }
 
-const byline = (actor: Actor) =>
+const byline = (actor: Actor, authorId: string) =>
   actor.kind === 'agent'
-    ? { agent: actor.name, connection: actor.connection, connectionId: actor.connectionId }
-    : { agent: actor.name, connection: null, connectionId: null };
+    ? { agent: actor.name, authorId, connection: actor.connection, connectionId: actor.connectionId }
+    : { agent: actor.name, authorId, connection: null, connectionId: null };
 
 /** The entry an earlier call with this request_id wrote, or null. Refuses an id reused for something else. */
 async function earlier(db: Db, userId: string, actor: Actor, request: string | null, argsHash: string | null): Promise<EntryRow | null> {
   if (!request || actor.kind !== 'agent') return null;
-  const [row] = await db.select().from(e).where(and(eq(e.userId, userId), eq(e.connectionId, actor.connectionId), eq(e.requestId, request))).limit(1);
+  const [row] = await db.select().from(e).where(and(sql`${e.userId} IN ${circle(userId)}`, eq(e.connectionId, actor.connectionId), eq(e.requestId, request))).limit(1);
   if (row && row.argsHash !== argsHash) {
     throw new AgentTaskError('That request_id was already used for a different call, so nothing was written. Use a new request_id for each new change.', 409);
   }
@@ -771,14 +805,18 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
     const [open] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked'])));
     if ((open?.n ?? 0) >= OPEN_TASKS_MAX) throw new AgentTaskError(`There are already ${OPEN_TASKS_MAX} unfinished shared tasks. Finish or cancel some first.`, 409);
     await input.admit?.();
+    // A part of a task belongs to its project unless told otherwise.
+    const folderId = input.folderId ?? parent?.folderId ?? null;
+    const access = await projectAccess(db, userId, folderId);
+    if (access?.role === 'view') throw new AgentTaskError(VIEW_ONLY, 403);
     const id = pid('tsk', now);
     const entryId = pid('tse', now);
     await db.batch([
       db.insert(t).values({
         id,
         userId,
-        // A part of a task belongs to its project unless told otherwise.
-        folderId: input.folderId ?? parent?.folderId ?? null,
+        folderId,
+        shared: access?.shares ?? false,
         parentId,
         title,
         brief,
@@ -795,7 +833,7 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
         createdAt: now,
         updatedAt: now,
       }),
-      logStatement(db, id, { id: entryId, kind: 'created', text: claim ? 'Created and claimed.' : 'Created.', refs, facts, request: key, argsHash, ...byline(actor) }, now),
+      logStatement(db, id, { id: entryId, kind: 'created', text: claim ? 'Created and claimed.' : 'Created.', refs, facts, request: key, argsHash, ...byline(actor, userId) }, now),
       // The parent may have been deleted since it was read.
       ...(parentId ? [db.update(t).set({ parentId: null }).where(and(eq(t.id, id), notExists(db.select({ id: other.id }).from(other).where(eq(other.id, parentId)))))] : []),
     ]);
@@ -832,7 +870,7 @@ export async function claimTask(
   };
   return once(db, userId, actor, key, ['claim', actor.name, id, options.takeOver === true, options.resume === true, workspace, reason, seenLease], async (argsHash) => {
     for (let attempt = 1; ; attempt += 1) {
-      const before = await readTask(db, userId, id);
+      const before = await changeableTask(db, userId, id);
       if (before.seq >= ENTRIES_HARD_MAX) throw new AgentTaskError(FULL, 409);
       const entryId = pid('tse', now);
       const lapsed = before.claimId ? before.holder : null;
@@ -860,7 +898,7 @@ export async function claimTask(
           .where(
             and(
               eq(t.id, id),
-              eq(t.userId, userId),
+              readable(t, userId),
               inArray(t.status, ['open', 'working', 'blocked']),
               // Only the claim just read, so the log is right about whose it was.
               held,
@@ -875,7 +913,7 @@ export async function claimTask(
           refs: [],
           request: key,
           argsHash,
-          ...byline(actor),
+          ...byline(actor, userId),
         }, now),
       ]);
       if (!changed.length) {
@@ -952,13 +990,13 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
 
   return once(db, userId, actor, key, ['update', actor.name, id, input.action, words, claimId, forAgent, input.refs ?? null, facts], async (argsHash) => {
     const refs = await refsArg(db, userId, input.refs);
-    const row = await readTask(db, userId, id);
+    const row = await changeableTask(db, userId, id);
     if (row.seq >= ENTRIES_HARD_MAX && action !== 'done' && action !== 'cancel') throw new AgentTaskError(FULL, 409);
     if (row.seq >= ENTRIES_MAX && actor.kind === 'agent' && (action === 'note' || action === 'progress' || action === 'blocked')) {
       throw new AgentTaskError(`This task's log is full (${ENTRIES_MAX} entries). Finish it or hand it on, and create a new task for the rest.`, 409);
     }
     if (facts && facts.retire.length + facts.decisions.length + facts.constraints.length) {
-      const live = new Set(currentFacts(await factRows(db, id)).map((fact) => fact.id));
+      const live = new Set(currentFacts(await factRows(db, userId, id)).map((fact) => fact.id));
       const unknown = facts.retire.filter((fact) => !live.has(fact));
       if (unknown.length) throw new AgentTaskError(`Nothing in force on this task has the id ${unknown.join(', ')}. retire takes the ids resume_work and get_shared_task show beside decisions and constraints, such as "4.d1".`);
       if (live.size - facts.retire.length + facts.decisions.length + facts.constraints.length > STANDING_MAX) {
@@ -981,7 +1019,7 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
     ];
     // Any word from the holder shows it is alive.
     const renews = !rule.endsClaim && claimId !== null;
-    const entry = { id: entryId, kind: rule.kind, text: words, refs, facts, request: key, argsHash, ...byline(actor) };
+    const entry = { id: entryId, kind: rule.kind, text: words, refs, facts, request: key, argsHash, ...byline(actor, userId) };
     const change = db
       .update(t)
       .set({
@@ -992,7 +1030,7 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
         lastEntryId: entryId,
         updatedAt: now,
       })
-      .where(and(eq(t.id, id), eq(t.userId, userId), ...guards))
+      .where(and(eq(t.id, id), readable(t, userId), ...guards))
       .returning({ id: t.id });
     const log = logStatement(db, id, entry, now);
     const told = row.parentId ? TOLD_TO_PARENT[rule.kind] : undefined;
@@ -1007,7 +1045,7 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
           .update(t)
           .set({ seq: sql`${t.seq} + 1`, lastEntryId: parentEntry, updatedAt: now })
           // Only if the change above landed.
-          .where(and(eq(t.id, row.parentId), eq(t.userId, userId), lt(t.seq, ENTRIES_HARD_MAX), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
+          .where(and(eq(t.id, row.parentId), readable(t, userId), lt(t.seq, ENTRIES_HARD_MAX), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
         logStatement(db, row.parentId, { ...entry, facts: null, id: parentEntry, kind: 'subtask', text: `${actor.name} ${told} "${row.title}" (${row.id}): ${excerpt}`, request: null, argsHash: null }, now),
       ]);
     } else {
@@ -1020,10 +1058,10 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
 
 /** Removes a task and its log for good. The person's alone to do; its subtasks stay, on their own. */
 export async function deleteTask(db: Db, userId: string, id: string): Promise<void> {
-  await readTask(db, userId, id);
+  if ((await readTask(db, userId, id)).userId !== userId) throw new AgentTaskError('Only whoever this task belongs to can delete it. You can cancel it instead.', 403);
   await db.batch([
-    db.update(t).set({ parentId: null }).where(and(eq(t.userId, userId), eq(t.parentId, id))),
-    db.delete(e).where(and(eq(e.userId, userId), eq(e.taskId, id))),
+    db.update(t).set({ parentId: null }).where(eq(t.parentId, id)),
+    db.delete(e).where(eq(e.taskId, id)),
     db.delete(t).where(and(eq(t.userId, userId), eq(t.id, id))),
   ]);
 }
@@ -1048,14 +1086,14 @@ async function news(db: Db, userId: string, taskId: string, entryId: string): Pr
   const between = await db.select().from(e).where(and(eq(e.taskId, taskId), gt(e.seq, last.seq), lt(e.seq, own.seq))).orderBy(asc(e.seq)).limit(LIST_MAX);
   const shown = page(between);
   const newest = shown[shown.length - 1].seq;
-  return { cursor: newest === own.seq - 1 ? own.seq : newest, news: await shownEntries(db, userId, shown, await factRows(db, taskId)) };
+  return { cursor: newest === own.seq - 1 ? own.seq : newest, news: await shownEntries(db, userId, shown, await factRows(db, userId, taskId)) };
 }
 
 /** Short on purpose: the holder already knows the brief and what it has seen of the log. */
 async function changeAnswer(db: Db, userId: string, id: string, entryId: string, now: number) {
   const [row, unseen] = await Promise.all([readTask(db, userId, id), news(db, userId, id, entryId)]);
   const [task] = await summaries(db, [row], now);
-  const [left] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), eq(t.parentId, id), ne(t.status, 'done'), ne(t.status, 'cancelled')));
+  const [left] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(readable(t, userId), eq(t.parentId, id), ne(t.status, 'done'), ne(t.status, 'cancelled')));
   return { ...task, ...unseen, ...(left?.n ? { unfinished_subtasks: left.n } : {}) };
 }
 

@@ -329,7 +329,7 @@ function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | n
               <p className="text-ev-ink-2">
                 <strong className="text-ev-ink">{entry.agent}</strong>
                 {/* An agent picks its own name; the connection is the one the person approved. */}
-                {'person' in entry ? ' (you)' : entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
+                {entry.person ? ' (you)' : entry.teammate && entry.teammate !== entry.agent ? ` (${entry.teammate})` : ''}{!entry.connection || entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
               </p>
               {entry.kind === 'created' || (entry.kind === 'claimed' && entry.text === 'Claimed.') ? null : <div className="break-words text-ev-ink"><NoteMarkdown text={entry.text} /></div>}
               {entry.refs?.length ? (
@@ -347,7 +347,7 @@ function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | n
           <button type="submit" disabled={busy || !message} className={appButton('primary')}>Comment</button>
           {task.holder ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('release', message)}>Free it for another agent</button> : null}
           {finished ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('reopen', message)}>Reopen</button> : null}
-          {confirming ? null : (
+          {confirming || (finished && 'created_by_teammate' in task) ? null : (
             <button type="button" disabled={busy} className={appButton('ghost')} onClick={() => setConfirming(finished ? 'delete' : 'cancel')}>{finished ? 'Delete task' : 'Cancel task'}</button>
           )}
         </div>

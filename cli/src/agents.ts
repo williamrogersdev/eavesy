@@ -9,6 +9,8 @@ const COMPUTER_MAX = 30;
 interface Message {
   id: number;
   from: string;
+  /** Whose words these are, when not the user's own side: someone else in a shared project. */
+  teammate?: string;
   at: string;
   text: string;
 }
@@ -17,9 +19,10 @@ interface CheckIn {
   you: string;
   account?: string | null;
   project?: string | null;
+  shared_project?: string;
   messages: Message[];
   more_messages?: true;
-  agents?: { agent: string; doing: string | null; project: string | null; workspace: string | null; active: boolean; last_seen: string }[];
+  agents?: { agent: string; teammate?: string; doing: string | null; project: string | null; workspace: string | null; active: boolean; last_seen: string }[];
   connected_not_checked_in?: { connection: string }[];
   tasks?: { id: string; title: string; status: string; holder: string | null }[];
   notes?: { id: string; title: string }[];
@@ -31,6 +34,7 @@ interface Sent {
   note: string;
 }
 
+const by = (name: string, teammate?: string) => (teammate && teammate !== name ? `${name} (${teammate})` : name);
 const time = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 
 function whole(flags: Flags, name: string): number | undefined {
@@ -59,7 +63,7 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
       ...(waitSec ? { wait_sec: waitSec } : {}),
     });
   };
-  const inbox = (messages: Message[]) => messages.map((message) => `[${message.id}] ${message.from}, ${time(message.at)}\n${message.text.trimEnd()}\n`).join('\n');
+  const inbox = (messages: Message[]) => messages.map((message) => `[${message.id}] ${by(message.from, message.teammate)}, ${time(message.at)}\n${message.text.trimEnd()}\n`).join('\n');
 
   switch (action) {
     case 'check-in': {
@@ -68,10 +72,10 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
         io.out(`${JSON.stringify(seen, null, 2)}\n`);
         return 0;
       }
-      io.out(`You are "${seen.you}"${seen.account ? ` on ${seen.account}` : ''}${seen.project ? `, in ${seen.project}` : ''}.\n\n`);
+      io.out(`You are "${seen.you}"${seen.account ? ` on ${seen.account}` : ''}${seen.project ? `, in ${seen.project}` : ''}.\n${seen.shared_project ? `${seen.shared_project}\n` : ''}\n`);
       io.out(seen.messages.length ? `Messages:\n${inbox(seen.messages)}${seen.more_messages ? 'More are waiting: check in again.\n' : ''}` : 'No new messages.\n');
       if (seen.agents) {
-        io.out(`\nAgents:\n${seen.agents.map((one) => `  ${one.agent}  ${one.active ? 'at work' : `last seen ${time(one.last_seen)}`}  ${[one.doing, one.project ?? one.workspace].filter(Boolean).join(' · ')}\n`).join('') || '  No other agent has checked in today.\n'}`);
+        io.out(`\nAgents:\n${seen.agents.map((one) => `  ${by(one.agent, one.teammate)}  ${one.active ? 'at work' : `last seen ${time(one.last_seen)}`}  ${[one.doing, one.project ?? one.workspace].filter(Boolean).join(' · ')}\n`).join('') || '  No other agent has checked in today.\n'}`);
       }
       if (seen.connected_not_checked_in?.length) io.out(`Connected, but not checked in: ${seen.connected_not_checked_in.map((one) => one.connection).join(', ')}\n`);
       if (seen.tasks?.length) io.out(`\nTasks:\n${seen.tasks.map((task) => `  ${task.id}  ${task.title} (${task.holder ?? task.status})\n`).join('')}`);

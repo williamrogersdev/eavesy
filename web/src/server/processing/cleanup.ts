@@ -104,6 +104,7 @@ export const ACCOUNT_TABLES = [
   'agent_tasks',
   'agent_presence',
   'agent_mail',
+  'project_members',
   'agent_messages',
   'agent_feedback',
   'agent_listeners',

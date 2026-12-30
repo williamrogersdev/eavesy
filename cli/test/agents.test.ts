@@ -31,6 +31,14 @@ test('check-in says who and where it is, and prints what waits', async () => {
   expect(out).toContain('not checked in: Cursor');
 });
 
+test('shows whose agent a teammate’s is', async () => {
+  const shared = { ...me, shared_project: '2 people are in this project.', messages: [{ ...me.messages[0], teammate: 'Sam' }], agents: [{ agent: 'Codex', teammate: 'Sam', doing: null, project: 'Launch', workspace: null, active: true, last_seen: '2026-12-30T10:00:00Z' }] };
+  const { out } = await cli(['agents', 'check-in'], { '/agents/check-in': shared });
+  expect(out).toContain('[4] Claude · Mac mini (Sam)');
+  expect(out).toContain('Codex (Sam)  at work');
+  expect(out).toContain('2 people are in this project.');
+});
+
 test('send goes out under the full name, shows what was waiting, and says when nobody is reached', async () => {
   const { code, out, err, calls } = await cli(['agents', 'send', 'Done', 'here', '--to', 'Mac mini', '--reply-to', '4'], {
     '/agents/check-in': me,

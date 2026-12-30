@@ -1259,6 +1259,8 @@ export const teamMembers = sqliteTable(
       .references(() => users.id),
     /** `owner` can do everything, `admin` manages people, `member` belongs. A team always has an owner. */
     role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
+    /** The member's own choice: whether the team's owners and admins see recordings they make. */
+    sharesRecordings: integer('shares_recordings', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
   },
   (t) => [
@@ -1266,6 +1268,30 @@ export const teamMembers = sqliteTable(
     // One team per person, for now.
     uniqueIndex('team_members_user_uq').on(t.userId),
   ],
+);
+
+/**
+ * Who works together in a project, and what each may do there (server/project-sharing.ts). Empty for a project
+ * that is one person's alone; once others are added, its owner has a row too.
+ */
+export const projectMembers = sqliteTable(
+  'project_members',
+  {
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => folders.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The team they were added from. Leaving it ends their access. */
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    /** `view` reads, `work` also files and logs, `manage` also adds people. */
+    role: text('role', { enum: ['view', 'work', 'manage'] }).notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index('project_members_user_idx').on(t.userId)],
 );
 
 /** An invitation to an email address. Whoever signs in with that address can accept it. */
@@ -1317,6 +1343,8 @@ export const agentTasks = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people. Set when it is filed, if there are any (server/project-sharing.ts). */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     /** The task this one is a part of. Its log hears when this one finishes, blocks or changes hands. */
     parentId: text('parent_id'),
     title: text('title').notNull(),
@@ -1356,6 +1384,8 @@ export const agentTaskEntries = sqliteTable(
     kind: text('kind', {
       enum: ['created', 'claimed', 'note', 'progress', 'blocked', 'handoff', 'released', 'done', 'cancelled', 'reopened', 'subtask'],
     }).notNull(),
+    /** Whose agent, or who, wrote it, when the task is shared. `user_id` is the task's owner. */
+    authorId: text('author_id'),
     /** What the writer called itself, and its connection's name then. A person has no connection. */
     agent: text('agent').notNull(),
     connection: text('connection'),
@@ -1395,11 +1425,13 @@ export const agentPresence = sqliteTable(
     doing: text('doing'),
     workspace: text('workspace'),
     folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Seen by the project's other people, as with a task. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     /** The newest message it was given, or that was passed over because it was not for it. */
     readId: integer('read_id').notNull().default(0),
     seenAt: integer('seen_at').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.connectionId, t.agentKey] }), index('agent_presence_seen_idx').on(t.seenAt)],
+  (t) => [primaryKey({ columns: [t.userId, t.connectionId, t.agentKey] }), index('agent_presence_seen_idx').on(t.seenAt), index('agent_presence_folder_idx').on(t.folderId).where(sql`folder_id IS NOT NULL`)],
 );
 
 /** Messages between the user's agents, and from the user to them. Kept for a week: what should last goes in a note. */
@@ -1419,8 +1451,12 @@ export const agentMail = sqliteTable(
     recipient: text('recipient'),
     /** Set when those words are exactly one agent's name: then it is for that name only. */
     recipientKey: text('recipient_key'),
+    /** Whose agent that is: teammates can have agents of the same name. */
+    recipientUserId: text('recipient_user_id'),
     workspace: text('workspace'),
     folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people, as with a task. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     text: text('text').notNull(),
     refsJson: text('refs_json').notNull().default('[]'),
     taskId: text('task_id'),
@@ -1429,7 +1465,7 @@ export const agentMail = sqliteTable(
     requestKey: text('request_key'),
     createdAt: integer('created_at').notNull(),
   },
-  (t) => [index('agent_mail_user_idx').on(t.userId, t.id), index('agent_mail_created_idx').on(t.createdAt), uniqueIndex('agent_mail_request_uq').on(t.userId, t.requestKey)],
+  (t) => [index('agent_mail_user_idx').on(t.userId, t.id), index('agent_mail_created_idx').on(t.createdAt), index('agent_mail_folder_idx').on(t.folderId, t.id).where(sql`folder_id IS NOT NULL`), uniqueIndex('agent_mail_request_uq').on(t.userId, t.requestKey)],
 );
 
 export const memoryReviews = sqliteTable('memory_reviews', {

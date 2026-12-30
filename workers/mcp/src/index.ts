@@ -796,6 +796,7 @@ const PROJECTS_OUTPUT = {
           match: { type: 'array', items: { type: 'string' }, description: 'Words that file an item here when they appear in save_note\'s context. With none, the project\'s name is the word.' },
           recordings: { type: 'integer' },
           shared_with_team: { type: 'boolean' },
+          access: { type: 'string', enum: ['view', 'work', 'manage'], description: 'Other people are in it too. What the user may do there.' },
         },
         required: ['name'],
       },
@@ -961,7 +962,7 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       'List the user\'s projects (the codebases, clients or topics they file recordings under), each with what it is about, its ' +
       'key terms and people, and how many of the user\'s recordings it holds. Projects their team shares are marked ' +
-      'shared_with_team. Use a name from here as the project argument of other tools. Returns {projects}.',
+      'shared_with_team. access (view, work or manage) means other people are in the project: with work or manage, tasks and messages you file there are read by them. Only the user can add people, on eavesy.com. Use a name from here as the project argument of other tools. Returns {projects}.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: PROJECTS_OUTPUT,
     annotations: READ_ONLY,
@@ -2367,6 +2368,7 @@ async function callTool(env: Env, userId: string, name: string, args: Record<str
           ...(project.match.length ? { match: project.match } : {}),
           recordings: project.recordingCount,
           ...(project.shared ? { shared_with_team: true } : {}),
+          ...(project.access ? { access: project.access } : {}),
         })),
       };
     }
