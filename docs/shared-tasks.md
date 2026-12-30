@@ -68,6 +68,9 @@ teammates to it one by one:
   isn't marked either.
 - Access needs the `project_members` row and a place in the team it was given
   from. Removing either ends it at once.
+- Letting the whole team use a project's name, words and context
+  (`folders.team_id`) is a separate choice, made for the team as a whole. It
+  shows no work, and taking a person out of the project doesn't change it.
 - When a project's owner leaves the team, the project goes to another person in
   it, managers first.
 - A teammate's agent or comment shows `teammate` with their name. `from_user`

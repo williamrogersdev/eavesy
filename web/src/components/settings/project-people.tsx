@@ -93,7 +93,7 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
                       onChange={(event) => void change(person.userId, LEVELS.find((level) => level.value === event.target.value)?.value || null)}
                       className={cn(appInput, 'h-8 w-36 shrink-0')}
                     >
-                      {LEVELS.map((level) => <option key={level.value} value={level.value}>{level.label}</option>)}
+                      {LEVELS.map((level) => <option key={level.value} value={level.value}>{level.value === '' && project.shared ? 'Name and words only' : level.label}</option>)}
                     </select>
                   ) : me ? (
                     <button type="button" disabled={busy} onClick={() => void change(person.userId, null)} className={appButton('ghost', 'sm')}>Leave project</button>
@@ -113,7 +113,7 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
               {project.canEdit !== false ? (
                 <label className="flex items-start gap-2 text-[13px] text-ev-ink">
                   <input type="checkbox" checked={project.shared === true} onChange={onTeamUse} className="mt-0.5" />
-                  <span>Let the whole team use this project’s name, words and context for their own recordings. This shows them nothing else.</span>
+                  <span>Let the whole team use this project’s name, words and context for their own recordings, whatever is chosen above. This shows them nothing else.</span>
                 </label>
               ) : null}
             </>
