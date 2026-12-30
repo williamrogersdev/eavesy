@@ -144,6 +144,19 @@ describe('agents on two computers', () => {
   });
 });
 
+describe('two computers on one connection, as claude.ai gives them', () => {
+  it('do not have the sender told of the message it just sent to the other', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    const cloud = await claude.checkIn('Claude Code', { computer: 'Cloud' });
+    const send = { agent: cloud.you, to: mini.you, text: 'Leave the approval to Will.' };
+    expect(await claude.told('message_agents', send)).toBeUndefined();
+    expect(await claude.told('list_projects')).toContain(`1 unread message for "${mini.you}"`);
+    // Its own mail it still hears of.
+    await claude.call('message_agents', { agent: mini.you, to: cloud.you, text: 'Will do.' });
+    expect(await claude.told('message_agents', send)).toContain(`for "${cloud.you}"`);
+  });
+});
+
 describe('an app that still shows the list of tools from before check_in', () => {
   const connected = (at: number) => testEnv.DB.prepare('UPDATE mcp_tokens SET created_at = ?').bind(at).run();
 

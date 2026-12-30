@@ -434,11 +434,12 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
  * something is waiting. It carries counts and names only. Names
  * were cut to one line without control characters when they were stored (agent-tasks.ts line). It marks
  * nothing read, since a connection can have several agents and Eavesy can't tell which made this call. `starting` is for the calls a
- * session opens with, which also say who else is about.
+ * session opens with, which also say who else is about. `caller` is the agent that made the call, where the
+ * call says so: on an app that gives every computer one connection, a sender was told of its own message to another.
  */
-export async function notice(db: Db, userId: string, connectionId: string, starting: boolean, now = Date.now(), connectedAt = now): Promise<string | null> {
+export async function notice(db: Db, userId: string, connectionId: string, starting: boolean, now = Date.now(), connectedAt = now, caller?: string): Promise<string | null> {
   const everyone = await presences(db, userId, now);
-  const own = everyone.filter((agent) => agent.userId === userId && agent.connectionId === connectionId && agent.seenAt > now - NOTICE_MS);
+  const own = everyone.filter((agent) => agent.userId === userId && agent.connectionId === connectionId && agent.seenAt > now - NOTICE_MS && (!caller || label(agent) === caller));
   if (!own.length && !starting) return null;
   const after = (id: number) => and(readable(m, userId), gt(m.id, id), gt(m.createdAt, now - KEPT_MS));
   const [unseenByOwn, newest] = await Promise.all([
