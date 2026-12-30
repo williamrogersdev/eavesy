@@ -789,7 +789,7 @@ mod tests {
         }
         // Only what can't change anything in an app says so.
         for tool in defs.as_array().unwrap().iter().filter(|tool| tool["name"].as_str().is_some_and(|name| name.starts_with("mac_"))) {
-            let harmless = ["mac_propose", "mac_stop", "mac_scroll"].contains(&tool["name"].as_str().unwrap());
+            let harmless = ["mac_propose", "mac_stop", "mac_scroll", "mac_point", "mac_secret_copy"].contains(&tool["name"].as_str().unwrap());
             assert_eq!(tool["annotations"]["destructiveHint"] == false, harmless, "{}", tool["name"]);
             assert_eq!(tool["annotations"]["openWorldHint"] == false, harmless, "{}", tool["name"]);
         }

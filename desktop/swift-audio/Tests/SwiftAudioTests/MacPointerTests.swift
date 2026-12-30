@@ -41,6 +41,33 @@ final class MacPointerTests: XCTestCase {
         }
     }
 
+    @MainActor func testAgentsHoldTheSameSecretApart() throws {
+        let secrets = MacSecrets(), first = UUID(), second = UUID()
+        func keep(_ value: String, _ job: UUID, _ agent: String) throws -> UUID {
+            try secrets.keep(value, called: "“Key”", from: "example.com", job: job, agent: agent, folder: nil).id
+        }
+        let codex = try keep("hunter2 rocks", first, "Codex")
+        XCTAssertEqual(try keep("hunter2 rocks", first, "Codex"), codex)
+        let claude = try keep("hunter2 rocks", second, "Claude")
+        XCTAssertNotNil(secrets.find(codex, agent: "Codex", folder: nil))
+        secrets.end(second)
+        XCTAssertNil(secrets.find(claude, agent: "Claude", folder: nil))
+        XCTAssertNotNil(secrets.find(codex, agent: "Codex", folder: nil))
+    }
+
+    @MainActor func testOnlySecretsInUseCountToTheLimit() throws {
+        let secrets = MacSecrets()
+        func fill(_ job: UUID, _ word: String) throws {
+            for number in 1...8 { _ = try secrets.keep("\(word) \(number)", called: "x", from: "y", job: job, agent: "Codex", folder: nil) }
+        }
+        let over = UUID(), open = UUID()
+        try fill(over, "hunter")
+        XCTAssertThrowsError(try secrets.keep("one more", called: "x", from: "y", job: open, agent: "Codex", folder: nil))
+        secrets.end(over)
+        try fill(open, "gatherer")
+        XCTAssertEqual(secrets.hide("hunter 1, gatherer 1"), "[hidden], [hidden]")
+    }
+
     func testAViewNamesSecretsWithoutThem() throws {
         var view = MacWindow(title: "Keys")
         XCTAssertTrue(view.add(MacSecretSpot(kind: .value, label: "sk-a…9f2c", filled: true)))

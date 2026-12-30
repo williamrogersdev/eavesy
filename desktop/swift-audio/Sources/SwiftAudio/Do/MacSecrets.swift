@@ -45,8 +45,11 @@ enum MacSecretField {
         guard !value.isEmpty else { throw DoError("There's nothing in that field.") }
         guard !["•", "…", "...", "***"].contains(where: { value.contains($0) }) else { throw DoError("It's only shown in part. Reveal it first, or use mac_point so the person can copy it.") }
         guard (4...8000).contains(value.count) else { throw DoError("That's too short or too long to be a password or key.") }
-        guard held.count < Self.limit || held.contains(where: { $0.value == value }) else { throw DoError("Eavesy is holding \(Self.limit) secrets already. Stop a task first.") }
-        held.removeAll { $0.value == value }
+        // Copied twice in one task, it's the same one. Another agent's copy is its own.
+        if let same = held.first(where: { !$0.ended && $0.job == job && $0.value == value && $0.name == name && $0.from == place }) { return same }
+        guard held.filter({ !$0.ended }).count < Self.limit else { throw DoError("Eavesy is holding \(Self.limit) secrets already. Stop a task first.") }
+        // This one keeps it out of views from here on.
+        held.removeAll { $0.ended && $0.value == value }
         let new = Held(value: value, name: name, from: place, job: job, agent: agent, folder: folder)
         held.append(new)
         return new

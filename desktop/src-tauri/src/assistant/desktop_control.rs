@@ -119,6 +119,16 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                     }
                 }
             }
+            let given = |key: &str| message.get(key).is_some();
+            if name == "mac_point" && (given("x") != given("y") || [given("index"), given("secret"), given("x")].iter().filter(|given| **given).count() != 1) {
+                return Err("Point at one thing: a control's index, a secret's, or x and y in the picture.".into());
+            }
+            if name == "mac_secret_copy" && !given("secret") {
+                return Err("Pass secret, its number in the view's secrets.".into());
+            }
+            if name == "mac_secret_paste" && given("index") == given("secret") {
+                return Err("Say which field it goes in: secret, its number in the view's secrets, or a fill control's index.".into());
+            }
             if name == "mac_point" {
                 message["note"] = json!(args["note"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= NOTE_CHARS).ok_or("Say what to do there, in up to 140 characters.")?);
                 if let Some(until) = args.get("until").filter(|until| !until.is_null()) {
@@ -468,6 +478,9 @@ mod tests {
             json!({"job":id,"revision":id,"index":3,"note":"x".repeat(141)}),
             json!({"job":id,"revision":id,"index":3,"note":"Here","until":"later"}),
             json!({"job":id,"revision":id,"secret":20,"note":"Here"}),
+            json!({"job":id,"revision":id,"note":"Here"}),
+            json!({"job":id,"revision":id,"x":4,"note":"Here"}),
+            json!({"job":id,"revision":id,"index":3,"x":4,"y":9,"note":"Here"}),
         ] {
             assert!(request("mac_point", &bad, id, false, None).is_err());
         }
@@ -481,6 +494,10 @@ mod tests {
         let paste = json!({"job":id,"revision":id,"held":id,"index":4,"value":"hunter2"});
         assert!(!request("mac_secret_paste", &paste, id, false, None).unwrap().contains("hunter2"));
         assert!(request("mac_secret_paste", &json!({"job":id,"revision":id,"index":4}), id, false, None).is_err());
+        for bad in [json!({"job":id,"revision":id,"held":id}), json!({"job":id,"revision":id,"held":id,"index":4,"secret":0})] {
+            assert!(request("mac_secret_paste", &bad, id, false, None).is_err());
+        }
+        assert!(request("mac_secret_copy", &json!({"job":id,"revision":id}), id, false, None).is_err());
         assert!(moves_secrets("mac_secret_copy") && moves_secrets("mac_secret_paste") && !moves_secrets("mac_point"));
         assert!(!only_reads("mac_secret_copy") && !only_reads("mac_secret_paste") && !only_reads("mac_point"));
     }
