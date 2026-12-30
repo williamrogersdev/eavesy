@@ -24,6 +24,7 @@ import {
   setAgentCodex,
   setAgentVoice,
   setAgentMessages,
+  setAgentSecrets,
   setCloudAccess,
   setAgentSpeakFinished,
   copyText,
@@ -515,6 +516,13 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
       .then(() => setSettings((current) => current ? { ...current, cloud_access: next } : current))
       .catch((error: unknown) => setCloudNote(errMsg(error, 'Couldn’t change that setting.')))
       .finally(() => setCloudBusy(false));
+  };
+  const [secretsNote, setSecretsNote] = useState<string | null>(null);
+  const toggleSecrets = (next: boolean) => {
+    setSecretsNote(null);
+    void setAgentSecrets(next)
+      .then(() => setSettings((current) => current ? { ...current, agent_secrets: next } : current))
+      .catch((error: unknown) => setSecretsNote(errMsg(error, 'Couldn’t change that setting.')));
   };
   const copyInstructions = () => {
     void copyText(AGENT_INSTRUCTIONS)
@@ -1073,6 +1081,16 @@ export function SettingsView({ standalone = false, section: shownSection, onSect
                   </ul>
                 </details>
               </Section>
+              {isMacDesktop(navigator.userAgent) && <Section title="Passwords and keys">
+                <Switch
+                  checked={settings?.agent_secrets ?? true}
+                  onCheckedChange={toggleSecrets}
+                  disabled={!settings}
+                  label="Copy passwords and keys for me"
+                  hint="When a task needs one moved, Eavesy asks you each time and never shows it to the agent. Off, an arrow shows you where to copy and paste it."
+                />
+                {secretsNote && <p role="status" className="ev-set-hint mt-2">{secretsNote}</p>}
+              </Section>}
               {isMacDesktop(navigator.userAgent) && <Section title="Cloud access">
                 <Switch
                   checked={cloudAccess}

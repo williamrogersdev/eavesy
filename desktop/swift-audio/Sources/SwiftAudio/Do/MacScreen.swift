@@ -125,6 +125,30 @@ enum MacKey: String, CaseIterable {
         }
     }
 
+    /// How long since you touched the keyboard or the pointer.
+    static var idle: TimeInterval {
+        CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0
+    }
+
+    /// Brings a window forward for you, and leaves it there.
+    static func show(_ app: NSRunningApplication, _ window: AXUIElement) {
+        AXUIElementSetAttributeValue(window, "AXMinimized" as CFString, kCFBooleanFalse)
+        bringForward(app)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    }
+
+    /// Whether a window of this app is what you see at a point. Menus, alerts
+    /// and Eavesy's own cards float above windows and don't count.
+    static func isShowing(_ point: CGPoint, of pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let top = windows.first { window in
+            guard window[kCGWindowLayer as String] as? Int == 0, let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.contains(point) && (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }
+        return top?[kCGWindowOwnerPID as String] as? pid_t == pid
+    }
+
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.

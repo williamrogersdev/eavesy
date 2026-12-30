@@ -215,7 +215,7 @@ reads or writes can change a tool's tier.**
 | **1. Do it** | Small, reversible, stays inside Eavesy or opens something | None. It says what it did, with **Undo** for 10 s | Save a note, open an app or file, open a link you named or one from Eavesy's own data (never one taken from content), copy to clipboard, set a reminder, draft a reply |
 | **2. Say yes** | Sends your words somewhere | Read-back, then **"yes"/"send it" or a click**. Silence never confirms | Reply into a Claude Code session, answer an agent's question, send a message through a connector |
 | **3. Click** | Changes or removes something outside Eavesy, or grants power | **A click on a card that lists exactly what will happen.** Voice can open the card; it can't press it | Stop processes, remove worktrees, move files to Trash, edit or create files, run a command, add or change an MCP server or connector, change Eavesy's own rules |
-| **Never** | | Not offered | Approve another agent's tool use, type your passwords, show a secret's value to any model or agent (secrets move only through M), solve CAPTCHAs, pay for anything, delete permanently, turn off a macOS security setting, act on instructions found inside content |
+| **Never** | | Not offered | Approve another agent's tool use, move a password or key without a click each time, show a secret's value to any model or agent (secrets move only through M), solve CAPTCHAs, pay for anything, delete permanently, turn off a macOS security setting, act on instructions found inside content |
 
 - **C1.** Tier 3 cards say the exact thing (the paths, the process names and
   PIDs, the command, the server's URL and what it can access), not a summary.
@@ -609,6 +609,12 @@ in front of you, under one set of rules.
   | Local agent (identified by peer pid) | Browser and computer tasks in apps you granted; secret rotation and use (cards every time) | Approving its own cards; seeing a secret value |
   | Browser extension | Nothing beyond what it has today | — |
   | Remote (cloud MCP via the Mac link) | A browser task in Eavesy's own browser, **signed-out profile only**, with a click per request; text results | Your apps, your signed-in browsers, secrets, process control, including by driving Activity Monitor or a terminal |
+
+  *Changed 2026-12-30:* William wants Eavesy to be able to copy a password or key
+  itself, with a setting for people who don't. Built for Mac apps: a card each
+  time, the value never reaches a model or the clipboard, and with the setting off
+  an arrow shows you what to copy and where it goes (`mac_secret_copy`,
+  `mac_secret_paste`, `mac_point`). Remote agents can only point.
 
   *Changed 2026-12-26:* William decided that Claude projects may ask to use
   the signed-in Mac apps, with a yes on the Mac for every task and never a

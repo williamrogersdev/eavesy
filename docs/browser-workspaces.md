@@ -25,7 +25,7 @@ For a direct voice or text command, start with “In a background browser” or 
 
 On macOS, open **Settings → AI and agents → Connections**, then **Advanced** under Agents on this Mac, and turn on **Workspace access**. Choose Claude, Codex, Gemini CLI, Cursor or OpenClaw and click **Copy setup**. Merge the entry into the client’s existing configuration and reconnect the client. Keep Eavesy running. Closing the client leaves approved jobs in Do. Turning off Workspace access prevents new calls through this connection. Stop existing tasks in Do.
 
-The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes twenty-one tools. It cannot search recordings or files, approve actions or select saved profiles. It can ask to use one of your apps, and you decide each time (see [Your own Mac apps](#your-own-mac-apps)). The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
+The setup calls the installed app with `--workspace-mcp`. It contains no token. The setting lets programs running as your Mac user propose jobs. A program with the job ID can read status, see text you explicitly shared for a browser job and request cancellation. Keep IDs private. This connection exposes twenty-four tools. It cannot search recordings or files, approve actions or select saved profiles. It can ask to use one of your apps, and you decide each time (see [Your own Mac apps](#your-own-mac-apps)). The separate Local Spotlight MCP connection includes broader access and works independently of this switch.
 
 If Eavesy moves, copy the setup again. For Claude Code and Gemini CLI the entry goes under `mcpServers` in `.mcp.json` and `~/.gemini/settings.json` respectively. Codex uses `~/.codex/config.toml`. For hosted clients such as ChatGPT, use the [cloud connection](cloud-browser.md) for public research. A remote connector cannot start an executable on your Mac.
 
@@ -73,9 +73,30 @@ Labels and link addresses decide this, so a link where neither says what it does
 
 No agent can have Terminal or another shell, a code editor, a virtual machine or remote desktop, a password manager, System Settings, Eavesy, or an agent's own app such as Claude or ChatGPT, where it could approve itself. Password fields, and fields labeled as secrets, are left out of what it sees. Text in the window is not checked for secrets beyond that.
 
-For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar that work right now, without submenus or the Window menu. macOS turns many of them off while another app is in front. Browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. `mac_picture` adds a picture of the window to the next view, and `mac_click` clicks a pixel `x`, `y` in it. `mac_key` presses `return`, `escape`, `tab`, an arrow, `page_up` or `page_down`, in a field if you pass its `index`. Call `mac_stop` when done. A task has 100 steps.
+For agents: call `mac_propose` with `app` and `goal`, then `mac_wait` with the cursor from `mac_status`. When the state is `ready`, `untrustedWindow` has the text and controls. Use `mac_act` with its revision and an index. Each revision is good for one action. Call `mac_look` if something was still loading. When a view is `truncated`, pass `part` (2 to 5) to read on, or `find` to get only what contains some text. `menus` lists the commands in the app's menu bar that work right now, without submenus or the Window menu. macOS turns many of them off while another app is in front. Browsers have none, since theirs list pages you've been to. `mac_scroll` moves a page `up` or `down`, around a control if you pass its `index`. `mac_picture` adds a picture of the window to the next view, and `mac_click` clicks a pixel `x`, `y` in it. `mac_key` presses `return`, `escape`, `tab`, an arrow, `page_up` or `page_down`, in a field if you pass its `index`. `mac_point` shows the person a step that's theirs. Call `mac_stop` when done. A task has 100 steps.
 
 This needs Accessibility access for Eavesy. Pictures also need Screen Recording access and macOS 14.
+
+### Your turn: arrows on your screen
+
+Some steps are yours: signing in, a code from your phone, paying, or anything you'd rather not hand over. Instead of describing them in a chat, the agent does everything up to that step, then Eavesy brings the window forward and draws an arrow to the exact spot, with a short note such as “Copy this key”. The note says which agent it's from.
+
+- Eavesy sees when you've done it (you clicked it, filled it in or copied something) and the agent goes on by itself. **Done** says so yourself, **Skip** passes on that step, and **Stop** ends the task.
+- The arrow follows the thing as you scroll or move the window. If it's out of sight, the bar at the top of the screen says “Your turn” with **Show me where**.
+- It comes forward once, when you pause, and waits up to half an hour. Clicks go through the arrow.
+- It works when you only let the agent look, and for cloud agents.
+
+### Passwords and keys
+
+An agent never gets a password or key. Password fields, and keys told by their shape, are listed for it by name only, blacked out in pictures and shown as `[hidden]` in text. Telling keys by shape is a best effort: a short or unusual one shown as plain text can get through.
+
+When a task needs one moved, such as an Anthropic API key into a Cloudflare variable, an agent on this Mac can ask Eavesy to do it. You get a card that says which one, from where and into which field on which site, and you say yes every time. Eavesy keeps the value in memory until the task ends. It never goes on the clipboard, into a file or a log. Agents in the cloud can't do this; they point instead.
+
+It can't read a password field, which macOS keeps to itself, or a password manager, which no agent may use. For those the agent points and you copy.
+
+To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy.
+
+For agents: `untrustedWindow` lists `secrets` with `index`, `kind` (`field` or `value`), `label` and `filled`. `mac_point` takes `revision`, a `note` of up to 140 characters, one of `index`, `secret` or `x` and `y`, and `until` (`press`, `filled`, `copied` or `done`). The state is `pointing` until the person is done. `mac_secret_copy` takes `revision` and `secret` and returns `held`. `mac_secret_paste` takes `held` and the field's `secret` or `index`. The two can be in different app tasks of the same agent, while both are open.
 
 ### When an app's text isn't enough
 

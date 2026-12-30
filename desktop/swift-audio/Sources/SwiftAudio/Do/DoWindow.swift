@@ -28,10 +28,11 @@ import SwiftUI
 
     func updateStatus() {
         flushChanges()
-        let asking = macTasks.first { $0.needsYou }
+        // One with its arrow up says it there, beside what you're to do.
+        let asking = macTasks.first { $0.needsYou && !$0.showsTheWay }
         // Only while you're in the Do window does it show this itself: open
         // behind another app, nobody would see it.
-        macPrompt.show(panel.isKeyWindow ? nil : asking ?? macTasks.last)
+        macPrompt.show(panel.isKeyWindow ? nil : asking ?? macTasks.last { !$0.showsTheWay })
         if macTasks.isEmpty && jobs.isEmpty && proposals.isEmpty && guests.pending.isEmpty && guests.active == nil {
             if let status { NSStatusBar.system.removeStatusItem(status) }
             status = nil
@@ -45,7 +46,7 @@ import SwiftUI
         let active = jobs.filter { !$0.gate.completed }
         let count = active.count + (guests.active == nil ? 0 : 1)
         let using = macTasks.first { !$0.needsYou }.map { "Using " + $0.name }
-        let review = asking != nil || jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
+        let review = macTasks.contains { $0.needsYou } || jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
         status?.button?.title = review ? "Do • Review" : using ?? (count == 0 ? "Do ✓" : "Do · " + String(count))
         let apps: [String] = macTasks.map { "Agent · " + $0.name + " · " + $0.goal }
         let browsers: [String] = jobs.map { $0.profile + " · " + $0.summary }

@@ -57,6 +57,14 @@ struct BridgeRequest: Decodable {
     var x: Int?
     var y: Int?
     var key: String?
+    /// What to tell you, beside what an agent points at.
+    var note: String?
+    /// How it can tell that you did it.
+    var until: String?
+    /// One of the window's fields or values an agent isn't shown.
+    var secret: Int?
+    /// A secret Eavesy is holding for it.
+    var held: UUID?
 }
 
 struct ClosedJobs {

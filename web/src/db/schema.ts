@@ -852,6 +852,7 @@ export const MAC_OPERATIONS = [
   'mac_picture',
   'mac_click',
   'mac_key',
+  'mac_point',
   'mac_stop',
 ] as const;
 
