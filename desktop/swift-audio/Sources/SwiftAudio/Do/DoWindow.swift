@@ -47,7 +47,7 @@ import SwiftUI
         let using = macTasks.first { !$0.needsYou }.map { "Using " + $0.name }
         let review = asking != nil || jobs.contains { $0.question != nil } || !guests.pending.isEmpty || guests.phase == .awaitingGuest || !proposals.isEmpty || active.contains { if case .review = $0.gate.phase { return true }; return false }
         status?.button?.title = review ? "Do • Review" : using ?? (count == 0 ? "Do ✓" : "Do · " + String(count))
-        let apps: [String] = macTasks.map { "Agent · " + $0.name + " · " + $0.goal }
+        let apps: [String] = macTasks.map { ($0.isEavesy ? "Eavesy · " : "Agent · ") + $0.name + " · " + $0.goal }
         let browsers: [String] = jobs.map { $0.profile + " · " + $0.summary }
         let guest: [String] = guests.active == nil ? [] : [virtualMac.status]
         status?.button?.toolTip = (apps + browsers + guest).joined(separator: "\n")

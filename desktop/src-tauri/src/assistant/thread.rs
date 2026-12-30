@@ -5,7 +5,7 @@
 //! The thread is saved in the local database as it grows (saved.rs), so it's still
 //! there after a restart. Off the record, nothing is saved.
 
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,10 +13,12 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::policy::Requester;
 #[cfg(target_os = "macos")]
-use super::tools::workspace::{self, Direct, Jobs};
+use super::tools::{mac_app::{self, AppView, Apps, Picture}, workspace::{self, Direct, Jobs}};
 
 /// Model steps per message before Eavesy stops and says so.
 const MAX_STEPS: usize = 8;
+/// The same once it's working in one of your apps, where each click is a step.
+const APP_STEPS: usize = 60;
 /// Messages sent to the model: the latest ones, starting at something you said.
 const SENT_MESSAGES: usize = 40;
 /// And no more than this much JSON, under the cloud's 256 KB cap.
@@ -39,7 +41,22 @@ pub(super) const ENTRY_CHARS: usize = 4_000;
 pub enum Block {
     Text { text: String },
     ToolUse { id: String, name: String, input: serde_json::Value },
-    ToolResult { tool_use_id: String, content: String, #[serde(default)] is_error: bool },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        #[serde(default)]
+        is_error: bool,
+        /// Only on the way to the model, never in the thread or on disk.
+        #[cfg(target_os = "macos")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<Picture>,
+    },
+}
+
+impl Block {
+    fn result(id: impl Into<String>, content: impl Into<String>, is_error: bool) -> Self {
+        Block::ToolResult { tool_use_id: id.into(), content: content.into(), is_error, #[cfg(target_os = "macos")] picture: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +89,8 @@ pub(super) struct Turn {
     /// Your turn, marked "Don't remember this" (H3): what it taught was forgotten, and
     /// its words no longer count when a note or rule is checked.
     pub(super) unremembered: bool,
+    /// `Thread::saw_app` by this turn. The newest one brings it back after a restart.
+    pub(super) saw_app: bool,
 }
 
 impl Turn {
@@ -90,6 +109,11 @@ pub struct Thread {
     turns: Vec<Turn>,
     #[cfg(target_os = "macos")]
     jobs: Jobs,
+    #[cfg(target_os = "macos")]
+    apps: Apps,
+    /// Eavesy has read one of your apps in this conversation, or the brief of one where it
+    /// had. What was on that screen can live on in its own words, so only Clear ends it.
+    saw_app: bool,
     next_id: u64,
     busy: bool,
     /// Notes waiting for your next turn.
@@ -113,6 +137,9 @@ pub struct View {
     pub busy: bool,
     pub off_record: bool,
     pub turns: Vec<TurnView>,
+    /// Your apps it's working in right now.
+    #[cfg(target_os = "macos")]
+    pub apps: Vec<AppView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -133,6 +160,9 @@ pub struct Step {
     pub tool: String,
     #[serde(rename = "cloudJob", skip_serializing_if = "Option::is_none")]
     pub cloud_job: Option<String>,
+    /// The app of yours this step was in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     /// The result's first line, or None while it's running.
     pub line: Option<String>,
     pub ok: bool,
@@ -166,8 +196,36 @@ fn window(messages: &[Message], limit: usize) -> &[Message] {
 }
 
 /// Like `window`, and also no more than `bytes` of JSON, so a long tool result can't
-/// make every later request too large.
-fn window_within(messages: &[Message], limit: usize, bytes: usize) -> &[Message] {
+/// make every later request too large. What you last asked always goes with every step
+/// taken for it, however many: when they're too large, their oldest results are cut.
+fn window_within(messages: &[Message], limit: usize, bytes: usize) -> Vec<Message> {
+    let Some(asked) = messages.iter().rposition(is_your_words) else { return Vec::new() };
+    let (before, current) = messages.split_at(asked);
+    let mut current = current.to_vec();
+    let mut over = (size(&current) + 1).saturating_sub(bytes);
+    for block in current.iter_mut().flat_map(|message| &mut message.content) {
+        if over == 0 {
+            break;
+        }
+        if let Block::ToolResult { content, .. } = block {
+            if content.len() > CUT.len() {
+                let was = content.len();
+                *content = content.lines().next().filter(|line| line.len() + CUT.len() < was).map(|line| format!("{line}\n{CUT}")).unwrap_or_else(|| CUT.into());
+                over = over.saturating_sub(was.saturating_sub(content.len()));
+            }
+        }
+    }
+    let earlier = earlier(before, limit.saturating_sub(current.len()), bytes.saturating_sub(size(&current)));
+    earlier.iter().cloned().chain(current).collect()
+}
+
+const CUT: &str = "(Cut to make room.)";
+
+fn size(messages: &[Message]) -> usize {
+    messages.iter().map(|message| serde_json::to_string(message).map_or(0, |json| json.len())).sum()
+}
+
+fn earlier(messages: &[Message], limit: usize, bytes: usize) -> &[Message] {
     let recent = window(messages, limit);
     let mut size = 0;
     let mut start = recent.len();
@@ -186,7 +244,7 @@ fn results(turns: &[Turn]) -> std::collections::HashMap<&str, (String, bool)> {
     let mut results = std::collections::HashMap::new();
     for turn in turns {
         for block in &turn.message.content {
-            if let Block::ToolResult { tool_use_id, content, is_error } = block {
+            if let Block::ToolResult { tool_use_id, content, is_error, .. } = block {
                 results.insert(tool_use_id.as_str(), (content.lines().next().unwrap_or_default().to_string(), !is_error));
             }
         }
@@ -200,7 +258,7 @@ fn view(thread: &Thread) -> View {
     let cloud_jobs: std::collections::HashMap<_, _> = thread.turns.iter()
         .flat_map(|turn| &turn.message.content)
         .filter_map(|block| {
-            let Block::ToolResult { tool_use_id, content, is_error: false } = block else { return None };
+            let Block::ToolResult { tool_use_id, content, is_error: false, .. } = block else { return None };
             let (_, raw) = content.split_once('\n')?;
             if !raw.contains("\"job\"") { return None; }
             let detail = serde_json::from_str::<serde_json::Value>(raw).ok()?;
@@ -224,13 +282,17 @@ fn view(thread: &Thread) -> View {
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        Block::ToolUse { id, name, .. } => {
+                        Block::ToolUse { id, name, input } => {
                             let (line, ok) = results.get(id.as_str()).cloned().map_or((None, true), |(line, ok)| (Some(line), ok));
+                            #[cfg(target_os = "macos")]
+                            let line = thread.apps.line(id).map(str::to_string).or(line);
                             // The note as kept (a duplicate keeps its first spelling), so Undo finds it.
                             let kept = (name == "remember" && ok && !forgotten).then(|| line.as_deref().and_then(remembered_on)).flatten();
                             let (remembered, book) = kept.map_or((None, None), |(note, book)| (Some(note), Some(book)));
                             let cloud_job = if name.starts_with("cloud_") { cloud_jobs.get(id).cloned() } else { None };
-                            Some(Step { tool: name.clone(), line, ok, remembered, book, cloud_job })
+                            // Which of your apps it was, so the conversation can put its steps there together.
+                            let app = (name == "use_app" || name.starts_with("app_")).then(|| input["app"].as_str().map(str::to_string)).flatten();
+                            Some(Step { tool: name.clone(), line, ok, remembered, book, cloud_job, app })
                         }
                         _ => None,
                     })
@@ -239,7 +301,7 @@ fn view(thread: &Thread) -> View {
             }
         }
     }
-    View { busy: thread.busy, off_record: thread.off_record, turns }
+    View { busy: thread.busy, off_record: thread.off_record, turns, #[cfg(target_os = "macos")] apps: thread.apps.views() }
 }
 
 /// The note and its file from a `remember` result's first line.
@@ -287,6 +349,64 @@ fn emit(app: &AppHandle) {
     let _ = app.emit("assistant:thread", &view);
 }
 
+/// Whether you asked Eavesy to stop answering.
+static STOP: LazyLock<tokio::sync::watch::Sender<bool>> = LazyLock::new(|| tokio::sync::watch::Sender::new(false));
+
+pub(super) fn stopping() -> bool {
+    *STOP.borrow()
+}
+
+/// Ends the answer Eavesy is working on. What it already did stays done.
+#[tauri::command(async)]
+pub fn assistant_stop(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    // The pill has a Stop button too.
+    if window.label() != "hud" {
+        super::from_conversation(&window)?;
+    }
+    // Under the lock, so a stop can't land on the next answer.
+    let busy = {
+        let state = app.state::<Mutex<Thread>>();
+        let thread = state.lock().unwrap();
+        if thread.busy {
+            STOP.send_replace(true);
+        }
+        thread.busy
+    };
+    #[cfg(target_os = "macos")]
+    if busy {
+        mac_app::interrupt(&app);
+    }
+    let _ = busy;
+    Ok(())
+}
+
+/// Whether something Eavesy read in one of your apps could be steering this conversation.
+pub(super) fn saw_app(app: &AppHandle) -> bool {
+    app.state::<Mutex<Thread>>().lock().unwrap().saw_app
+}
+
+/// Eavesy read these briefs here. One from a conversation that had read an app brings
+/// that along.
+pub(super) fn read_briefs(app: &AppHandle, briefs: &[super::saved::Kept]) {
+    if briefs.iter().any(|kept| kept.saw_app) {
+        app.state::<Mutex<Thread>>().lock().unwrap().saw_app = true;
+    }
+}
+
+fn asks_for_app(message: &Message) -> bool {
+    message.content.iter().any(|block| matches!(block, Block::ToolUse { name, .. } if name == "use_app"))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn with_apps<T>(app: &AppHandle, body: impl FnOnce(&mut Apps) -> T) -> T {
+    body(&mut app.state::<Mutex<Thread>>().lock().unwrap().apps)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn changed(app: &AppHandle) {
+    emit(app);
+}
+
 fn push(app: &AppHandle, message: Message, spoken: bool) {
     record(app, message, spoken, false);
 }
@@ -315,7 +435,8 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
             thread.conversation = uuid::Uuid::new_v4().to_string();
             thread.first_turn = id;
         }
-        let turn = Turn { id, message, at_ms: super::now_ms(), spoken, notes, failed, unremembered: false };
+        thread.saw_app |= asks_for_app(&message);
+        let turn = Turn { id, message, at_ms: super::now_ms(), spoken, notes, failed, unremembered: false, saw_app: thread.saw_app };
         thread.turns.push(turn.clone());
         if thread.turns.len() > KEPT_MESSAGES {
             let messages: Vec<Message> = thread.turns.iter().map(|turn| turn.message.clone()).collect();
@@ -333,7 +454,9 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
 }
 
 /// Features advertised to `/api/assistant/turn`: security checkup, awareness, Mac computer tools, and library lookup.
-const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer"];
+const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer", #[cfg(target_os = "macos")] "mac_apps"];
+/// Sent as well once Eavesy has read one of your apps: commands aren't offered after that.
+const SAW_APP: &str = "saw_app";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -363,7 +486,7 @@ struct TurnRequest<'a> {
     memory: &'a [String],
     about: &'a [String],
     /// Tools this build has beyond the base set, so the server offers them.
-    features: &'static [&'static str],
+    features: &'a [&'static str],
     /// Current local wall clock so relative dates resolve accurately.
     clock: Clock,
     messages: &'a [Message],
@@ -375,14 +498,14 @@ struct TurnResponse {
     content: Vec<Block>,
 }
 
-async fn ask(app: &AppHandle, style: super::style::Style, instructions: &[String], notes: &super::memory::ForTurn, messages: &[Message]) -> Result<Vec<Block>, String> {
+async fn ask(app: &AppHandle, style: super::style::Style, instructions: &[String], notes: &super::memory::ForTurn, features: &[&'static str], messages: &[Message]) -> Result<Vec<Block>, String> {
     let credential = crate::settings::device_credential(app).ok_or("Sign in to Eavesy to talk to it.")?;
     let client = crate::sync::http_client().map_err(|e| e.to_string())?;
     let response = client
         .post(crate::base_url::join(&credential.base, "/api/assistant/turn"))
         .timeout(Duration::from_secs(60))
         .bearer_auth(credential.token)
-        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features: FEATURES, clock: Clock::now(), messages })
+        .json(&TurnRequest { style, instructions, memory: &notes.memory, about: &notes.about, features, clock: Clock::now(), messages })
         .send()
         .await
         .map_err(|error| {
@@ -444,9 +567,7 @@ fn direct_workspace(app: &AppHandle, text: &str, requester: &Requester) -> bool 
                 format!("I prepared a search for potential {} buyers in {}, {} using freight filings. Review it in Cloud computer before it runs.",
                     input["category"].as_str().unwrap_or_default(), input["city"].as_str().unwrap_or_default(), input["state"].as_str().unwrap_or_default())
             } else { workspace::response(name, &result) };
-            push(app, Message { role: Role::User, content: vec![Block::ToolResult {
-                tool_use_id: id, content: result.content, is_error: result.is_error,
-            }] }, false);
+            push(app, Message { role: Role::User, content: vec![Block::result(id, result.content, result.is_error)] }, false);
             answer
         }
     };
@@ -456,6 +577,12 @@ fn direct_workspace(app: &AppHandle, text: &str, requester: &Requester) -> bool 
 
 /// One message from you, then model steps and tool calls until it answers. Blocking.
 fn converse(app: &AppHandle, text: String, spoken: bool) {
+    answer(app, text, spoken);
+    #[cfg(target_os = "macos")]
+    mac_app::finish(app);
+}
+
+fn answer(app: &AppHandle, text: String, spoken: bool) {
     push(app, Message { role: Role::User, content: vec![Block::Text { text: text.clone() }] }, spoken);
     let requester = Requester::You { spoken };
     #[cfg(target_os = "macos")]
@@ -463,19 +590,39 @@ fn converse(app: &AppHandle, text: String, spoken: bool) {
     // Read once: every step of one answer talks the same way.
     let style = crate::settings::load(app).assistant_style.unwrap_or_default();
     let instructions = super::rules::instructions(app);
-    for step in 0..MAX_STEPS {
+    let mut step = 0;
+    let mut limit = MAX_STEPS;
+    while step < limit {
+        step += 1;
         // Read each step, so a note kept a step ago is in the next one. Off the record,
         // none go.
         let notes = if off_record(app) { super::memory::ForTurn::default() } else { super::memory::for_turn(app) };
-        let (messages, said_by_you, asked) = {
+        let (messages, said_by_you, asked, saw_app) = {
             let state = app.state::<Mutex<Thread>>();
             let thread = state.lock().unwrap();
             let messages = sent(&thread.turns);
+            #[allow(unused_mut)]
+            let mut going = window_within(&messages, SENT_MESSAGES, SENT_BYTES);
+            #[cfg(target_os = "macos")]
+            show(&mut going, thread.apps.seen());
             let yours: Vec<&Turn> = thread.turns.iter().filter(|turn| is_your_words(&turn.message)).collect();
-            (window_within(&messages, SENT_MESSAGES, SENT_BYTES).to_vec(), yours.iter().map(|turn| text_of(&turn.message)).collect::<Vec<_>>(), asked_for_notes(&yours))
+            // After that, only what you typed or said counts as asking: not what you attached.
+            let words = |turn: &Turn| if thread.saw_app { super::tools::typed(&text_of(&turn.message)) } else { text_of(&turn.message) };
+            (going, yours.iter().map(|turn| words(turn)).collect::<Vec<_>>(), asked_for_notes(&yours, words), thread.saw_app)
         };
         let request = newest_chars(&said_by_you[said_by_you.len().saturating_sub(CHECKED_TURNS)..].join("\n"), CHECK_CHARS).to_string();
-        let content = match tauri::async_runtime::block_on(ask(app, style, &instructions, &notes, &messages)) {
+        let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).collect();
+        let reply = tauri::async_runtime::block_on(async {
+            let mut stop = STOP.subscribe();
+            tokio::select! {
+                reply = ask(app, style, &instructions, &notes, &features, &messages) => Some(reply),
+                _ = stop.wait_for(|stop| *stop) => None,
+            }
+        });
+        let Some(reply) = reply.filter(|_| !stopping()) else {
+            return say_stopped(app);
+        };
+        let content = match reply {
             Ok(content) if !content.is_empty() => content,
             Ok(_) => vec![Block::Text { text: "I don't have anything to add.".into() }],
             Err(error) => {
@@ -496,24 +643,59 @@ fn converse(app: &AppHandle, text: String, spoken: bool) {
         }
         let mut results = Vec::new();
         for (id, name, input) in calls {
-            // Out of steps: answer the calls without running them, so the thread stays well formed.
-            let result = if step + 1 == MAX_STEPS {
+            if name == "use_app" {
+                limit = APP_STEPS;
+            }
+            // Out of steps, or stopped: answer the calls without running them, so the thread stays well formed.
+            let result = if stopping() {
+                super::tools::ToolResult { content: "Stopped by the user.".into(), is_error: true }
+            } else if step == limit {
                 super::tools::ToolResult { content: "Stopped: that took too many steps.".into(), is_error: true }
             } else {
                 call_tool(app, &name, &input, &requester, &said_by_you, &request, &asked)
             };
-            results.push(Block::ToolResult { tool_use_id: id, content: result.content, is_error: result.is_error });
+            #[cfg(target_os = "macos")]
+            with_apps(app, |apps| apps.settle(&id));
+            results.push(Block::result(id, result.content, result.is_error));
         }
         push(app, Message { role: Role::User, content: results }, false);
+        if stopping() {
+            return say_stopped(app);
+        }
     }
     push(app, Message { role: Role::Assistant, content: vec![Block::Text { text: "That took more steps than I allow myself. Tell me how you'd like to go on.".into() }] }, false);
 }
 
+fn say_stopped(app: &AppHandle) {
+    push(app, Message { role: Role::Assistant, content: vec![Block::Text { text: "Stopped.".into() }] }, false);
+}
+
+/// Puts what Eavesy last read in your apps back with the calls that read it. The thread
+/// itself only says that they did.
+#[cfg(target_os = "macos")]
+fn show<'a>(messages: &mut [Message], seen: impl Iterator<Item = &'a mac_app::Seen>) {
+    let mut results: std::collections::HashMap<String, &mut Block> = messages
+        .iter_mut()
+        .flat_map(|message| &mut message.content)
+        .filter_map(|block| match block {
+            Block::ToolResult { tool_use_id, .. } => Some((tool_use_id.clone(), block)),
+            _ => None,
+        })
+        .collect();
+    for view in seen {
+        if let Some(Block::ToolResult { content, picture, .. }) = results.get_mut(&view.call) {
+            content.push('\n');
+            content.push_str(&view.text);
+            *picture = view.picture.clone();
+        }
+    }
+}
+
 /// Your newest turns as the check sees them for a note or a rule: the same turns as for
 /// anything else, less those you marked "Don't remember this".
-fn asked_for_notes(yours: &[&Turn]) -> String {
+fn asked_for_notes(yours: &[&Turn], words: impl Fn(&Turn) -> String) -> String {
     let recent = &yours[yours.len().saturating_sub(CHECKED_TURNS)..];
-    let words: Vec<String> = recent.iter().filter(|turn| !turn.unremembered).map(|turn| text_of(&turn.message)).collect();
+    let words: Vec<String> = recent.iter().filter(|turn| !turn.unremembered).map(|turn| words(turn)).collect();
     newest_chars(&words.join("\n"), CHECK_CHARS).to_string()
 }
 
@@ -556,7 +738,7 @@ fn unanswered(turns: &[Turn]) -> Option<Message> {
         .content
         .iter()
         .filter_map(|block| match block {
-            Block::ToolUse { id, .. } => Some(Block::ToolResult { tool_use_id: id.clone(), content: QUIT.into(), is_error: true }),
+            Block::ToolUse { id, .. } => Some(Block::result(id.clone(), QUIT, true)),
             _ => None,
         })
         .collect();
@@ -582,6 +764,7 @@ pub fn restore(app: &AppHandle) {
             return;
         }
         thread.next_id = turns.last().map_or(0, |turn| turn.id + 1);
+        thread.saw_app = turns.last().is_some_and(|turn| turn.saw_app);
         thread.turns = turns;
         thread.conversation = conversation;
         thread.first_turn = first_turn;
@@ -610,6 +793,8 @@ pub(super) struct Snapshot {
     pub(super) entries: Vec<Entry>,
     /// Older turns are gone from the thread, so the entries aren't all of it.
     pub(super) partial: bool,
+    /// Its brief can carry what was in one of your apps.
+    pub(super) saw_app: bool,
 }
 
 /// The start of `text`, at most `max` characters.
@@ -670,7 +855,7 @@ fn snapshot_of(thread: &Thread, settled: Option<u64>) -> Option<Snapshot> {
     if !entries.iter().any(|entry| entry.role == "you") {
         return None;
     }
-    Some(Snapshot { conversation: thread.conversation.clone(), covers: last.id, updated_ms: last.at_ms, entries, partial: thread.turns.first().is_some_and(|turn| turn.id != thread.first_turn) })
+    Some(Snapshot { conversation: thread.conversation.clone(), covers: last.id, updated_ms: last.at_ms, entries, partial: thread.turns.first().is_some_and(|turn| turn.id != thread.first_turn), saw_app: thread.saw_app })
 }
 
 /// The conversation for its brief, if it has been quiet since turn `since`. The caller
@@ -783,6 +968,7 @@ pub(crate) fn claim_send(app: &AppHandle, text: String) -> Result<(String, BusyG
         return Err("Eavesy is still answering.".into());
     }
     thread.busy = true;
+    STOP.send_replace(false);
     drop(thread);
     Ok((text, BusyGuard(app.clone())))
 }
@@ -1014,8 +1200,12 @@ pub fn assistant_clear(app: AppHandle, window: WebviewWindow, forget: Option<boo
         }
         let conversation = std::mem::take(&mut thread.conversation);
         thread.turns.clear();
+        thread.saw_app = false;
         #[cfg(target_os = "macos")]
-        { thread.jobs = Jobs::default(); }
+        {
+            thread.jobs = Jobs::default();
+            thread.apps = Apps::default();
+        }
         thread.notes.clear();
         // A new conversation is on the record again.
         thread.off_record = false;
@@ -1047,7 +1237,7 @@ mod tests {
 
     fn said(text: &str) -> Message { Message { role: Role::User, content: vec![Block::Text { text: text.into() }] } }
     fn result(id: &str) -> Message {
-        Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: id.into(), content: "3 sessions\n[...]".into(), is_error: false }] }
+        Message { role: Role::User, content: vec![Block::result(id, "3 sessions\n[...]", false)] }
     }
     fn call(id: &str) -> Message {
         Message { role: Role::Assistant, content: vec![Block::Text { text: "Looking.".into() }, Block::ToolUse { id: id.into(), name: "agent_sessions".into(), input: serde_json::json!({}) }] }
@@ -1064,12 +1254,12 @@ mod tests {
 
     #[test]
     fn the_view_hangs_tool_results_on_the_call() {
-        let turns = [said("anyone waiting?"), call("t1"), result("t1")].into_iter().map(|message| Turn { id: 0, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false }).collect();
+        let turns = [said("anyone waiting?"), call("t1"), result("t1")].into_iter().map(|message| Turn { id: 0, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false }).collect();
         let view = view(&Thread { turns, next_id: 3, busy: true, notes: Vec::new(), off_record: false, ..Thread::default() });
         assert!(view.busy);
         assert_eq!(view.turns.len(), 2);
         assert_eq!(view.turns[0].who, "you");
-        assert_eq!(view.turns[1].steps, vec![Step { cloud_job: None, tool: "agent_sessions".into(), line: Some("3 sessions".into()), ok: true, remembered: None, book: None }]);
+        assert_eq!(view.turns[1].steps, vec![Step { cloud_job: None, app: None, tool: "agent_sessions".into(), line: Some("3 sessions".into()), ok: true, remembered: None, book: None }]);
     }
 
     #[test]
@@ -1079,9 +1269,7 @@ mod tests {
             let proposal = Message { role: Role::Assistant, content: vec![Block::ToolUse {
                 id: "draft".into(), name: "cloud_research_propose".into(), input: serde_json::json!({}),
             }] };
-            let reply = Message { role: Role::User, content: vec![Block::ToolResult {
-                tool_use_id: "draft".into(), content: format!("Review\n{}",serde_json::json!({"job":id,"state":"review"})), is_error:false,
-            }] };
+            let reply = Message { role: Role::User, content: vec![Block::result("draft", format!("Review\n{}", serde_json::json!({"job":id,"state":"review"})), false)] };
             let turns = vec![turn(0,said("Research")), turn(1,proposal), turn(2,reply)];
             let ui = view(&Thread { turns, ..Default::default() });
             assert_eq!(ui.turns[1].steps[0].cloud_job, expected);
@@ -1091,10 +1279,10 @@ mod tests {
     #[test]
     fn a_kept_note_offers_undo_with_the_note_as_kept() {
         let remember = Message { role: Role::Assistant, content: vec![Block::ToolUse { id: "r".into(), name: "remember".into(), input: serde_json::json!({ "note": "prefers bun" }) }] };
-        let kept = Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: "r".into(), content: "Remembered: Prefers Bun".into(), is_error: false }] };
+        let kept = Message { role: Role::User, content: vec![Block::result("r", "Remembered: Prefers Bun", false)] };
         let refused = Message { role: Role::Assistant, content: vec![Block::ToolUse { id: "s".into(), name: "remember".into(), input: serde_json::json!({ "note": "x" }) }] };
-        let no = Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: "s".into(), content: "I only keep notes you ask me to keep.".into(), is_error: true }] };
-        let turns = [said("remember I use bun"), remember, kept, refused, no].into_iter().map(|message| Turn { id: 0, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false }).collect();
+        let no = Message { role: Role::User, content: vec![Block::result("s", "I only keep notes you ask me to keep.", true)] };
+        let turns = [said("remember I use bun"), remember, kept, refused, no].into_iter().map(|message| Turn { id: 0, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false }).collect();
         let view = view(&Thread { turns, next_id: 5, busy: false, notes: Vec::new(), off_record: false, ..Thread::default() });
         assert_eq!(view.turns[1].steps[0].remembered.as_deref(), Some("Prefers Bun"));
         assert_eq!(view.turns[1].steps[0].book, Some(super::super::memory::Book::Setup));
@@ -1105,12 +1293,53 @@ mod tests {
 
     #[test]
     fn a_big_result_drops_older_turns_but_keeps_the_pairing() {
-        let big = Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: "1".into(), content: "x".repeat(5_000), is_error: false }] };
+        let big = Message { role: Role::User, content: vec![Block::result("1", "x".repeat(5_000), false)] };
         let messages = vec![said("a"), call("1"), big, said("b"), call("2"), result("2")];
         let sent = window_within(&messages, 40, 2_000);
         assert_eq!(sent, &messages[3..]);
-        // Nothing fits: nothing is sent rather than a broken thread.
-        assert!(window_within(&messages, 40, 10).is_empty());
+        // What you asked last always goes, whatever fits.
+        assert_eq!(window_within(&messages, 40, 10).len(), 3);
+        assert_eq!(window_within(&messages, 1, 100_000), &messages[3..]);
+        assert!(window_within(&[], 40, 10).is_empty());
+    }
+
+    #[test]
+    fn a_long_task_keeps_your_words_and_every_step() {
+        let mut messages = vec![said("older"), said("In Linear, close the login bug")];
+        for step in 0..60 {
+            messages.push(call(&step.to_string()));
+            messages.push(Message { role: Role::User, content: vec![Block::result(step.to_string(), format!("Read\n{}", "x".repeat(1_000)), false)] });
+        }
+        let sent = window_within(&messages, SENT_MESSAGES, 30_000);
+        assert_eq!((sent.len(), &sent[0]), (121, &messages[1]));
+        assert!(size(&sent) <= 30_000);
+        // The oldest results give way first, and each still says what it was.
+        assert_eq!(sent[2].content[0], Block::result("0", format!("Read\n{CUT}"), false));
+        assert_eq!(sent.last(), messages.last());
+    }
+
+    #[test]
+    fn asking_for_an_app_marks_the_conversation() {
+        let used = Message { role: Role::Assistant, content: vec![Block::ToolUse { id: "1".into(), name: "use_app".into(), input: serde_json::json!({}) }] };
+        assert!(asks_for_app(&used));
+        assert!(!asks_for_app(&said("use_app")) && !asks_for_app(&call("1")));
+        // And the brief of a marked one is marked.
+        let mut thread = Thread { conversation: "c1".into(), turns: vec![turn(0, said("a"))], ..Default::default() };
+        assert!(!snapshot_of(&thread, None).unwrap().saw_app);
+        thread.saw_app = true;
+        assert!(snapshot_of(&thread, None).unwrap().saw_app);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_an_app_showed_goes_to_the_model_and_nowhere_else() {
+        let turns = vec![turn(0, said("a")), turn(1, call("1")), turn(2, result("1"))];
+        let mut messages = sent(&turns);
+        let seen = [mac_app::Seen { call: "1".into(), text: "<app_window>private</app_window>".into(), picture: None }];
+        show(&mut messages, seen.iter());
+        assert!(serde_json::to_string(&messages).unwrap().contains("private"));
+        let thread = Thread { turns, ..Default::default() };
+        assert!(!serde_json::to_string(&view(&thread)).unwrap().contains("private"));
     }
 
     #[test]
@@ -1126,9 +1355,9 @@ mod tests {
     fn errors_are_not_sent_to_the_model() {
         let error = Message { role: Role::Assistant, content: vec![Block::Text { text: "I can't reach my model right now.".into() }] };
         let turns = vec![
-            Turn { id: 1, message: said("anyone waiting?"), at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false },
-            Turn { id: 2, message: error, at_ms: 2, spoken: false, notes: Vec::new(), failed: true, unremembered: false },
-            Turn { id: 3, message: said("try again"), at_ms: 3, spoken: false, notes: Vec::new(), failed: false, unremembered: false },
+            Turn { id: 1, message: said("anyone waiting?"), at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false },
+            Turn { id: 2, message: error, at_ms: 2, spoken: false, notes: Vec::new(), failed: true, unremembered: false, saw_app: false },
+            Turn { id: 3, message: said("try again"), at_ms: 3, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false },
         ];
         let messages = sent(&turns);
         assert_eq!(messages.len(), 1);
@@ -1140,8 +1369,8 @@ mod tests {
     fn an_error_is_the_newest_reply_but_says_so() {
         let error = Message { role: Role::Assistant, content: vec![Block::Text { text: "I can't reach my model right now.".into() }] };
         let turns = vec![
-            Turn { id: 1, message: said("anyone waiting?"), at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false },
-            Turn { id: 2, message: error, at_ms: 2, spoken: false, notes: Vec::new(), failed: true, unremembered: false },
+            Turn { id: 1, message: said("anyone waiting?"), at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false },
+            Turn { id: 2, message: error, at_ms: 2, spoken: false, notes: Vec::new(), failed: true, unremembered: false, saw_app: false },
         ];
         let reply = newest_reply(&turns).unwrap();
         assert_eq!((reply.id, reply.failed), (2, true));
@@ -1150,7 +1379,7 @@ mod tests {
 
     #[test]
     fn notes_go_to_the_model_but_are_not_your_words() {
-        let turn = Turn { id: 0, message: said("and the other one?"), at_ms: 1, spoken: false, notes: vec!["card accepted: 2 of 2 done".into(), "card declined".into()], failed: false, unremembered: false };
+        let turn = Turn { id: 0, message: said("and the other one?"), at_ms: 1, spoken: false, notes: vec!["card accepted: 2 of 2 done".into(), "card declined".into()], failed: false, unremembered: false, saw_app: false };
         let sent = turn.for_model();
         // However many notes, they take one block, so a message stays within the block cap.
         assert_eq!(sent.content.len(), 2);
@@ -1162,16 +1391,16 @@ mod tests {
         let json = serde_json::to_value(call("t1")).unwrap();
         assert_eq!(json["content"][1], serde_json::json!({"type": "tool_use", "id": "t1", "name": "agent_sessions", "input": {}}));
         let back: Block = serde_json::from_value(serde_json::json!({"type": "tool_result", "tool_use_id": "t1", "content": "x"})).unwrap();
-        assert_eq!(back, Block::ToolResult { tool_use_id: "t1".into(), content: "x".into(), is_error: false });
+        assert_eq!(back, Block::result("t1", "x", false));
     }
 
-    fn turn(id: u64, message: Message) -> Turn { Turn { id, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false } }
+    fn turn(id: u64, message: Message) -> Turn { Turn { id, message, at_ms: 1, spoken: false, notes: Vec::new(), failed: false, unremembered: false, saw_app: false } }
 
     /// Eavesy calling `remember`, and its result's first line.
     fn kept(id: &str, line: &str) -> [Message; 2] {
         [
             Message { role: Role::Assistant, content: vec![Block::ToolUse { id: id.into(), name: "remember".into(), input: serde_json::json!({ "note": "x" }) }] },
-            Message { role: Role::User, content: vec![Block::ToolResult { tool_use_id: id.into(), content: line.into(), is_error: false }] },
+            Message { role: Role::User, content: vec![Block::result(id, line, false)] },
         ]
     }
 
@@ -1218,7 +1447,7 @@ mod tests {
         let mut turns = conversation();
         turns[5].unremembered = true;
         let yours: Vec<&Turn> = turns.iter().filter(|turn| is_your_words(&turn.message)).collect();
-        assert_eq!(asked_for_notes(&yours), "I use bun\nthanks");
+        assert_eq!(asked_for_notes(&yours, |turn| text_of(&turn.message)), "I use bun\nthanks");
     }
 
     #[test]
@@ -1226,7 +1455,7 @@ mod tests {
         let [call, result] = kept("t1", "Remembered: Uses bun");
         let turns = vec![turn(0, said("remember I use bun")), turn(1, call)];
         let owed = unanswered(&turns).unwrap();
-        assert_eq!(owed.content, vec![Block::ToolResult { tool_use_id: "t1".into(), content: QUIT.into(), is_error: true }]);
+        assert_eq!(owed.content, vec![Block::result("t1", QUIT, true)]);
         let mut answered = turns.clone();
         answered.push(turn(2, result));
         assert_eq!(unanswered(&answered), None);

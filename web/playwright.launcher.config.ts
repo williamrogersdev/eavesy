@@ -2,6 +2,13 @@ import { defineConfig } from '@playwright/test';
 
 const baseURL = 'http://127.0.0.1:1421';
 
+/**
+ * A time zone where it's around noon now. The stand-in's captures are minutes to hours old, so just after
+ * midnight they'd split into Today and Yesterday, and the extra heading moves every row. (Etc/GMT-3 is UTC+3.)
+ */
+const ahead = 12 - new Date().getUTCHours();
+const timezoneId = `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
+
 /** The desktop panel's own page, on its browser stand-in for the native side (`?mock`). */
 export default defineConfig({
   testDir: './test/launcher',
@@ -11,6 +18,7 @@ export default defineConfig({
   reporter: 'line',
   use: {
     baseURL,
+    timezoneId,
     // CHROMIUM_PATH names a browser already on the machine; without it Chrome is used.
     ...(process.env.CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.CHROMIUM_PATH } } : { channel: 'chrome' }),
     screenshot: 'only-on-failure',

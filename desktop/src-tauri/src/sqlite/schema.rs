@@ -80,6 +80,8 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), String> {
     add_column_if_missing(conn, "recording_sessions", "discarded", "INTEGER NOT NULL DEFAULT 0")?;
     add_column_if_missing(conn, "pending_operations", "next_attempt_at", "INTEGER NOT NULL DEFAULT 0")?;
     add_column_if_missing(conn, "pending_operations", "abandoned", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column_if_missing(conn, "assistant_turns", "saw_app", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column_if_missing(conn, "briefs", "saw_app", "INTEGER NOT NULL DEFAULT 0")?;
     conn.execute_batch(crate::live_transcript::SCHEMA)
         .map_err(|e| format!("initialize live transcript: {e}"))?;
     conn.execute_batch(super::spotlight::DDL)

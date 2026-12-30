@@ -32,6 +32,17 @@ pub fn tool_result(mut result: Value) -> Value {
     json!({"content": blocks, "structuredContent": result})
 }
 
+/// An app you asked Eavesy itself to work in. `grant` is what your own words
+/// already gave it, look or use, so its card needn't ask. Only Eavesy's conversation can
+/// send this: nothing an agent passes in `args` reaches it.
+fn own_app(app: &str, goal: &str, grant: Option<&str>, request_id: Uuid) -> Result<String, String> {
+    let line = request("mac_propose", &json!({"app":app,"goal":goal}), request_id, true, None)?;
+    let mut message: Value = serde_json::from_str(&line).map_err(|error| error.to_string())?;
+    message["assistant"] = json!(true);
+    if let Some(grant) = grant { message["grant"] = json!(grant); }
+    Ok(format!("{message}\n"))
+}
+
 /// `agent` is who's asking, worked out from its process or its connection.
 /// Nothing in `args` can set it.
 fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: Option<&Caller>) -> Result<String, String> {
@@ -153,8 +164,19 @@ pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> R
     dispatch(app, name, args, Uuid::new_v4(), true, None).await
 }
 
+/// Asks for one of your apps for Eavesy itself.
+pub(super) async fn propose_own(app: &AppHandle, wanted: &str, goal: &str, grant: Option<&str>) -> Result<Value, String> {
+    let id = Uuid::new_v4();
+    let line = own_app(wanted, goal, grant, id)?;
+    send(app, "mac_propose", id, line).await
+}
+
 async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant: bool, agent: Option<Caller>) -> Result<Value, String> {
     let line = request(name, args, id, assistant, agent.as_ref())?;
+    send(app, name, id, line).await
+}
+
+async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -357,6 +379,13 @@ mod tests {
             assert!(request("mac_act", &bad, id, false, None).is_err());
         }
         assert!(request("mac_wait", &json!({"job":id}), id, false, None).is_err());
+        // Only Eavesy's own conversation can say your words were the yes.
+        let sly = json!({"app":"Linear","goal":"Read","grant":"use","assistant":true});
+        let line = request("mac_propose", &sly, id, false, None).unwrap();
+        assert!(!line.contains("grant") && !line.contains("assistant"));
+        let own = |grant| serde_json::from_str::<Value>(&own_app("Linear", "Read", grant, id).unwrap()).unwrap();
+        assert_eq!(own(Some("look")), json!({"request":id,"operation":"mac_propose","app":"Linear","goal":"Read","assistant":true,"grant":"look"}));
+        assert!(own(None).get("grant").is_none());
         // Who's asking comes from its process, never from what it sends.
         let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true});
         let sent = |agent: Option<&Caller>| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
