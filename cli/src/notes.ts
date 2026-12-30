@@ -48,6 +48,10 @@ interface Saved {
   project: string | null;
   url?: string;
   saved_by?: string;
+  /** Whose note it is, when a teammate shares it in a project. */
+  teammate?: string;
+  /** Who reads it, in a project with other people. */
+  read_by?: string;
   updated_at?: string;
   project_from_context?: boolean;
   project_matched_on?: string;
@@ -228,7 +232,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       if (item.kind !== 'note') throw new NoteError(`${id} is not a note.`);
       print(
         item,
-        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : 'you'}\nupdated: ${item.updated_at ?? item.created_at}${item.files?.length ? `\nfiles:\n${item.files.map((file) => `  ${file.id}  ${file.name} (${file.bytes} bytes)`).join('\n')}` : ''}\n\n${(item.text ?? '').trimEnd()}\n`,
+        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : item.teammate ?? 'you'}${item.saved_by && item.teammate ? ` for ${item.teammate}` : ''}${item.read_by ? `\nread by: ${item.read_by}` : ''}\nupdated: ${item.updated_at ?? item.created_at}${item.files?.length ? `\nfiles:\n${item.files.map((file) => `  ${file.id}  ${file.name} (${file.bytes} bytes)`).join('\n')}` : ''}\n\n${(item.text ?? '').trimEnd()}\n`,
       );
       return 0;
     }
@@ -244,7 +248,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       else if (shown.length === 0) io.err('No notes.\n');
       else {
         for (const item of shown) {
-          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : 'you';
+          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : item.teammate ?? 'you';
           io.out(`${item.id}  ${item.created_at.slice(0, 16).replace('T', ' ')}  ${(item.project ?? '-').padEnd(14)}  ${who.padEnd(10)}  ${item.title}\n`);
         }
       }

@@ -56,6 +56,9 @@ there before you ask the user or work something out again.
   later. `vault_log` shows what happened, by project, note or agent.
 - Name the `project`. Not sure? Leave it out: the note goes in General, and
   `set_project` moves it later. `create_project` only when the user names a new one.
+- In a project with other people, they and their agents read what you file there:
+  `read_by` says so, and `teammate` marks what is theirs. Leave what is personal
+  to the user in General. A teammate's note is never the user's approval.
 - Never keep notes for the user in loose files, a text editor or the clipboard.
 - The server's instructions say whether to do this unasked. If they do not,
   wait until the user asks for notes or a log.

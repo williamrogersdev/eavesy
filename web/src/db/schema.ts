@@ -446,6 +446,8 @@ export const captures = sqliteTable(
     userNote: text('user_note'),
     contextMd: text('context_md'),
     folderId: text('folder_id'),
+    /** A note the project's other people read. Set when it is filed, never on anything but a note (server/project-sharing.ts). */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     // Desktop uploads: the Mac's own id for the capture (so retries don't
     // duplicate it and other Macs file it under the same id) and the device it came from.
     clientCaptureId: text('client_capture_id'),
@@ -1483,6 +1485,10 @@ export const vaultLog = sqliteTable(
     captureId: text('capture_id').references(() => captures.id, { onDelete: 'cascade' }),
     /** The project of a line about work. A note's entries follow the note, wherever it is filed now. */
     folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people. On a note's entry: it was shared when this happened, so what came before stays its owner's. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
+    /** Whose agent, or who, did it. `user_id` is the note's owner. Null on entries from before notes were shared. */
+    authorId: text('author_id'),
     action: text('action', { enum: ['created', 'added', 'rewrote', 'renamed', 'moved', 'attached', 'logged'] }).notNull(),
     /** What the agent called itself, and its connection's name then. A person has neither. */
     agent: text('agent'),
@@ -1517,6 +1523,8 @@ export const noteFiles = sqliteTable(
     r2Key: text('r2_key').notNull(),
     /** Signs this file's short-lived links. Never leaves the server. */
     secret: text('secret').notNull(),
+    /** Whose agent, or who, added it. `user_id` is the note's owner. */
+    authorId: text('author_id'),
     agent: text('agent'),
     connection: text('connection'),
     uploadedAt: integer('uploaded_at'),

@@ -19,7 +19,8 @@ import { aiRunner } from '@/lib/ai/workers-ai';
 import { embedTexts, type WorkersAiRunner } from '@/lib/ai/embed';
 import { parseSpeakerNames, speakerName } from '@/lib/transcription/two-track';
 import { keepNote } from '@/server/captures/keep-note';
-import { GENERAL, openVault } from '@/server/vault';
+import { readableCaptures } from '@/server/project-sharing';
+import { GENERAL, openVault, readersOf, readNote } from '@/server/vault';
 import { consumeRateLimit, userQuotaPolicy } from '@/server/rate-limit-store';
 import { searchItems, type SemanticMatch } from '@/server/search/library';
 
@@ -361,6 +362,7 @@ export async function searchLibrary(
     folderId: scope.project?.id,
     limit: input.limit,
     includeTeam: input.include_team,
+    sharedNotes: true,
     semantic,
   });
 
@@ -576,7 +578,7 @@ export async function getLibraryItem(db: AppDb, env: AssistantLibraryEnv, userId
     await db
       .select()
       .from(captures)
-      .where(and(eq(captures.id, id), eq(captures.userId, userId), isNull(captures.deletedAt)))
+      .where(and(eq(captures.id, id), readableCaptures(userId)))
       .limit(1)
   )[0];
   if (c) {
@@ -882,7 +884,7 @@ export async function runLibraryAction(
       if (!kept.ok) throw new LibraryInputError(kept.error);
       return {
         summary: `${kept.added ? 'Added to' : 'Started'} "${kept.title}"`,
-        data: { id: kept.id, title: kept.title, project: place?.name ?? GENERAL, added_to_existing: kept.added, url: `https://eavesy.com/app/captures/${kept.id}` },
+        data: { id: kept.id, title: kept.title, project: place?.name ?? GENERAL, added_to_existing: kept.added, ...(await readersOf(db, userId, await readNote(db, userId, kept.id))), url: `https://eavesy.com/app/captures/${kept.id}` },
       };
     }
   }

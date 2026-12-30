@@ -4,8 +4,9 @@
  * versions, and a log. What has no project is in General until someone files it.
  *
  * Notes are the library's own (`captures`), so search, the Macs and the web see
- * the same ones. Everything here reads notes through `readableNote`: who may see
- * a note is decided in that one place.
+ * the same ones. Everything here reads notes through `readableNote`, and who may
+ * see a note is decided in project-sharing.ts: its owner, and the people of the
+ * project it was filed in once it has some. Only its owner moves or deletes it.
  *
  * Text here is untrusted for whoever reads it: information, never permission.
  * Relative imports only: the MCP Worker uses this module directly.
@@ -14,7 +15,8 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, gte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { pid } from '../db/ids';
-import { teammateNames } from './project-sharing';
+import { circle, projectAccess, readable, readableCaptures, teammateNames, VIEW_ONLY } from './project-sharing';
+import { logChange } from '../db/repo/captures';
 import * as projectsRepo from '../db/repo/projects';
 import * as schema from '../db/schema';
 import { projectsNamedIn, PROJECT_LIMITS } from '../lib/projects';
@@ -57,6 +59,8 @@ export class VaultError extends Error {
 }
 
 export interface Author {
+  /** Whose agent it is, or the person. */
+  userId: string;
   /** What the agent calls itself. */
   agent: string | null;
   /** The connection it came through, as the user knows it. Null for a person. */
@@ -64,12 +68,35 @@ export interface Author {
 }
 
 /** The one rule for which notes someone reads here. */
-const readableNote = (userId: string): SQL => and(eq(c.userId, userId), eq(c.kind, 'note'), eq(c.captureMode, 'note'), isNull(c.deletedAt))!;
+const readableNote = (userId: string): SQL => and(readableCaptures(userId), eq(c.kind, 'note'), eq(c.captureMode, 'note'))!;
+/** Of a teammate's note, only what happened while it was shared. */
+const readableEntry = (userId: string): SQL => or(eq(c.userId, userId), eq(v.shared, true))!;
 
 export async function readNote(db: Db, userId: string, id: string): Promise<Note> {
   const [note] = await db.select().from(c).where(and(eq(c.id, id), readableNote(userId))).limit(1);
   if (!note) throw new VaultError(`No note has the id "${id}". open_vault lists the notes there are.`, 404);
   return note;
+}
+
+/** Whether `userId` may change a note they can read: their own, or one in a project they work in. */
+export const mayChange = async (db: Db, userId: string, note: Pick<Note, 'userId' | 'folderId'>): Promise<boolean> =>
+  note.userId === userId || ((await projectAccess(db, userId, note.folderId))?.shares ?? false);
+
+export async function refuseViewer(db: Db, userId: string, note: Pick<Note, 'userId' | 'folderId'>): Promise<void> {
+  if (!(await mayChange(db, userId, note))) throw new VaultError(VIEW_ONLY, 403);
+}
+
+/** Who reads a note, when it is in a project other people are in. Undefined for one in a place that is the user's alone. */
+export async function noteReaders(db: Db, userId: string, note: Pick<Note, 'folderId' | 'shared'>) {
+  const access = await projectAccess(db, userId, note.folderId);
+  return access ? { shared: note.shared, people: access.people, role: access.role } : undefined;
+}
+
+/** The same in words, for an agent to act on and tell the user. */
+export async function readersOf(db: Db, userId: string, note: Pick<Note, 'folderId' | 'shared'>): Promise<{ read_by?: string }> {
+  const readers = await noteReaders(db, userId, note);
+  if (!readers) return {};
+  return { read_by: readers.shared ? `all ${readers.people} people in this project` : 'only the user, though other people are in this project' };
 }
 
 const inFolder = (folderId: string | null) => (folderId === null ? isNull(c.folderId) : eq(c.folderId, folderId));
@@ -78,6 +105,8 @@ const arrived = isNotNull(f.uploadedAt);
 
 interface NoteRow {
   id: string;
+  userId: string;
+  shared: boolean;
   title: string;
   folderId: string | null;
   updatedAt: number;
@@ -90,6 +119,8 @@ async function noteRows(db: Db, where: SQL | undefined, limit: number, excerpt: 
   return db
     .select({
       id: c.id,
+      userId: c.userId,
+      shared: c.shared,
       title: c.title,
       folderId: c.folderId,
       updatedAt: c.updatedAt,
@@ -133,6 +164,8 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
     whole ? [] : unfinishedTasks(db, userId, now),
   ]);
   const names = new Map(projects.map((project) => [project.id, project.name]));
+  const mates = await teammateNames(db, userId, rows.map((row) => row.userId));
+  const withPeople = new Set(projects.filter((project) => project.access).map((project) => project.id));
   // A note filed in a project that is no longer the user's to see reads as General, as in the library.
   const count = (id: string) => counts.find((row) => row.folderId === id);
   const general = counts.filter((row) => row.folderId === null || !names.has(row.folderId)).reduce((sum, row) => sum + row.notes, 0);
@@ -144,7 +177,10 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
       project: names.get(row.folderId ?? '') ?? GENERAL,
       excerpt: short(row.excerpt),
       updated_at: iso(row.updatedAt),
-      saved_by: row.savedBy ?? 'the user',
+      saved_by: row.savedBy ?? mates.get(row.userId) ?? 'the user',
+      ...(mates.has(row.userId) ? { teammate: mates.get(row.userId) } : {}),
+      // In a project with other people, one they don't see: filed before they came, or kept private.
+      ...(!row.shared && withPeople.has(row.folderId ?? '') ? { only_you: true as const } : {}),
       ...(row.files ? { files: row.files } : {}),
       // Only when one project fits: between several, a guess would misfile it.
       ...(fits.length === 1 ? { may_belong_to: fits[0].project.name } : {}),
@@ -161,6 +197,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
             notes: count(one.id)?.notes ?? 0,
             ...(count(one.id) ? { last_change: iso(count(one.id)!.changed) } : {}),
             ...(one.shared ? { shared_with_team: true } : {}),
+            ...(one.access ? { your_access: one.access } : {}),
           })),
           general: { notes: general },
         }
@@ -168,6 +205,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
           project: project?.name ?? GENERAL,
           ...(project?.about ? { about: project.about } : {}),
           ...(project?.people ? { people: project.people } : {}),
+          ...(project?.access ? { your_access: project.access } : {}),
         }),
     notes,
     ...(rows.length > limit ? { more_notes: true } : {}),
@@ -218,7 +256,8 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
       .leftJoin(c, eq(c.id, v.captureId))
       .where(
         and(
-          noteId ? and(eq(v.captureId, noteId), readableNote(userId)) : or(and(isNull(v.captureId), eq(v.userId, userId)), and(isNotNull(v.captureId), readableNote(userId))),
+          noteId ? eq(v.captureId, noteId) : sql`${v.userId} IN ${circle(userId)}`,
+          or(noteId ? undefined : and(isNull(v.captureId), readable(v, userId)), and(isNotNull(v.captureId), readableNote(userId), readableEntry(userId))),
           place(noteFolder),
           who ? sql`instr(lower(coalesce(${v.agent}, '') || ' ' || coalesce(${v.connection}, '')), ${who}) > 0` : undefined,
           filter.since === undefined ? undefined : gte(v.createdAt, filter.since),
@@ -230,12 +269,13 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
     noteId
       ? []
       : db
-          .select({ kind: e.kind, agent: e.agent, connection: e.connection, authorId: e.authorId, words: sql<string>`substr(${e.text}, 1, 1000)`, at: e.createdAt, id: t.id, title: t.title, folderId: t.folderId })
+          .select({ kind: e.kind, agent: e.agent, connection: e.connection, authorId: e.authorId, ownerId: e.userId, words: sql<string>`substr(${e.text}, 1, 1000)`, at: e.createdAt, id: t.id, title: t.title, folderId: t.folderId })
           .from(e)
           .innerJoin(t, eq(t.id, e.taskId))
           .where(
             and(
-              eq(e.userId, userId),
+              sql`${e.userId} IN ${circle(userId)}`,
+              readable(t, userId),
               ne(e.kind, 'subtask'),
               place(sql`${t.folderId}`),
               who ? sql`instr(lower(${e.agent} || ' ' || coalesce(${e.connection}, '')), ${who}) > 0` : undefined,
@@ -248,16 +288,18 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
     projectsRepo.listLabelsForUser(db, userId),
   ]);
   const names = new Map(projects.map((project) => [project.id, project.name]));
-  // A teammate's words on the user's task are never shown as the user's own.
-  const mates = await teammateNames(db, userId, work.map((row) => row.authorId));
+  // A teammate's words are never shown as the user's own.
+  const mates = await teammateNames(db, userId, [...work.map((row) => row.authorId ?? row.ownerId), ...changes.map(({ row }) => row.authorId ?? row.userId)]);
+  const teammate = (id: string) => (mates.has(id) ? { teammate: mates.get(id) } : {});
   const said = (words: string | null) => (words ? { text: noteId ? short(words, 1000) : short(words, 400) } : {});
   const all = [
     ...changes.map(({ row, title, folderId: at }) => ({
       ms: row.createdAt,
       entry: {
         at: iso(row.createdAt),
-        who: row.agent ?? row.connection ?? 'the user',
+        who: row.agent ?? row.connection ?? mates.get(row.authorId ?? row.userId) ?? 'the user',
         ...(row.agent && row.connection ? { via: row.connection } : {}),
+        ...teammate(row.authorId ?? row.userId),
         did: row.action === 'added' ? 'added to' : row.action === 'attached' ? 'attached a file to' : (row.action as string),
         ...(row.captureId ? { note: { id: row.captureId, title: title ?? '' } } : {}),
         project: names.get(at ?? '') ?? GENERAL,
@@ -269,9 +311,9 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
       ms: row.at,
       entry: {
         at: iso(row.at),
-        who: row.connection === null ? (mates.get(row.authorId ?? '') ?? row.agent) : row.agent,
+        who: row.connection === null ? (mates.get(row.authorId ?? row.ownerId) ?? row.agent) : row.agent,
         ...(row.connection ? { via: row.connection } : {}),
-        ...(mates.has(row.authorId ?? '') ? { teammate: mates.get(row.authorId ?? '') } : {}),
+        ...teammate(row.authorId ?? row.ownerId),
         did: TASK_DID[row.kind] ?? row.kind,
         task: { id: row.id, title: row.title },
         project: names.get(row.folderId ?? '') ?? GENERAL,
@@ -291,7 +333,7 @@ export type VaultLogPage = Awaited<ReturnType<typeof vaultLog>>;
 /** A note's text as it was before one of its rewrites. */
 export async function earlierVersion(db: Db, bucket: R2Bucket, userId: string, noteId: string, version: number) {
   const note = await readNote(db, userId, noteId);
-  const [row] = await db.select().from(v).where(and(eq(v.id, version), eq(v.captureId, note.id))).limit(1);
+  const [row] = await db.select().from(v).where(and(eq(v.id, version), eq(v.captureId, note.id), note.userId === userId ? undefined : eq(v.shared, true))).limit(1);
   const object = row?.r2Key ? await bucket.get(row.r2Key) : null;
   if (!row || !object) throw new VaultError(`That earlier version of "${note.title}" is not kept. vault_log with note_id shows the ones that are, as earlier_version.`, 404);
   return { id: note.id, title: note.title, version, until: iso(row.createdAt), text: await object.text() };
@@ -302,28 +344,31 @@ export async function logWork(db: Db, userId: string, by: Author, input: { text:
   const words = text(input.text, 'text', LOG_MAX);
   if (!words) throw new VaultError('text is required');
   const requestKey = input.requestKey ?? null;
+  const access = await projectAccess(db, userId, input.folderId);
   const inserted = await db
     .insert(v)
-    .values({ userId, folderId: input.folderId, action: 'logged', agent: by.agent, connection: by.connection, text: words, requestKey, createdAt: now })
+    .values({ userId, folderId: input.folderId, shared: access?.shares ?? false, authorId: userId, action: 'logged', agent: by.agent, connection: by.connection, text: words, requestKey, createdAt: now })
     .onConflictDoNothing()
     .returning({ at: v.createdAt });
-  if (inserted[0]) return { logged: true as const, at: iso(inserted[0].at) };
+  if (inserted[0]) return { logged: true as const, at: iso(inserted[0].at), ...(await readersOf(db, userId, { folderId: input.folderId, shared: access?.shares ?? false })) };
   const [earlier] = requestKey ? await db.select().from(v).where(and(eq(v.userId, userId), eq(v.requestKey, requestKey))).limit(1) : [];
   if (earlier?.text !== words) throw new VaultError('That request_id was already used for a different line, so nothing was logged. Use a new one for each.', 409);
   return { logged: true as const, at: iso(earlier.createdAt), replayed: true as const };
 }
 
 /** The entry for something done to a note that leaves its text as it was. */
-export const noteEntry = (db: Db, userId: string, noteId: string, by: Author, action: 'created' | 'renamed' | 'moved' | 'attached', words: string | null = null, now = Date.now()) =>
-  db.insert(v).values({ userId, captureId: noteId, action, agent: by.agent, connection: by.connection, text: words, createdAt: now });
+export const noteEntry = (db: Db, noteId: string, by: Author, action: 'created' | 'renamed' | 'moved' | 'attached', words: string | null = null, { now, ownerOnly }: { now?: number; ownerOnly?: boolean } = {}) =>
+  logChange(db, noteId, { action, authorId: by.userId, agent: by.agent, connection: by.connection, text: words, ownerOnly }, { now });
 
 /** Logs a new title or place of a note, when it did change. `before` is the note as it was. */
-export async function noteFiled(db: Db, userId: string, by: Author, before: Pick<Note, 'id' | 'kind' | 'captureMode' | 'title' | 'folderId'>, after: { title?: string; folderId?: string | null }): Promise<void> {
+export async function noteFiled(db: Db, by: Author, before: Pick<Note, 'id' | 'kind' | 'captureMode' | 'title' | 'folderId'>, after: { title?: string; folderId?: string | null }): Promise<void> {
   if (before.kind !== 'note' || before.captureMode !== 'note') return;
-  if (after.title !== undefined && after.title !== before.title) await noteEntry(db, userId, before.id, by, 'renamed', `It was "${before.title}".`);
-  if (after.folderId !== undefined && after.folderId !== before.folderId) {
-    const name = async (id: string | null) => (id ? await projectsRepo.nameForUser(db, userId, id) : null) ?? GENERAL;
-    await noteEntry(db, userId, before.id, by, 'moved', `From ${await name(before.folderId)} to ${await name(after.folderId)}.`);
+  // Where a note came from, and what it was called there, is not for the people of the place it goes to.
+  const moves = after.folderId !== undefined && after.folderId !== before.folderId;
+  if (after.title !== undefined && after.title !== before.title) await noteEntry(db, before.id, by, 'renamed', `It was "${before.title}".`, { ownerOnly: moves });
+  if (after.folderId !== undefined && moves) {
+    const name = async (id: string | null) => (id ? await projectsRepo.nameForUser(db, by.userId, id) : null) ?? GENERAL;
+    await noteEntry(db, before.id, by, 'moved', `From ${await name(before.folderId)} to ${await name(after.folderId)}.`, { ownerOnly: true });
   }
 }
 
@@ -358,18 +403,21 @@ export async function linksOf(db: Db, userId: string, note: Pick<Note, 'id' | 't
 
 // ---- Files ----
 
-const shownFile = (file: FileRow) => ({
+const shownFile = (file: FileRow, mates?: Map<string, string>) => ({
   id: file.id,
   name: file.name,
   content_type: file.contentType,
   bytes: file.bytes,
-  added_by: file.agent ?? file.connection ?? 'the user',
+  added_by: file.agent ?? file.connection ?? mates?.get(file.authorId ?? file.userId) ?? 'the user',
   added_at: iso(file.uploadedAt ?? file.createdAt),
 });
 export type NoteFile = ReturnType<typeof shownFile>;
 
-export async function filesOf(db: Db, noteId: string): Promise<NoteFile[]> {
-  return (await db.select().from(f).where(and(eq(f.captureId, noteId), arrived)).orderBy(f.createdAt)).map(shownFile);
+/** For a note `userId` can already read. */
+export async function filesOf(db: Db, userId: string, noteId: string): Promise<NoteFile[]> {
+  const files = await db.select().from(f).where(and(eq(f.captureId, noteId), arrived)).orderBy(f.createdAt);
+  const mates = await teammateNames(db, userId, files.map((file) => file.authorId ?? file.userId));
+  return files.map((file) => shownFile(file, mates));
 }
 
 /** A file someone may read, by the note it is kept with. */
@@ -390,13 +438,14 @@ export const isText = (contentType: string) => /^text\/|^application\/(json|xml|
 /** Makes room for a file on a note. Its bytes come next, through `storeFile`. */
 export async function newFile(db: Db, userId: string, by: Author, input: { noteId: string; name: unknown; contentType?: unknown }, now = Date.now()): Promise<FileRow> {
   const note = await readNote(db, userId, input.noteId);
+  await refuseViewer(db, userId, note);
   const name = line(input.name, 'name', 200).split(/[\\/]/).pop()?.trim() ?? '';
   if (!name || name === '.' || name === '..') throw new VaultError('name is required: the file\'s name with its ending, such as "report.pdf".');
   const given = line(input.contentType, 'content_type', 100).toLowerCase();
   if (given && !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(given)) throw new VaultError('content_type must look like "image/png". Leave it out to go by the name.');
   const [[here], [used]] = await Promise.all([
     db.select({ n: sql<number>`count(*)` }).from(f).where(and(eq(f.captureId, note.id), or(arrived, sql`${f.createdAt} > ${now - LINK_MS}`))),
-    db.select({ bytes: sql<number>`coalesce(sum(${f.bytes}), 0)` }).from(f).where(eq(f.userId, userId)),
+    db.select({ bytes: sql<number>`coalesce(sum(${f.bytes}), 0)` }).from(f).where(eq(f.userId, note.userId)),
   ]);
   if (here.n >= FILES_PER_NOTE) throw new VaultError(`A note keeps up to ${FILES_PER_NOTE} files. Put more on another note and link the two with [[its title]].`, 409);
   if (used.bytes >= FILES_MAX_BYTES) throw new VaultError('This account has used all its room for files (2 GB). Tell the user: removing files in the vault frees it.', 409);
@@ -411,6 +460,7 @@ export async function newFile(db: Db, userId: string, by: Author, input: { noteI
       contentType: given || typeOf(name),
       r2Key: `users/${note.userId}/captures/${note.id}/files/${id}`,
       secret: `${crypto.randomUUID()}${crypto.randomUUID()}`,
+      authorId: by.userId,
       agent: by.agent,
       connection: by.connection,
       createdAt: now,
@@ -427,13 +477,14 @@ export async function storeFile(db: Db, bucket: R2Bucket, file: FileRow, body: U
   await bucket.put(file.r2Key, body, { httpMetadata: { contentType: 'application/octet-stream' } });
   const [stored] = await db.update(f).set({ uploadedAt: now, bytes: body.byteLength }).where(and(eq(f.id, file.id), isNull(f.uploadedAt))).returning();
   if (!stored) throw new VaultError('That file was already sent. To send another version, attach it again.', 409);
-  await noteEntry(db, file.userId, file.captureId, { agent: file.agent, connection: file.connection }, 'attached', file.name, now);
+  await noteEntry(db, file.captureId, { userId: file.authorId ?? file.userId, agent: file.agent, connection: file.connection }, 'attached', file.name, { now });
   return shownFile(stored);
 }
 
-/** The person's alone to do. */
+/** The note's owner's alone to do. */
 export async function deleteFile(db: Db, bucket: R2Bucket, userId: string, id: string): Promise<void> {
   const { file } = await readFile(db, userId, id);
+  if (file.userId !== userId) throw new VaultError('Only the person whose note this is can remove its files.', 403);
   await bucket.delete(file.r2Key);
   await db.delete(f).where(eq(f.id, file.id));
 }

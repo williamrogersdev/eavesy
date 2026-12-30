@@ -7,6 +7,7 @@ import { createNote } from '@/server/captures/create-note';
 import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 import { publishSync } from '@/server/drops-hub';
 import { captureKey, deleteObject, getObject, putObject } from '@/server/r2';
+import { projectAccess, readableCaptures } from '@/server/project-sharing';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
 
 /** Eavesy's own assistant, as the one who saved a note. No connection's id looks like this. */
@@ -23,6 +24,8 @@ export async function keepNote(args: { userId: string; title: string; text: stri
   const { userId, title, folderId } = args;
   const text = args.text.trim();
   const db = getDb();
+  // Among other people a topic has one note too, whoever's agent began it, for someone who works there.
+  const shares = (await projectAccess(db, userId, folderId))?.shares ?? false;
   const running = async () =>
     (
       await db
@@ -30,7 +33,7 @@ export async function keepNote(args: { userId: string; title: string; text: stri
         .from(captures)
         .where(
           and(
-            eq(captures.userId, userId),
+            shares ? readableCaptures(userId) : eq(captures.userId, userId),
             isNull(captures.deletedAt),
             eq(captures.kind, 'note'),
             eq(captures.captureMode, 'note'),
@@ -65,22 +68,22 @@ export async function keepNote(args: { userId: string; title: string; text: stri
         await refundUserQuota(userId, 'capture-sync', chargedAt);
         return { ok: false, error: 'That note is full. Start one with another title.' };
       }
-      const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+      const r2Key = captureKey({ userId: note.userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
       pending = r2Key;
       await putObject(r2Key, body, 'text/markdown');
       const saved = await capturesRepo.replaceNote(db, {
         captureId: note.id,
-        userId,
+        userId: note.userId,
         text: after,
         bytes: body.byteLength,
         r2Key,
         ifR2Key: note.r2Key,
-        change: { agent: null, connection: EAVESY.name, action: 'added', text: text.replace(/\s+/g, ' ').slice(0, 200) },
+        change: { authorId: userId, agent: null, connection: EAVESY.name, action: 'added', text: text.replace(/\s+/g, ' ').slice(0, 200) },
       });
       if (saved !== null) {
         pending = null;
         await deleteObject(note.r2Key).catch((cause: unknown) => console.warn('[captures] replaced note object left behind', cause));
-        await publishSync(userId, null);
+        await publishSync(note.userId, null);
         return { ok: true, id: note.id, title: note.title, added: true };
       }
       await deleteObject(r2Key);

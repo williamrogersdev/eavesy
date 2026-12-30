@@ -35,7 +35,8 @@ Library asks once about each connection that still waits (the Vault page keeps o
 
 ## Rules
 
-- **An agent may change any note an agent of the same account saved.** Notes the
+- **An agent may change any note an agent of the same account saved**, or of the
+  same project when its user works there. Notes the
   person wrote are refused. In a project, one title is one note, whichever agent
   began it.
 - **A rewrite never loses text.** The version before it is kept and can be read
@@ -48,14 +49,45 @@ Library asks once about each connection that still waits (the Vault page keeps o
   never shown as a page. Links for upload and download are signed and last 15
   minutes, and an upload link works once.
 - **Only the person removes** files and notes. No agent tool deletes.
-- Everything belongs to one account. A project shared with a team shares its
-  name and description, not the notes, files or log in it.
+- Notes belong to one account. Other people read them only in a project they
+  were added to, as below.
+
+## In a project with other people
+
+Someone who manages a project adds teammates to it one by one, each with a level
+([who may do what](shared-tasks.md#working-with-other-people)). Being in the
+team, or running it, opens nothing.
+
+| Level | In the vault |
+| --- | --- |
+| view | Reads the shared notes, their files and history, and the log |
+| work | Also adds to and rewrites agents' notes, renames them, adds files and logs |
+| manage | The same, and adds and removes people |
+
+- **A note is shared when it is filed there.** `captures.shared` is set when an
+  agent saves or files its own note in the project, or a person writes or files
+  one there on the web. What was filed before other people came stays private,
+  until it is filed there again or its owner shares it on its page.
+- **An agent never opens what a person wrote.** Filed by an agent, a person's
+  note stays private until that person presses *Share it with them*. A `remember`
+  memory is never shared, nor is a recording, dictation or screenshot, or a note
+  a Mac files by itself.
+- **Nobody sees back past the sharing.** Each log entry keeps whether the note
+  was shared when it happened, so earlier texts, titles and places stay its
+  owner's. Moving a note to another project closes its history to the new people.
+- Only the owner moves, shares or deletes a note or removes its files. On the
+  web, someone who works in the project can also edit a note a person wrote.
+- What someone with *view* saves in the project is theirs alone.
+- Tools say it: `read_by` on a note, `teammate` for whose it is, `only_you` on
+  one the others don't see, `your_access` on a project.
+- Access ends when the person leaves the project or the team. Their own notes
+  leave with them.
 
 ## Where it lives
 
 - `web/src/server/vault.ts` has the rules. The MCP server (`workers/mcp/src/vault.ts`),
   the API and the web app (`web/src/routes/api/vault/`) all go through it.
 - `vault_log` holds the log and, in `r2_key`, where earlier versions are. `note_files`
-  holds the files (migration 0080). Texts and files are in R2.
+  holds the files (migration 0080). Sharing is in `shared` and `author_id` (0081). Texts and files are in R2.
 - Removing a note or an account removes its files and versions from R2 in the
   cleanup job (`web/src/server/processing/cleanup.ts`).

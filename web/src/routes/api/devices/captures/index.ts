@@ -159,7 +159,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
         // while the webhook is queued.
         const created = async (id: string) => {
           // The note is stored: a log entry that fails is no reason to send it again.
-          if (type.kind === 'note') await noteEntry(db, actor.userId, id, { agent: null, connection: null }, 'created', null, createdAt).catch((cause: unknown) => console.warn('[device-captures] note not logged', id, cause));
+          if (type.kind === 'note') await noteEntry(db, id, { userId: actor.userId, agent: null, connection: null }, 'created', null, { now: createdAt }).catch((cause: unknown) => console.warn('[device-captures] note not logged', id, cause));
           await publishSync(actor.userId, actor.deviceId);
           await emitWebhookEvent(webhookEnv(), actor.userId, 'capture.created', webhookItem({ id, kind: type.kind, title, createdAt }));
         };
@@ -290,7 +290,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
         try {
           await putObject(r2Key, body, contentType);
           for (let attempt = 0; attempt < 3; attempt++) {
-            const change = await capturesRepo.personEdit(db, existing.id, current.r2Key);
+            const change = await capturesRepo.personEdit(db, actor.userId, existing.id, current.r2Key);
             const updatedAt = await capturesRepo.replaceNote(db, {
               captureId: existing.id,
               userId: actor.userId,

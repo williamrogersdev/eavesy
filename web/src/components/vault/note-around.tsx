@@ -26,9 +26,12 @@ export function useNoteAround(id: string, isNote: boolean, version: unknown) {
 }
 
 /** Under a note: its files, the notes around it, and what happened to it, with the text before each rewrite. */
-export function NoteAroundPanel({ id, updatedAt, around, failed, reload, onRestored }: {
+export function NoteAroundPanel({ id, updatedAt, canEdit = true, mine = true, around, failed, reload, onRestored }: {
   id: string;
   updatedAt: number | null;
+  canEdit?: boolean;
+  /** Only the note's owner removes its files. */
+  mine?: boolean;
   around: NoteAround | null;
   failed: boolean;
   reload: () => Promise<void>;
@@ -75,7 +78,7 @@ export function NoteAroundPanel({ id, updatedAt, around, failed, reload, onResto
       {error ? <AppAlert>{error}</AppAlert> : null}
       <AppSection
         title="Files"
-        action={
+        action={!canEdit ? undefined :
           <>
             <input ref={input} type="file" multiple className="hidden" aria-label="Add files" onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) void add(files); }} />
             <button type="button" className={appButton('secondary', 'sm')} disabled={busy} onClick={() => input.current?.click()}>
@@ -100,13 +103,13 @@ export function NoteAroundPanel({ id, updatedAt, around, failed, reload, onResto
                 ) : (
                   <>
                     <a href={`/api/vault/files/${file.id}`} download={file.name} aria-label={`Download ${file.name}`} className={appButton('ghost', 'sm')}><Download className="h-3.5 w-3.5" /></a>
-                    <button type="button" aria-label={`Remove ${file.name}`} className={appButton('ghost', 'sm')} onClick={() => setRemoving(file.id)}><Trash2 className="h-3.5 w-3.5" /></button>
+                    {mine ? <button type="button" aria-label={`Remove ${file.name}`} className={appButton('ghost', 'sm')} onClick={() => setRemoving(file.id)}><Trash2 className="h-3.5 w-3.5" /></button> : null}
                   </>
                 )}
               </li>
             ))}
           </ul>
-        ) : <p className="text-sm text-ev-ink-2">No files yet. You and your agents can keep up to 25 MB each here.</p>}
+        ) : <p className="text-sm text-ev-ink-2">No files yet.{canEdit ? ' You and your agents can keep up to 25 MB each here.' : ''}</p>}
       </AppSection>
       {around.linked_from.length || missing.length ? (
         <AppSection title="Links">
@@ -128,7 +131,7 @@ export function NoteAroundPanel({ id, updatedAt, around, failed, reload, onResto
                     <div className="min-w-0">
                       <p className="text-ev-ink"><strong className="font-semibold">{entry.who === 'the user' ? 'You' : entry.who}</strong> {entry.did} this note</p>
                       {entry.text ? <p className="line-clamp-2 break-words text-ev-ink-2">{entry.text}</p> : null}
-                      <p className="text-xs text-ev-ink-2">{vaultWhen(entry.at)}</p>
+                      <p className="text-xs text-ev-ink-2">{vaultWhen(entry.at)}{entry.teammate && entry.teammate !== entry.who ? ` · for ${entry.teammate}` : ''}</p>
                     </div>
                     {version === undefined ? null : (
                       <button type="button" aria-expanded={open} className={appButton('ghost', 'sm')} disabled={busy} onClick={() => (open ? setEarlier(null) : void doing(async () => setEarlier({ version, text: (await vaultApi<{ text: string }>(`/notes/${encodeURIComponent(id)}?version=${version}`)).text })))}>
@@ -139,7 +142,7 @@ export function NoteAroundPanel({ id, updatedAt, around, failed, reload, onResto
                   {open && earlier ? (
                     <div className="mt-2 rounded-[var(--ev-r-ctl)] bg-ev-well p-3">
                       <div className="max-h-96 overflow-y-auto"><NoteMarkdown text={earlier.text} /></div>
-                      <button type="button" className={`${appButton('secondary', 'sm')} mt-3`} disabled={busy} onClick={() => void restore(earlier.text)}>Bring this version back</button>
+                      {canEdit ? <button type="button" className={`${appButton('secondary', 'sm')} mt-3`} disabled={busy} onClick={() => void restore(earlier.text)}>Bring this version back</button> : null}
                     </div>
                   ) : null}
                 </li>

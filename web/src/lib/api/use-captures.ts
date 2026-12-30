@@ -21,6 +21,12 @@ export interface CaptureItem {
   appName?: string | null;
   /** False on a web note saved before Eavesy recorded whether the user or an assistant saved it. */
   authorRecorded?: boolean;
+  /** Whose note it is, when a teammate shares it in a project. */
+  teammate?: string;
+  /** False for a teammate's note in a project the reader only views. */
+  canEdit?: boolean;
+  /** Set for a note in a project with other people: whether they read it, and what the reader may do there. */
+  readers?: { project: string; shared: boolean; people: number; role: 'view' | 'work' | 'manage' };
   bundleId?: string | null;
   windowTitle?: string | null;
   pageUrl?: string | null;
@@ -129,6 +135,11 @@ function parseCaptureItem(value: unknown): CaptureItem | null {
     transcriptError: nullableString(value.transcriptError),
     appName: nullableString(value.appName),
     ...(value.authorRecorded === false ? { authorRecorded: false } : {}),
+    ...(typeof value.teammate === 'string' ? { teammate: value.teammate } : {}),
+    ...(value.canEdit === false ? { canEdit: false } : {}),
+    ...(isRecord(value.readers) && typeof value.readers.people === 'number' && (value.readers.role === 'view' || value.readers.role === 'work' || value.readers.role === 'manage')
+      ? { readers: { project: nullableString(value.readers.project) ?? 'this project', shared: value.readers.shared === true, people: value.readers.people, role: value.readers.role } }
+      : {}),
     bundleId: nullableString(value.bundleId),
     windowTitle: nullableString(value.windowTitle),
     pageUrl: nullableString(value.pageUrl),
@@ -194,6 +205,16 @@ export async function createNote(note: { text: string; title?: string; folderId?
 }
 
 /** Saves a note's text. A note changed elsewhere since `ifUpdatedAt` is not overwritten. */
+/** Lets the project's other people read a note, or stops it. */
+export async function shareNote(id: string, shared: boolean): Promise<boolean> {
+  const response = await fetch(`/api/captures/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ shared }),
+  }).catch(() => null);
+  return response?.ok ?? false;
+}
+
 export async function saveNoteText(id: string, text: string, ifUpdatedAt?: number | null): Promise<SaveNoteResult> {
   let res: Response;
   try {

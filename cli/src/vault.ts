@@ -9,6 +9,7 @@ const FILE_MAX_MB = 25;
 interface Entry {
   at: string;
   who: string;
+  teammate?: string;
   did: string;
   project: string;
   text?: string;
@@ -21,7 +22,7 @@ interface Vault {
   general?: { notes: number };
   project?: string;
   about?: string;
-  notes: { id: string; title: string; project: string; excerpt: string; updated_at: string; files?: number; may_belong_to?: string }[];
+  notes: { id: string; title: string; project: string; excerpt: string; updated_at: string; files?: number; may_belong_to?: string; teammate?: string; only_you?: true }[];
   more_notes?: true;
   tasks?: { id: string; title: string; status: string; holder: string | null }[];
   log: Entry[];
@@ -29,7 +30,7 @@ interface Vault {
 
 const time = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 const entryLine = (entry: Entry) =>
-  `  ${time(entry.at)}  ${entry.who} ${entry.did}${entry.note ? ` "${entry.note.title}" (${entry.note.id})` : ''}${entry.task ? ` "${entry.task.title}"` : ''}  [${entry.project}]${entry.earlier_version ? `  earlier text: ${entry.earlier_version}` : ''}\n${entry.text ? `      ${entry.text.trim().replace(/\n/g, '\n      ')}\n` : ''}`;
+  `  ${time(entry.at)}  ${entry.who}${entry.teammate && entry.teammate !== entry.who ? ` (for ${entry.teammate})` : ''} ${entry.did}${entry.note ? ` "${entry.note.title}" (${entry.note.id})` : ''}${entry.task ? ` "${entry.task.title}"` : ''}  [${entry.project}]${entry.earlier_version ? `  earlier text: ${entry.earlier_version}` : ''}\n${entry.text ? `      ${entry.text.trim().replace(/\n/g, '\n      ')}\n` : ''}`;
 
 export async function runVault(args: string[], flags: Flags, io: NoteIo): Promise<number> {
   const [action, ...rest] = args;
@@ -106,7 +107,7 @@ export async function runVault(args: string[], flags: Flags, io: NoteIo): Promis
       const vault = await api<Vault>('GET', `/vault${query({ project, q: flag(flags, 'query') })}`);
       const sections = [
         vault.projects ? `Projects:\n${vault.projects.map((one) => `  ${one.name} (${one.notes} note${one.notes === 1 ? '' : 's'})${one.about ? `  ${one.about}` : ''}\n`).join('')}  General (${vault.general?.notes ?? 0}, no project yet)\n` : `${vault.project}${vault.about ? `: ${vault.about}` : ''}\n`,
-        `Notes:\n${vault.notes.map((note) => `  ${note.id}  ${time(note.updated_at)}  ${note.title}${vault.projects ? `  [${note.project}]` : ''}${note.files ? `  ${note.files} file${note.files === 1 ? '' : 's'}` : ''}${note.may_belong_to ? `  (may belong to ${note.may_belong_to})` : ''}\n`).join('') || '  None.\n'}${vault.more_notes ? '  There are more: narrow it with --query.\n' : ''}`,
+        `Notes:\n${vault.notes.map((note) => `  ${note.id}  ${time(note.updated_at)}  ${note.title}${vault.projects ? `  [${note.project}]` : ''}${note.files ? `  ${note.files} file${note.files === 1 ? '' : 's'}` : ''}${note.teammate ? `  (${note.teammate}'s)` : note.only_you ? '  (only you)' : ''}${note.may_belong_to ? `  (may belong to ${note.may_belong_to})` : ''}\n`).join('') || '  None.\n'}${vault.more_notes ? '  There are more: narrow it with --query.\n' : ''}`,
         ...(vault.tasks?.length ? [`Tasks:\n${vault.tasks.map((task) => `  ${task.id}  ${task.title} (${task.holder ?? task.status})\n`).join('')}`] : []),
         `Log:\n${vault.log.map(entryLine).join('') || '  Nothing yet.\n'}`,
       ];

@@ -7,6 +7,7 @@ import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 import { publishSync } from '@/server/drops-hub';
 import { captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
+import { projectAccess } from '@/server/project-sharing';
 import { noteEntry } from '@/server/vault';
 import { flushOutboxEvent, outboxEvent, webhookEnv, webhookItem } from '@/server/webhooks';
 
@@ -29,6 +30,9 @@ export async function createNote(args: { userId: string; text: string; title?: s
   const db = getDb();
   const folderId = args.folderId ?? null;
   if (folderId && !(await projectsRepo.canUseProject(db, userId, folderId))) return { ok: false, reason: 'no_project' };
+
+  // Filed in a project with other people, by someone who works in it: they read it from the start.
+  const shared = (await projectAccess(db, userId, folderId))?.shares ?? false;
 
   const chargedAt = Date.now();
   const overQuota = await guardUserQuota(userId, 'capture-sync', chargedAt);
@@ -56,9 +60,10 @@ export async function createNote(args: { userId: string; text: string; title?: s
       transcript: text,
       transcriptStatus: 'complete',
       folderId,
+      shared,
       createdAt: chargedAt,
     });
-    await db.batch([note.insert, noteEntry(db, userId, id, { agent: null, connection: args.savedBy?.name ?? null }, 'created', null, chargedAt), created.insert]);
+    await db.batch([note.insert, noteEntry(db, id, { userId, agent: null, connection: args.savedBy?.name ?? null }, 'created', null, { now: chargedAt }), created.insert]);
   } catch (error) {
     await deleteObject(r2Key).catch((cause: unknown) => console.warn('[captures] orphan cleanup failed', r2Key, cause));
     await refundUserQuota(userId, 'capture-sync', chargedAt);

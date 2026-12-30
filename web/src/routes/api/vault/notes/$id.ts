@@ -24,7 +24,7 @@ export const Route = createFileRoute('/api/vault/notes/$id')({
         try {
           if (Number.isSafeInteger(version) && version > 0) return Response.json(await earlierVersion(db, bucket(), actor.userId, params.id, version), { headers });
           const note = await readNote(db, actor.userId, params.id);
-          const [files, links, log] = await Promise.all([filesOf(db, note.id), linksOf(db, actor.userId, note), vaultLog(db, actor.userId, { noteId: note.id, limit: 50 })]);
+          const [files, links, log] = await Promise.all([filesOf(db, actor.userId, note.id), linksOf(db, actor.userId, note), vaultLog(db, actor.userId, { noteId: note.id, limit: 50 })]);
           return Response.json({ files, ...links, history: log.entries }, { headers });
         } catch (error) {
           return failed(error);
@@ -44,7 +44,7 @@ export const Route = createFileRoute('/api/vault/notes/$id')({
         const db = getDb();
         try {
           const body = new Uint8Array(await request.arrayBuffer());
-          const file = await newFile(db, actor.userId, { agent: null, connection: null }, { noteId: params.id, name: url.searchParams.get('name') });
+          const file = await newFile(db, actor.userId, { userId: actor.userId, agent: null, connection: null }, { noteId: params.id, name: url.searchParams.get('name') });
           return Response.json(await storeFile(db, bucket(), file, body), { status: 201 });
         } catch (error) {
           return failed(error);

@@ -123,7 +123,8 @@ function Notes({ place, query, setQuery, named, writing, projectIds }: { place: 
                       <p className="line-clamp-2 break-words text-sm text-ev-ink-2">{note.excerpt}</p>
                       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-ev-ink-2">
                         {named ? null : <span>{note.project} ·</span>}
-                        <span>{note.saved_by === 'the user' ? 'You' : note.saved_by} · {vaultWhen(note.updated_at)}</span>
+                        <span>{note.saved_by === 'the user' ? 'You' : note.saved_by}{note.teammate && note.teammate !== note.saved_by ? ` for ${note.teammate}` : ''} · {vaultWhen(note.updated_at)}</span>
+                        {note.only_you ? <span>· Only you see this</span> : null}
                         {'files' in note && note.files ? <span className="inline-flex items-center gap-0.5">· <Paperclip className="h-3 w-3" /> {note.files} {note.files === 1 ? 'file' : 'files'}</span> : null}
                         {fits && fitsId ? <button type="button" className="font-semibold text-ev-coat hover:text-ev-coat-hover" onClick={() => void file(note.id, fitsId)}>Move to {fits}</button> : null}
                       </p>

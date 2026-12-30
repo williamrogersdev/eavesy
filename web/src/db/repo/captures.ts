@@ -44,6 +44,8 @@ export type CreateCaptureArgs = {
   width?: number | null;
   height?: number | null;
   folderId?: string | null;
+  /** A note the project's other people read (server/project-sharing.ts says when). */
+  shared?: boolean;
   transcript?: string | null;
   transcriptStatus?: TranscriptStatus;
   transcriptError?: string | null;
@@ -101,6 +103,7 @@ export function createStatement(db: AppDb, args: CreateCaptureArgs) {
     userNote: args.userNote ?? null,
     contextMd: args.contextMd ?? null,
     folderId: args.folderId ?? null,
+    shared: args.shared ?? false,
     clientCaptureId: args.clientCaptureId ?? null,
     deviceId: args.deviceId ?? null,
     createdAt: args.createdAt ?? now,
@@ -196,27 +199,56 @@ export async function listNoteChanges(
 
 /** Who changed a note and how, for the vault's log (server/vault.ts). A person has no agent or connection. */
 export interface NoteChange {
-  action: 'added' | 'rewrote';
+  action: 'created' | 'added' | 'rewrote' | 'renamed' | 'moved' | 'attached';
+  /** Whose agent, or who, did it: not always the note's owner. */
+  authorId: string;
   agent?: string | null;
   connection?: string | null;
   text?: string | null;
   /** The object with the text before this change, when it is worth keeping. The caller must then not delete it. */
   keptR2Key?: string | null;
+  /** For its owner alone, though the note is shared. */
+  ownerOnly?: boolean;
+}
+
+/** Writes a note's log entry from the note as it then is: under its owner, and shared if the note is. */
+export function logChange(db: AppDb, captureId: string, change: NoteChange, options: { now?: number; ifR2Key?: string } = {}) {
+  const { action, authorId, agent, connection, text, keptR2Key, ownerOnly } = change;
+  return db.insert(vaultLog).select(
+    db
+      .select({
+        id: sql<number>`NULL`.as('id'),
+        userId: captures.userId,
+        captureId: captures.id,
+        folderId: sql<string | null>`NULL`.as('folder_id'),
+        shared: (ownerOnly ? sql<boolean>`0` : sql<boolean>`${captures.shared}`).as('entry_shared'),
+        authorId: sql<string | null>`${authorId}`.as('author_id'),
+        action: sql<typeof action>`${action}`.as('action'),
+        agent: sql<string | null>`${agent ?? null}`.as('agent'),
+        connection: sql<string | null>`${connection ?? null}`.as('connection'),
+        text: sql<string | null>`${text ?? null}`.as('text'),
+        r2Key: sql<string | null>`${keptR2Key ?? null}`.as('kept_r2_key'),
+        requestKey: sql<string | null>`NULL`.as('request_key'),
+        createdAt: sql<number>`${options.now ?? Date.now()}`.as('logged_at'),
+      })
+      .from(captures)
+      .where(and(eq(captures.id, captureId), options.ifR2Key === undefined ? undefined : eq(captures.r2Key, options.ifR2Key))),
+  );
 }
 
 /** Saves a person makes this close together are one edit in the log: an editor that saves as you type isn't twenty versions. */
 const ONE_EDIT_MS = 10 * 60 * 1_000;
 
 /** The log entry for a person's edit, or none while it goes on from their last one. */
-export async function personEdit(db: AppDb, captureId: string, r2Key: string, now = Date.now()): Promise<NoteChange | undefined> {
+export async function personEdit(db: AppDb, authorId: string, captureId: string, r2Key: string, now = Date.now()): Promise<NoteChange | undefined> {
   const [last] = await db
-    .select({ action: vaultLog.action, connection: vaultLog.connection, createdAt: vaultLog.createdAt })
+    .select({ action: vaultLog.action, connection: vaultLog.connection, authorId: sql<string>`coalesce(${vaultLog.authorId}, ${vaultLog.userId})`, createdAt: vaultLog.createdAt })
     .from(vaultLog)
     .where(eq(vaultLog.captureId, captureId))
     .orderBy(desc(vaultLog.id))
     .limit(1);
-  if (last?.action === 'rewrote' && last.connection === null && last.createdAt > now - ONE_EDIT_MS) return undefined;
-  return { action: 'rewrote', keptR2Key: r2Key };
+  if (last?.action === 'rewrote' && last.connection === null && last.authorId === authorId && last.createdAt > now - ONE_EDIT_MS) return undefined;
+  return { action: 'rewrote', authorId, keptR2Key: r2Key };
 }
 
 /**
@@ -267,26 +299,8 @@ export async function replaceNote(
     )
     .returning({ updatedAt: captures.updatedAt });
   if (!args.change) return (await update)[0]?.updatedAt ?? null;
-  const { action, agent, connection, text, keptR2Key } = args.change;
   // Every edit writes an object of its own, so a row on this one means this update landed.
-  const log = db.insert(vaultLog).select(
-    db
-      .select({
-        id: sql<number>`NULL`.as('id'),
-        userId: captures.userId,
-        captureId: captures.id,
-        folderId: sql<string | null>`NULL`.as('folder_id'),
-        action: sql<typeof action>`${action}`.as('action'),
-        agent: sql<string | null>`${agent ?? null}`.as('agent'),
-        connection: sql<string | null>`${connection ?? null}`.as('connection'),
-        text: sql<string | null>`${text ?? null}`.as('text'),
-        r2Key: sql<string | null>`${keptR2Key ?? null}`.as('kept_r2_key'),
-        requestKey: sql<string | null>`NULL`.as('request_key'),
-        createdAt: sql<number>`${Date.now()}`.as('logged_at'),
-      })
-      .from(captures)
-      .where(and(eq(captures.id, args.captureId), eq(captures.r2Key, args.r2Key))),
-  );
+  const log = logChange(db, args.captureId, args.change, { ifR2Key: args.r2Key });
   const [rows] = await db.batch([update, log]);
   return rows[0]?.updatedAt ?? null;
 }
@@ -423,16 +437,23 @@ export async function get(
   return rows[0] ?? null;
 }
 
-/** Files a capture under a project, or under none. False when the capture isn't the user's. */
+/**
+ * Files a capture under a project, or under none. False when the capture isn't the user's. `shared`: the
+ * project's other people read it from now on. Only a note can be, and never one of `remember`'s memories.
+ */
 export async function setProject(
   db: AppDb,
-  args: { captureId: string; userId: string; folderId: string | null },
+  args: { captureId: string; userId: string; folderId: string | null; shared?: boolean },
 ): Promise<boolean> {
-  const rows = await db
-    .update(captures)
-    .set({ folderId: args.folderId, updatedAt: Date.now() })
-    .where(and(eq(captures.id, args.captureId), eq(captures.userId, args.userId), isNull(captures.deletedAt)))
-    .returning({ id: captures.id });
+  const mine = and(eq(captures.id, args.captureId), eq(captures.userId, args.userId), isNull(captures.deletedAt));
+  const shared = args.shared && args.folderId
+    ? sql`(${captures.kind} = 'note' AND ${captures.captureMode} = 'note' AND NOT EXISTS (SELECT 1 FROM agent_memories am WHERE am.capture_id = ${captures.id}))`
+    : false;
+  const [, rows] = await db.batch([
+    // What the people of the project it leaves could look back at is not for those of the next one.
+    db.update(vaultLog).set({ shared: false }).where(and(eq(vaultLog.captureId, args.captureId), sql`EXISTS (SELECT 1 FROM captures c WHERE c.id = ${args.captureId} AND c.user_id = ${args.userId} AND c.folder_id IS NOT ${args.folderId})`)),
+    db.update(captures).set({ folderId: args.folderId, shared, updatedAt: Date.now() }).where(mine).returning({ id: captures.id }),
+  ]);
   return rows.length > 0;
 }
 

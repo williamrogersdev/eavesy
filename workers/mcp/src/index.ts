@@ -72,7 +72,8 @@ import { callMacApp, isMacAppTool, MAC_APP_TOOLS } from './mac-apps';
 import { notice } from '../../../web/src/server/agent-room';
 import { callSharedTask, CHECK_IN_INSTRUCTIONS, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS } from './shared-tasks';
 import { agentArg, authorOf, callVault, getFile, isGeneral, isVaultTool, serveFile, VAULT_INSTRUCTIONS, VAULT_TOOLS, vaultWriteInstructions } from './vault';
-import { filesOf, GENERAL, linksOf, noteEntry, noteFiled } from '../../../web/src/server/vault';
+import { filesOf, GENERAL, linksOf, mayChange, noteEntry, noteFiled, readersOf } from '../../../web/src/server/vault';
+import { circle, projectAccess, readableCaptures, teammateNames, VIEW_ONLY } from '../../../web/src/server/project-sharing';
 import { UserFacingError } from './errors';
 import { apiError, apiJson, CORS_HEADERS as API_CORS_HEADERS, routeApi } from './rest';
 import { ACTION_ITEMS_DEFAULT, ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
@@ -1184,7 +1185,7 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Take or save a note',
     description:
       "Save Markdown as a note in the vault, which the user and all their agents read: a plan, a decision log, how something works, working notes. Use it instead of a text file, the clipboard or a notes app. To tell another agent something use message_agents. " +
-      'Name the project it belongs to; with none it goes in General and can be moved later with set_project. Link other notes as [[their title]], and keep files with it with attach_file. ' +
+      'Name the project it belongs to; with none it goes in General and can be moved later with set_project. In a project with other people they and their agents read it too, and read_by says so: keep what is personal to the user in General. Link other notes as [[their title]], and keep files with it with attach_file. ' +
       'To take notes as you work, keep one note per task or topic: send the same title each time with add_to_existing true, and each call adds a paragraph to that note, or starts it the first time. You need no id, and it works in a later session too. ' +
       'Without add_to_existing each call makes a new note. Give every note a title that says what it is about. ' +
       `The library shows which connection saved it. Up to ${NOTE_MAX_BYTES / 1024 / 1024} MB. Returns the new note's {id, kind, title, project, created_at, updated_at, url, saved_by}, plus, when context was given without project, either project_from_context true with project_matched_on (the word that chose it), or a note saying nothing matched, or project_candidates when several did and it was left in General. With add_to_existing the result says added_to_existing true (it was added; updated_at and chars are the whole note's) or false (a new note was started). Tell the user where it was filed and give them the url so they can open it.`,
@@ -1226,7 +1227,7 @@ const TOOL_DEFS: ToolDef[] = [
     name: 'update_note',
     title: 'Add to or rewrite an agent\'s note',
     description:
-      'Change a note you or another of the user\'s agents saved (can_update is true on it in get). It cannot change a note the user wrote, or one saved before ownership was recorded: save a new note that links to it. ' +
+      'Change a note you, another of the user\'s agents or, in a project the user works in with others, a teammate\'s agent saved (can_update is true on it in get). It cannot change a note the user wrote, or one saved before ownership was recorded: save a new note that links to it. ' +
       'mode append (the default) adds text as a new paragraph at ' +
       'the end and never removes anything. mode replace swaps the whole text, to bring a note up to date, and needs if_updated_at, the updated_at get ' +
       'returned when you read the note: if the user or anyone else changed it since, the call is refused and you read it again. ' +
@@ -1278,7 +1279,8 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'File an item under a project',
     description:
       'File a recording, note or capture under one of the user\'s projects (by name, see list_projects), or pass project null ' +
-      'to take it out of its project, back to General. create_project makes a new one; dictations have none. Returns {id, kind, project}.',
+      'to take it out of its project, back to General. create_project makes a new one; dictations have none. In a project with other people they read a note an agent saved once it is filed there; one the user wrote stays private until the user shares it. ' +
+      'Returns {id, kind, project}, and read_by for a note in such a project.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1619,6 +1621,8 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
    */
   async function writeNote(read: NoteRow, textAfter: (before: string) => string, claim: Claim, added: string | null, attempts = 1) {
     let note = read;
+    const { userId: authorId, ...self } = authorOf(args, token);
+    const by = { authorId, ...self };
     for (let attempt = 1; ; attempt += 1) {
       const before = note.transcript ?? (await (await env.AUDIO_BUCKET.get(note.r2Key))?.text()) ?? '';
       const text = textAfter(before);
@@ -1627,13 +1631,13 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       // A title that was the note's first line follows the new first line; one chosen at save stays.
       const retitled = noteTitleAfterEdit({ current: note.title, before, after: text });
       const project = await folderName(db, userId, note.folderId);
-      const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+      const r2Key = captureKey({ userId: note.userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
       await env.AUDIO_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'text/markdown' } });
       let updatedAt: number | null;
       try {
         claim.writing();
-        updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled,
-          change: { ...authorOf(args, token), ...(added === null ? { action: 'rewrote' as const, keptR2Key: note.r2Key } : { action: 'added' as const, text: excerptOf(added) }) } });
+        updatedAt = await capturesRepo.replaceNote(db, { captureId: note.id, userId: note.userId, text, bytes: bytes.byteLength, r2Key, ifR2Key: note.r2Key, title: retitled,
+          change: { ...by, ...(added === null ? { action: 'rewrote' as const, keptR2Key: note.r2Key } : { action: 'added' as const, text: excerptOf(added) }) } });
       } catch (error) {
         await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
         throw error;
@@ -1649,18 +1653,19 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           saved_by: note.appName ?? token.name,
           saved_by_this_connection: note.savedByConnectionId === token.id,
           chars: text.length,
+          ...(await readersOf(db, userId, note)),
         };
         await claim.commit(updated);
         if (added !== null) await env.AUDIO_BUCKET.delete(note.r2Key).catch(() => undefined);
         // The user's Macs fetch the new text now; best effort, as after save_note.
-        await afterNoteWrite('update_note', [() => publishSync(userId, null)]);
+        await afterNoteWrite('update_note', [() => publishSync(note.userId, null)]);
         return updated;
       }
       // Refused by the guarded write itself: nothing changed, so the id is free again.
       claim.notWritten();
       await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
       const moved = attempt < attempts
-        ? (await db.select().from(schema.captures).where(and(eq(schema.captures.id, note.id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt))).limit(1))[0]
+        ? (await db.select().from(schema.captures).where(and(eq(schema.captures.id, note.id), readableCaptures(userId))).limit(1))[0]
         : undefined;
       if (!moved) {
         throw new UserFacingError(attempts > 1
@@ -1677,11 +1682,12 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     writeNote(note, (before) => `${before.trimEnd()}\n\n${added.trim()}\n`, claim, added, APPEND_ATTEMPTS);
   /**
    * This connection's own notes with a title, in one project or, with none named, in any. With `shared`,
-   * those any agent of the user saved. Never a `remember` memory: those are short facts kept one to a note.
+   * those any agent of the user saved, and with `mates` those of the project's other people too. Never a `remember` memory: those are short facts kept one to a note.
    */
-  const titledNotes = (c: typeof schema.captures, title: string, projectId: string | undefined, shared = false) =>
+  const titledNotes = (c: typeof schema.captures, title: string, projectId: string | undefined, shared = false, mates = false) =>
     and(
-      eq(c.userId, userId),
+      // The alias this also runs on has no name in readableCaptures, so its rule is written out.
+      mates ? or(eq(c.userId, userId), and(eq(c.shared, true), sql`${c.userId} IN ${circle(userId)}`)) : eq(c.userId, userId),
       isNull(c.deletedAt),
       eq(c.kind, 'note'),
       eq(c.captureMode, 'note'),
@@ -1692,8 +1698,8 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       sql`not exists (select 1 from ${schema.agentMemories} where ${schema.agentMemories.captureId} = ${c.id})`,
     );
   /** The note a save with add_to_existing adds to, or none when it is the first under that title. */
-  async function runningNote(title: string, projectId: string | undefined, shared = false): Promise<NoteRow | undefined> {
-    const notes = await db.select().from(schema.captures).where(titledNotes(schema.captures, title, projectId, shared)).orderBy(desc(schema.captures.updatedAt)).limit(20);
+  async function runningNote(title: string, projectId: string | undefined, shared = false, mates = false): Promise<NoteRow | undefined> {
+    const notes = await db.select().from(schema.captures).where(titledNotes(schema.captures, title, projectId, shared, mates)).orderBy(desc(schema.captures.updatedAt)).limit(20);
     // One title in several projects: adding to the latest would be a guess.
     if (new Set(notes.map((note) => note.folderId)).size > 1) {
       const places = await Promise.all(notes.map(async (note) => `${note.id} (${(await folderName(db, userId, note.folderId)) ?? GENERAL})`));
@@ -1737,11 +1743,13 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     // A project the context points to says where a first note goes, and which of several is meant.
     // It never makes a second note of a topic already kept elsewhere, as the user may have moved it.
     const namedProjectId = fromContext ? undefined : project?.id;
+    const access = await projectAccess(db, userId, project?.id);
+    const shares = access?.shares ?? false;
     const findRunning = async () =>
       (fromContext ? await runningNote(title, project?.id) : undefined) ??
       (await runningNote(title, namedProjectId)) ??
       // In a project one topic has one note, whichever agent began it.
-      (project ? await runningNote(title, project.id, true) : undefined);
+      (project ? await runningNote(title, project.id, true, shares) : undefined);
     const addTo = (note: NoteRow, claim: Claim) =>
       appendToNote(note, text, { ...claim, commit: (result) => claim.commit({ ...result, added_to_existing: true }) }).then((updated) => ({ ...updated, added_to_existing: true }));
     return onceByRequestId<Record<string, unknown> & { id: string }>(db, { userId, connectionId: token.id, tool: 'save_note' }, args.request_id, saveArgs, (claim) => withQuota(env, userId, 'capture', async () => {
@@ -1755,7 +1763,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       const created = outboxEvent(db, userId, 'capture.created', webhookItem({ id, kind: 'note', title, createdAt }), createdAt);
       let note: ReturnType<typeof capturesRepo.createStatement>;
       // Goes with the note if it is taken back out below.
-      const logged = noteEntry(db, userId, id, authorOf(args, token), 'created', null, createdAt);
+      const logged = noteEntry(db, id, authorOf(args, token), 'created', null, { now: createdAt });
       try {
         claim.writing();
         // No device and no Mac-side id, so every signed-in Mac pulls it as a note from the web.
@@ -1772,6 +1780,8 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           transcript: text,
           transcriptStatus: 'complete',
           folderId: project?.id ?? null,
+          // A `remember` memory is the user's own, wherever it is filed.
+          shared: shares && !category,
           // The connection that wrote it, so the library can say "Saved by …" next to the note.
           appName: token.name.slice(0, 80),
           // Who may change it later with update_note: the connection itself, whatever it is called by then.
@@ -1785,7 +1795,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           // note, takes its own back out and adds to that one instead.
           const other = alias(schema.captures, 'other');
           const theirs = other as unknown as typeof schema.captures;
-          const first = db.select({ id: other.id }).from(other).where(and(ne(other.id, id), or(...[titledNotes(theirs, title, namedProjectId), ...(project ? [titledNotes(theirs, title, project.id, true)] : [])])));
+          const first = db.select({ id: other.id }).from(other).where(and(ne(other.id, id), or(...[titledNotes(theirs, title, namedProjectId), ...(project ? [titledNotes(theirs, title, project.id, true, shares)] : [])])));
           const [, , , dropped] = await db.batch([
             note.insert,
             logged,
@@ -1807,7 +1817,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
         await env.AUDIO_BUCKET.delete(r2Key).catch(() => undefined);
         throw error;
       }
-      const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), updated_at: iso(note.updatedAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...(adding ? { added_to_existing: false } : {}), ...filing };
+      const saved = { id, kind: 'note', title, project: project?.name ?? null, created_at: iso(createdAt), updated_at: iso(note.updatedAt), url: captureUrl(id), saved_by: token.name, saved_by_this_connection: true, ...(adding ? { added_to_existing: false } : {}), ...(await readersOf(db, userId, { folderId: project?.id ?? null, shared: shares && !category })), ...filing };
       await claim.commit(saved);
       // The note is saved and its answer kept: telling devices is best effort, so a failure there is
       // logged, never reported as a failed save that a caller would send again. An event not queued
@@ -1818,7 +1828,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
   }
   /** A capture as it is before a change, so the log can say what it was. */
   const captureNow = async (id: string) =>
-    (await db.select().from(schema.captures).where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt))).limit(1))[0];
+    (await db.select().from(schema.captures).where(and(eq(schema.captures.id, id), readableCaptures(userId))).limit(1))[0];
   const placeFolderId = async (words: string) => {
     const found = projectsNamedIn(await projectsRepo.listForUser(db, userId), words);
     return found.length === 1 ? found[0].project.id : undefined;
@@ -1884,11 +1894,11 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           .where(and(eq(c.userId,userId), isNull(c.deletedAt), eq(c.kind,'note'),
             filter.project ? eq(c.folderId, filter.project.id) : undefined, matching))
           .orderBy(desc(has(query)), desc(named), desc(found), desc(c.updatedAt)).limit(4),
-        searchItems(db, {userId, query, folderId:filter.project?.id, limit:6,
+        searchItems(db, {userId, query, folderId:filter.project?.id, limit:6, sharedNotes:true,
           semantic:(text,topK) => semanticMatchesOrNote(env,userId,text,Math.min(topK,VECTOR_TOP_K_MAX))}),
         filter.project ? [] : recallVault(env.DB,userId,query),
       ]);
-      const items = itemList(result,filter.projects,token.id).items.filter(item => !memories.some(m => m.id === item.id));
+      const items = itemList(result,filter.projects,token.id,await matesIn(db,userId,result)).items.filter(item => !memories.some(m => m.id === item.id));
       const meetings = items.filter(item => item.kind === 'meeting').map(item => item.id);
       const [summaries, sharedTasks] = await Promise.all([
         meetings.length ? db.select({ id:schema.meetings.id, data:schema.summaries.actionItemsJson })
@@ -1900,7 +1910,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       const notes = items.filter(item => item.kind === 'note').map(item => item.id);
       const captureIds = items.filter(item => item.kind !== 'meeting' && item.kind !== 'dictation').map(item => item.id);
       const changes = captureIds.length ? await db.select({ id:c.id, updated:c.updatedAt, latest:sql<string|null>`substr(${c.transcript}, -${sql.raw(String(LATEST_CHARS))})`, chars:sql<number>`length(${c.transcript})` })
-        .from(c).where(and(eq(c.userId,userId),inArray(c.id,captureIds))) : [];
+        .from(c).where(and(readableCaptures(userId),inArray(c.id,captureIds))) : [];
       const changed = new Map(changes.map(row => [row.id, row]));
       const latestOf = (id: string) => {
         const row = changed.get(id);
@@ -1913,9 +1923,9 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
         ...(vault.length ? {reviewed_memories:vault.map(m=>({id:m.id,topic:m.topic,text:m.text,source:m.source,section:m.section,updated_at:iso(m.updated),url:'https://eavesy.com/app/memory#'+m.id}))} : {}),
         memories: memories.map(m => ({id:m.id, category:m.category, title:m.title.slice(0,160), text:m.text,
           saved_by:m.author, project:projectName(filter.projects,m.folder), updated_at:iso(m.updated), url:captureUrl(m.id)})),
-        items: items.map(({id,kind,title,created_at,excerpt,summary,url,project,saved_by,saved_by_this_connection}) =>
+        items: items.map(({id,kind,title,created_at,excerpt,summary,url,project,saved_by,saved_by_this_connection,teammate}) =>
           ({id,kind,title:title?.slice(0,160),created_at,...(changed.has(id) ? { updated_at:iso(changed.get(id)!.updated) } : {}),
-            excerpt:(excerpt || summary)?.slice(0,360),url,project,saved_by,saved_by_this_connection,
+            excerpt:(excerpt || summary)?.slice(0,360),url,project,saved_by,saved_by_this_connection,...(teammate ? { teammate } : {}),
             ...(saved_by && latestOf(id) ? { latest:latestOf(id) } : {})})),
         actions: summaries.flatMap(row=>parseActionItems(row.data).filter(a=>!a.completed)
           .map(a=>({meeting_id:row.id,index:a.index,text:a.text.slice(0,200),owner:a.owner?.slice(0,80),due:a.due?.slice(0,80)}))).slice(0,5),
@@ -2131,10 +2141,11 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           await db
             .select()
             .from(schema.captures)
-            .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+            .where(and(eq(schema.captures.id, id), readableCaptures(userId)))
             .limit(1)
         )[0];
         if (!note) throw noSuchItem(id);
+        if (!(await mayChange(db, userId, note))) throw new UserFacingError(VIEW_ONLY, 403);
         if (note.kind !== 'note' || note.captureMode !== 'note') throw new UserFacingError('That is not a note. update_note only changes notes.');
         // Any note one of the user's agents keeps, whichever connection it came through. What the user wrote is
         // theirs, and "Saved by" stays true: the log says who changed what.
@@ -2144,7 +2155,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           throw new UserFacingError(
             (unknownOwner
               ? 'That note was saved before Eavesy recorded which connection saved a note, so it cannot be changed through a connection. '
-              : 'The user wrote that note, so it cannot be changed here. ') +
+              : note.userId === userId ? 'The user wrote that note, so it cannot be changed here. ' : 'A teammate wrote that note themselves, so no agent can change it. ') +
               'Save a new note with save_note and link this one in it as [[its title]]; the user can edit any note in Eavesy.',
             403,
           );
@@ -2223,14 +2234,19 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
         }
         if (kind === 'capture') {
           const before = await captureNow(id);
-          const moved = await db
-            .update(schema.captures)
-            .set({ folderId, updatedAt: now })
-            .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
-            .returning({ kind: schema.captures.kind });
-          if (!moved[0]) continue;
-          if (before) await noteFiled(db, userId, authorOf(args, token), before, { folderId });
-          return { id, kind: moved[0].kind, project: project?.name ?? null };
+          if (!before) continue;
+          if (before.userId !== userId) throw new UserFacingError('That note is a teammate\'s, so only they can move it.', 403);
+          // An agent's note is for whoever works in the project. What the user wrote stays theirs until they share it themselves.
+          const access = await projectAccess(db, userId, folderId);
+          const shared = (access?.shares ?? false) && (agentKept(before) || (before.shared && before.folderId === folderId));
+          if (!(await capturesRepo.setProject(db, { captureId: id, userId, folderId, shared }))) continue;
+          await noteFiled(db, authorOf(args, token), before, { folderId });
+          const after = before.kind === 'note' && before.captureMode === 'note' ? await captureNow(id) : undefined;
+          return {
+            id, kind: before.kind, project: project?.name ?? null,
+            ...(after ? await readersOf(db, userId, after) : {}),
+            ...(after && access?.shares && !after.shared ? { note: 'The user wrote this note, or it is one of their memories, so the others in the project do not see it. The user can share a note on its page in Eavesy.' } : {}),
+          };
         }
         if (await getDictation(env, db, userId, id, args)) throw new UserFacingError('That is a dictation, and dictations have no project. Only recordings, notes and captures can be filed.');
       }
@@ -2262,13 +2278,14 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           if (renamed.length) return { id, kind: 'dictation', title };
         } else {
           const before = await captureNow(id);
+          if (before && !(await mayChange(db, userId, before))) throw new UserFacingError(VIEW_ONLY, 403);
           const renamed = await db
             .update(schema.captures)
             .set({ title, updatedAt: now })
-            .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+            .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, before?.userId ?? userId), isNull(schema.captures.deletedAt)))
             .returning({ kind: schema.captures.kind });
           if (!renamed[0]) continue;
-          if (before) await noteFiled(db, userId, authorOf(args, token), before, { title });
+          if (before) await noteFiled(db, authorOf(args, token), before, { title });
           return { id, kind: renamed[0].kind, title };
         }
       }
@@ -2323,17 +2340,18 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       // the page, so a search for notes or screenshots never calls a model or counts against the quota.
       const result = await searchItems(db, {
         ...searchScope(userId, filter, args),
+        sharedNotes: true,
         query,
         limit: clampLimit(args.limit),
         timeZone: timeZone || undefined,
         semantic: (text, topK) => semanticMatchesOrNote(env, userId, text, Math.min(topK, VECTOR_TOP_K_MAX)),
       });
-      return itemList(result, filter.projects, token.id);
+      return itemList(result, filter.projects, token.id, await matesIn(db, userId, result));
     }
     case 'recent': {
       const filter = await itemFilter(db, userId, args);
-      const result = await searchItems(db, { ...searchScope(userId, filter, args), query: '', limit: clampLimit(args.limit) });
-      return itemList(result, filter.projects, token.id);
+      const result = await searchItems(db, { ...searchScope(userId, filter, args), sharedNotes: true, query: '', limit: clampLimit(args.limit) });
+      return itemList(result, filter.projects, token.id, await matesIn(db, userId, result));
     }
     case 'get': {
       const id = stringArg(args.id);
@@ -2583,6 +2601,8 @@ interface ItemListing {
   url: string | null;
   capture_mode?: string;
   saved_by?: string;
+  /** Whose note it is, when a teammate shares it in a project. */
+  teammate?: string;
   saved_by_this_connection?: boolean;
   app_name?: string | null;
   window_title?: string | null;
@@ -2715,11 +2735,14 @@ function hitItem(hit: SearchHit, projects: Project[], scored: boolean, connectio
   };
 }
 
+/** Whose notes, other than the user's, are among some results. */
+const matesIn = (db: Db, userId: string, result: SearchResult) => teammateNames(db, userId, result.hits.filter((hit) => hit.source === 'capture').map((hit) => hit.ownerId));
+
 /** What search and recent return. */
-function itemList(result: SearchResult, projects: Project[], connectionId?: string) {
+function itemList(result: SearchResult, projects: Project[], connectionId?: string, mates = new Map<string, string>()) {
   const scored = result.mode === 'search';
   return {
-    items: result.hits.map((hit) => hitItem(hit, projects, scored, connectionId)),
+    items: result.hits.map((hit) => ({ ...hitItem(hit, projects, scored, connectionId), ...(mates.has(hit.ownerId) ? { teammate: mates.get(hit.ownerId) } : {}) })),
     ...(Object.keys(result.understood).length ? { understood: result.understood } : {}),
     total: result.total,
     ...(result.byDay ? { by_day: result.byDay } : {}),
@@ -2942,7 +2965,7 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     await db
       .select()
       .from(schema.captures)
-      .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, userId), isNull(schema.captures.deletedAt)))
+      .where(and(eq(schema.captures.id, id), readableCaptures(userId)))
       .limit(1)
   )[0];
   if (!c) return null;
@@ -2962,7 +2985,7 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     ATTACHABLE_IMAGE_TYPES.includes(c.contentType);
   const image = attach ? await env.AUDIO_BUCKET.get(c.r2Key) : null;
   const isNote = c.kind === 'note' && c.captureMode === 'note';
-  const kept = isNote && firstPage ? await Promise.all([filesOf(db, c.id), linksOf(db, userId, { ...c, transcript: text })]) : null;
+  const kept = isNote && firstPage ? await Promise.all([filesOf(db, userId, c.id), linksOf(db, userId, { ...c, transcript: text }), readersOf(db, userId, c), mayChange(db, userId, c), teammateNames(db, userId, [c.userId])]) : null;
   const { excerpt: _excerpt, ...listing } = captureItem(c, [], null);
   const body = textPage(text, args);
   const value = {
@@ -2972,7 +2995,7 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     updated_at: iso(c.updatedAt),
     ...(c.kind === 'note' && c.source === 'web' && c.appName ? { saved_by_this_connection: c.savedByConnectionId === args[CONNECTION] } : {}),
     // Whether update_note accepts it, and what is kept with it and around it.
-    ...(isNote && kept ? { can_update: agentKept(c), files: kept[0], ...kept[1] } : {}),
+    ...(isNote && kept ? { can_update: agentKept(c) && kept[3], files: kept[0], ...kept[1], ...kept[2], ...(kept[4].has(c.userId) ? { teammate: kept[4].get(c.userId) } : {}) } : {}),
     capture_mode: c.captureMode,
     source: c.source,
     content_type: c.contentType,
