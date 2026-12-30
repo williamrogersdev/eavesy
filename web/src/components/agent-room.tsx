@@ -1,5 +1,5 @@
 import { Link as RouterLink } from '@tanstack/react-router';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, appButton, appInput } from '@/components/ui/app-page';
@@ -28,14 +28,19 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
   const [answering, setAnswering] = useState<RoomMessage | null>(null);
   const [error, setError] = useState('');
 
+  const latest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latest.current;
     try {
       const response = await fetch(URL, { cache: 'no-store' });
       if (!response.ok) throw new Error('failed');
-      setRoom(await response.json<Room>());
+      const next = await response.json<Room>();
+      // An answer from before a message was sent or deleted would undo it on screen.
+      if (latest.current !== request) return;
+      setRoom(next);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (latest.current === request) setFailed(true);
     }
   }, []);
   useEffect(() => {
@@ -54,6 +59,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
   if (!room) return failed ? <AppAlert>Could not load your agents. Trying again.</AppAlert> : null;
   const messages = all ? room.messages : room.messages.slice(0, FEW);
   async function remove(id: number) {
+    if (!confirm('Delete this message? An agent that has not read it never will.')) return;
     setError((await post({ action: 'delete', id }))?.error ?? '');
     await refresh();
   }

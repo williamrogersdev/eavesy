@@ -326,6 +326,7 @@ test('a person sees who is at work and can write to them', async ({ page }) => {
   await expect(message).toContainText('(you) to everyone');
   await expect(message).toContainText('Not read yet');
   await expect(page.getByLabel('Message your agents')).toHaveValue('');
+  page.once('dialog', (dialog) => void dialog.accept());
   await message.getByRole('button', { name: 'Delete' }).click();
   await expect(message).toHaveCount(0);
 });

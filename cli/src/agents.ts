@@ -71,7 +71,7 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
       io.out(`You are "${seen.you}"${seen.account ? ` on ${seen.account}` : ''}${seen.project ? `, in ${seen.project}` : ''}.\n\n`);
       io.out(seen.messages.length ? `Messages:\n${inbox(seen.messages)}${seen.more_messages ? 'More are waiting: check in again.\n' : ''}` : 'No new messages.\n');
       if (seen.agents) {
-        io.out(`\nAgents:\n${seen.agents.map((one) => `  ${one.agent}  ${one.active ? 'at work' : `last seen ${time(one.last_seen)}`}  ${[one.doing, one.project ?? one.workspace].filter(Boolean).join(' · ')}\n`).join('') || '  None but you has checked in today.\n'}`);
+        io.out(`\nAgents:\n${seen.agents.map((one) => `  ${one.agent}  ${one.active ? 'at work' : `last seen ${time(one.last_seen)}`}  ${[one.doing, one.project ?? one.workspace].filter(Boolean).join(' · ')}\n`).join('') || '  No other agent has checked in today.\n'}`);
       }
       if (seen.connected_not_checked_in?.length) io.out(`Connected, but not checked in: ${seen.connected_not_checked_in.map((one) => one.connection).join(', ')}\n`);
       if (seen.tasks?.length) io.out(`\nTasks:\n${seen.tasks.map((task) => `  ${task.id}  ${task.title} (${task.holder ?? task.status})\n`).join('')}`);
@@ -89,8 +89,11 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
         request_id: newRequestId(io),
         ...(flag(flags, 'to') ? { to: flag(flags, 'to') } : {}),
         ...(replyTo === undefined ? {} : { reply_to: replyTo }),
+      }).catch((error: unknown) => {
+        // Checking in marked these read, so they are shown even when the message did not go out.
+        if (seen.messages.length) io.err(`Messages for you:\n${inbox(seen.messages)}\n`);
+        throw error;
       });
-      // Checking in marked these read, so they are shown here or nowhere.
       if (json) io.out(`${JSON.stringify({ ...sent, messages: seen.messages }, null, 2)}\n`);
       else {
         if (sent.reaches.length) io.out(`Sent to ${sent.reaches.map((one) => `${one.agent}${one.active ? '' : ' (not active now)'}`).join(', ')}.\n`);

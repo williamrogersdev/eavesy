@@ -15,7 +15,7 @@ async function cli(argv: string[], answers: Record<string, unknown>, key = 'nt_g
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname.replace('/v1', '');
       calls.push({ path, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
-      return Response.json(answers[path]);
+      return path in answers ? Response.json(answers[path]) : Response.json({ error: { message: 'too many messages' } }, { status: 429 });
     }) as typeof fetch,
   });
   return { code, out, err, calls };
@@ -40,6 +40,12 @@ test('send goes out under the full name, shows what was waiting, and says when n
   expect(calls[1]).toEqual({ path: '/agents/messages', body: { agent: me.you, text: 'Done here', request_id: 'request-1', to: 'Mac mini', reply_to: 4 } });
   expect(err).toContain('NOT DELIVERED YET');
   expect(out).toContain('Lock first.');
+});
+
+test('a failed send still shows the messages checking in took', async () => {
+  const { code, err } = await cli(['agents', 'send', 'Hi'], { '/agents/check-in': me });
+  expect(code).toBe(1);
+  expect(err).toContain('Lock first.');
 });
 
 test('needs a key, and a real command', async () => {

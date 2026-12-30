@@ -94,7 +94,7 @@ describe('agents on two computers', () => {
     expect(sent.reaches.map((one) => one.agent)).toEqual([laptop.you]);
 
     // Told in the middle of other work, and still unread until it checks in.
-    expect(await codex.told('list_shared_tasks')).toContain(`1 unread message for "${laptop.you}" from ${mini.you}`);
+    expect(await codex.told('list_shared_tasks')).toContain(`1 unread message for "${laptop.you}" from "${mini.you}"`);
     const got = await codex.checkIn(laptop.you);
     expect(got.messages).toMatchObject([{ id: sent.id, from: mini.you, text: 'The lock is the cause. Can you test two writers?' }]);
     expect((await codex.checkIn(laptop.you)).messages).toEqual([]);
@@ -139,7 +139,7 @@ describe('agents on two computers', () => {
 
   it('are told when a session starts that others are at work', async () => {
     await claude.checkIn('Claude Code', { computer: 'Mac mini', doing: 'Fixing sync' });
-    expect(await codex.told('resume_work')).toContain('Claude Code · Mac mini (Fixing sync)');
+    expect(await codex.told('resume_work')).toContain('"Claude Code · Mac mini"');
     expect(await codex.told('list_projects')).toBeUndefined();
   });
 });
@@ -168,6 +168,20 @@ describe('messages', () => {
     const first = await codex.checkIn('Codex');
     const second = await codex.checkIn('Codex');
     expect([...first.messages, ...second.messages].map((one) => one.text)).toEqual(Array.from({ length: 25 }, (_, i) => `m${i}`));
+  });
+
+  it('are found past hundreds between other agents, also while waiting', async () => {
+    const connection = { id: 'c1', name: 'Codex' };
+    await testEnv.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 450) INSERT INTO agent_mail (user_id, sender, recipient, text, created_at) SELECT ?, 'A', 'Gemini', 'x', ? FROM n`).bind(USER, Date.now()).run();
+    let clock = Date.now();
+    const waited = await checkIn(db, USER, connection, { agent: 'Codex', waitSec: 50 }, {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        await sendMessage(db, USER, { person: 'Will' }, { text: 'Yours.', to: 'Codex' }, clock);
+      },
+    });
+    expect(waited.messages.map((one) => one.text)).toEqual(['Yours.']);
   });
 
   it('end a wait as soon as one comes', async () => {
@@ -223,6 +237,6 @@ describe('messages', () => {
 
   it('put the way agents reach each other first in the instructions', async () => {
     const { instructions } = await claude.rpc('initialize');
-    expect(instructions.indexOf('check_in')).toBeLessThan(200);
+    expect(instructions.slice(0, 200)).toContain('check_in');
   });
 });

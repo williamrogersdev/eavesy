@@ -120,7 +120,7 @@ export function client(io: NoteIo, purpose = 'Saving a note', lookup?: string) {
             ? ' The key needs write access.'
             : // A write sent again after a dropped connection: the first one may have landed.
               response.status === 409 && tries > 1 && /has not reported yet|never reported whether it wrote/.test(message)
-              ? ` The first attempt may already have landed: check with ${method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`'} before running this again, as running it again sends it as a new change.`
+              ? ` The first attempt may already have landed: check with ${lookup ?? (method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`')} before running this again, as running it again sends it as a new change.`
               : '';
       throw new NoteError(`${message}${hint}`);
     }

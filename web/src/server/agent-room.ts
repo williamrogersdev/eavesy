@@ -156,11 +156,16 @@ export type RoomMessage = Awaited<ReturnType<typeof shownMail>>[number];
 
 /** What an agent has not been given yet, oldest first, and how far that takes it. */
 async function unread(db: Db, userId: string, agent: Presence, now: number) {
-  const found = await db.select().from(m).where(and(eq(m.userId, userId), gt(m.id, agent.readId), gt(m.createdAt, now - KEPT_MS))).orderBy(asc(m.id)).limit(SCAN_MAX);
-  const mine = found.filter((mail) => reaches(mail, agent));
-  const shown = mine.slice(0, PAGE);
-  const cut = mine.length > PAGE;
-  return { rows: shown, upTo: cut ? shown[shown.length - 1].id : (found.at(-1)?.id ?? agent.readId), more: cut || found.length === SCAN_MAX };
+  const mine: Mail[] = [];
+  let upTo = agent.readId;
+  // On past any number of messages between other agents, until there is a page for this one or no more.
+  for (;;) {
+    const found = await db.select().from(m).where(and(eq(m.userId, userId), gt(m.id, upTo), gt(m.createdAt, now - KEPT_MS))).orderBy(asc(m.id)).limit(SCAN_MAX);
+    mine.push(...found.filter((mail) => reaches(mail, agent)));
+    if (mine.length > PAGE) return { rows: mine.slice(0, PAGE), upTo: mine[PAGE - 1].id, more: true };
+    upTo = found.at(-1)?.id ?? upTo;
+    if (found.length < SCAN_MAX) return { rows: mine, upTo, more: false };
+  }
 }
 
 function shownAgent(agent: Presence, projects: Map<string, string>, now: number) {
@@ -212,7 +217,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
   let fresh = await unread(db, userId, me, clock());
   while (!fresh.rows.length && clock() < deadline) {
     await sleep(Math.min(WAIT_POLL_MS, deadline - clock()));
-    fresh = await unread(db, userId, me, clock());
+    fresh = await unread(db, userId, { ...me, readId: fresh.upTo }, clock());
   }
 
   const now = clock();
@@ -364,7 +369,7 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
 
 /**
  * A line to add to another tool's answer, or null: how an agent in the middle of its work hears that
- * something is waiting. It carries names and counts only and marks nothing read, since a connection can
+ * something is waiting. It carries names (cleaned and cut to a line where they are written) and counts only and marks nothing read, since a connection can
  * have several agents and Eavesy can't tell which of them made this call. `starting` is for the calls a
  * session opens with, which also say who else is about.
  */
@@ -377,13 +382,13 @@ export async function notice(db: Db, userId: string, connectionId: string, start
   const lines = own.flatMap((agent) => {
     const waiting = mail.filter((one) => one.id > agent.readId && reaches(one, agent));
     if (!waiting.length) return [];
-    const senders = [...new Set(waiting.map((one) => one.sender))].slice(0, 3).join(', ');
+    const senders = [...new Set(waiting.map((one) => one.sender))].slice(0, 3).map((name) => `"${name}"`).join(', ');
     return [`${waiting.length} unread message${waiting.length === 1 ? '' : 's'} for "${agent.agent}" from ${senders}. If that is you, call check_in with that name now.`];
   });
   if (starting) {
     const active = everyone.filter((agent) => agent.seenAt > now - ACTIVE_MS);
     const unseen = mail.filter((one) => !everyone.some((agent) => agent.readId >= one.id && reaches(one, agent))).length;
-    if (active.length) lines.push(`Agents at work for this user: ${active.slice(0, 5).map((agent) => `${agent.agent}${agent.doing ? ` (${agent.doing})` : ''}`).join('; ')}.`);
+    if (active.length) lines.push(`Agents at work for this user: ${active.slice(0, 5).map((agent) => `"${agent.agent}"`).join(', ')}.`);
     if (unseen) lines.push(`${unseen} message${unseen === 1 ? '' : 's'} between agents not read by anyone yet.`);
     if (active.length || unseen) lines.push('If you have not yet, call check_in with your name and what you are doing.');
   }

@@ -515,7 +515,7 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
     };
     try {
       const result = await callTool(env, userId, name, args, token);
-      await record(true);
+      const recorded = record(true);
       const value = result instanceof ToolOutput ? result.value :
         name === 'agent_context' && isRecord(result) ? {...result, check_in:checkIn} : result;
       const told = recall && scopes.includes('write') && !scopes.includes('workspace') && name !== 'check_in' && name !== 'sign_out'
@@ -525,6 +525,7 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
             return null;
           })
         : null;
+      await recorded;
       return jsonRpc(body.id, {
         // Compact: indenting a long transcript's JSON costs the model tokens and tells it nothing.
         content: [{ type: 'text', text: JSON.stringify(value) }, ...(result instanceof ToolOutput ? result.attachments : []), ...(told ? [{ type: 'text', text: told }] : [])],
