@@ -326,6 +326,8 @@ describe('MCP account tools', () => {
     const minted = await mint(['write']);
     const info = await callJson(minted.token, 'get_account_info');
     expect(info).toEqual({
+      computers: [],
+      connect_a_computer: expect.stringContaining('connect.sh | sh'),
       email: 'ada@example.com',
       name: 'Ada',
       team: null,

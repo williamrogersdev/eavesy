@@ -7,7 +7,16 @@ never upload. The search, get, recent and `mcp` commands only read: nothing is s
 and no credentials are used. The `note`, `vault` and `agents` commands are separate and opt-in: they
 talk to the Eavesy API with a key you supply.
 
-It isn't published to npm or bundled in the Mac app yet. Run it from a checkout:
+[Connecting a computer](https://eavesy.com/docs/connect-computer) installs it, with a key of its own:
+
+```bash
+curl -fsSL https://eavesy.com/connect.sh | sh
+eavesy status                       # is this computer connected, and are your others
+eavesy connect                      # again, to add an agent or repair one
+eavesy connect --remove             # undo it
+```
+
+It isn't published to npm or bundled in the Mac app. To run it from a checkout:
 
 ```bash
 cd cli && bun install && bun run build      # dist/eavesy.js, Node 18+
@@ -21,8 +30,8 @@ node dist/eavesy.js get <id>                # id, 8+ char id prefix, or folder n
 The Mac app only indexes what it wrote itself, so a note written into the
 Recordings folder from outside would never be seen or synced. `eavesy note`
 therefore saves through the [REST API](https://eavesy.com/docs/api-and-webhooks),
-with an API key that has write access (Settings → AI apps and API keys in the
-web app) in `EAVESY_API_KEY`. The key is sent only to `eavesy.com` (or to
+with the key `eavesy connect` saved, or one with write access (Settings → AI
+apps and API keys in the web app) in `EAVESY_API_KEY`, which wins. The key is sent only to `eavesy.com` (or to
 `localhost` when `EAVESY_API_URL` points there).
 
 ```bash

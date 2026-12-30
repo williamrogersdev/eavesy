@@ -36,6 +36,7 @@ export function hourlySweeps(env: ProcessingEnv, now: number): CronStep[] {
   return [
     ['queue expired anonymous meetings', () => queueExpiredMeetings(env, now)],
     ['delete expired pairing codes', () => env.DB.prepare('DELETE FROM device_pairing_codes WHERE expires_at < ?').bind(now).run()],
+    ['delete expired computer links', () => env.DB.prepare('DELETE FROM computer_links WHERE expires_at < ?').bind(now).run()],
     ['finish abandoned recordings', () => finishAbandonedRecordings(env, now)],
     ['retry delayed browser recordings', () => retryDelayedRecordings(env, now)],
     ['fail recordings that never uploaded', () => failRecordingsWithoutAudio(env, now)],

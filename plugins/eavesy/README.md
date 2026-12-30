@@ -9,6 +9,9 @@ Works in Claude Code and in the Claude desktop app.
 
 ## Install
 
+To connect Claude Code and every other agent on a computer at once, plugin included,
+[connect the computer](https://eavesy.com/docs/connect-computer). Or install the plugin by itself:
+
 ```text
 /plugin marketplace add williamrogersdev/eavesy
 /plugin install eavesy@eavesy

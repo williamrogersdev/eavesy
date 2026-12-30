@@ -1,5 +1,7 @@
 # Let agents use Eavesy automatically
 
+On Mac or Linux, `curl -fsSL https://eavesy.com/connect.sh | sh` connects every agent it finds with one approval. See [Connecting a computer](connect-computer.md). The rest of this page is about the Mac app's own setup and the choices per assistant.
+
 In the Mac app go to **Settings → AI and agents → Connections**. Quit the clients, then choose **Set up all**, or **Set up** beside one client. This also turns on Workspace access. Reopen the clients and authorize the Eavesy library in each one. If you want a client to save decisions, pick **Read, and take notes as it works** when it signs in.
 
 For ChatGPT or another hosted assistant, connect the remote MCP server at https://mcp.eavesy.com through the client's supported connector flow. If it needs a standing preference, open [Integrations](https://eavesy.com/app/integrations) and copy the custom instructions under Shared agent memory. A hosted connection alone cannot launch a local Mac tool. Tool choice, availability and extra confirmations depend on the client.
