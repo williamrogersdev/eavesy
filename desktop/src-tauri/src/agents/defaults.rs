@@ -11,7 +11,7 @@ use tauri::WebviewWindow;
 
 const RULES: &str = include_str!("defaults.md");
 /// What earlier versions installed, so those can still be updated or removed.
-const EARLIER_RULES: [&str; 4] = [include_str!("defaults-1.md"), include_str!("defaults-2.md"), include_str!("defaults-3.md"), include_str!("defaults-4.md")];
+const EARLIER_RULES: [&str; 3] = [include_str!("defaults-1.md"), include_str!("defaults-2.md"), include_str!("defaults-3.md")];
 const URL: &str = "https://mcp.eavesy.com";
 const LOCAL: &str = "eavesy-background";
 const CLOUD: &str = "eavesy-library";

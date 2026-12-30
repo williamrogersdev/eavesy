@@ -25,7 +25,7 @@ export function KeepNotes({ once }: { once?: boolean }) {
     const response = await fetch('/api/mcp-tokens', { cache: 'no-store' }).catch(() => null);
     if (!response?.ok) return;
     const before = once ? answered() : new Set<string>();
-    const asking = parseMcpTokens(await response.json()).filter((one) => !one.workspaceOnly && one.mode === 'recall' && (one.expiresAt === null || one.expiresAt > Date.now()) && !before.has(one.id));
+    const asking = parseMcpTokens(await response.json().catch(() => null)).filter((one) => !one.workspaceOnly && one.mode === 'recall' && (one.expiresAt === null || one.expiresAt > Date.now()) && !before.has(one.id));
     setWaiting(asking.filter((one) => one.canWrite));
     setReaders(asking.filter((one) => !one.canWrite));
   }, [once]);
