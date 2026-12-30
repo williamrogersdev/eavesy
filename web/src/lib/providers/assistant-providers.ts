@@ -196,6 +196,7 @@ function toChatMessages(
     }
     // Gemini signs only the first of several calls made together.
     if (provider === 'gemini' && index >= turnStart && toolCalls.length && !toolCalls.some((call) => call.extra_content)) {
+      console.warn(JSON.stringify({ message: 'gemini thought signature missing' }));
       toolCalls[0].extra_content = LOST_SIGNATURE;
     }
     out.push({

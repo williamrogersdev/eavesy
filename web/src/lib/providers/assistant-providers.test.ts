@@ -342,6 +342,14 @@ describe('Gemini thought signatures', () => {
     expect(calls?.[1]).not.toHaveProperty('extra_content');
   });
 
+  test('a reply cut off in a tool call is cut off, and its state is not kept', async () => {
+    const store = memoryStore();
+    const provider = fakeProvider([{ choices: [{ ...reply.choices[0], finish_reason: 'length' }] }]);
+    const client = createOpenAiCompatAssistantClient({ provider: 'gemini', apiKey: 'k', replyStates: store, fetchImpl: provider.fetchImpl });
+    expect((await client.messages.create({ model: 'gemini-helium', max_tokens: 100, messages: ASK })).stop_reason).toBe('max_tokens');
+    expect(store.kept.size).toBe(0);
+  });
+
   test('a lost one is replaced in the current turn only', async () => {
     const provider = fakeProvider([reply, done, done]);
     const client = createOpenAiCompatAssistantClient({ provider: 'gemini', apiKey: 'k', fetchImpl: provider.fetchImpl });
@@ -391,6 +399,7 @@ describe('createOpenAiAssistantClient', () => {
     expect(provider.bodies[0]).toEqual({
       model: 'gpt-6.2-sol',
       store: false,
+      include: ['reasoning.encrypted_content'],
       instructions: 'You are Eavesy.',
       input: [{ role: 'user', content: 'what did I miss?' }],
       max_output_tokens: 4000,
@@ -456,6 +465,39 @@ describe('createOpenAiAssistantClient', () => {
       { type: 'function_call', call_id: 'c1', name: 'see', arguments: '{}' },
       { type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_text', text: 'Screen' }, picture] },
     ]);
+  });
+
+  test('says why a reply failed or was stopped, without the key', async () => {
+    const provider = fakeProvider([
+      { status: 'failed', error: { message: 'Bad request for sk-test' }, output: [] },
+      { ...calling, status: 'incomplete', incomplete_details: { reason: 'content_filter' } },
+    ]);
+    const client = make(provider);
+    const ask = () => client.messages.create({ model: 'gpt-6.2-sol', max_tokens: 100, messages: ASK });
+    await expect(ask()).rejects.toThrow('openai reply failed: Bad request for [redacted]');
+    await expect(ask()).rejects.toThrow('openai reply stopped early: content_filter');
+  });
+
+  test('goes through the gateway, with its token, when one is set up', async () => {
+    let seen: { url: string; headers: Headers } | undefined;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      seen = { url: String(url), headers: new Headers(init?.headers) };
+      return Response.json(done);
+    }) as typeof fetch;
+    try {
+      const runtime = resolveAssistantRuntime(
+        { byoOpenAiKey: 'sk-oai', assistantModel: 'openai:gpt-6.2-sol' },
+        undefined,
+        { CF_AI_GATEWAY_BASE_URL: 'https://gateway.ai.cloudflare.com/v1/acct/eavesy', CF_AIG_TOKEN: 'cf-secret' },
+      );
+      await runtime.client.messages.create({ model: runtime.model, max_tokens: 100, messages: ASK });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    expect(seen?.url).toBe('https://gateway.ai.cloudflare.com/v1/acct/eavesy/openai/responses');
+    expect(seen?.headers.get('authorization')).toBe('Bearer sk-oai');
+    expect(seen?.headers.get('cf-aig-authorization')).toBe('Bearer cf-secret');
   });
 
   test('a reply cut off in a tool call is cut off, not a call to run', async () => {

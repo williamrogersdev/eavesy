@@ -30,8 +30,8 @@ export function isModelChoice(value: unknown): value is ModelChoice {
 }
 
 /**
- * Models once offered, and what took their place: the same tier, at about the
- * same price. Stored choices and Mac builds from before a change still name them.
+ * Models once offered, and the nearest current one from the same provider.
+ * Stored choices and Mac builds from before a change still name them.
  */
 const REPLACED_MODELS: Readonly<Record<string, string>> = {
   'claude-sonnet-5-5': 'claude-sonnet-5-6',

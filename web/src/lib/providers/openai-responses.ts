@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { isRecord } from '@/lib/json';
 import type { AssistantClient } from '@/server/assistant';
-import { parseToolArgs, providerError, systemText } from './provider-wire';
+import { parseToolArgs, providerError, safeDetail, systemText } from './provider-wire';
 import { loadReplyStates, saveReplyState, type ReplyStateStore } from './reply-state';
 
 type InputItem = Record<string, unknown>;
@@ -81,6 +81,7 @@ export function createOpenAiAssistantClient(opts: {
             model: params.model,
             // OpenAI keeps no copy of the conversation; reasoning comes back encrypted instead.
             store: false,
+            include: ['reasoning.encrypted_content'],
             ...(instructions ? { instructions } : {}),
             input: params.messages.flatMap((message, index) => message.role === 'assistant'
               ? assistantItems(message.content, states.get(index))
@@ -95,7 +96,14 @@ export function createOpenAiAssistantClient(opts: {
 
         const json: unknown = await res.json();
         const reply = isRecord(json) ? json : {};
-        if (reply.status === 'failed') throw new Error('openai reply failed');
+        if (reply.status === 'failed') {
+          const message = isRecord(reply.error) && typeof reply.error.message === 'string' ? reply.error.message : '';
+          throw new Error(`openai reply failed${safeDetail(message, opts.apiKey)}`);
+        }
+        const cut = reply.status === 'incomplete';
+        const reason = isRecord(reply.incomplete_details) ? reply.incomplete_details.reason : undefined;
+        // Stopped for something other than length, such as OpenAI's content filter: half of it is no answer.
+        if (cut && typeof reason === 'string' && reason !== 'max_output_tokens') throw new Error(`openai reply stopped early${safeDetail(reason, opts.apiKey)}`);
         const output = Array.isArray(reply.output) ? reply.output.filter(isRecord) : [];
         const content: Anthropic.ContentBlock[] = [];
         for (const item of output) {
@@ -108,7 +116,6 @@ export function createOpenAiAssistantClient(opts: {
             content.push({ type: 'tool_use', id: item.call_id, name: item.name, input: parseToolArgs(item.arguments) } as unknown as Anthropic.ContentBlock);
           }
         }
-        const cut = reply.status === 'incomplete';
         const called = content.some((block) => block.type === 'tool_use');
         if (called && !cut) {
           await saveReplyState(opts.replyStates, params.model, content, output);

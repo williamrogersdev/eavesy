@@ -33,10 +33,15 @@ export async function providerError(provider: string, res: Response, apiKey: str
   } catch {
     // Fall back to trimmed raw text when error body is not JSON.
   }
-  if (apiKey) detail = detail.split(apiKey).join('[redacted]');
-  detail = detail
+  return new Error(`${provider} chat failed (${res.status})${safeDetail(detail, apiKey)}`);
+}
+
+/** A provider's own words on what went wrong, short and without any key, ready to follow a message. */
+export function safeDetail(text: string, apiKey: string): string {
+  const detail = (apiKey ? text.split(apiKey).join('[redacted]') : text)
     .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g, '[redacted]')
     .replace(/\s+/g, ' ')
+    .trim()
     .slice(0, 200);
-  return new Error(`${provider} chat failed (${res.status})${detail ? `: ${detail}` : ''}`);
+  return detail ? `: ${detail}` : '';
 }
