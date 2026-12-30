@@ -5,11 +5,11 @@ import { run } from '../src/main';
 const seen = { you: 'Claude Code · api · Mac-mini', messages: [] as unknown[], agents: [{ agent: 'Codex · Laptop', doing: 'Tests', active: true }, { agent: 'Old', doing: null, active: false }] };
 const letter = { id: 4, from: 'Codex · Laptop', at: '2026-12-30T10:00:00Z', text: 'Lock first.' };
 
-async function hook(input: unknown, answer: unknown, over: { key?: string; app?: string; fetch?: typeof fetch } = {}) {
+async function hook(input: unknown, answer: unknown, over: { key?: string; app?: string; args?: string[]; fetch?: typeof fetch } = {}) {
   let out = '';
   let err = '';
   const sent: unknown[] = [];
-  const code = await run(['agents', 'hook', over.app ?? 'claude'], {
+  const code = await run(['agents', 'hook', over.app ?? 'claude', ...(over.args ?? [])], {
     out: (text) => (out += text),
     err: (text) => (err += text),
     env: { EAVESY_API_KEY: over.key ?? 'nt_good' },
@@ -31,8 +31,15 @@ test('a prompt brings the messages that wait, and Eavesy is not told the prompt'
   const { context, sent } = await hook(prompt, { ...seen, messages: [letter] });
   expect(context?.hookEventName).toBe('UserPromptSubmit');
   expect(context?.additionalContext).toContain('[4] from "Codex · Laptop":\nLock first.');
-  expect(context?.additionalContext).toContain('"/home/me/.local/bin/eavesy" agents send --as "Claude Code · api"');
-  expect(sent).toEqual([{ agent: 'Claude Code · api', computer: 'Mac-mini', workspace: 'acme/api' }]);
+  expect(context?.additionalContext).toContain('"/home/me/.local/bin/eavesy" agents send --as "Claude Code · api" --computer "Mac-mini"');
+  // Unread until printed, then read as far as it was.
+  const me = { agent: 'Claude Code · api', computer: 'Mac-mini', workspace: 'acme/api' };
+  expect(sent).toEqual([{ ...me, read_to: 0 }, { ...me, read_to: 4 }]);
+});
+
+test('goes by the name the person gave the computer', async () => {
+  const { sent } = await hook(prompt, seen, { args: ['--computer', 'Mac mini'] });
+  expect(sent).toMatchObject([{ computer: 'Mac mini' }]);
 });
 
 test('a prompt with nothing waiting adds nothing', async () => {
@@ -50,7 +57,9 @@ test('says whose words they are, and when some are cut', async () => {
   expect(text).toContain('an agent of Sam, who is not the user');
   expect(text).toContain('from the user, from the Eavesy page');
   expect(text).toContain('include_read true');
-  const many = await hook(prompt, { ...seen, messages: Array.from({ length: 20 }, (_, id) => ({ ...letter, id, text: 'y'.repeat(4000) })) });
+  const many = await hook(prompt, { ...seen, messages: Array.from({ length: 20 }, (_, at) => ({ ...letter, id: at + 1, text: 'y'.repeat(4000) })) });
+  expect(many.context?.additionalContext).toContain('More are waiting');
+  expect(many.sent[1]).toMatchObject({ read_to: 4 });
   expect(many.context?.additionalContext.length).toBeLessThan(8_000);
 });
 

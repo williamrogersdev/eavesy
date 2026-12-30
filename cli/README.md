@@ -57,8 +57,10 @@ Messages that `check-in` or `send` prints count as read.
 `eavesy agents hook claude` and `eavesy agents hook codex` are for those apps to
 run as a hook on `SessionStart` and `UserPromptSubmit`. The hook checks the agent
 in and adds the messages waiting for it to what it reads, before Eavesy's own
-tools have loaded. It waits at most 2 seconds before a prompt (4 when a session
-starts), and prints nothing when there is no key, no answer or no message.
+tools have loaded. Give it `--computer` with the name you call the computer by,
+the same as the app's own connection uses. It waits at most 2 seconds before a prompt (4 when a session
+starts), and prints nothing when there is no key, no answer or no message. A
+message counts as read only once it was printed.
 It sends the folder's name and its `owner/repo`, never the prompt.
 
 ## MCP
