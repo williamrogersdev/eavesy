@@ -22,6 +22,10 @@ export interface NoteIo {
   requestId?: () => string;
   /** This computer's name. */
   hostname?: string;
+  /** The address of the git repository a folder is in, if it is in one. */
+  gitRemote?: (cwd: string | undefined) => Promise<string | undefined>;
+  /** How this command was started, for an agent to run it again. */
+  self?: string;
 }
 
 /** How many times a write is sent when the connection drops, always with the same request_id. */

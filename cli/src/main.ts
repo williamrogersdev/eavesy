@@ -1,7 +1,7 @@
 import { serveStdio, summarize } from './mcp';
 import { getCapture, isKind, KINDS, RECORDING_TYPES, recent, resolveRoot, search, type Capture, type Kind } from './store';
 import { runAgents } from './agents';
-import { NoteError, runNote } from './notes';
+import { NoteError, type NoteIo, runNote } from './notes';
 import { runVault } from './vault';
 import { VERSION } from './version';
 
@@ -31,6 +31,7 @@ The vault your agents share: each project's notes, files and log (also EAVESY_AP
 Your other agents, on any computer signed in to the same account (also EAVESY_API_KEY):
   eavesy agents check-in          Who is working on what, and messages for you
   eavesy agents send [text…]      Message them; with no text, reads what is piped in
+  eavesy agents hook claude|codex Run by those apps before each prompt: gives the agent its messages
 
 Options:
   --root <dir>     Recordings folder (default: the app's setting, then ~/Eavesy/Recordings)
@@ -68,6 +69,9 @@ export interface Io {
   fetch?: typeof fetch;
   readStdin?: () => Promise<string | undefined>;
   cwd?: string;
+  gitRemote?: NoteIo['gitRemote'];
+  /** How this command was started, for an agent to run it again. */
+  self?: string;
   sleep?: (ms: number) => Promise<void>;
   requestId?: () => string;
   hostname?: string;
