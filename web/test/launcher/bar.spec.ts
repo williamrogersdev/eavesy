@@ -41,4 +41,8 @@ test('Do it is on the resting pill and the open bar, apart from dictation', asyn
   await expect(page.getByRole('button', { name: 'Talk to dictate' })).toBeVisible();
   await doIt(page).click();
   await expect.poll(async () => (await calls(page)).filter((name) => name === 'assistant_talk').length).toBe(2);
+  // The mic, and only the mic, starts dictation.
+  expect(await calls(page)).not.toContain('start_capture');
+  await page.getByRole('button', { name: 'Talk to dictate' }).click();
+  await expect.poll(() => calls(page)).toContain('start_capture');
 });
