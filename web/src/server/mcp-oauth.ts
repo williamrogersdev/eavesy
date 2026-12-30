@@ -523,7 +523,8 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   // still change them. Matched by connection id only, never by name, so no other client gains any.
   // The same goes for the shared tasks it holds and what it logged on them, or an agent whose context
   // was reset could not pick its own work up after a reconnect.
-  // Those can belong to a teammate, in a project they share, so they go by connection alone.
+  // Those can belong to a teammate, in a project they share, so they go by connection alone:
+  // `replaced` holds only this user's own connections.
   // One batch, so a connection is never revoked with its work left behind.
   const replaced = db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier);
   const entry = schema.agentTaskEntries;
