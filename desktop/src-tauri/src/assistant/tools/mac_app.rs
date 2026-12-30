@@ -27,6 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// Longer than anyone says or types to ask for something: past this it's likely pasted.
 const ASKED_CHARS: usize = 600;
 
+const MOVED_ON: &str = "Not done: the window changed after your last step. Go by the newest view.";
+const HALTED: &str = "Not done: the step before it didn't go as planned. Go by the newest view.";
 const LOST: &str = "I couldn't confirm that. Look at the app again before doing anything else, and don't repeat it.";
 pub(in crate::assistant) const STOPPED: &str = "Stopped by the user.";
 
@@ -62,8 +64,51 @@ struct Held {
     doing: String,
     /// The view the model was last shown. A step names it, so it can't act on a newer one.
     revision: Option<String>,
-    /// The names of its controls, to say what a step does.
-    labels: Vec<String>,
+    /// Its controls, by number.
+    controls: Vec<Control>,
+    /// The controls as the model saw them when it chose what to do. One reply can hold several
+    /// steps, and all but the first are numbered from a window that has moved on since.
+    shown: Vec<Control>,
+    /// A step of this reply has gone, so the window may no longer be the one in `shown`.
+    moved: bool,
+    /// A step of this reply didn't do what was meant, so the ones after it don't run.
+    halted: bool,
+}
+
+/// What makes a control the same one after the window changed around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Control {
+    label: String,
+    kind: String,
+    role: String,
+}
+
+impl Control {
+    fn read(control: &Value) -> Self {
+        let text = |key: &str| control[key].as_str().unwrap_or_default().to_string();
+        Control { label: text("label"), kind: text("kind"), role: text("role") }
+    }
+}
+
+impl Held {
+    /// Counts as moved, since the model hasn't seen anything in it yet.
+    fn new(wanted: &str, job: &str, access: Access, goal: &str) -> Self {
+        Held { name: wanted.into(), wanted: wanted.into(), job: job.into(), access, phase: Phase::Asking, doing: goal.into(), revision: None, controls: Vec::new(), shown: Vec::new(), moved: true, halted: false }
+    }
+
+    /// Where the control the model meant is now. After an earlier step of the same reply, only
+    /// a control that's named and the only one like it, before and after, is surely the same.
+    fn aim(&self, index: usize) -> Result<usize, String> {
+        if !self.moved {
+            return Ok(index);
+        }
+        let meant = self.shown.get(index).filter(|control| !control.label.trim().is_empty());
+        let only = |all: &[Control]| {
+            let mut same = all.iter().enumerate().filter(|(_, one)| Some(*one) == meant).map(|(at, _)| at);
+            same.next().filter(|_| same.next().is_none())
+        };
+        only(&self.shown).and_then(|_| only(&self.controls)).ok_or_else(|| MOVED_ON.into())
+    }
 }
 
 /// What the bar and the conversation show.
@@ -84,6 +129,9 @@ pub struct Picture {
 /// What one call read, for the model only.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::assistant) struct Seen {
+    pub(in crate::assistant) job: String,
+    /// Which reply asked for it.
+    pub(in crate::assistant) reply: u64,
     pub(in crate::assistant) call: String,
     pub(in crate::assistant) text: String,
     pub(in crate::assistant) picture: Option<Picture>,
@@ -93,7 +141,9 @@ pub(in crate::assistant) struct Seen {
 pub(in crate::assistant) struct Apps {
     held: Vec<Held>,
     seen: VecDeque<Seen>,
-    fresh: Option<(String, Option<Picture>)>,
+    fresh: Option<(String, String, Option<Picture>)>,
+    /// Counts the model's replies.
+    reply: u64,
     /// Apps you've given it in this conversation. Going on with one needs only that
     /// your new words ask for it.
     given: Vec<String>,
@@ -120,6 +170,15 @@ impl Apps {
         self.seen.iter()
     }
 
+    /// The model chose its next steps from the views it has now.
+    pub(in crate::assistant) fn chosen(&mut self) {
+        self.reply += 1;
+        for app in &mut self.held {
+            app.shown = app.controls.clone();
+            (app.moved, app.halted) = (false, false);
+        }
+    }
+
     /// Ties what the last call read to it.
     pub(in crate::assistant) fn settle(&mut self, call: &str) {
         if let Some(line) = self.line.take() {
@@ -128,12 +187,15 @@ impl Apps {
                 self.lines.pop_front();
             }
         }
-        let Some((text, picture)) = self.fresh.take() else { return };
+        let Some((job, text, picture)) = self.fresh.take() else { return };
+        // Of several steps in one reply, only where they led matters.
+        let reply = self.reply;
+        self.seen.retain(|seen| seen.reply != reply || seen.job != job);
         // A picture shows one moment, and only the newest can be clicked in.
         for older in &mut self.seen {
             older.picture = None;
         }
-        self.seen.push_back(Seen { call: call.to_string(), text, picture });
+        self.seen.push_back(Seen { job, reply, call: call.to_string(), text, picture });
         while self.seen.len() > KEPT_VIEWS {
             self.seen.pop_front();
         }
@@ -258,7 +320,46 @@ pub(super) fn build(app: &AppHandle, name: &'static str, input: &Value, requeste
         return Ok(Box::new(UseApp { app: app.clone(), wanted, goal: goal.into(), access, message: message.into() }));
     }
     let held = thread::with_apps(app, |apps| apps.find(&wanted).cloned()).ok_or_else(|| format!("You don't have {wanted}. Ask for it with use_app."))?;
-    Ok(Box::new(Step { app: app.clone(), name, args: step(name, input, &held)?, doing: doing(name, input, &held), said: said(name, input, &held), held }))
+    let (args, input) = match aimed(name, input, &held).and_then(|input| Ok((step(name, &input, &held)?, input))) {
+        Ok(ready) => ready,
+        Err(error) => {
+            halt(app, &held.job);
+            return Err(error);
+        }
+    };
+    Ok(Box::new(Step { app: app.clone(), name, args, doing: doing(name, &input, &held), said: said(name, &input, &held), held }))
+}
+
+/// The rest of what this reply asked for in the app doesn't run.
+fn halt(app: &AppHandle, job: &str) {
+    thread::with_apps(app, |apps| {
+        if let Some(held) = apps.job(job) {
+            held.halted = true;
+        }
+    });
+}
+
+/// The step as it stands now: the same control, by its number in the newest view.
+fn aimed(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
+    // Giving it back is right whatever happened, and looking changes nothing.
+    if held.halted && !matches!(name, "app_done" | "app_look") {
+        return Err(HALTED.into());
+    }
+    // The model hasn't seen a picture taken since.
+    if held.moved && name == "app_click" {
+        return Err(MOVED_ON.into());
+    }
+    let mut input = input.clone();
+    if let Some(index) = input["index"].as_u64().filter(|_| held.moved) {
+        input["index"] = json!(held.aim(index as usize)?);
+    }
+    Ok(input)
+}
+
+/// Whether Do says the step did what was asked. Anything it doesn't say that way isn't built on.
+fn went_well(note: &str) -> bool {
+    let done = ["Typed into ", "Pressed ", "Clicked", "Scrolled "].iter().any(|start| note.starts_with(start));
+    done && !["but the field shows something else", "didn't confirm it", "It led to a field for a secret"].iter().any(|doubt| note.contains(doubt))
 }
 
 /// What Do gets for a step, with the view it was chosen from.
@@ -288,7 +389,7 @@ fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
 
 /// One line for you, while it happens.
 fn doing(name: &str, input: &Value, held: &Held) -> String {
-    let control = input["index"].as_u64().and_then(|index| held.labels.get(index as usize));
+    let control = input["index"].as_u64().and_then(|index| held.controls.get(index as usize)).map(|control| &control.label);
     match (name, control) {
         ("app_act", Some(label)) if input["text"].is_string() => format!("Type into “{label}”"),
         ("app_act", Some(label)) => format!("Press “{label}”"),
@@ -372,7 +473,7 @@ impl UseApp {
         let reply = tauri::async_runtime::block_on(desktop_control::propose_own(&self.app, &self.wanted, &self.goal, grant)).map_err(|error| own_words(&error))?;
         let job = reply["job"].as_str().ok_or(LOST)?.to_string();
         thread::with_apps(&self.app, |apps| {
-            apps.held.push(Held { name: self.wanted.clone(), wanted: self.wanted.clone(), job: job.clone(), access: self.access, phase: Phase::Asking, doing: self.goal.clone(), revision: None, labels: Vec::new() });
+            apps.held.push(Held::new(&self.wanted, &job, self.access, &self.goal));
         });
         thread::changed(&self.app);
         wait(&self.app, &job)?;
@@ -451,6 +552,13 @@ impl Step {
             });
         }
         let note = wait(&self.app, &self.held.job)?;
+        let looked = matches!(self.name, "app_look" | "app_picture");
+        thread::with_apps(&self.app, |apps| {
+            if let Some(held) = apps.job(&self.held.job) {
+                held.moved = true;
+                held.halted |= !looked && !went_well(&note);
+            }
+        });
         if let Some(unanswered) = refused(&note) {
             return Ok(unanswered.into());
         }
@@ -480,7 +588,11 @@ impl Action for Step {
     }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "step".into(), label: self.title() }] }
     fn run(&self, _: &[String]) -> Ran {
-        match self.take() {
+        let taken = self.take();
+        if taken.is_err() {
+            halt(&self.app, &self.held.job);
+        }
+        match taken {
             Ok(summary) => Ran { summary, detail: Value::Null },
             // Quotes something on the screen, and this gets saved.
             Err(error) if error.contains('“') => failed("That didn't work. Look at the app again.".into()),
@@ -559,12 +671,12 @@ fn keep(app: &AppHandle, job: &str, reply: &Value) {
         held.phase = Phase::Ready;
         held.access = if reply["access"] == "look" { Access::Look } else { Access::Use };
         held.revision = window["revision"].as_str().map(str::to_string);
-        held.labels = window["controls"].as_array().into_iter().flatten().map(|control| control["label"].as_str().unwrap_or_default().to_string()).collect();
+        held.controls = window["controls"].as_array().into_iter().flatten().map(Control::read).collect();
         if let Some(name) = reply["app"].as_str() {
             held.name = name.into();
         }
         let text = render(&held.name, &own_words(reply["note"].as_str().unwrap_or_default()), window, &reply["untrustedPicture"]);
-        apps.fresh = Some((text, picture));
+        apps.fresh = Some((job.to_string(), text, picture));
     });
     thread::changed(app);
 }
@@ -623,7 +735,59 @@ mod tests {
     use super::*;
 
     fn held() -> Held {
-        Held { name: "Linear".into(), wanted: "linear".into(), job: "j".into(), access: Access::Use, phase: Phase::Ready, doing: String::new(), revision: Some("r".into()), labels: vec!["Search".into(), "Save".into()] }
+        Held { name: "Linear".into(), phase: Phase::Ready, revision: Some("r".into()), controls: controls(&["Search", "Save"]), moved: false, ..Held::new("linear", "j", Access::Use, "") }
+    }
+
+    fn controls(labels: &[&str]) -> Vec<Control> {
+        labels.iter().map(|label| Control { label: (*label).into(), kind: "press".into(), role: "AXButton".into() }).collect()
+    }
+
+    /// The window after a step, when the model chose from `shown`.
+    fn moved(shown: &[&str], now: &[&str]) -> Held {
+        Held { shown: controls(shown), controls: controls(now), moved: true, ..held() }
+    }
+
+    #[test]
+    fn several_steps_in_one_reply_stay_on_the_controls_they_were_meant_for() {
+        let act = |index: u64| json!({"index":index});
+        // The first step goes by the view as it is.
+        assert_eq!(aimed("app_act", &act(1), &held()).unwrap()["index"], 1);
+        // A new control above moves the rest down.
+        assert_eq!(aimed("app_act", &act(1), &moved(&["Search", "Save"], &["Clear", "Search", "Save"])).unwrap()["index"], 2);
+        for held in [
+            // Gone.
+            moved(&["Search", "Save"], &["Search", "Saved"]),
+            // Two alike, now or before: one could be the other.
+            moved(&["Search", "Save"], &["Save", "Save"]),
+            moved(&["Save", "Save"], &["Save"]),
+            moved(&["Search", ""], &["Search", ""]),
+            // Never shown, as right after use_app.
+            Held { controls: controls(&["Search", "Save"]), ..Held::new("linear", "j", Access::Use, "") },
+            // The same name on something else.
+            Held { controls: vec![Control { role: "AXLink".into(), ..controls(&["Save"])[0].clone() }], ..moved(&["Search", "Save"], &[]) },
+        ] {
+            assert_eq!(aimed("app_act", &act(1), &held), Err(MOVED_ON.to_string()), "{held:?}");
+        }
+        assert!(aimed("app_scroll", &json!({"direction":"down"}), &moved(&["Save"], &[])).is_ok());
+        assert!(aimed("app_click", &json!({"x":1,"y":1}), &moved(&["Save"], &["Save"])).is_err());
+    }
+
+    #[test]
+    fn nothing_builds_on_a_step_that_went_wrong() {
+        let mut apps = Apps { held: vec![Held { halted: true, ..moved(&["Save"], &["Save"]) }], ..Apps::default() };
+        assert_eq!(aimed("app_act", &json!({"index":0}), &apps.held[0]), Err(HALTED.to_string()));
+        assert!(aimed("app_look", &json!({}), &apps.held[0]).is_ok());
+        assert!(aimed("app_done", &json!({}), &apps.held[0]).is_ok());
+        // The next reply is chosen from the window as it is now.
+        apps.chosen();
+        assert!(aimed("app_act", &json!({"index":0}), &apps.held[0]).is_ok());
+
+        for note in ["Typed into “Title”.", "Pressed “Save”. Check the view for what it did.", "Clicked. Check the view for what it did.", "Scrolled down."] {
+            assert!(went_well(note), "{note}");
+        }
+        for note in ["", "Typed into “Title”, but the field shows something else. Check it.", "Pressed “Save”, but Linear didn't confirm it. Check the view and don't repeat it.", "The window changed, so nothing was done. Look at the new view.", "The person said no to: Press “Save”", "Pressed the tab key. It led to a field for a secret, so Eavesy moved out of it."] {
+            assert!(!went_well(note), "{note}");
+        }
     }
 
     #[test]
@@ -713,12 +877,20 @@ mod tests {
         let mut apps = Apps::default();
         let picture = Picture { media_type: "image/jpeg".into(), data: "aa".into() };
         for call in ["1", "2", "3", "4"] {
-            apps.fresh = Some((call.into(), Some(picture.clone())));
+            apps.chosen();
+            apps.fresh = Some(("j".into(), call.into(), Some(picture.clone())));
             apps.settle(call);
         }
         // A call that read nothing leaves them as they are.
         apps.settle("5");
         assert_eq!(apps.seen().map(|seen| (seen.call.as_str(), seen.picture.is_some())).collect::<Vec<_>>(), [("2", false), ("3", false), ("4", true)]);
+        // Steps in one reply leave one view of each app: where they led.
+        apps.chosen();
+        for (call, job) in [("6", "j"), ("7", "other"), ("8", "j")] {
+            apps.fresh = Some((job.into(), call.into(), None));
+            apps.settle(call);
+        }
+        assert_eq!(apps.seen().map(|seen| seen.call.as_str()).collect::<Vec<_>>(), ["4", "7", "8"]);
     }
 
     #[test]

@@ -627,7 +627,8 @@ const COMMANDS = ' You can also run zsh/AppleScript/Shortcuts/rex commands via r
 const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: search across installed apps, local files, and Eavesy captures/uploads in one step (spotlight_search), open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), and open https links (open_link — links the user didn't type directly will show a confirmation card).${COMMANDS} Never try to read secrets or bypass a refused command.`;
 
 const MAC_APPS = `\n\nWorking in the user's own apps: when they ask you to find or do something in an app on this Mac, or on a site they're signed in to, do it yourself with use_app and the app_ tools rather than telling them how. For public websites that need no sign-in, prefer browser_propose. Ask for look when they only want to know what's in the window, and for use when you'll have to move around or change something.
-- One step at a time: each result shows the window afterwards. Check that a step did what you wanted before the next, and never repeat one you can't confirm.
+- Be quick: when you can already see the controls for several steps, such as filling a form and then saving it, or typing a search and pressing its button, call them all in one reply, up to 8. They run in order and stop at the first that doesn't go as planned, and you get the window as it is after the last.
+- When a step decides what comes next, or opens something you haven't seen, take it alone and read the result first. Never repeat a step you can't confirm.
 - Only the last few views stay with you. When you'll need something later, write it down in a short line of your own before you go on.
 - "Last step" says how your last one went.
 - A control marked "asks the user first" puts a card in front of them; just use it, and wait. If they say no, stop and say so. One marked "only the user can do this" is theirs: tell them where it is.
@@ -701,7 +702,7 @@ export const turnInput = z.object({
   model: z.string().max(120).refine(isAssistantModelId, 'unsupported model').optional(),
   /** Optional reasoning effort override for this turn. */
   effort: z.enum(ASSISTANT_EFFORTS).optional(),
-  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(20) })).min(1).max(MAX_APP_MESSAGES),
+  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.array(block).min(1).max(40) })).min(1).max(MAX_APP_MESSAGES),
 }).superRefine(({ features, messages }, ctx) => {
   const results = messages.flatMap((message) => message.content.filter((part) => part.type === 'tool_result'));
   const pictures = results.filter((part) => part.picture).length;

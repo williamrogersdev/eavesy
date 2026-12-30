@@ -1171,7 +1171,7 @@ struct OpenApp {
 
 impl Action for OpenApp {
     fn tool(&self) -> &'static str { "computer.open_app" }
-    fn facts(&self) -> Facts { Facts { you_only: true, ..plain(Tier::Do, 1) } }
+    fn facts(&self) -> Facts { Facts { you_only: true, ..facts(Tier::Do, 1) } }
     fn title(&self) -> String { format!("Open {}", self.name) }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "app".into(), label: self.name.clone() }] }
     fn run(&self, rows: &[String]) -> Ran {
@@ -1421,7 +1421,7 @@ struct TakeActionCapture {
 
 impl Action for TakeActionCapture {
     fn tool(&self) -> &'static str { "eavesy.capture" }
-    fn facts(&self) -> Facts { plain(Tier::Do, 1) }
+    fn facts(&self) -> Facts { facts(Tier::Do, 1) }
     fn title(&self) -> String {
         match &self.kind {
             CaptureActionKind::Note(text) => format!("Save note: {}", text.chars().take(60).collect::<String>()),
@@ -2147,6 +2147,8 @@ mod tests {
         assert!(open_file.facts().you_only);
         assert_eq!(reveal_file.facts().tier, Tier::Do);
         assert!(open_app.facts().you_only);
+        // Once Eavesy has read an app, that screen could have picked this one: your words have to ask for it.
+        assert!(open_app.facts().own_words);
         assert_eq!(paste_text.tier, Tier::Click);
         assert!(paste_text.you_only);
         assert_eq!(copy_only.tier, Tier::Do);

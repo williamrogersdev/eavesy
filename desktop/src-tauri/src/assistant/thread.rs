@@ -641,6 +641,8 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
         if calls.is_empty() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        with_apps(app, mac_app::Apps::chosen);
         let mut results = Vec::new();
         for (id, name, input) in calls {
             if name == "use_app" {
@@ -1335,7 +1337,7 @@ mod tests {
     fn what_an_app_showed_goes_to_the_model_and_nowhere_else() {
         let turns = vec![turn(0, said("a")), turn(1, call("1")), turn(2, result("1"))];
         let mut messages = sent(&turns);
-        let seen = [mac_app::Seen { call: "1".into(), text: "<app_window>private</app_window>".into(), picture: None }];
+        let seen = [mac_app::Seen { job: "j".into(), reply: 1, call: "1".into(), text: "<app_window>private</app_window>".into(), picture: None }];
         show(&mut messages, seen.iter());
         assert!(serde_json::to_string(&messages).unwrap().contains("private"));
         let thread = Thread { turns, ..Default::default() };
