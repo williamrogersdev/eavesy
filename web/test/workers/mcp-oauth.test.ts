@@ -319,6 +319,21 @@ describe('MCP OAuth client metadata documents', () => {
     expect((await toolsList((await tokens(CLIENT)).access_token)).status).toBe(200);
   });
 
+  it('keeps every computer connected: the app has one id on all of them', async () => {
+    serve(doc());
+    const first = await tokens(CLIENT);
+    const second = await tokens(CLIENT);
+    expect((await toolsList(first.access_token)).status).toBe(200);
+    expect((await toolsList(second.access_token)).status).toBe(200);
+    expect((await token({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: CLIENT })).status).toBe(200);
+    // One whose sign-in ran out is replaced.
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET refresh_expires_at = ? WHERE client_id = ?').bind(Date.now() - 1, CLIENT).run();
+    const third = await tokens(CLIENT);
+    const live = await testEnv.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL').bind(CLIENT, actor.userId).first<{ n: number }>();
+    expect(live?.n).toBe(1);
+    expect((await toolsList(third.access_token)).status).toBe(200);
+  });
+
   it('refuses a document that names another client, wants a secret, or lists a redirect it may not use', async () => {
     for (const bad of [
       doc({ client_id: 'https://claude.ai/other.json' }),
