@@ -50,6 +50,9 @@ computer, change the name on the page.
 - A marked block in the instructions file of Claude Code, Codex and Gemini CLI
   that tells them when to use Eavesy.
 - The `eavesy` command in `~/.local/bin`, when the computer has Node 18 or newer.
+- With that command, a hook in Claude Code and Codex. It runs when a session starts
+  and before each prompt, checks the agent in and gives it the messages waiting for
+  it. In Codex, open `/hooks` once and trust it.
 
 It doesn't add the [Eavesy plugin](/docs/connect-mcp#claude-code), which gives Claude Code
 commands such as `/eavesy:recap`. Add that yourself if you want it.

@@ -9,7 +9,8 @@
 #   curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove
 #
 # What it changes: the Eavesy entry in each agent's own settings, a marked block in its instructions
-# file, and ~/.config/eavesy. With Node 18 or newer it also adds the `eavesy` command to ~/.local/bin.
+# file, and ~/.config/eavesy. With Node 18 or newer it also adds the `eavesy` command to ~/.local/bin,
+# and a hook in Claude Code and Codex that runs it to fetch messages for the agent.
 # How it works: https://eavesy.com/docs/connect-computer
 
 set -u
@@ -236,6 +237,43 @@ connect_cli() {
   printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$NODE" "$COMMAND_JS" | put "$COMMAND" && chmod 700 "$COMMAND"
 }
 
+HOOKS='
+var fs = require("fs"), e = process.env, text = fs.readFileSync(e.EV_FILE, "utf8");
+var doc = text.trim() ? JSON.parse(text) : {}, all = doc.hooks || {}, had = JSON.stringify(doc);
+// Ours only: other hooks, those of the Mac app among them, stay.
+var ours = function (one) { return String(one && one.command).indexOf(e.EV_COMMAND_FILE) >= 0 && /agents hook /.test(one.command); };
+var quote = function (word) { return "\x27" + word.replace(/\x27/g, "\x27\\\x27\x27") + "\x27"; };
+[["SessionStart", 10], ["UserPromptSubmit", 5]].forEach(function (event) {
+  var groups = (all[event[0]] || []).map(function (group) {
+    return Array.isArray(group.hooks) && group.hooks.some(ours) ? Object.assign({}, group, { hooks: group.hooks.filter(function (one) { return !ours(one); }) }) : group;
+  }).filter(function (group) { return !Array.isArray(group.hooks) || group.hooks.length; });
+  if (e.EV_COMPUTER) groups.push({ hooks: [{ type: "command", command: [quote(e.EV_COMMAND_FILE), "agents hook", e.EV_KIND, "--computer", quote(e.EV_COMPUTER)].join(" "), timeout: event[1] }] });
+  if (groups.length) all[event[0]] = groups; else delete all[event[0]];
+});
+if (Object.keys(all).length) doc.hooks = all; else delete doc.hooks;
+if (JSON.stringify(doc) !== had) console.log(JSON.stringify(doc, null, 2));
+'
+
+# edit_hooks <file> <claude|codex> <computer, or nothing to remove>: what gives an agent its messages
+# when a session starts and before each prompt, through the eavesy command.
+edit_hooks() {
+  [ -e "$1" ] || [ -n "$3" ] || return 0
+  if [ -L "$1" ]; then
+    [ -z "$3" ] || problem "$1 is a link, so messages for your agents won't show by themselves there."
+    return 0
+  fi
+  if [ -z "$NODE" ]; then
+    ! grep -qF "$COMMAND" "$1" 2>/dev/null || problem "Remove the lines with \"agents hook\" from $1 yourself. Changing it needs Node."
+    return 0
+  fi
+  if [ ! -e "$1" ]; then mkdir -p "$(dirname "$1")" && : >"$1" || return 1; fi
+  if ! EV_FILE=$1 EV_KIND=$2 EV_COMPUTER=$3 EV_COMMAND_FILE=$COMMAND "$NODE" -e "$HOOKS" >"$TMP/hooks" 2>/dev/null; then
+    problem "$1 is not in a form Eavesy can change safely, so it was left as it was."
+    return 1
+  fi
+  [ ! -s "$TMP/hooks" ] || put "$1" <"$TMP/hooks"
+}
+
 connect_app() {
   case $1 in
     claude-code) connect_claude "$2" ;;
@@ -271,6 +309,8 @@ remove() {
   edit_toml "$HOME_DIR/.codex/config.toml" ''
   edit_json "$HOME_DIR/.gemini/settings.json" gemini ''
   edit_json "$HOME_DIR/.cursor/mcp.json" cursor ''
+  edit_hooks "$HOME_DIR/.claude/settings.json" claude ''
+  edit_hooks "$HOME_DIR/.codex/hooks.json" codex ''
   for guide in .claude/CLAUDE.md .codex/AGENTS.md .codex/AGENTS.override.md .gemini/GEMINI.md; do
     edit_guide "$HOME_DIR/$guide" remove
   done
@@ -375,6 +415,13 @@ main() {
     if connect_app "$app" "$key"; then say "✓ $(app_name "$app")"; else say "✗ $(app_name "$app")"; failed=1; fi
   done
   email=$(value email)
+  hooked=
+  # They run the eavesy command, so only once it is there.
+  if [ -x "$COMMAND" ] && [ -s "$STATE/key" ]; then
+    computer=$(value name)
+    case " $apps " in *' claude-code '*) edit_hooks "$HOME_DIR/.claude/settings.json" claude "${computer:-$NAME}" || failed=1 ;; esac
+    case " $apps " in *' codex '*) if edit_hooks "$HOME_DIR/.codex/hooks.json" codex "${computer:-$NAME}"; then hooked=1; else failed=1; fi ;; esac
+  fi
 
   # Ask as an agent would, so "connected" is something that was tried.
   printf 'header = "Authorization: Bearer %s"\n' "$first" | curl -sS -K - "$MCP" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
@@ -385,6 +432,7 @@ main() {
   fi
   say "Connected to Eavesy${email:+ as $email}. Start a new session in each agent to use it."
   if grep -q '"check_in"' "$TMP/tools"; then say 'They can now see and message your agents on other computers.'; fi
+  if [ -n "$hooked" ]; then say 'In Codex, open /hooks once and trust the Eavesy hook, so messages reach it before it answers.'; fi
   if [ -n "$CLAUDE" ]; then
     say 'For commands such as /eavesy:recap in Claude Code, add the plugin there: /plugin marketplace add williamrogersdev/eavesy, then /plugin install eavesy@eavesy'
   fi

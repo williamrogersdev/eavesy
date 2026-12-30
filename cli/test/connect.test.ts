@@ -31,7 +31,7 @@ const server = Bun.serve({
       }
       const status = answers.shift() ?? 'done';
       const keys = started.apps.split(' ').map((app) => `key-${app} ${KEY(app)}\n`).join('');
-      return new Response(status === 'done' ? `status done\nemail will@example.com\n${keys}` : `status ${status}\n`);
+      return new Response(status === 'done' ? `status done\nname Will's Mac\nemail will@example.com\n${keys}` : `status ${status}\n`);
     }
     return Response.json({ result: { tools: tools.map((name) => ({ name })) }, key: request.headers.get('authorization') });
   },
@@ -162,6 +162,25 @@ describe('connect.sh', () => {
     expect((await connect('--remove')).code).toBe(0);
     expect(left).toBe(`Bearer ${KEY('cli')}`);
     expect(existsSync(join(home, '.config/eavesy/key'))).toBe(false);
+  }, 30_000);
+
+  it('has Claude Code and Codex fetch their messages, beside the hooks already there', async () => {
+    const mine = { hooks: [{ type: 'command', command: '/Applications/Eavesy.app/x --agent-hook claude' }] };
+    file('.claude.json', '{}');
+    file('.claude/settings.json', JSON.stringify({ model: 'opus', hooks: { UserPromptSubmit: [mine], Stop: [mine] } }));
+    file('.codex/config.toml', '');
+    for (let i = 0; i < 2; i++) expect((await connect()).out).toContain('/hooks');
+    const claude = JSON.parse(file('.claude/settings.json'));
+    expect(claude).toMatchObject({ model: 'opus', hooks: { Stop: [mine] } });
+    expect(claude.hooks.UserPromptSubmit).toHaveLength(2);
+    expect(claude.hooks.UserPromptSubmit[0]).toEqual(mine);
+    expect(claude.hooks.SessionStart).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), timeout: 10 }] }]);
+    // The shell reads the command back as meant, apostrophe and all.
+    const command = JSON.parse(file('.codex/hooks.json')).hooks.UserPromptSubmit[0].hooks[0].command as string;
+    expect(Bun.spawnSync(['sh', '-c', `printf '%s\\n' ${command}`]).stdout.toString().trimEnd().split('\n')).toEqual([join(home, '.local/bin/eavesy'), 'agents', 'hook', 'codex', '--computer', "Will's Mac"]);
+    expect((await connect('--remove')).code).toBe(0);
+    expect(JSON.parse(file('.claude/settings.json'))).toEqual({ model: 'opus', hooks: { UserPromptSubmit: [mine], Stop: [mine] } });
+    expect(file('.codex/hooks.json')).not.toContain('eavesy');
   }, 30_000);
 
   it('changes nothing when the answer is no, or there is no agent', async () => {
