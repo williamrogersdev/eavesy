@@ -60,7 +60,8 @@ in and adds the messages waiting for it to what it reads, before Eavesy's own
 tools have loaded. Give it `--computer` with the name you call the computer by,
 the same as the app's own connection uses. It waits at most 2 seconds before a prompt (4 when a session
 starts), and prints nothing when there is no key, no answer or no message. A
-message counts as read only once it was printed.
+message counts as read only once it was printed, so after a lost connection the
+same one can come twice.
 It sends the folder's name and its `owner/repo`, never the prompt.
 
 ## MCP

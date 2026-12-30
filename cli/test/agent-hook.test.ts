@@ -38,8 +38,9 @@ test('a prompt brings the messages that wait, and Eavesy is not told the prompt'
 });
 
 test('goes by the name the person gave the computer', async () => {
-  const { sent } = await hook(prompt, seen, { args: ['--computer', 'Mac mini'] });
-  expect(sent).toMatchObject([{ computer: 'Mac mini' }]);
+  const { sent } = await hook(prompt, seen, { args: ['--computer', 'Will’s "Mac" $(mini)'] });
+  // The same in the check-in as in the command it gives the agent.
+  expect(sent).toMatchObject([{ computer: 'Will’s Mac mini' }]);
 });
 
 test('a prompt with nothing waiting adds nothing', async () => {
