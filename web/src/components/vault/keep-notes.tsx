@@ -54,7 +54,7 @@ export function KeepNotes({ once }: { once?: boolean }) {
     <section aria-label="Agents that wait to be asked" className="flex flex-col gap-2 rounded-[var(--ev-r-panel)] bg-ev-well p-4 text-sm">
       {waiting.length ? (
         <>
-          <p className="text-ev-ink"><strong className="font-semibold">Let your agents take notes?</strong> These write only when you ask. They can keep notes and a log in your vault as they work, so the next agent knows what happened.</p>
+          <p className="text-ev-ink"><strong className="font-semibold">Let your agents take notes?</strong> These write only when you ask. They can keep notes and a log in your vault as they work, and update the notes your other agents keep, so the next agent knows what happened.</p>
           <ul className="flex flex-col gap-1.5">
             {waiting.map((one) => (
               <li key={one.id} className="flex items-center justify-between gap-3">

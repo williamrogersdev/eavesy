@@ -17,11 +17,16 @@ import { ProjectPicker } from '@/components/meeting/project-picker';
 import { setCaptureProject } from '@/lib/api/projects';
 
 export const Route = createFileRoute('/app/captures/$id')({
-  component: CaptureDetailPage,
+  component: CapturePage,
 });
 
-function CaptureDetailPage() {
+/** Following a link from one note to another starts the page over: nothing of the last note stays on it. */
+function CapturePage() {
   const { id } = Route.useParams();
+  return <CaptureDetailPage key={id} id={id} />;
+}
+
+function CaptureDetailPage({ id }: { id: string }) {
   const router = useRouter();
   const { data: loaded, loading, error, reload } = useCapture(id);
   // What the note's editor last saved, shown only over the copy that was on the page when it saved: once
@@ -283,7 +288,7 @@ function CaptureDetailPage() {
             transcript={data.transcript}
             error={data.transcriptError}
           />}
-          {isNote ? <NoteAroundPanel key={id} id={id} updatedAt={data.updatedAt ?? null} canEdit={canEdit} mine={mine} {...kept} onRestored={() => { setNoteEdit(null); refreshLibrary(); reload(); }} /> : null}
+          {isNote ? <NoteLinks.Provider value={noteLinks}><NoteAroundPanel id={id} updatedAt={data.updatedAt ?? null} canEdit={canEdit} mine={mine} {...kept} onRestored={() => { setNoteEdit(null); refreshLibrary(); reload(); }} /></NoteLinks.Provider> : null}
         </>
       )}
     </AppPage>

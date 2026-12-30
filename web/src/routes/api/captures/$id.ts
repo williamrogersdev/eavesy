@@ -8,7 +8,7 @@ import { resolveActor } from '@/server/auth';
 import { deleteObject, mediaProxyUrl } from '@/server/r2';
 import { projectAccess, readableCaptures, teammateNames, VIEW_ONLY } from '@/server/project-sharing';
 import { mayChange, noteFiled, noteReaders } from '@/server/vault';
-import { captures } from '@/db/schema';
+import { agentMemories, captures } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { editNote, NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 
@@ -115,7 +115,10 @@ export const Route = createFileRoute('/api/captures/$id')({
         }
         const place = folderId === undefined ? capture.folderId : folderId;
         const shares = folderId !== undefined || shared !== undefined ? ((await projectAccess(db, actor.userId, place))?.shares ?? false) : false;
-        if (shared && !(shares && capture.kind === 'note' && capture.captureMode === 'note')) return Response.json({ error: 'not_shareable' }, { status: 400 });
+        // One of `remember`'s memories stays private wherever it is filed.
+        const shareable = shares && capture.kind === 'note' && capture.captureMode === 'note'
+          && !(shared && (await db.select({ id: agentMemories.captureId }).from(agentMemories).where(eq(agentMemories.captureId, id)).limit(1)).length);
+        if (shared && !shareable) return Response.json({ error: 'not_shareable' }, { status: 400 });
         // Only a written note has text of the user's own to edit: a transcript or a context snapshot is a record.
         if (text !== undefined && (capture.kind !== 'note' || capture.captureMode === 'context_snapshot')) {
           return Response.json({ error: 'not_editable' }, { status: 400 });
@@ -132,8 +135,6 @@ export const Route = createFileRoute('/api/captures/$id')({
           updatedAt = edit.updatedAt;
         }
         if (folderId !== undefined || shared !== undefined) await capturesRepo.setProject(db, { captureId: id, userId: actor.userId, folderId: place, shared: shared ?? shares });
-        // One of `remember`'s memories stays private wherever it is filed.
-        if (shared && !(await find(actor.userId, id))?.shared) return Response.json({ error: 'not_shareable' }, { status: 400 });
         if (title !== undefined) await capturesRepo.rename(db, { captureId: id, userId: capture.userId, title });
         await noteFiled(db, { userId: actor.userId, agent: null, connection: null }, capture, { title, folderId });
         return Response.json({

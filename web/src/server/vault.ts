@@ -363,12 +363,17 @@ export const noteEntry = (db: Db, noteId: string, by: Author, action: 'created' 
 /** Logs a new title or place of a note, when it did change. `before` is the note as it was. */
 export async function noteFiled(db: Db, by: Author, before: Pick<Note, 'id' | 'kind' | 'captureMode' | 'title' | 'folderId'>, after: { title?: string; folderId?: string | null }): Promise<void> {
   if (before.kind !== 'note' || before.captureMode !== 'note') return;
-  // Where a note came from, and what it was called there, is not for the people of the place it goes to.
-  const moves = after.folderId !== undefined && after.folderId !== before.folderId;
-  if (after.title !== undefined && after.title !== before.title) await noteEntry(db, before.id, by, 'renamed', `It was "${before.title}".`, { ownerOnly: moves });
-  if (after.folderId !== undefined && moves) {
-    const name = async (id: string | null) => (id ? await projectsRepo.nameForUser(db, by.userId, id) : null) ?? GENERAL;
-    await noteEntry(db, before.id, by, 'moved', `From ${await name(before.folderId)} to ${await name(after.folderId)}.`, { ownerOnly: true });
+  // The change itself is saved by now, so a log that can't be written must not make it look as if it failed.
+  try {
+    // Where a note came from, and what it was called there, is not for the people of the place it goes to.
+    const moves = after.folderId !== undefined && after.folderId !== before.folderId;
+    if (after.title !== undefined && after.title !== before.title) await noteEntry(db, before.id, by, 'renamed', `It was "${before.title}".`, { ownerOnly: moves });
+    if (after.folderId !== undefined && moves) {
+      const name = async (id: string | null) => (id ? await projectsRepo.nameForUser(db, by.userId, id) : null) ?? GENERAL;
+      await noteEntry(db, before.id, by, 'moved', `From ${await name(before.folderId)} to ${await name(after.folderId)}.`, { ownerOnly: true });
+    }
+  } catch (error) {
+    console.error('[vault] a note was renamed or moved, but not logged', before.id, error);
   }
 }
 

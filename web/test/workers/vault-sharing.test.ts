@@ -161,7 +161,9 @@ describe('a project with other people', () => {
     expect(await titles(bo)).toEqual(['Loose']);
     const memory = (await testEnv.DB.prepare('SELECT capture_id AS id FROM agent_memories').first<{ id: string }>())!;
     await ada('set_project', { id: memory.id, project: 'Launch' });
-    expect((await patch(memory.id, { shared: true })).status).toBe(400);
+    expect((await patch(memory.id, { shared: true, folderId: null })).status).toBe(400);
+    expect((await patch(memory.id, { shared: true, title: 'x' })).status).toBe(400);
+    expect((await ada<Note>('get', { id: memory.id }))).toMatchObject({ project: 'Launch', title: expect.stringContaining('Tone') });
     expect(await titles(bo)).toEqual(['Loose']);
   });
 

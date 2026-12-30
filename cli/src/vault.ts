@@ -86,7 +86,8 @@ export async function runVault(args: string[], flags: Flags, io: NoteIo): Promis
       if (new URL(place.upload_url).origin !== new URL(apiUrl(io.env)).origin) throw new NoteError('Eavesy answered with an upload address that is not its own, so nothing was sent.');
       const sent = await (io.fetch ?? fetch)(place.upload_url, { method: 'PUT', body: new Uint8Array(body) });
       if (!sent.ok) throw new NoteError(`The file was not attached: ${((await sent.json().catch(() => null)) as { error?: string } | null)?.error ?? sent.status}`);
-      return print(await sent.json(), `Attached ${place.name} (${place.id}) to ${id}.\n`);
+      // Stored, whatever the answer reads like: a failure here would have the file sent twice.
+      return print((await sent.json().catch(() => null)) ?? { id: place.id, name: place.name, note_id: id, attached: true }, `Attached ${place.name} (${place.id}) to ${id}.\n`);
     }
     case 'fetch': {
       const [id, path] = rest;
