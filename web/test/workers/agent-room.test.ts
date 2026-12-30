@@ -157,6 +157,33 @@ describe('two computers on one connection, as claude.ai gives them', () => {
   });
 });
 
+describe('one agent on two connections, as the command line’s hook and the app’s own tools make it', () => {
+  it('is listed once, given each message once, and never its own', async () => {
+    const hook = await claude.checkIn('Claude Code · api', { computer: 'Mac mini', workspace: 'acme/api' });
+    await codex.checkIn(hook.you, { doing: 'Fixing sync' });
+    const other = await claude.checkIn('Codex', { computer: 'Laptop', workspace: 'acme/api' });
+    expect(other.agents).toMatchObject([{ agent: hook.you, doing: 'Fixing sync', workspace: 'acme/api' }]);
+
+    const sent = await claude.send(other.you, 'Lock first.', { to: hook.you });
+    expect(sent.reaches).toHaveLength(1);
+    expect((await claude.checkIn('Claude Code · api', { computer: 'Mac mini' })).messages).toMatchObject([{ text: 'Lock first.' }]);
+    expect(await codex.told('list_projects')).toBeUndefined();
+    expect((await codex.checkIn(hook.you)).messages).toEqual([]);
+
+    await codex.send(hook.you, 'Done.', { to: 'everyone' });
+    const again = await claude.checkIn('Claude Code · api', { computer: 'Mac mini' });
+    expect(again.messages).toEqual([]);
+    expect(again.agents.map((one) => one.agent)).toEqual([other.you]);
+  });
+
+  it('leaves two of one name apart when neither says its computer', async () => {
+    await claude.checkIn('Reviewer', {});
+    await codex.checkIn('Reviewer', {});
+    await claude.send('Reviewer', 'Hello.', { to: 'everyone' });
+    expect((await codex.checkIn('Reviewer', {})).messages).toMatchObject([{ text: 'Hello.' }]);
+  });
+});
+
 describe('an app that still shows the list of tools from before check_in', () => {
   const connected = (at: number) => testEnv.DB.prepare('UPDATE mcp_tokens SET created_at = ?').bind(at).run();
 
