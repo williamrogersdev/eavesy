@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import { client, flag, type Flags, NoteError, type NoteIo } from './notes';
 
 /** Where the script comes from. It is run, so only eavesy.com or a server on this computer will do. */
-const site = (env: NoteIo['env']) => (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(env.EAVESY_SITE_URL ?? '') ? env.EAVESY_SITE_URL : 'https://eavesy.com');
+function site(env: NoteIo['env']): string {
+  const url = env.EAVESY_SITE_URL || 'https://eavesy.com';
+  if (url !== 'https://eavesy.com' && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) throw new NoteError(`EAVESY_SITE_URL must be https://eavesy.com or localhost: ${url}`, 2);
+  return url;
+}
 
 /** The key connecting this computer left for the command line. */
 export function savedKey(env: NoteIo['env']): string | undefined {

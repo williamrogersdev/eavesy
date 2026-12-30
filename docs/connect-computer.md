@@ -30,6 +30,8 @@ Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `comput
 - The computer's name is the default for `check_in`. What an agent says itself wins. A claude.ai connector has no
   computer, because one connection serves every computer.
 - The script never prints a key, puts one in a process list where it can avoid it, or writes one through a link.
+- Claude Code refuses a key on stdin inside its own session, because its prompt can't show the server. The script stops
+  there and asks the person to run it. Don't work around that by passing the key another way.
 - A settings file it can't parse is left as it was.
 - Its rules block repeats `desktop/src-tauri/src/agents/defaults.md`; `cli/test/connect.test.ts` keeps them equal. It is skipped
   where the Mac app already wrote its own.

@@ -30,7 +30,7 @@ export function ConnectCommand() {
           <span aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Select it to copy' : 'Copy'}</span>
         </button>
       </div>
-      <p className="text-[13px] text-ev-ink-2">It connects Claude Code, Codex, Gemini CLI and Cursor, whichever it finds. You can also ask an agent on that computer to run it.</p>
+      <p className="text-[13px] text-ev-ink-2">It connects Claude Code, Codex, Gemini CLI and Cursor, whichever it finds. Run it yourself: Claude Code doesn’t let an agent add a connection.</p>
     </div>
   );
 }

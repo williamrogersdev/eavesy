@@ -167,7 +167,10 @@ edit_toml() {
 
 # edit_guide <file> <add|remove>: the marked block that says when to use Eavesy.
 edit_guide() {
-  if [ -L "$1" ]; then return 0; fi
+  if [ -L "$1" ]; then
+    [ "$2" = remove ] || problem "$1 is a link, so the instructions for using Eavesy were not added to it."
+    return 0
+  fi
   # The Mac app keeps its own copy of the same instructions up to date.
   if [ "$2" = add ] && [ -e "$1" ] && grep -q '<!-- Eavesy defaults' "$1"; then return 0; fi
   [ -e "$1" ] || [ "$2" = add ] || return 0
@@ -204,9 +207,11 @@ connect_claude() {
     entry="{\"type\":\"http\",\"url\":\"$MCP\",\"headers\":{\"Authorization\":\"Bearer $1\"}}"
     claude_cli mcp remove --scope user eavesy-library
     claude_cli mcp remove --scope user eavesy
-    # From stdin the key stays out of the process list. Older versions only take it as an argument.
-    (cd "$HOME_DIR" && printf '%s' "$entry" | "$CLAUDE" mcp add-json --scope user eavesy -) >/dev/null 2>&1 ||
-      claude_cli mcp add-json --scope user eavesy "$entry" || return 1
+    # Only from stdin: as an argument, the key would show in the process list.
+    if ! (cd "$HOME_DIR" && printf '%s' "$entry" | "$CLAUDE" mcp add-json --scope user eavesy -) >/dev/null 2>&1; then
+      problem 'Claude Code did not take the connection. Update it with "claude update" and run this again.'
+      return 1
+    fi
     # The skills are a help, not a need, so a failure here is not one of connecting.
     if command -v git >/dev/null 2>&1 && ! grep -q '"eavesy@eavesy": *true' "$HOME_DIR/.claude/settings.json" 2>/dev/null; then
       claude_cli plugin marketplace add williamrogersdev/eavesy
@@ -251,9 +256,9 @@ app_name() {
 }
 
 remove() {
+  left=
   if [ -s "$STATE/key" ]; then
-    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$STATE/key")" | curl -fsS -K - -X DELETE "$SITE/api/computers" >/dev/null 2>&1 ||
-      problem "Could not reach Eavesy. Disconnect this computer at $SITE/app/agents too."
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$STATE/key")" | curl -fsS -K - -X DELETE "$SITE/api/computers" >/dev/null 2>&1 || left=1
   else
     say "Disconnect this computer at $SITE/app/agents too."
   fi
@@ -270,7 +275,10 @@ remove() {
     edit_guide "$HOME_DIR/$guide" remove
   done
   grep -q "$COMMAND_JS" "$COMMAND" 2>/dev/null && rm -f "$COMMAND"
-  rm -f "$COMMAND_JS" "$STATE/key" "$STATE/plugin"
+  rm -f "$COMMAND_JS" "$STATE/plugin"
+  # The key is what can still disconnect this computer, so it goes last.
+  [ -z "$left" ] || die "The agents here no longer use Eavesy, but Eavesy could not be reached to disconnect this computer. Run this again, or disconnect it at $SITE/app/agents."
+  rm -f "$STATE/key"
   say 'Eavesy is removed from the agents on this computer. What they saved stays in your library.'
 }
 
@@ -300,6 +308,10 @@ main() {
   NODE=$(find_program node) || NODE=
   if [ -n "$NODE" ] && ! "$NODE" -e 'process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)' 2>/dev/null; then NODE=; fi
   if [ -n "$REMOVE" ]; then remove; return; fi
+  # Claude Code takes no key from a script that an agent runs, since its prompt can't show what is added.
+  if [ -n "$CLAUDE" ] && [ -n "${CLAUDECODE:-}" ]; then
+    die 'Claude Code lets only you add a connection. Run this yourself in a terminal, outside Claude Code. Nothing was changed.'
+  fi
 
   apps=
   found=

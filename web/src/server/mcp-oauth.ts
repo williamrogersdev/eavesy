@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, or, type SQL } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
@@ -30,6 +30,8 @@ export const OAUTH_REFRESH_TOKEN_TTL_MS = MCP_TOKEN_TTL_MS;
 const REFRESH_RETRY_MS = 60 * 1_000;
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 100;
+/** An app known by its document keeps this many computers signed in for one user; the one used longest ago makes room. */
+export const DOCUMENT_CLIENT_CONNECTIONS_MAX = 10;
 
 export interface OAuthError {
   error: string;
@@ -515,14 +517,25 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   // Re-authorizing the same client replaces its earlier connection rather than piling up rows. A client
   // that registered itself is one install. One known by its document has the same id on every computer
   // and in every account of the app, so signing in on a second one must not sign the first one out: only
-  // its connections that have ended are replaced.
-  const earlier = and(
+  // its connections that have ended are replaced, and the least used ones past the limit.
+  const others = and(
     eq(schema.mcpTokens.userId, row.userId),
     eq(schema.mcpTokens.clientId, clientId),
     ne(schema.mcpTokens.id, id),
     isNull(schema.mcpTokens.revokedAt),
-    isClientDocumentUrl(clientId) ? lte(schema.mcpTokens.refreshExpiresAt, now) : undefined,
   );
+  let earlier: SQL | undefined = others;
+  if (isClientDocumentUrl(clientId)) {
+    const kept = db
+      .select({ id: schema.mcpTokens.id })
+      .from(schema.mcpTokens)
+      .where(and(others, gt(schema.mcpTokens.refreshExpiresAt, now)))
+      .orderBy(sql`coalesce(${schema.mcpTokens.lastUsedAt}, ${schema.mcpTokens.createdAt}) desc`)
+      .limit(DOCUMENT_CLIENT_CONNECTIONS_MAX - 1);
+    // Read first: the batch below revokes in the same rows this picks from.
+    const ids = (await kept).map((one) => one.id);
+    earlier = and(others, ids.length ? notInArray(schema.mcpTokens.id, ids) : undefined);
+  }
   await replaceConnections(db, row.userId, id, earlier, now);
   return tokenResponse(tokens, scopes);
 }

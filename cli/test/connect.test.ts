@@ -19,6 +19,7 @@ const server = Bun.serve({
     const { pathname, origin } = new URL(request.url);
     if (pathname === '/cli/eavesy.js') return new Response('console.log("the command")');
     if (pathname === '/api/computers') {
+      if (!reachable) return new Response(null, { status: 503 });
       left = request.headers.get('authorization');
       return Response.json({ ok: true });
     }
@@ -45,11 +46,14 @@ function file(path: string, text?: string): string {
   }
   return existsSync(full) ? readFileSync(full, 'utf8') : '';
 }
+/** What this run's environment adds to the plain one. */
+let extra: Record<string, string> = {};
+let reachable = true;
 async function connect(...args: string[]) {
   const child = Bun.spawn(['sh', '-s', '--', ...args], {
     stdin: Bun.file(script), stdout: 'pipe', stderr: 'pipe', cwd: home,
     // Only the system's own folders and node: no agent of the machine the test runs on.
-    env: { HOME: home, PATH: `${join(home, 'bin')}:/usr/bin:/bin`, EAVESY_SITE_URL: MCP, EAVESY_MCP_URL: MCP, EAVESY_NO_BROWSER: '1' },
+    env: { HOME: home, PATH: `${join(home, 'bin')}:/usr/bin:/bin`, EAVESY_SITE_URL: MCP, EAVESY_MCP_URL: MCP, EAVESY_NO_BROWSER: '1', ...extra },
   });
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { out, err, code };
@@ -60,6 +64,8 @@ beforeEach(() => {
   mkdirSync(join(home, 'bin'));
   symlinkSync(Bun.which('node') ?? process.execPath, join(home, 'bin/node'));
   answers = [];
+  extra = {};
+  reachable = true;
   left = null;
   tools = ['search', 'check_in'];
 });
@@ -127,6 +133,32 @@ describe('connect.sh', () => {
     expect(file('calls')).toContain('plugin install eavesy@eavesy --scope user');
     expect(file('calls')).not.toContain('nt_');
     expect(JSON.parse(file('stdin')).headers.Authorization).toBe(`Bearer ${KEY('claude-code')}`);
+  }, 30_000);
+
+  it('leaves adding a connection to the person, and never puts the key in an argument instead', async () => {
+    file('bin/claude', `#!/bin/sh\necho "$*" >>"$HOME/calls"\n[ "$2" != add-json ]\n`);
+    Bun.spawnSync(['chmod', '+x', join(home, 'bin/claude')]);
+    extra = { CLAUDECODE: '1' };
+    expect(await connect()).toMatchObject({ code: 1, err: expect.stringContaining('Run this yourself in a terminal') });
+    expect(file('calls')).toBe('');
+    extra = {};
+    const refused = await connect();
+    expect(refused).toMatchObject({ code: 1, out: expect.stringContaining('✗ Claude Code'), err: expect.stringContaining('claude update') });
+    expect(file('calls')).not.toContain('nt_');
+    expect(file('.claude.json')).toBe('');
+  }, 30_000);
+
+  it('keeps the key that can disconnect the computer until that has worked', async () => {
+    file('.codex/config.toml', 'model = "x"\n');
+    expect((await connect()).code).toBe(0);
+    reachable = false;
+    expect(await connect('--remove')).toMatchObject({ code: 1, err: expect.stringContaining('could not be reached') });
+    expect(file('.codex/config.toml')).not.toContain('eavesy');
+    expect(file('.config/eavesy/key')).toContain('nt_');
+    reachable = true;
+    expect((await connect('--remove')).code).toBe(0);
+    expect(left).toBe(`Bearer ${KEY('cli')}`);
+    expect(existsSync(join(home, '.config/eavesy/key'))).toBe(false);
   }, 30_000);
 
   it('changes nothing when the answer is no, or there is no agent', async () => {
