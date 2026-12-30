@@ -496,12 +496,23 @@ final class SFSpeechSpanTests: XCTestCase {
         XCTAssertEqual(last.line, Line(text: "What is this?", startMs: 7_000, endMs: 9_420))
     }
 
+    func testTheNextPhraseCanBeginAlikeOrComeWithTimes() {
+        for timed in [nil, (start: Int64(3_000), end: Int64(5_000))] {
+            var span = SFSpeechEngine.Span()
+            _ = span.line("Open Notes", openedMs: 0, heardMs: 2_000, timedMs: (100, 900))
+            span.sound(fromMs: 3_000, toMs: 5_000)
+            let next = span.line("Open the calendar and add milk", openedMs: 0, heardMs: 5_100, timedMs: timed)
+            XCTAssertEqual(next.ended?.text, "Open Notes")
+            XCTAssertEqual(next.line.startMs, 3_000)
+        }
+    }
+
     func testTextThatGoesOnIsTheSamePhrase() {
         var span = SFSpeechEngine.Span()
         span.sound(fromMs: 100, toMs: 900)
-        _ = span.line("Open Notes", openedMs: 0, heardMs: 2_000, timedMs: (100, 900))
+        _ = span.line("Open Note and look", openedMs: 0, heardMs: 2_000, timedMs: (100, 900))
         span.sound(fromMs: 2_500, toMs: 3_000)
-        let more = span.line("open notes and look", openedMs: 0, heardMs: 3_100, timedMs: nil)
+        let more = span.line("open notes and look for milk", openedMs: 0, heardMs: 3_100, timedMs: nil)
         XCTAssertNil(more.ended)
         XCTAssertEqual(more.line.startMs, 100)
     }

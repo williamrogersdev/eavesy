@@ -293,7 +293,7 @@ const ORDINARY: [&str; 52] = [
 ];
 
 /// Words that can come after "open Notes" and leave it at that.
-const THEN: [&str; 9] = ["again", "and", "for", "instead", "now", "please", "so", "then", "to"];
+const THEN: [&str; 6] = ["again", "and", "instead", "now", "please", "then"];
 
 /// Whether this ordinary word is the app's name here: capitalized inside a sentence,
 /// followed by "app", or all that's asked to be opened, as speech is often written down
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn an_ordinary_word_names_an_app_only_when_you_mean_the_app() {
-        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("open notes from the call", "Notes"), ("open the files", "Files"), ("open messages Dana sent", "Messages"), ("Any news? Messages from Dana?", "Messages"), ("zoom in on the chart", "zoom.us"), ("zoom in on the chart", "Zoom"), ("cut them some slack", "Slack"), ("excel at this", "Microsoft Excel")] {
+        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("open notes from the call", "Notes"), ("open the files", "Files"), ("open messages Dana sent", "Messages"), ("open messages to Dana", "Messages"), ("open the photos and delete the old ones", "Photos"), ("Any news? Messages from Dana?", "Messages"), ("zoom in on the chart", "zoom.us"), ("zoom in on the chart", "Zoom"), ("cut them some slack", "Slack"), ("excel at this", "Microsoft Excel")] {
             assert!(!named(message, app), "{message}");
         }
         for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome"), ("reply to Dana in Slack", "Slack"), ("open the zoom app", "Zoom"), ("actually open reminders instead", "Reminders"), ("open notes and add milk", "Notes"), ("go to calendar.", "Calendar"), ("open notes. add milk", "Notes")] {
