@@ -1,6 +1,6 @@
 // `eavesy vault …`: the notes, files and log the user's agents share (docs/vault.md), for an agent or
 // script that has a shell and no MCP connection. Uses the same API key as `eavesy note`.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { apiUrl, client, flag, type Flags, folderContext, newRequestId, NoteError, type NoteIo, textFrom } from './notes';
 
@@ -76,11 +76,13 @@ export async function runVault(args: string[], flags: Flags, io: NoteIo): Promis
       const [id, path] = rest;
       if (!id || !path) throw new NoteError('vault attach needs a note\'s id and a file.', 2);
       const full = resolve(io.cwd ?? '.', path);
-      const body = await readFile(full).catch((error: Error) => {
+      const unreadable = (error: Error) => {
         throw new NoteError(`Could not read ${full}: ${error.message}`, 2);
-      });
+      };
+      const { size } = await stat(full).catch(unreadable);
+      if (size > FILE_MAX_MB * 1024 * 1024) throw new NoteError(`${full} is over ${FILE_MAX_MB} MB, the most a file can be.`, 2);
+      const body = await readFile(full).catch(unreadable);
       if (!body.byteLength) throw new NoteError(`${full} is empty.`, 2);
-      if (body.byteLength > FILE_MAX_MB * 1024 * 1024) throw new NoteError(`${full} is over ${FILE_MAX_MB} MB, the most a file can be.`, 2);
       const place = await api<{ id: string; name: string; upload_url: string }>('POST', `/notes/${encodeURIComponent(id)}/files`, { name: basename(full), agent });
       // The file goes only to the server the key was for.
       if (new URL(place.upload_url).origin !== new URL(apiUrl(io.env)).origin) throw new NoteError('Eavesy answered with an upload address that is not its own, so nothing was sent.');
@@ -95,7 +97,13 @@ export async function runVault(args: string[], flags: Flags, io: NoteIo): Promis
       const got = await (io.fetch ?? fetch)(`${apiUrl(io.env)}/files/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${io.env.EAVESY_API_KEY?.trim()}` } });
       if (!got.ok) throw new NoteError(((await got.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message ?? `the request failed (${got.status})`);
       // The name came from whoever attached it: only its last part is used, and nothing is overwritten.
-      const named = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(got.headers.get('content-disposition') ?? '')?.[1] ?? id);
+      const given = /filename\*=UTF-8''([^;]+)/.exec(got.headers.get('content-disposition') ?? '')?.[1] ?? id;
+      let named = id;
+      try {
+        named = decodeURIComponent(given);
+      } catch {
+        // A name that can't be read is no reason to lose the file.
+      }
       const full = resolve(io.cwd ?? '.', path ?? join('.', named.split(/[\\/]/).pop() || id));
       const bytes = new Uint8Array(await got.arrayBuffer());
       await writeFile(full, bytes, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {

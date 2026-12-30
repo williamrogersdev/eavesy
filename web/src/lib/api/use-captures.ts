@@ -204,7 +204,6 @@ export async function createNote(note: { text: string; title?: string; folderId?
   return { ok: true, id: json.id, title: typeof json.title === 'string' ? json.title : 'Note' };
 }
 
-/** Saves a note's text. A note changed elsewhere since `ifUpdatedAt` is not overwritten. */
 /** Lets the project's other people read a note, or stops it. */
 export async function shareNote(id: string, shared: boolean): Promise<boolean> {
   const response = await fetch(`/api/captures/${encodeURIComponent(id)}`, {
@@ -215,6 +214,7 @@ export async function shareNote(id: string, shared: boolean): Promise<boolean> {
   return response?.ok ?? false;
 }
 
+/** Saves a note's text. A note changed elsewhere since `ifUpdatedAt` is not overwritten. */
 export async function saveNoteText(id: string, text: string, ifUpdatedAt?: number | null): Promise<SaveNoteResult> {
   let res: Response;
   try {
