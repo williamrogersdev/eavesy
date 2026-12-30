@@ -359,7 +359,6 @@ test('people are added to one project with a level each, and taken out again', a
   await expect(level).toHaveValue('work');
   expect(role).toBe('work');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: '/tmp/people.png' });
   await level.selectOption({ label: 'No access' });
   await expect(level).toHaveValue('');
   await panel.getByRole('button', { name: 'Done' }).click();

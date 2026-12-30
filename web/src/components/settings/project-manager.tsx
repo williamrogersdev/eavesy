@@ -326,7 +326,7 @@ function ProjectRow({
           </>
         ) : readOnly ? (project.access ? people : null) : (
           <>
-            {!readOnly || project.access ? people : null}
+            {people}
             <button type="button" onClick={onEdit} disabled={pending} aria-label={`Edit ${project.name}`} className={appButton('ghost', 'sm')}>
               <Pencil className="h-3.5 w-3.5" />
             </button>

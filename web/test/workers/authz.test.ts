@@ -600,6 +600,7 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       unauthenticated: SIGNED_IN,
       crossUser: {
         call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT }, body: json({ userId: TEAMMATE, role: 'manage' }), headers: { origin: 'https://eavesy.test' } },
+        status: 404,
         unchanged: () => row('SELECT count(*) AS n FROM project_members WHERE folder_id = ?', PROJECT),
       },
     },
