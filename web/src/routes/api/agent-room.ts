@@ -5,6 +5,7 @@ import * as usersRepo from '@/db/repo/users';
 import { deleteMessage, room, sendMessage } from '@/server/agent-room';
 import { AgentTaskError } from '@/server/agent-tasks';
 import { resolveActor } from '@/server/auth';
+import { rateLimit } from '@/server/rate-limit';
 
 const id = z.number().int().positive();
 const input = z.discriminatedUnion('action', [
@@ -38,8 +39,12 @@ export const Route = createFileRoute('/api/agent-room')({
           return Response.json({ ok: true });
         }
         const user = actor.user ?? (await usersRepo.getById(db, actor.userId));
+        const admit = async () => {
+          const limited = await rateLimit({ key: `web-message:${actor.userId}`, limit: 120, windowSec: 3600, failMode: 'closed' });
+          if (!limited.allowed) throw new AgentTaskError(`You have sent too many messages. Try again in ${Math.ceil(limited.retryAfterSec / 60)} minutes.`, 429);
+        };
         try {
-          return Response.json(await sendMessage(db, actor.userId, { person: user?.displayName?.trim().slice(0, 60) || 'You' }, parsed.data), { status: 201 });
+          return Response.json(await sendMessage(db, actor.userId, { person: user?.displayName?.trim() || 'You' }, { ...parsed.data, admit }), { status: 201 });
         } catch (error) {
           if (error instanceof AgentTaskError) return Response.json({ error: error.message }, { status: error.status });
           throw error;

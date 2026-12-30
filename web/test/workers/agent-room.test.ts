@@ -184,6 +184,19 @@ describe('messages', () => {
     expect(waited.messages.map((one) => one.text)).toEqual(['Yours.']);
   });
 
+  it('are announced when newer ones between others bury them, and a look goes only so far at once', async () => {
+    await codex.checkIn('Codex');
+    await sendMessage(db, USER, { person: 'Will' }, { text: 'First.', to: 'Codex' });
+    const others = (count: number) =>
+      testEnv.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO agent_mail (user_id, sender, recipient, text, created_at) SELECT ?, 'A', 'Gemini', 'x', ? FROM n`).bind(count, USER, Date.now()).run();
+    await others(1100);
+    expect(await codex.told('list_projects')).toContain('1 unread message for "Codex" from "Will"');
+    await sendMessage(db, USER, { person: 'Will' }, { text: 'Last.', to: 'Codex' });
+    const first = await codex.checkIn('Codex');
+    expect(first).toMatchObject({ messages: [{ text: 'First.' }], more_messages: true });
+    expect(await codex.checkIn('Codex')).toMatchObject({ messages: [{ text: 'Last.' }] });
+  });
+
   it('end a wait as soon as one comes', async () => {
     const connection = { id: 'c1', name: 'Codex' };
     let clock = Date.now();
