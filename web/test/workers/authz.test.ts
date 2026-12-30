@@ -346,6 +346,10 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists and reads only the signed-in account’s shared tasks. Isolation is exercised in shared-tasks.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; every change is limited to the signed-in account’s tasks. Exercised in shared-tasks.test.ts.' },
   },
+  '/api/agent-room': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the signed-in account’s agents and messages. Isolation is exercised in agent-room.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; sends and deletes only in the signed-in account. Exercised in agent-room.test.ts.' },
+  },
   '/api/browser-jobs': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
@@ -570,6 +574,20 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: {
         call: { path: `/api/projects/${PROJECT}`, params: { id: PROJECT } },
         unchanged: () => row('SELECT id FROM folders WHERE id = ?', PROJECT),
+      },
+    },
+  },
+  '/api/projects/$id/people': {
+    GET: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT } }, status: 404 },
+    },
+    PUT: {
+      unauthenticated: SIGNED_IN,
+      crossUser: {
+        call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT }, body: json({ userId: TEAMMATE, role: 'manage' }), headers: { origin: 'https://eavesy.test' } },
+        status: 404,
+        unchanged: () => row('SELECT count(*) AS n FROM project_members WHERE folder_id = ?', PROJECT),
       },
     },
   },

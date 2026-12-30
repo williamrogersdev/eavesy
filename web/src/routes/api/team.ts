@@ -10,8 +10,10 @@ const patchSchema = z
     name: z.string().trim().min(1).max(teamsRepo.MAX_TEAM_NAME).optional(),
     about: z.string().max(PROJECT_LIMITS.about * 2).nullable().optional(),
     vocabulary: z.array(z.string().max(PROJECT_LIMITS.term * 2)).max(PROJECT_LIMITS.vocabulary * 2).optional(),
+    /** The caller's own choice, whatever their role. */
+    sharesRecordings: z.boolean().optional(),
   })
-  .refine((body) => body.name !== undefined || body.about !== undefined || body.vocabulary !== undefined);
+  .refine((body) => body.sharesRecordings !== undefined || body.name !== undefined || body.about !== undefined || body.vocabulary !== undefined);
 
 export const Route = createFileRoute('/api/team')({
   server: {
@@ -30,7 +32,7 @@ export const Route = createFileRoute('/api/team')({
             teamsRepo.contextOfTeam(db, membership.teamId),
           ]);
           return Response.json({
-            team: { id: membership.teamId, name: membership.name, role: membership.role, ...context },
+            team: { id: membership.teamId, name: membership.name, role: membership.role, sharesRecordings: membership.sharesRecordings, ...context },
             me: userId,
             members,
             invites,
@@ -51,8 +53,10 @@ export const Route = createFileRoute('/api/team')({
         asCaller(async ({ userId, db }) => {
           const parsed = patchSchema.safeParse(await request.json().catch(() => null));
           if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
-          const membership = await requireManager(db, userId);
-          const { name, about, vocabulary } = parsed.data;
+          const { name, about, vocabulary, sharesRecordings } = parsed.data;
+          const forTeam = name !== undefined || about !== undefined || vocabulary !== undefined;
+          const membership = await (forTeam ? requireManager : requireMembership)(db, userId);
+          if (sharesRecordings !== undefined) await teamsRepo.setSharesRecordings(db, { teamId: membership.teamId, userId, sharesRecordings });
           if (name !== undefined) await teamsRepo.rename(db, { teamId: membership.teamId, name });
           if (about !== undefined || vocabulary !== undefined) await teamsRepo.setContext(db, { teamId: membership.teamId, about, vocabulary });
           return Response.json({ ok: true });

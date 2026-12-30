@@ -131,6 +131,21 @@ describe('OAuth reconnect and note ownership', () => {
     expect(await rpc(other.access_token, 'claim_shared_task', { agent: 'Claude Code', id: taskId, resume: true })).toMatchObject({ ok: false });
   });
 
+  it('re-authorizing keeps an agent’s inbox, even when two replaced connections had an agent of one name', async () => {
+    const id = await client();
+    const first = await authorize(id);
+    await rpc(first.access_token, 'check_in', { agent: 'Claude' });
+    const second = await authorize(id);
+    // Two live connections of one client, as two sign-ins at the same moment can leave.
+    const ids = (await testEnv.DB.prepare('SELECT id FROM mcp_tokens WHERE user_id = ? ORDER BY created_at').bind(actor.userId).all<{ id: string }>()).results.slice(-2);
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET revoked_at = NULL WHERE id = ?').bind(ids[0].id).run();
+    await testEnv.DB.prepare('UPDATE agent_presence SET connection_id = ?, seen_at = seen_at - 1000 WHERE user_id = ?').bind(ids[0].id, actor.userId).run();
+    await rpc(second.access_token, 'message_agents', { agent: 'Writer', to: 'Claude', text: 'Read me once.' });
+    expect(await rpc(second.access_token, 'check_in', { agent: 'Claude' })).toMatchObject({ ok: true, value: { messages: [{ text: 'Read me once.' }] } });
+    const third = await authorize(id);
+    expect(await rpc(third.access_token, 'check_in', { agent: 'Claude' })).toMatchObject({ ok: true, value: { messages: [], agents: [{ agent: 'Writer' }] } });
+  });
+
   it('replacing two connections that used one request id keeps both entries', async () => {
     const id = await client();
     const first = await authorize(id);

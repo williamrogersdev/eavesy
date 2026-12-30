@@ -15,6 +15,8 @@ export interface Project {
   shared?: boolean;
   /** Whether the reader may edit, share or delete it: false for a teammate's shared project they only use. */
   canEdit?: boolean;
+  /** What the reader may do in it, when other people were added to it by name. */
+  access?: 'view' | 'work' | 'manage';
 }
 
 /** A team's own context, which every member's transcripts and notes use, with or without a project. */

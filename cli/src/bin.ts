@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Entry for the Node bundle (`bun run build` → dist/eavesy.js).
+import { hostname } from 'node:os';
 import { run } from './main';
 
 /** A note's limit on the server (1 MB). */
@@ -10,6 +11,7 @@ run(process.argv.slice(2), {
   err: (text) => process.stderr.write(text),
   env: process.env,
   cwd: process.cwd(),
+  hostname: hostname(),
   // Only what was piped in: a terminal is never waited on. Capped at the server's note limit.
   readStdin: async () => {
     if (process.stdin.isTTY) return undefined;

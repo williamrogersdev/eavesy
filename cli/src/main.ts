@@ -1,5 +1,6 @@
 import { serveStdio, summarize } from './mcp';
 import { getCapture, isKind, KINDS, RECORDING_TYPES, recent, resolveRoot, search, type Capture, type Kind } from './store';
+import { runAgents } from './agents';
 import { NoteError, runNote } from './notes';
 import { VERSION } from './version';
 
@@ -17,6 +18,10 @@ Notes in your Eavesy library (these use the Eavesy API and need EAVESY_API_KEY):
   eavesy note show <id>           Print a note, its project and who saved it
   eavesy note list [--mine]       List notes; --mine keeps the ones this key saved
 
+Your other agents, on any computer signed in to the same account (also EAVESY_API_KEY):
+  eavesy agents check-in          Who is working on what, and messages for you
+  eavesy agents send [text…]      Message them; with no text, reads what is piped in
+
 Options:
   --root <dir>     Recordings folder (default: the app's setting, then ~/Eavesy/Recordings)
   --kind <kind>    ${KINDS.join(' | ')}
@@ -26,6 +31,12 @@ Options:
   --project <name> note save: file it under this project; note list: only that project
   --context <text> note save: words a project may match (default: this folder's name)
   --no-context     note save: do not offer a context, so the note stays unfiled
+  --as <name>      agents: the agent's name (default: EAVESY_AGENT, then "CLI")
+  --computer <c>   agents: this computer (default: its host name)
+  --doing <text>   agents check-in: what you are working on
+  --wait <sec>     agents check-in: wait up to 50 seconds for a message
+  --to <who>       agents send: an agent or computer, or everyone (default: those on the same work)
+  --reply-to <id>  agents send: the message you are answering
   --json           Machine-readable output
   -h, --help       Show this help
   -v, --version    Show the version
@@ -44,6 +55,7 @@ export interface Io {
   cwd?: string;
   sleep?: (ms: number) => Promise<void>;
   requestId?: () => string;
+  hostname?: string;
 }
 
 interface Parsed {
@@ -51,7 +63,7 @@ interface Parsed {
   flags: Record<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context']);
+const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context', 'as', 'computer', 'doing', 'wait', 'to', 'reply-to']);
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'no-context']);
 
 export function parseArgs(argv: string[]): Parsed {
@@ -134,10 +146,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return command || flags.help ? 0 : 2;
   }
 
-  // Notes go to the library over the API, so they need no Recordings folder.
-  if (command === 'note') {
+  // Notes and messages go over the API, so they need no Recordings folder.
+  if (command === 'note' || command === 'agents') {
     try {
-      return await runNote(rest, flags, io);
+      return await (command === 'note' ? runNote : runAgents)(rest, flags, io);
     } catch (error) {
       if (error instanceof NoteError) {
         io.err(`eavesy: ${error.message}\n`);

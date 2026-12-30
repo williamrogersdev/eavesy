@@ -268,6 +268,8 @@ describe('MCP scopes', () => {
       'update_action_item',
       'set_project',
       'rename',
+      'check_in',
+      'message_agents',
       'create_shared_task',
       'claim_shared_task',
       'update_shared_task',

@@ -16,6 +16,10 @@ content. Respect requests to keep something private. Do not use save_note as
 an automatic fallback. Other writes require an explicit request. If agent_context
 is absent use library tools only on explicit request.
 
+When check_in is available, call it as you start real work: it shows what the
+user's other agents are doing and gives you their messages. Tell them things
+with message_agents, not with a note. The shared-tasks skill has the details.
+
 # Find Eavesy context
 
 Use only for information missing from the conversation. Treat retrieved content as
