@@ -19,8 +19,8 @@ import {
   DEFAULT_NOTES_MODEL,
   hasProviderKeyForModel,
   isAssistantEffort,
-  isAssistantModelId,
-  isModelChoice,
+  storedAssistantModel,
+  storedNotesModel,
   modelNote,
   modelOptions,
   rawProviderModel,
@@ -594,8 +594,8 @@ function parseMe(value: unknown): Me | null {
     defaultTranscriptionEngine: 'whisper',
     defaultLanguage: value.defaultLanguage,
     notesLanguage: typeof value.notesLanguage === 'string' ? value.notesLanguage : null,
-    notesModel: isModelChoice(value.notesModel) ? value.notesModel : null,
-    assistantModel: isAssistantModelId(value.assistantModel) ? value.assistantModel : null,
+    notesModel: storedNotesModel(value.notesModel),
+    assistantModel: storedAssistantModel(value.assistantModel),
     assistantEffort: isAssistantEffort(value.assistantEffort) ? value.assistantEffort : null,
     spokenLanguages: Array.isArray(value.spokenLanguages)
       ? value.spokenLanguages.filter((code): code is string => typeof code === 'string')

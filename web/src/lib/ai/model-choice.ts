@@ -7,30 +7,66 @@
  * structured output, no sampling parameters. Adding one means checking the
  * calls in `summarize.ts`, `meeting-summary.ts`, `chat-meeting.ts` and
  * `server/assistant.ts` against it.
+ *
+ * When a model is replaced, add the old id to `REPLACED_MODELS` so accounts
+ * that chose it move with it. `.github/workflows/model-freshness.yml` opens an
+ * issue when a listed model is behind or gone.
  */
 export const MODEL_CHOICES = [
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Fastest, and the least thorough.' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'Balanced: quick and thorough.' },
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Most thorough, and slower.' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', note: 'Balanced: quick and thorough.' },
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', note: 'Most thorough, and slower.' },
 ] as const;
 
 export type ModelChoice = (typeof MODEL_CHOICES)[number]['id'];
 
 /** What writes a meeting's notes and answers questions about it, unless the account chose. */
-export const DEFAULT_NOTES_MODEL: ModelChoice = 'claude-sonnet-5-5';
+export const DEFAULT_NOTES_MODEL: ModelChoice = 'claude-sonnet-5-6';
 /** What Eavesy's assistant runs on, unless the account chose. */
-export const DEFAULT_ASSISTANT_MODEL: ModelChoice = 'claude-sonnet-5-5';
+export const DEFAULT_ASSISTANT_MODEL: ModelChoice = 'claude-sonnet-5-6';
 
 export function isModelChoice(value: unknown): value is ModelChoice {
   return typeof value === 'string' && MODEL_CHOICES.some((choice) => choice.id === value);
 }
 
 /**
- * The model to use for a stored choice. A choice that is no longer offered
- * (a retired model) falls back to the default rather than failing the call.
+ * Models once offered, and what took their place: the same tier, at about the
+ * same price. Stored choices and Mac builds from before a change still name them.
+ */
+const REPLACED_MODELS: Readonly<Record<string, string>> = {
+  'claude-sonnet-5-5': 'claude-sonnet-5-6',
+  'claude-opus-5-5': 'claude-opus-5-6',
+  'openai:gpt-5.4': 'openai:gpt-6.2-sol',
+  'openai:gpt-5.4-mini': 'openai:gpt-6-luna',
+  'openai:o3': 'openai:gpt-6.2-sol',
+  'openai:gpt-4.1': 'openai:gpt-6.1-terra',
+  'gemini:gemini-2.5-pro': 'gemini:gemini-helium',
+  'gemini:gemini-2.5-flash': 'gemini:gemini-3.5-flash-lite',
+  'openrouter:anthropic/claude-sonnet-4.6': 'openrouter:anthropic/claude-sonnet-5.6',
+  'openrouter:openai/gpt-5.4': 'openrouter:openai/gpt-6.2-sol',
+  'openrouter:google/gemini-2.5-pro': 'openrouter:google/gemini-helium',
+  'openrouter:deepseek/deepseek-r1': 'openrouter:deepseek/deepseek-v4-pro-0813',
+};
+
+/** The id to use now for one that was stored or sent: its replacement, or itself. */
+export function currentModelId(id: string): string {
+  return Object.hasOwn(REPLACED_MODELS, id) ? REPLACED_MODELS[id] : id;
+}
+
+/**
+ * The model to use for a stored choice. A replaced model becomes its
+ * successor; one no longer offered at all falls back to the default rather
+ * than failing the call.
  */
 export function chosenModel(stored: string | null | undefined, fallback: ModelChoice): ModelChoice {
-  return isModelChoice(stored) ? stored : fallback;
+  const current = stored ? currentModelId(stored) : stored;
+  return isModelChoice(current) ? current : fallback;
+}
+
+/** An account's choice of notes model as Settings shows it: null when it's the default. */
+export function storedNotesModel(value: unknown): ModelChoice | null {
+  const current = typeof value === 'string' ? currentModelId(value) : value;
+  return isModelChoice(current) ? current : null;
 }
 
 /** The model's name as Settings shows it, for an id that may no longer be offered. */
@@ -70,7 +106,7 @@ export function chosenEffort(stored: string | null | undefined, fallback: Assist
 export interface AssistantModelSpec {
   id: string;
   provider: AiProvider;
-  /** Model identifier sent to that provider (e.g. `claude-sonnet-5-5`, `gpt-5.4`, `anthropic/claude-sonnet-4.6`). */
+  /** Model identifier sent to that provider (e.g. `claude-sonnet-5-6`, `gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`). */
   model: string;
   name: string;
   badge: string;
@@ -82,19 +118,19 @@ export interface AssistantModelSpec {
 
 export const ASSISTANT_MODEL_CATALOG: readonly AssistantModelSpec[] = [
   {
-    id: 'claude-sonnet-5-5',
+    id: 'claude-sonnet-5-6',
     provider: 'anthropic',
-    model: 'claude-sonnet-5-5',
-    name: 'Claude Sonnet 5.5',
+    model: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
     badge: 'Balanced',
     note: 'Balanced: smart tool use and adaptive thinking.',
     supportsThinking: true,
   },
   {
-    id: 'claude-opus-5-5',
+    id: 'claude-opus-5-6',
     provider: 'anthropic',
-    model: 'claude-opus-5-5',
-    name: 'Claude Opus 5.5',
+    model: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
     badge: 'Deepest',
     note: 'Most thorough, for questions that span many meetings.',
     supportsThinking: true,
@@ -109,102 +145,133 @@ export const ASSISTANT_MODEL_CATALOG: readonly AssistantModelSpec[] = [
     supportsThinking: false,
   },
   {
-    id: 'openai:gpt-5.4',
+    id: 'openai:gpt-6.2-sol',
     provider: 'openai',
-    model: 'gpt-5.4',
-    name: 'GPT-5.4',
-    badge: 'Flagship',
-    note: 'OpenAI flagship reasoning and tool use.',
+    model: 'gpt-6.2-sol',
+    name: 'GPT-6.2 Sol',
+    badge: 'Balanced',
+    note: 'OpenAI’s everyday model: strong tool use at a moderate price.',
     requiresKey: 'openai',
     supportsThinking: true,
   },
   {
-    id: 'openai:gpt-5.4-mini',
+    id: 'openai:gpt-6.3-astra',
     provider: 'openai',
-    model: 'gpt-5.4-mini',
-    name: 'GPT-5.4 mini',
+    model: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
+    badge: 'Deepest',
+    note: 'OpenAI’s flagship, for the hardest questions. Costs four times as much as Sol.',
+    requiresKey: 'openai',
+    supportsThinking: true,
+  },
+  {
+    id: 'openai:gpt-6.1-terra',
+    provider: 'openai',
+    model: 'gpt-6.1-terra',
+    name: 'GPT-6.1 Terra',
     badge: 'Fast',
-    note: 'Fast OpenAI model with reasoning support.',
+    note: 'Quick, and good at reading screens.',
     requiresKey: 'openai',
     supportsThinking: true,
   },
   {
-    id: 'openai:o3',
+    id: 'openai:gpt-6-luna',
     provider: 'openai',
-    model: 'o3',
-    name: 'OpenAI o3',
-    badge: 'Reasoning',
-    note: 'Deep multi-step analytical reasoning.',
+    model: 'gpt-6-luna',
+    name: 'GPT-6 Luna',
+    badge: 'Cheapest',
+    note: 'OpenAI’s cheapest model, for quick lookups.',
     requiresKey: 'openai',
     supportsThinking: true,
   },
   {
-    id: 'openai:gpt-4.1',
-    provider: 'openai',
-    model: 'gpt-4.1',
-    name: 'GPT-4.1',
-    badge: 'Reliable',
-    note: 'Fast non-reasoning OpenAI model.',
-    requiresKey: 'openai',
-    supportsThinking: false,
-  },
-  {
-    id: 'gemini:gemini-2.5-pro',
+    id: 'gemini:gemini-helium',
     provider: 'gemini',
-    model: 'gemini-2.5-pro',
-    name: 'Gemini 2.5 Pro',
+    model: 'gemini-helium',
+    name: 'Gemini Helium',
+    badge: 'Balanced',
+    note: 'Google’s everyday model: quick and capable.',
+    requiresKey: 'gemini',
+    supportsThinking: true,
+  },
+  {
+    id: 'gemini:gemini-4-carbon',
+    provider: 'gemini',
+    model: 'gemini-4-carbon',
+    name: 'Gemini Carbon',
+    badge: 'Deepest',
+    note: 'Google’s strongest reasoning model.',
+    requiresKey: 'gemini',
+    supportsThinking: true,
+  },
+  {
+    id: 'gemini:gemini-4-neon',
+    provider: 'gemini',
+    model: 'gemini-4-neon',
+    name: 'Gemini Neon',
     badge: 'Deep',
-    note: 'Long-context Google Gemini reasoning model.',
+    note: 'Close to Carbon, and quicker.',
     requiresKey: 'gemini',
     supportsThinking: true,
   },
   {
-    id: 'gemini:gemini-2.5-flash',
+    id: 'gemini:gemini-3.5-flash-lite',
     provider: 'gemini',
-    model: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    badge: 'Fast',
-    note: 'High-speed Google Gemini model.',
+    model: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash-Lite',
+    badge: 'Cheapest',
+    note: 'Google’s cheapest model, for quick lookups.',
     requiresKey: 'gemini',
     supportsThinking: true,
   },
   {
-    id: 'openrouter:anthropic/claude-sonnet-4.6',
+    id: 'openrouter:anthropic/claude-sonnet-5.6',
     provider: 'openrouter',
-    model: 'anthropic/claude-sonnet-4.6',
-    name: 'Claude Sonnet 4.6 (OR)',
+    model: 'anthropic/claude-sonnet-5.6',
+    name: 'Claude Sonnet 5.6 (OR)',
     badge: 'OpenRouter',
-    note: 'Anthropic Sonnet billed to OpenRouter.',
-    requiresKey: 'openrouter',
-    supportsThinking: false,
-  },
-  {
-    id: 'openrouter:openai/gpt-5.4',
-    provider: 'openrouter',
-    model: 'openai/gpt-5.4',
-    name: 'GPT-5.4 (OR)',
-    badge: 'OpenRouter',
-    note: 'OpenAI GPT-5.4 billed to OpenRouter.',
+    note: 'Claude Sonnet 5.6 billed to OpenRouter.',
     requiresKey: 'openrouter',
     supportsThinking: true,
   },
   {
-    id: 'openrouter:google/gemini-2.5-pro',
+    id: 'openrouter:anthropic/claude-opus-5.6',
     provider: 'openrouter',
-    model: 'google/gemini-2.5-pro',
-    name: 'Gemini 2.5 Pro (OR)',
+    model: 'anthropic/claude-opus-5.6',
+    name: 'Claude Opus 5.6 (OR)',
     badge: 'OpenRouter',
-    note: 'Google Gemini 2.5 Pro billed to OpenRouter.',
+    note: 'Claude Opus 5.6 billed to OpenRouter.',
     requiresKey: 'openrouter',
-    supportsThinking: false,
+    supportsThinking: true,
   },
   {
-    id: 'openrouter:deepseek/deepseek-r1',
+    id: 'openrouter:openai/gpt-6.2-sol',
     provider: 'openrouter',
-    model: 'deepseek/deepseek-r1',
-    name: 'DeepSeek R1 (OR)',
+    model: 'openai/gpt-6.2-sol',
+    name: 'GPT-6.2 Sol (OR)',
     badge: 'OpenRouter',
-    note: 'DeepSeek R1 reasoning billed to OpenRouter.',
+    note: 'GPT-6.2 Sol billed to OpenRouter.',
+    requiresKey: 'openrouter',
+    supportsThinking: true,
+  },
+  {
+    id: 'openrouter:google/gemini-helium',
+    provider: 'openrouter',
+    model: 'google/gemini-helium',
+    name: 'Gemini Helium (OR)',
+    badge: 'OpenRouter',
+    note: 'Gemini Helium billed to OpenRouter.',
+    requiresKey: 'openrouter',
+    supportsThinking: true,
+  },
+  // Takes no "medium" effort, so its thinking depth isn't offered.
+  {
+    id: 'openrouter:deepseek/deepseek-v4-pro-0813',
+    provider: 'openrouter',
+    model: 'deepseek/deepseek-v4-pro-0813',
+    name: 'DeepSeek V4 Pro (OR)',
+    badge: 'OpenRouter',
+    note: 'DeepSeek V4 Pro billed to OpenRouter.',
     requiresKey: 'openrouter',
     supportsThinking: false,
   },
@@ -212,12 +279,18 @@ export const ASSISTANT_MODEL_CATALOG: readonly AssistantModelSpec[] = [
 
 const CUSTOM_OPENROUTER_RE = /^openrouter:[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i;
 
+/** Whether an id can be used, counting replaced ones: `chosenAssistantModel` says what runs. */
 export function isAssistantModelId(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 120) return false;
-  if (ASSISTANT_MODEL_CATALOG.some((entry) => entry.id === trimmed)) return true;
+  if (ASSISTANT_MODEL_CATALOG.some((entry) => entry.id === currentModelId(trimmed))) return true;
   return CUSTOM_OPENROUTER_RE.test(trimmed);
+}
+
+/** An account's choice of assistant model as Settings shows it: null when it's the default. */
+export function storedAssistantModel(value: unknown): string | null {
+  return isAssistantModelId(value) ? currentModelId(value) : null;
 }
 
 export function providerForModel(modelId: string): AiProvider {
@@ -235,7 +308,7 @@ export function rawProviderModel(modelId: string): string {
 }
 
 export function assistantModelInfo(modelId: string | null | undefined): AssistantModelSpec {
-  const effective = modelId && isAssistantModelId(modelId) ? modelId : DEFAULT_ASSISTANT_MODEL;
+  const effective = modelId && isAssistantModelId(modelId) ? currentModelId(modelId) : DEFAULT_ASSISTANT_MODEL;
   const known = ASSISTANT_MODEL_CATALOG.find((entry) => entry.id === effective);
   if (known) return known;
   return {
@@ -269,6 +342,7 @@ export function chosenAssistantModel(
   fallback: string = DEFAULT_ASSISTANT_MODEL,
 ): string {
   if (!isAssistantModelId(stored)) return fallback;
-  if (connected && !hasProviderKeyForModel(stored, connected)) return fallback;
-  return stored;
+  const current = currentModelId(stored);
+  if (connected && !hasProviderKeyForModel(current, connected)) return fallback;
+  return current;
 }

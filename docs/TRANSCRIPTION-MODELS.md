@@ -11,7 +11,7 @@ as read that day, so check them again before acting on them.
 |---|---|---|
 | Words | `@cf/openai/whisper-large-v3-turbo` | Workers AI, the `AI` binding |
 | Who spoke (one-track recordings) | `@cf/deepgram/nova-3` with `diarize` | Workers AI, the `AI` binding |
-| Notes | Claude Sonnet 5.5 by default; the user can pick Opus 5.5 or Haiku 5.5 in Settings | Anthropic |
+| Notes | Claude Sonnet 5.6 by default; the user can pick Opus 5.6 or Haiku 5.5 in Settings | Anthropic |
 
 Every recording takes the same path whether it comes from the Mac, the
 browser, the phone or an upload at `/app/import`. Model ids live in
@@ -95,9 +95,9 @@ for Scribe v3 on English conversations).
    Nova-3 pass for one-file recordings. Run `web/bench/engines` on ten real
    recordings with hand-checked references first; a leaderboard is not our
    audio.
-3. **Notes:** stay on Claude Sonnet 5.5 as the default. Summary quality is
+3. **Notes:** stay on Claude Sonnet 5.6 as the default. Summary quality is
    limited by the transcript and its speaker labels more than by the model,
-   and Opus 5.5 is one setting away for anyone who wants it.
+   and Opus 5.6 is one setting away for anyone who wants it.
 
 ### What step 2 needs from the owner
 

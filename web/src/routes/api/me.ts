@@ -22,9 +22,12 @@ import {
   DEFAULT_ASSISTANT_EFFORT,
   DEFAULT_ASSISTANT_MODEL,
   DEFAULT_NOTES_MODEL,
+  currentModelId,
   isAssistantEffort,
   isAssistantModelId,
   isModelChoice,
+  storedAssistantModel,
+  storedNotesModel,
   MODEL_CHOICES,
 } from '@/lib/ai/model-choice';
 import { resolveIngestActor } from '@/server/device-auth';
@@ -78,8 +81,8 @@ const updateSchema = z.object({
   defaultLanguage: z.string().refine(isTranscriptionLanguage, 'unsupported language').optional(),
   notesLanguage: z.string().refine(isNotesLanguage, 'unsupported language').nullable().optional(),
   /** A model from `MODEL_CHOICES`; null goes back to Eavesy's default. */
-  notesModel: z.string().refine(isModelChoice, 'unsupported model').nullable().optional(),
-  assistantModel: z.string().refine(isAssistantModelId, 'unsupported model').nullable().optional(),
+  notesModel: z.string().transform(currentModelId).refine(isModelChoice, 'unsupported model').nullable().optional(),
+  assistantModel: z.string().transform(currentModelId).refine(isAssistantModelId, 'unsupported model').nullable().optional(),
   assistantEffort: z.enum(ASSISTANT_EFFORTS).nullable().optional(),
   spokenLanguages: z.array(z.string().max(12)).max(MAX_SPOKEN_LANGUAGES * 2).optional(),
   byoAnthropicKey: optionalApiKey,
@@ -135,8 +138,8 @@ export const Route = createFileRoute('/api/me')({
           defaultLanguage: u.defaultLanguage,
           notesLanguage: u.notesLanguage ?? null,
           // The choice (null: the default), what the default is, and what can be chosen.
-          notesModel: isModelChoice(u.notesModel) ? u.notesModel : null,
-          assistantModel: isAssistantModelId(u.assistantModel) ? u.assistantModel : null,
+          notesModel: storedNotesModel(u.notesModel),
+          assistantModel: storedAssistantModel(u.assistantModel),
           assistantEffort: isAssistantEffort(u.assistantEffort) ? u.assistantEffort : null,
           defaultNotesModel: DEFAULT_NOTES_MODEL,
           defaultAssistantModel: DEFAULT_ASSISTANT_MODEL,

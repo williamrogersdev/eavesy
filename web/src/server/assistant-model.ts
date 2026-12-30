@@ -3,6 +3,7 @@ import { getDb } from '@/db/client';
 import { users } from '@/db/schema';
 import { chosenModel, DEFAULT_ASSISTANT_MODEL, type AssistantEffort } from '@/lib/ai/model-choice';
 import { type AssistantRuntime, type ProviderEnv, resolveAssistantRuntime } from '@/lib/providers/assistant-providers';
+import { replyStateStore } from '@/server/reply-state';
 import { openUserKeys } from '@/server/secret-box';
 
 /** The model the account chose for Eavesy's assistant, or the default. */
@@ -32,5 +33,5 @@ export async function assistantRuntimeFor(
       .limit(1)
   )[0];
   const unlocked = row ? await openUserKeys(row) : undefined;
-  return resolveAssistantRuntime(unlocked, overrides, env);
+  return resolveAssistantRuntime(unlocked, overrides, env, replyStateStore(userId));
 }

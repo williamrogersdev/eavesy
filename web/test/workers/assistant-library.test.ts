@@ -76,7 +76,7 @@ beforeEach(async () => {
   await testEnv.DB.batch([
     testEnv.DB.prepare(
       `INSERT INTO summaries (id, meeting_id, tldr, decisions_json, action_items_json, follow_ups_json, open_questions_json, topics_json, mentions_json, generated_by_model, generated_at)
-       VALUES ('sum_leads', 'meet_leads', 'Aligned on shipping the leads page V2 before the platform rebuild cutover.', ?, ?, '[]', '[]', ?, '[]', 'claude-sonnet-5-5', ?)`,
+       VALUES ('sum_leads', 'meet_leads', 'Aligned on shipping the leads page V2 before the platform rebuild cutover.', ?, ?, '[]', '[]', ?, '[]', 'claude-sonnet-5-6', ?)`,
     ).bind(
       JSON.stringify([{ text: 'Ship leads page filters first' }]),
       JSON.stringify([
