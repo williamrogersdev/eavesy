@@ -1,5 +1,5 @@
-//! Knows when you've finished telling Eavesy something, so it gets to work without a
-//! press on Stop. Goes by the words recognized on this Mac and the mic's level. With no
+//! Follows what you're telling Eavesy, so it gets to work while you're still talking and
+//! doesn't need a press on Stop when you're done. Goes by the words recognized on this Mac and the mic's level. With no
 //! words recognized here, Stop or the shortcut ends it, as before.
 
 use std::sync::Mutex;
@@ -9,6 +9,8 @@ use tauri::AppHandle;
 
 use crate::captions::{Caption, ACTIVE_RMS};
 
+/// Quiet for this long is enough to start on what you've said, while you go on.
+const PAUSE: Duration = Duration::from_millis(600);
 /// Quiet for this long after your last word is the end.
 const DONE: Duration = Duration::from_millis(1_200);
 /// The same when the words stop in the middle: "open Linear and…".
@@ -40,6 +42,11 @@ fn words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|word| !word.is_empty()).map(str::to_string).collect()
 }
 
+/// Whether more has to follow this.
+fn leads_on(text: &str) -> bool {
+    text.trim_end().ends_with([',', ':', '…', '-']) || words(text).last().is_some_and(|word| LEADS_ON.contains(&word.as_str()))
+}
+
 impl Ear {
     fn new(session_id: &str, now: Instant) -> Self {
         Ear { session_id: session_id.into(), phrases: Vec::new(), last_word: now, last_sound: now }
@@ -56,7 +63,10 @@ impl Ear {
                 if words(&phrase.text) != words(&caption.text) {
                     self.last_word = now;
                 }
-                *phrase = caption.clone();
+                // A quick draft doesn't replace what the accurate recognizer heard.
+                if phrase.preview || !caption.preview {
+                    *phrase = caption.clone();
+                }
             }
             None => {
                 self.phrases.push(caption.clone());
@@ -67,10 +77,28 @@ impl Ear {
 
     fn finished(&self, now: Instant) -> bool {
         let Some(last) = self.phrases.iter().max_by_key(|phrase| phrase.start_ms) else { return false };
-        let ending = words(&last.text);
-        let leads_on = last.text.trim_end().ends_with([',', ':', '…', '-']) || ending.last().is_some_and(|word| LEADS_ON.contains(&word.as_str()));
-        let (silent, wordless) = (now.duration_since(self.last_sound), now.duration_since(self.last_word));
-        wordless >= NOISY || silent.min(wordless) >= if leads_on { MID_SENTENCE } else { DONE }
+        now.duration_since(self.last_word) >= NOISY || self.quiet(now) >= if leads_on(&last.text) { MID_SENTENCE } else { DONE }
+    }
+
+    fn quiet(&self, now: Instant) -> Duration {
+        now.duration_since(self.last_sound).min(now.duration_since(self.last_word))
+    }
+
+    /// What you've said that's enough to start on: all of it at a pause, or the sentences
+    /// you've finished while you talk on.
+    fn so_far(&self, now: Instant) -> Option<String> {
+        let mut heard: Vec<&Caption> = self.phrases.iter().filter(|phrase| !phrase.preview).collect();
+        heard.sort_by_key(|phrase| (phrase.start_ms, phrase.end_ms));
+        if self.quiet(now) < PAUSE {
+            let settled = heard.iter().take_while(|phrase| phrase.is_final).count();
+            heard.truncate(settled);
+            while heard.last().is_some_and(|phrase| !phrase.text.trim_end().ends_with(['.', '!', '?'])) {
+                heard.pop();
+            }
+        }
+        let text = heard.iter().map(|phrase| phrase.text.trim()).collect::<Vec<_>>().join(" ");
+        // One word alone is "okay" more often than something to do.
+        (words(&text).len() > 1 && !leads_on(&text)).then_some(text)
     }
 }
 
@@ -85,10 +113,14 @@ pub fn start(app: &AppHandle, session_id: &str) {
             ear().take_if(|ear| ear.session_id == session_id);
             return;
         }
-        let finished = match ear().as_ref() {
-            Some(ear) if ear.session_id == session_id => ear.finished(Instant::now()),
+        let now = Instant::now();
+        let (finished, so_far) = match ear().as_ref() {
+            Some(ear) if ear.session_id == session_id => (ear.finished(now), ear.so_far(now)),
             _ => return,
         };
+        if let Some(so_far) = so_far {
+            super::voice::hear(&app, &session_id, &so_far);
+        }
         // While the key is held, letting go is how it ends.
         if finished && crate::dictate::finish_talk(&app, &session_id) {
             ear().take_if(|ear| ear.session_id == session_id);
@@ -168,6 +200,28 @@ mod tests {
         assert!(after(&ear, start, 1_200));
         ear.heard(&said("Open Linear today.", 0, true), later);
         assert!(!after(&ear, start, 2_100));
+    }
+
+    #[test]
+    fn starts_at_a_pause_or_on_the_sentences_you_have_finished() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut ear = Ear::new("s", start);
+        ear.heard(&said("Open Linear.", 0, true), start);
+        // Still talking, and the first sentence is clear.
+        ear.heard(&said("then find the", 2_000, false), at(100));
+        assert_eq!(ear.so_far(at(200)).as_deref(), Some("Open Linear."));
+        // A pause in the middle of a sentence isn't one to start on.
+        assert_eq!(ear.so_far(at(900)), None);
+        ear.heard(&said("then find the login bug", 2_000, false), at(1_000));
+        assert_eq!(ear.so_far(at(1_600)).as_deref(), Some("Open Linear. then find the login bug"));
+        // A draft from the quick recognizer waits for the accurate one.
+        ear.heard(&Caption { preview: true, ..said("and closet", 5_000, false) }, at(1_700));
+        assert_eq!(ear.so_far(at(2_400)).as_deref(), Some("Open Linear. then find the login bug"));
+
+        let mut ear = Ear::new("s", start);
+        ear.heard(&said("Okay.", 0, true), start);
+        assert_eq!(ear.so_far(at(1_000)), None);
     }
 
     #[test]

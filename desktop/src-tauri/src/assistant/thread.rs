@@ -19,6 +19,8 @@ use super::tools::{mac_app::{self, AppView, Apps, Picture}, workspace::{self, Di
 const MAX_STEPS: usize = 8;
 /// The same once it's working in one of your apps, where each click is a step.
 const APP_STEPS: usize = 60;
+/// Tool calls taken from one reply. The model is asked for up to 8 steps at a time.
+const CALLS_AT_ONCE: usize = 12;
 /// Messages sent to the model: the latest ones, starting at something you said.
 const SENT_MESSAGES: usize = 40;
 /// And no more than this much JSON, under the cloud's 256 KB cap.
@@ -116,6 +118,8 @@ pub struct Thread {
     saw_app: bool,
     next_id: u64,
     busy: bool,
+    /// What you said since Eavesy's last step, while it was working. It takes this up before it goes on.
+    more: Vec<String>,
     /// Notes waiting for your next turn.
     notes: Vec<String>,
     /// Off the record (H3): memory is neither sent nor written until the thread is cleared,
@@ -356,6 +360,64 @@ pub(super) fn stopping() -> bool {
     *STOP.borrow()
 }
 
+/// Counts what you said while Eavesy was working, to wake it from waiting on the model.
+static MORE: LazyLock<tokio::sync::watch::Sender<u64>> = LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+/// More from you while Eavesy is working on an answer: it goes by this from its next step.
+/// False when it isn't working on one, so this starts a new one.
+pub(super) fn add(app: &AppHandle, text: &str) -> bool {
+    let stop = says_stop(text);
+    {
+        let state = app.state::<Mutex<Thread>>();
+        let mut thread = state.lock().unwrap();
+        if !thread.busy {
+            return false;
+        }
+        if !stop {
+            thread.more.push(text.trim().to_string());
+            MORE.send_modify(|count| *count += 1);
+        }
+    }
+    if stop {
+        stop_answering(app);
+    }
+    true
+}
+
+/// "Stop", said on its own while Eavesy is working, does what the button does.
+fn says_stop(text: &str) -> bool {
+    let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_string).collect();
+    matches!(words.join(" ").as_str(), "stop" | "stop stop" | "stop it" | "stop that" | "stop please" | "please stop" | "cancel" | "cancel that" | "never mind" | "nevermind" | "eavesy stop")
+}
+
+fn has_more(app: &AppHandle) -> bool {
+    !app.state::<Mutex<Thread>>().lock().unwrap().more.is_empty()
+}
+
+fn take_more(app: &AppHandle) -> Option<String> {
+    let more = std::mem::take(&mut app.state::<Mutex<Thread>>().lock().unwrap().more);
+    (!more.is_empty()).then(|| more.join(" "))
+}
+
+/// Blocking: waits until Eavesy isn't working on an answer.
+pub(super) fn wait_until_free(app: &AppHandle) {
+    while app.state::<Mutex<Thread>>().lock().unwrap().busy {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Eavesy has its answer, but you're still talking: keeps it until you say more, which
+/// makes it out of date (true), or finish.
+fn overtaken(app: &AppHandle) -> bool {
+    while super::voice::still_talking(app) && !stopping() {
+        if has_more(app) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    has_more(app)
+}
+
 /// Ends the answer Eavesy is working on. What it already did stays done.
 #[tauri::command(async)]
 pub fn assistant_stop(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
@@ -363,21 +425,26 @@ pub fn assistant_stop(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     if window.label() != "hud" {
         super::from_conversation(&window)?;
     }
+    stop_answering(&app);
+    Ok(())
+}
+
+pub(super) fn stop_answering(app: &AppHandle) {
     // Under the lock, so a stop can't land on the next answer.
     let busy = {
         let state = app.state::<Mutex<Thread>>();
-        let thread = state.lock().unwrap();
+        let mut thread = state.lock().unwrap();
         if thread.busy {
+            thread.more.clear();
             STOP.send_replace(true);
         }
         thread.busy
     };
     #[cfg(target_os = "macos")]
     if busy {
-        mac_app::interrupt(&app);
+        mac_app::interrupt(app);
     }
     let _ = busy;
-    Ok(())
 }
 
 /// Whether something Eavesy read in one of your apps could be steering this conversation.
@@ -457,6 +524,8 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
 const FEATURES: &[&str] = &["security", "awareness", "computer", "library", #[cfg(target_os = "macos")] "workspaces", #[cfg(target_os = "macos")] "cloud_computer", #[cfg(target_os = "macos")] "mac_apps"];
 /// Sent as well once Eavesy has read one of your apps: commands aren't offered after that.
 const SAW_APP: &str = "saw_app";
+/// Sent while you're still talking, so Eavesy starts on what's clear and waits for the rest.
+const LISTENING: &str = "listening";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -592,8 +661,16 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
     let instructions = super::rules::instructions(app);
     let mut step = 0;
     let mut limit = MAX_STEPS;
+    // What you asked for in this answer, which can come in parts.
+    let mut parts = 1;
     while step < limit {
         step += 1;
+        // Before taking up what you added, so nothing said after that is missed.
+        let mut more = MORE.subscribe();
+        if let Some(text) = take_more(app) {
+            push(app, Message { role: Role::User, content: vec![Block::Text { text }] }, true);
+            parts += 1;
+        }
         // Read each step, so a note kept a step ago is in the next one. Off the record,
         // none go.
         let notes = if off_record(app) { super::memory::ForTurn::default() } else { super::memory::for_turn(app) };
@@ -608,19 +685,25 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
             let yours: Vec<&Turn> = thread.turns.iter().filter(|turn| is_your_words(&turn.message)).collect();
             // After that, only what you typed or said counts as asking: not what you attached.
             let words = |turn: &Turn| if thread.saw_app { super::tools::typed(&text_of(&turn.message)) } else { text_of(&turn.message) };
-            (going, yours.iter().map(|turn| words(turn)).collect::<Vec<_>>(), asked_for_notes(&yours, words), thread.saw_app)
+            (going, joined(yours.iter().map(|turn| words(turn)).collect(), parts), asked_for_notes(&yours, words), thread.saw_app)
         };
         let request = newest_chars(&said_by_you[said_by_you.len().saturating_sub(CHECKED_TURNS)..].join("\n"), CHECK_CHARS).to_string();
-        let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).collect();
+        let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).chain(super::voice::still_talking(app).then_some(LISTENING)).collect();
         let reply = tauri::async_runtime::block_on(async {
             let mut stop = STOP.subscribe();
             tokio::select! {
                 reply = ask(app, style, &instructions, &notes, &features, &messages) => Some(reply),
                 _ = stop.wait_for(|stop| *stop) => None,
+                _ = more.changed() => None,
             }
         });
-        let Some(reply) = reply.filter(|_| !stopping()) else {
+        if stopping() {
             return say_stopped(app);
+        }
+        // You said more, so what it was about to do may be wrong.
+        let Some(reply) = reply else {
+            step -= 1;
+            continue;
         };
         let content = match reply {
             Ok(content) if !content.is_empty() => content,
@@ -637,6 +720,10 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
                 _ => None,
             })
             .collect();
+        if calls.is_empty() && overtaken(app) {
+            step -= 1;
+            continue;
+        }
         push(app, Message { role: Role::Assistant, content }, false);
         if calls.is_empty() {
             return;
@@ -644,13 +731,17 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
         #[cfg(target_os = "macos")]
         with_apps(app, mac_app::Apps::chosen);
         let mut results = Vec::new();
-        for (id, name, input) in calls {
+        for (at, (id, name, input)) in calls.into_iter().enumerate() {
             if name == "use_app" {
                 limit = APP_STEPS;
             }
             // Out of steps, or stopped: answer the calls without running them, so the thread stays well formed.
             let result = if stopping() {
                 super::tools::ToolResult { content: "Stopped by the user.".into(), is_error: true }
+            } else if has_more(app) {
+                super::tools::ToolResult { content: "Not done: the user said more. Go by their newest words.".into(), is_error: true }
+            } else if at >= CALLS_AT_ONCE {
+                super::tools::ToolResult { content: "Not done: that's too many steps at once. Go on from here.".into(), is_error: true }
             } else if step == limit {
                 super::tools::ToolResult { content: "Stopped: that took too many steps.".into(), is_error: true }
             } else {
@@ -666,6 +757,13 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
         }
     }
     push(app, Message { role: Role::Assistant, content: vec![Block::Text { text: "That took more steps than I allow myself. Tell me how you'd like to go on.".into() }] }, false);
+}
+
+/// What you asked for in the last `parts` turns, as the one request it is.
+fn joined(mut said: Vec<String>, parts: usize) -> Vec<String> {
+    let request = said.split_off(said.len().saturating_sub(parts)).join(" ");
+    said.push(request);
+    said
 }
 
 fn say_stopped(app: &AppHandle) {
@@ -945,12 +1043,34 @@ pub async fn assistant_send(app: AppHandle, window: WebviewWindow, text: String,
 }
 
 /// Holds the thread's busy flag until cleared or dropped.
-pub(crate) struct BusyGuard(AppHandle);
+pub(crate) struct BusyGuard {
+    app: AppHandle,
+    holds: bool,
+}
+
+impl BusyGuard {
+    /// What you added too late for the answer to take up. With nothing left, gives the
+    /// thread back in the same breath, so nothing can be added to an answer that's over.
+    fn next(&mut self) -> Option<String> {
+        let state = self.app.state::<Mutex<Thread>>();
+        let mut thread = state.lock().unwrap();
+        let more = std::mem::take(&mut thread.more);
+        if more.is_empty() {
+            thread.busy = false;
+            self.holds = false;
+            return None;
+        }
+        STOP.send_replace(false);
+        Some(more.join(" "))
+    }
+}
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
-        emit(&self.0);
+        if self.holds {
+            self.app.state::<Mutex<Thread>>().lock().unwrap_or_else(|e| e.into_inner()).busy = false;
+        }
+        emit(&self.app);
     }
 }
 
@@ -970,16 +1090,20 @@ pub(crate) fn claim_send(app: &AppHandle, text: String) -> Result<(String, BusyG
         return Err("Eavesy is still answering.".into());
     }
     thread.busy = true;
+    thread.more.clear();
     STOP.send_replace(false);
     drop(thread);
-    Ok((text, BusyGuard(app.clone())))
+    Ok((text, BusyGuard { app: app.clone(), holds: true }))
 }
 
 /// Runs a claimed turn off the main thread and releases `guard` when finished.
 pub(crate) fn run_claimed(app: &AppHandle, text: String, spoken: bool, guard: BusyGuard) {
     {
-        let _guard = guard;
+        let mut guard = guard;
         converse(app, text, spoken);
+        while let Some(more) = guard.next() {
+            converse(app, more, true);
+        }
     }
     super::brief::schedule(app);
 }
@@ -1243,6 +1367,24 @@ mod tests {
     }
     fn call(id: &str) -> Message {
         Message { role: Role::Assistant, content: vec![Block::Text { text: "Looking.".into() }, Block::ToolUse { id: id.into(), name: "agent_sessions".into(), input: serde_json::json!({}) }] }
+    }
+
+    #[test]
+    fn stop_said_on_its_own_stops_and_anything_else_is_more_to_do() {
+        for text in ["Stop.", "stop, stop!", "Never mind.", "cancel that"] {
+            assert!(says_stop(text), "{text}");
+        }
+        for text in ["", "stop the server", "cancel my 3 PM", "don't stop"] {
+            assert!(!says_stop(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_you_said_in_parts_counts_as_one_request() {
+        let said = || vec!["earlier".to_string(), "In Linear,".into(), "close the login bug".into()];
+        assert_eq!(joined(said(), 2), ["earlier", "In Linear, close the login bug"]);
+        assert_eq!(joined(said(), 1), said());
+        assert_eq!(joined(vec!["only".into()], 5), ["only"]);
     }
 
     #[test]

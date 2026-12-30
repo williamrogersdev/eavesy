@@ -8,7 +8,7 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## Ask Eavesy by voice or chat
 
-Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. It starts when you stop talking. To take your time, hold the shortcut down while you talk and let go when you're done. Stop, or the shortcut again, ends it sooner. The mic next to it is dictation: it types what you say.
+Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. It starts on what's clear while you're still talking, and takes the rest as you say it, so you can change your mind mid-sentence. Say “stop” to stop it. It's done listening when you go quiet. To take your time, hold the shortcut down while you talk and let go when you're done. Stop, or the shortcut again, ends it sooner. Cancel throws the recording away and stops what Eavesy had started, but what it already did stays done. The mic next to it is dictation: it types what you say.
 
 On a Mac build with assistant workspaces, say or type “In a background browser, visit www.python.org then type asyncio into Search.” Open Do and check the steps labeled **Eavesy assistant**. Choose **Start in private browser** or decline. For a prepared virtual Mac, try “In the virtual Mac, calculate 24 times 7 then write the result into TextEdit.” Choose Send, then review and run inside the guest.
 

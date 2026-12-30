@@ -57,6 +57,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     @Published private(set) var state = State.proposed
     @Published private(set) var access: MacAccess?
     @Published private(set) var note = ""
+    /// The last step did what was asked, so another can build on it. The note says the same in words.
+    private(set) var wentWell = false
     /// What you said yes to for the rest of this task.
     @Published private(set) var allowed: Set<MacStanding> = []
     /// Whether that includes pictures.
@@ -265,6 +267,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func run(_ body: @escaping @MainActor (MacTask) async throws -> Void) {
         // What the last step did says nothing about this one.
         note = ""
+        wentWell = false
         change(to: .working)
         work = Task { [weak self] in
             guard let self else { return }
@@ -273,6 +276,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             } catch {
                 guard !Task.isCancelled else { return }
                 note = error.localizedDescription
+                wentWell = false
                 guard app?.isTerminated == false else { return end("failed: \(name) quit.") }
                 if window == nil { try? await look() }
             }
@@ -555,7 +559,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             throw DoError("The window changed, so nothing was done. Look at the new view.")
         }
         if let value {
-            note = try await type(value, into: node)
+            wentWell = try await type(value, into: node)
+            note = wentWell
                 ? "Typed into “\(control.name)”."
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
             log("typed")
@@ -563,7 +568,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
-            note = status == .success ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
+            wentWell = status == .success
+            note = wentWell ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
             log("pressed")
             try await Task.sleep(for: .milliseconds(700))
         }
@@ -576,10 +582,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
         note = "Scrolled \(down ? "down" : "up")."
+        wentWell = true
         if let area = try await scroller(action, around: node, in: source) {
             switch Self.turnPage(of: area, down: down) {
             case .moved: break
-            case .atEnd: note = Self.stuck(down)
+            case .atEnd: (note, wentWell) = (Self.stuck(down), false)
             case .noBar:
                 guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
             }
@@ -592,7 +599,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // Go on from where it got to: the first part would aim at the same control again.
             let next = range.scrolled(down: down, more: more)
             if next == range, let before, before == Self.frame(edge) {
-                note = Self.stuck(down)
+                (note, wentWell) = (Self.stuck(down), false)
             }
             return try await look(next)
         } else {
@@ -770,6 +777,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         guard try await !cursor(in: source).inSecret else { throw Self.inSecret }
         try await MacFront.click(point, app: app, window: source)
+        wentWell = true
         note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
         log("pressed")
         try await Task.sleep(for: .milliseconds(500))
@@ -805,6 +813,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
         let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
+        wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Ask the person to fill it in." : "Check the view for what it did.")
         log("pressed")
         try await Task.sleep(for: .milliseconds(700))
@@ -1007,6 +1016,7 @@ extension DoWindow {
         var result: [String: Any] = ["state": task.status, "app": task.name, "steps": task.steps]
         if let access = task.access { result["access"] = access.rawValue }
         if !task.note.isEmpty { result["note"] = task.note }
+        if task.state == .ready { result["wentWell"] = task.wentWell }
         if task.state == .ready, let access = task.access, let window = task.window { result["untrustedWindow"] = window.result(access, allowed: task.allowed) }
         if task.state == .ready, let picture = task.picture { result["untrustedPicture"] = picture.result }
         return result

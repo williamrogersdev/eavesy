@@ -71,6 +71,8 @@ struct Held {
     shown: Vec<Control>,
     /// A step of this reply has gone, so the window may no longer be the one in `shown`.
     moved: bool,
+    /// Do said its last step did what was asked.
+    went_well: bool,
     /// A step of this reply didn't do what was meant, so the ones after it don't run.
     halted: bool,
 }
@@ -93,7 +95,7 @@ impl Control {
 impl Held {
     /// Counts as moved, since the model hasn't seen anything in it yet.
     fn new(wanted: &str, job: &str, access: Access, goal: &str) -> Self {
-        Held { name: wanted.into(), wanted: wanted.into(), job: job.into(), access, phase: Phase::Asking, doing: goal.into(), revision: None, controls: Vec::new(), shown: Vec::new(), moved: true, halted: false }
+        Held { name: wanted.into(), wanted: wanted.into(), job: job.into(), access, phase: Phase::Asking, doing: goal.into(), revision: None, controls: Vec::new(), shown: Vec::new(), moved: true, went_well: false, halted: false }
     }
 
     /// Where the control the model meant is now. After an earlier step of the same reply, only
@@ -356,12 +358,6 @@ fn aimed(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
     Ok(input)
 }
 
-/// Whether Do says the step did what was asked. Anything it doesn't say that way isn't built on.
-fn went_well(note: &str) -> bool {
-    let done = ["Typed into ", "Pressed ", "Clicked", "Scrolled "].iter().any(|start| note.starts_with(start));
-    done && !["but the field shows something else", "didn't confirm it", "It led to a field for a secret"].iter().any(|doubt| note.contains(doubt))
-}
-
 /// What Do gets for a step, with the view it was chosen from.
 fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
     let mut args = json!({"job": held.job});
@@ -556,7 +552,8 @@ impl Step {
         thread::with_apps(&self.app, |apps| {
             if let Some(held) = apps.job(&self.held.job) {
                 held.moved = true;
-                held.halted |= !looked && !went_well(&note);
+                // Do says whether it did what was asked. Not said, it isn't built on.
+                held.halted |= !looked && !held.went_well;
             }
         });
         if let Some(unanswered) = refused(&note) {
@@ -670,6 +667,7 @@ fn keep(app: &AppHandle, job: &str, reply: &Value) {
         let Some(held) = apps.job(job) else { return };
         held.phase = Phase::Ready;
         held.access = if reply["access"] == "look" { Access::Look } else { Access::Use };
+        held.went_well = reply["wentWell"] == true;
         held.revision = window["revision"].as_str().map(str::to_string);
         held.controls = window["controls"].as_array().into_iter().flatten().map(Control::read).collect();
         if let Some(name) = reply["app"].as_str() {
@@ -781,13 +779,6 @@ mod tests {
         // The next reply is chosen from the window as it is now.
         apps.chosen();
         assert!(aimed("app_act", &json!({"index":0}), &apps.held[0]).is_ok());
-
-        for note in ["Typed into “Title”.", "Pressed “Save”. Check the view for what it did.", "Clicked. Check the view for what it did.", "Scrolled down."] {
-            assert!(went_well(note), "{note}");
-        }
-        for note in ["", "Typed into “Title”, but the field shows something else. Check it.", "Pressed “Save”, but Linear didn't confirm it. Check the view and don't repeat it.", "The window changed, so nothing was done. Look at the new view.", "The person said no to: Press “Save”", "Pressed the tab key. It led to a field for a secret, so Eavesy moved out of it."] {
-            assert!(!went_well(note), "{note}");
-        }
     }
 
     #[test]

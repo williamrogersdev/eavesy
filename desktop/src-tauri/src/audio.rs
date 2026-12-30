@@ -1580,6 +1580,7 @@ pub fn cancel_capture(
     crate::moments::end(&app, &session_id);
     crate::dictation::disarm(&session_id);
     crate::assistant::voice::take(&session_id);
+    crate::assistant::voice::thrown_away(&app, &session_id);
     crate::agents::take_answer(&session_id);
     if mode == "audio" {
         // Again, for segments the reader queued while the engine was dying.
@@ -2078,6 +2079,7 @@ pub(crate) fn paste_nothing(app: &AppHandle, session_id: &str, reason: &str) {
     eprintln!("dictation: nothing to paste ({reason})");
     crate::dictation::disarm(session_id);
     let for_eavesy = crate::assistant::voice::take(session_id);
+    crate::assistant::voice::heard_out(session_id);
     let failed = crate::hud::HudState {
         phase: crate::hud::Phase::Failed,
         session_id: Some(session_id.to_string()),

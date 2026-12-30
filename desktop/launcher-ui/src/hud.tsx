@@ -1799,7 +1799,9 @@ function Hud() {
           </>
         )}
         {video && !opening && !errorSay && !paused && <Marking state={marking} act={act} />}
-        {eavesy && <Stamp tone="manila" fit title="Talk to Eavesy: what you say is a question for Eavesy. Nothing is typed into your app.">Asking Eavesy</Stamp>}
+        {eavesy && (answeringNow
+          ? <span className="ctl-say" role="status" title="Eavesy has started on what you’ve said so far. Keep talking to add to it or change it.">{answeringNow.line ?? 'On it'}</span>
+          : <Stamp tone="manila" fit title="Talk to Eavesy: what you say is for Eavesy to do. Nothing is typed into your app.">Asking Eavesy</Stamp>)}
         {replying && !opening && <Stamp tone="agent" fit title={`Eavesy just read out a question from ${replying.name || 'a Claude Code session'}, so this Talk is your answer to it. Nothing is typed into your app.`}>Replying to Claude</Stamp>}
         {meeting && !opening && <span className="ctl-say ctl-quiet" role="status" aria-label="Recording meeting">Meeting</span>}
         <span className="ctl-fill" />
@@ -1826,7 +1828,7 @@ function Hud() {
       </>
     );
     const noLiveWords = !!state.sessionId && captionsOff === state.sessionId;
-    const doneHint = eavesy ? (talkShortcut ? `tap ${talkShortcut} to send` : 'press Stop to send')
+    const doneHint = eavesy ? (noLiveWords ? (talkShortcut ? `tap ${talkShortcut} to send` : 'press Stop to send') : 'it starts as you talk')
       : replying ? (shortcut ? `tap ${shortcut} to send your reply` : 'press Stop to send your reply')
       : shortcut ? `tap ${shortcut} to paste` : 'press Stop to paste';
     if (meeting && !meetingOpen) below = null;
