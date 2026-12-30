@@ -11,6 +11,8 @@ const appRoutes = [
   ['dictation', '/app/dictation'],
   ['search', '/app/search'],
   ['agents', '/app/agents'],
+  ['vault', '/app/vault'],
+  ['vault-log', '/app/vault?view=log'],
   ['settings', '/app/settings'],
 ] as const;
 

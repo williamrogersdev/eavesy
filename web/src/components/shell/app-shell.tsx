@@ -10,11 +10,11 @@ import {
   LogOut,
   Plug,
   Menu,
-  Brain,
   Mic,
   Search,
   Settings,
   Users,
+  Vault,
   X,
 } from 'lucide-react';
 import { useLocation } from '@tanstack/react-router';
@@ -39,7 +39,7 @@ import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { href: '/app', label: 'Library', icon: LayoutGrid },
-  { href: '/app/memory', label: 'Memory', icon: Brain },
+  { href: '/app/vault', label: 'Vault', icon: Vault },
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app/agents', label: 'Agent work', icon: ListChecks },
   { href: '/app/notetaker', label: 'Notetaker', icon: Bot },
@@ -283,7 +283,7 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
         const Icon = item.icon;
         const active = item.href === '/app'
           ? pathname === '/app' || pathname === '/app/'
-          : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/vault' && pathname === '/app/memory');
         return (
           <Link
             key={item.href}

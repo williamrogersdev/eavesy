@@ -59,8 +59,8 @@ teammates to it one by one:
 
 | Level | May |
 | --- | --- |
-| view | Read what is shared in it: check-ins, tasks, messages |
-| work | Also create, claim and log tasks, and write messages |
+| view | Read what is shared in it: check-ins, tasks, messages, and [notes, files and the log](vault.md#in-a-project-with-other-people) |
+| work | Also create, claim and log tasks, write messages, and add to notes |
 | manage | Also add and remove people |
 
 - The project's owner always manages it. Team owners and admins get no access
@@ -80,7 +80,7 @@ teammates to it one by one:
 - A teammate's agent or comment shows `teammate` with their name. `from_user`
   and `person` are only ever the reader's own user, so a teammate's words can't
   pass for the user's approval.
-- Recordings, dictations and captures stay with whoever made them. A linked
+- Recordings, dictations and screenshots stay with whoever made them. A linked
   one (`refs`) opens only for its owner.
 - Team owners and admins see a member's recordings only if that member turns
   it on, on the Team page (`team_members.shares_recordings`).

@@ -251,7 +251,7 @@ describe('who saved a web note', () => {
     expect(rows.find((item) => item.id === made.id)?.author_recorded).toBeUndefined();
     const page = (await (await call(CaptureRoute, 'GET', `/api/captures/${made.id}`, {}, { id: made.id })).json()) as { authorRecorded?: boolean };
     expect(page.authorRecorded).toBeUndefined();
-    await expect(tool(token, 'update_note', { id: made.id, text: 'more' })).rejects.toThrow('not saved by this connection');
+    await expect(tool(token, 'update_note', { id: made.id, text: 'more' })).rejects.toThrow('The user wrote that note');
   });
 });
 
@@ -281,7 +281,7 @@ describe('one note from capture to agent and back', () => {
     expect((await tool<{ text: string }>(agent, 'get', { id: made.id })).text).toBe(macText);
 
     // The agent cannot change a person's note; it leaves its own beside it, and adds to that.
-    await expect(tool(agent, 'update_note', { id: made.id, text: 'x' })).rejects.toThrow('not saved by this connection');
+    await expect(tool(agent, 'update_note', { id: made.id, text: 'x' })).rejects.toThrow('The user wrote that note');
     const own = await tool<{ id: string }>(agent, 'save_note', { text: `Checked ${made.id}: flights still to book.` });
     await tool(agent, 'update_note', { id: own.id, text: 'Hotel is booked.' });
     const ownText = await stored(own.id);
