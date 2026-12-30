@@ -753,14 +753,14 @@ function Hud() {
   }, []);
 
   // While Eavesy answers, the pill says what it's doing in your apps and can stop it.
-  const [answeringNow, setAnsweringNow] = useState<{ line: string | null } | null>(() => {
+  const [answeringNow, setAnsweringNow] = useState<{ line: string | null; hearing: string | null } | null>(() => {
     // Browser preview: ?hud=transcribing&eavesy&doing=<line>.
     const doing = tauri() ? null : new URLSearchParams(window.location.search).get('doing');
-    return doing === null ? null : { line: doing || null };
+    return doing === null ? null : { line: doing || null, hearing: 'preview' };
   });
   useEvent('assistant:thread', (payload) => {
-    const thread = payload as Pick<AssistantThread, 'busy' | 'apps'>;
-    setAnsweringNow(thread.busy ? { line: workingLine(thread.apps) } : null);
+    const thread = payload as Pick<AssistantThread, 'busy' | 'apps' | 'hearing'>;
+    setAnsweringNow(thread.busy ? { line: workingLine(thread.apps), hearing: thread.hearing ?? null } : null);
   });
 
   useEvent('recording:captions_status', (payload) => {
@@ -1743,8 +1743,10 @@ function Hud() {
     // written and whether it is typed live are always in reach.
     const dictating = !video && !eavesy && !replying && state.mode === 'audio';
     const noLiveWords = !!state.sessionId && captionsOff === state.sessionId;
+    // Working on what you're saying, not on something you asked before it.
+    const onThis = answeringNow?.hearing && answeringNow.hearing === state.sessionId ? answeringNow : null;
     // Without live words it can't tell when you're done, so Stop still sends.
-    const working = eavesy && !opening && !!answeringNow && !noLiveWords;
+    const working = eavesy && !opening && !!onThis && !noLiveWords;
     // Both sides of a call: nothing is pasted, it is saved as a meeting.
     const meeting = state.mode === 'meeting';
     const toggleTypeLive = async () => {
@@ -1802,8 +1804,8 @@ function Hud() {
           </>
         )}
         {video && !opening && !errorSay && !paused && <Marking state={marking} act={act} />}
-        {eavesy && (answeringNow
-          ? <span className="ctl-say" role="status" title="Eavesy has started on what you’ve said so far. Keep talking to add to it or change it.">{answeringNow.line ?? 'On it'}</span>
+        {eavesy && (onThis
+          ? <span className="ctl-say" role="status" title="Eavesy has started on what you’ve said so far. Keep talking to add to it or change it.">{onThis.line ?? 'On it'}</span>
           : <Stamp tone="manila" fit title="Talk to Eavesy: what you say is for Eavesy to do. Nothing is typed into your app.">Asking Eavesy</Stamp>)}
         {replying && !opening && <Stamp tone="agent" fit title={`Eavesy just read out a question from ${replying.name || 'a Claude Code session'}, so this Talk is your answer to it. Nothing is typed into your app.`}>Replying to Claude</Stamp>}
         {meeting && !opening && <span className="ctl-say ctl-quiet" role="status" aria-label="Recording meeting">Meeting</span>}

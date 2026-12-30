@@ -71,7 +71,12 @@ test('while you talk and Eavesy is already working, one button stops the work an
   // Nothing to stop yet: Stop sends what you've said.
   await expect(page.getByRole('button', { name: 'Cancel recording' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
-  await emit(page, 'assistant:thread', { busy: true, turns: [], apps: [{ name: 'Notes', state: 'working', doing: 'Press “New Note”' }] });
+  // Nor while it's on something you asked before: this Stop still sends, and the words aren't thrown away.
+  const apps = [{ name: 'Notes', state: 'working', doing: 'Press “New Note”' }];
+  await emit(page, 'assistant:thread', { busy: true, turns: [], hearing: null, apps });
+  await expect(page.getByText('Asking Eavesy')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
+  await emit(page, 'assistant:thread', { busy: true, turns: [], hearing: 's1', apps });
   await page.getByRole('button', { name: 'Stop Eavesy' }).click();
   await expect.poll(() => count('assistant_stop')).toBe(1);
   // Still listening.

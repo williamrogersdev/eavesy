@@ -143,6 +143,8 @@ pub struct View {
     pub busy: bool,
     pub off_record: bool,
     pub turns: Vec<TurnView>,
+    /// The recording you're still talking in, once Eavesy has started on its words.
+    pub hearing: Option<String>,
     /// Your apps it's working in right now.
     #[cfg(target_os = "macos")]
     pub apps: Vec<AppView>,
@@ -307,7 +309,7 @@ fn view(thread: &Thread) -> View {
             }
         }
     }
-    View { busy: thread.busy, off_record: thread.off_record, turns, #[cfg(target_os = "macos")] apps: thread.apps.views() }
+    View { busy: thread.busy, off_record: thread.off_record, turns, hearing: None, #[cfg(target_os = "macos")] apps: thread.apps.views() }
 }
 
 /// The note and its file from a `remember` result's first line.
@@ -351,7 +353,8 @@ fn taught(turns: &[Turn], from: Option<u64>) -> Vec<(String, super::memory::Book
 
 fn emit(app: &AppHandle) {
     let state = app.state::<Mutex<Thread>>();
-    let view = view(&state.lock().unwrap());
+    let mut view = view(&state.lock().unwrap());
+    view.hearing = super::voice::hearing();
     let _ = app.emit("assistant:thread", &view);
 }
 

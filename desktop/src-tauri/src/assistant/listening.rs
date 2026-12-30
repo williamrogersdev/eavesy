@@ -32,6 +32,35 @@ struct Ear {
     phrases: Vec<Caption>,
     last_word: Instant,
     last_sound: Instant,
+    started: Instant,
+    /// Set by a Stop.
+    stop: Option<Stop>,
+}
+
+/// What you'd said when you pressed Stop.
+struct Stop {
+    /// Into the recording. Phrases that end by then were said before it, whenever the recognizer settles them.
+    at_ms: i64,
+    phrases: Vec<Caption>,
+}
+
+/// Puts a phrase in, or the recognizer's new version of it. True when the words are new.
+fn put(phrases: &mut Vec<Caption>, caption: &Caption) -> bool {
+    let Some(phrase) = phrases.iter_mut().find(|phrase| crate::captions::same_phrase(phrase, caption)) else {
+        phrases.push(caption.clone());
+        return true;
+    };
+    let new = words(&phrase.text) != words(&caption.text);
+    // A quick draft doesn't replace what the accurate recognizer heard.
+    if phrase.preview || !caption.preview {
+        *phrase = caption.clone();
+    }
+    new
+}
+
+fn joined(mut phrases: Vec<&Caption>) -> String {
+    phrases.sort_by_key(|phrase| (phrase.start_ms, phrase.end_ms));
+    phrases.iter().map(|phrase| phrase.text.trim()).collect::<Vec<_>>().join(" ")
 }
 
 static EAR: Mutex<Option<Ear>> = Mutex::new(None);
@@ -51,7 +80,7 @@ fn leads_on(text: &str) -> bool {
 
 impl Ear {
     fn new(session_id: &str, now: Instant) -> Self {
-        Ear { session_id: session_id.into(), phrases: Vec::new(), last_word: now, last_sound: now }
+        Ear { session_id: session_id.into(), phrases: Vec::new(), last_word: now, last_sound: now, started: now, stop: None }
     }
 
     /// New words, or a change to the ones already heard. The recognizer settling a phrase
@@ -60,20 +89,10 @@ impl Ear {
         if caption.session_id != self.session_id || caption.track != "mic" || words(&caption.text).is_empty() {
             return;
         }
-        match self.phrases.iter_mut().find(|phrase| crate::captions::same_phrase(phrase, caption)) {
-            Some(phrase) => {
-                if words(&phrase.text) != words(&caption.text) {
-                    self.last_word = now;
-                }
-                // A quick draft doesn't replace what the accurate recognizer heard.
-                if phrase.preview || !caption.preview {
-                    *phrase = caption.clone();
-                }
-            }
-            None => {
-                self.phrases.push(caption.clone());
-                self.last_word = now;
-            }
+        let old = self.stop.as_mut().filter(|stop| caption.end_ms <= stop.at_ms).map(|stop| put(&mut stop.phrases, caption)).is_some();
+        // Words from before a Stop, settling after it, aren't you talking again.
+        if put(&mut self.phrases, caption) && !old {
+            self.last_word = now;
         }
     }
 
@@ -82,8 +101,13 @@ impl Ear {
         now.duration_since(self.last_word) >= NOISY || self.quiet(now) >= if leads_on(&last.text) { MID_SENTENCE } else { DONE }
     }
 
-    fn wait(&mut self, now: Instant) {
+    fn stopped(&mut self, now: Instant) {
         self.last_word = now + AFTER_STOP;
+        self.stop = Some(Stop { at_ms: now.duration_since(self.started).as_millis() as i64, phrases: self.phrases.clone() });
+    }
+
+    fn before_stop(&self) -> Option<String> {
+        self.stop.as_ref().map(|stop| joined(stop.phrases.iter().collect()))
     }
 
     fn quiet(&self, now: Instant) -> Duration {
@@ -102,7 +126,7 @@ impl Ear {
                 heard.pop();
             }
         }
-        let text = heard.iter().map(|phrase| phrase.text.trim()).collect::<Vec<_>>().join(" ");
+        let text = joined(heard);
         // One word alone is "okay" more often than something to do.
         (words(&text).len() > 1 && !leads_on(&text)).then_some(text)
     }
@@ -147,10 +171,13 @@ pub fn caption(caption: &Caption) {
 pub fn stopped(session_id: &str) -> Option<String> {
     let mut ear = ear();
     let ear = ear.as_mut().filter(|ear| ear.session_id == session_id)?;
-    ear.wait(Instant::now());
-    let mut heard: Vec<&Caption> = ear.phrases.iter().collect();
-    heard.sort_by_key(|phrase| (phrase.start_ms, phrase.end_ms));
-    Some(heard.iter().map(|phrase| phrase.text.trim()).collect::<Vec<_>>().join(" "))
+    ear.stopped(Instant::now());
+    ear.before_stop()
+}
+
+/// What you'd said when you pressed Stop, as the recognizer has it by now.
+pub fn before_stop(session_id: &str) -> Option<String> {
+    ear().as_ref().filter(|ear| ear.session_id == session_id)?.before_stop()
 }
 
 /// The mic's level, ten times a second.
@@ -246,10 +273,29 @@ mod tests {
         let start = Instant::now();
         let mut ear = Ear::new("s", start);
         ear.heard(&said("Open Linear.", 0, true), start);
-        ear.wait(start);
+        ear.stopped(start);
         assert!(!after(&ear, start, 5_000));
         assert!(after(&ear, start, 5_200));
         ear.heard(&said("Open Notes.", 3_000, true), start + Duration::from_secs(3));
+        assert!(after(&ear, start, 4_200));
+    }
+
+    #[test]
+    fn words_from_before_a_stop_can_settle_after_it() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut ear = Ear::new("s", start);
+        ear.heard(&Caption { preview: true, ..said("open lin", 0, false) }, at(900));
+        ear.stopped(at(1_500));
+        assert_eq!(ear.before_stop().as_deref(), Some("open lin"));
+        // The accurate recognizer catches up: the same words, and not you talking again.
+        ear.heard(&said("Open Linear today.", 0, true), at(1_700));
+        assert_eq!(ear.before_stop().as_deref(), Some("Open Linear today."));
+        assert!(!after(&ear, start, 5_500));
+        // Said after it.
+        ear.heard(&said("Open Notes.", 2_000, true), at(3_000));
+        assert_eq!(ear.before_stop().as_deref(), Some("Open Linear today."));
+        assert_eq!(ear.so_far(at(3_700)).as_deref(), Some("Open Linear today. Open Notes."));
         assert!(after(&ear, start, 4_200));
     }
 

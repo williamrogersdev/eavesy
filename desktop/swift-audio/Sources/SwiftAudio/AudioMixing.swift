@@ -69,7 +69,46 @@ extension AudioRecorder {
             sampleBuffer, at: 0, frameCount: Int32(frameCount),
             into: srcBuffer.mutableAudioBufferList)
         guard status == noErr else { return nil }
+        return toMixFormat(oneChannel(srcBuffer) ?? srcBuffer)
+    }
 
+    /// The average of a buffer's channels. AVAudioConverter only mixes channels it knows
+    /// the place of (left, right): from an audio interface or a virtual mic, whose channels
+    /// are only numbered, it gives silence. Nil when there's nothing to mix, or the samples
+    /// aren't plain ones.
+    static func oneChannel(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let channels = Int(buffer.format.channelCount)
+        guard channels > 1,
+            let format = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false),
+            let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+            let out = mono.floatChannelData?[0]
+        else { return nil }
+        let frames = Int(buffer.frameLength)
+        let stride = buffer.stride
+        mono.frameLength = buffer.frameLength
+        out.update(repeating: 0, count: frames)
+
+        func add<Sample>(_ data: UnsafePointer<UnsafeMutablePointer<Sample>>, _ value: (Sample) -> Float) {
+            for channel in 0..<channels {
+                let samples = data[channel]
+                for frame in 0..<frames { out[frame] += value(samples[frame * stride]) / Float(channels) }
+            }
+        }
+        if let data = buffer.floatChannelData {
+            add(data) { $0 }
+        } else if let data = buffer.int16ChannelData {
+            add(data) { Float($0) / 32_768 }
+        } else if let data = buffer.int32ChannelData {
+            add(data) { Float($0) / 2_147_483_648 }
+        } else {
+            return nil
+        }
+        return mono
+    }
+
+    private static func toMixFormat(_ srcBuffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let srcFormat = srcBuffer.format
         if srcFormat.sampleRate == mixFormat.sampleRate
             && srcFormat.channelCount == 1
             && srcFormat.commonFormat == .pcmFormatFloat32
@@ -81,7 +120,7 @@ extension AudioRecorder {
             return nil
         }
         let ratio = mixFormat.sampleRate / srcFormat.sampleRate
-        let outCapacity = AVAudioFrameCount(Double(frameCount) * ratio + 1)
+        let outCapacity = AVAudioFrameCount(Double(srcBuffer.frameLength) * ratio + 1)
         guard
             let outBuffer = AVAudioPCMBuffer(
                 pcmFormat: mixFormat, frameCapacity: outCapacity)

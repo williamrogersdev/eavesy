@@ -74,6 +74,8 @@ struct Talk {
     sent: String,
     /// You stopped Eavesy while saying it. `sent` was all you'd said by then, so none of that starts it again.
     stopped: bool,
+    /// Nothing more has been said since that stop.
+    quiet_since: bool,
     /// When its recording was first seen to be over.
     over: Option<Instant>,
 }
@@ -122,6 +124,7 @@ fn news(before: &str, stopped: bool, now: &str) -> Option<String> {
 pub fn stopped() {
     if let Some(talk) = talk().as_mut() {
         talk.stopped = true;
+        talk.quiet_since = true;
         if let Some(heard) = super::listening::stopped(&talk.session_id) {
             talk.sent = heard;
         }
@@ -137,9 +140,15 @@ pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
     }
     let more = {
         let mut talk = talk();
+        if let Some(talk) = talk.as_mut().filter(|talk| talk.session_id == session_id && talk.quiet_since) {
+            // The recognizer may still be settling what you said before the stop.
+            if let Some(before) = super::listening::before_stop(session_id) {
+                talk.sent = before;
+            }
+        }
         let (before, stopped) = talk.as_ref().filter(|talk| talk.session_id == session_id).map_or(("", false), |talk| (talk.sent.as_str(), talk.stopped));
         let Some(more) = news(before, stopped, so_far) else { return };
-        *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, over: None });
+        *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, quiet_since: false, over: None });
         more
     };
     if super::thread::add(app, &more) {
@@ -158,6 +167,11 @@ pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
             }
         }
     }
+}
+
+/// The recording Eavesy has started on, while you may still be talking in it.
+pub fn hearing() -> Option<String> {
+    talk().as_ref().map(|talk| talk.session_id.clone())
 }
 
 /// Whether more of what you're saying may be on its way.

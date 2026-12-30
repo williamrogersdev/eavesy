@@ -122,4 +122,31 @@ final class AudioFileTests: XCTestCase {
             XCTAssertEqual(a[0][100], b[0][100])
         }
     }
+
+    /// Two channels that aren't left and right, as an audio interface or a virtual mic gives.
+    func testSoundOnNumberedChannelsIsKept() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2))
+        for (sample, interleaved) in [(AVAudioCommonFormat.pcmFormatFloat32, false), (.pcmFormatFloat32, true), (.pcmFormatInt16, true)] {
+            for rate in [48_000.0, 44_100] {
+                let format = AVAudioFormat(commonFormat: sample, sampleRate: rate, interleaved: interleaved, channelLayout: layout)
+                let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+                pcm.frameLength = 480
+                // Sound on the first channel only: a mic in input 1.
+                for frame in 0..<480 {
+                    for channel in 0..<2 {
+                        let value: Float = channel == 0 ? 0.5 : 0
+                        pcm.floatChannelData?[channel][frame * pcm.stride] = value
+                        pcm.int16ChannelData?[channel][frame * pcm.stride] = Int16(value * 32_767)
+                    }
+                }
+                let buffer = try XCTUnwrap(AudioRecorder.toCMSampleBuffer(pcm, pts: .zero, format: format.formatDescription))
+                let mono = try XCTUnwrap(AudioRecorder.toFloatBuffer(buffer))
+                try withExtendedLifetime(mono) {
+                    let data = try XCTUnwrap(mono.floatChannelData)
+                    XCTAssertEqual(mono.format.channelCount, 1)
+                    XCTAssertEqual(data[0][Int(mono.frameLength) / 2], 0.25, accuracy: 0.02)
+                }
+            }
+        }
+    }
 }

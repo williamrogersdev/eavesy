@@ -748,6 +748,8 @@ export interface AssistantThread {
   busy: boolean;
   /** Off the record: no notes are sent or kept until it's cleared. Missing from older builds. */
   off_record?: boolean;
+  /** The recording you're still talking in, once Eavesy has started on its words. */
+  hearing?: string | null;
   /**
    * Your apps Eavesy is working in right now. `asking`: a card asks for the app; `waiting`: a card asks about one step;
    * `ready`: it's deciding what's next. Missing from older builds.
