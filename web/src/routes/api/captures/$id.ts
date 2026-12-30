@@ -6,6 +6,7 @@ import * as capturesRepo from '@/db/repo/captures';
 import * as projectsRepo from '@/db/repo/projects';
 import { resolveActor } from '@/server/auth';
 import { deleteObject, mediaProxyUrl } from '@/server/r2';
+import { noteFiled } from '@/server/vault';
 import { editNote, NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 
 /**
@@ -104,6 +105,7 @@ export const Route = createFileRoute('/api/captures/$id')({
         }
         if (folderId !== undefined) await capturesRepo.setProject(db, { captureId: id, userId: actor.userId, folderId });
         if (title !== undefined) await capturesRepo.rename(db, { captureId: id, userId: actor.userId, title });
+        await noteFiled(db, actor.userId, { agent: null, connection: null }, capture, { title, folderId });
         return Response.json({
           ok: true,
           title: title ?? capture.title,

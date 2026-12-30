@@ -255,7 +255,7 @@ function ConnectMcpPage() {
                       <option value="recall">Recall relevant context automatically</option>
                       {access === 'write' && <option value="remember">Recall and remember automatically</option>}
                     </select>
-                    {mode === 'remember' && <span className="text-xs font-normal">Save confirmed decisions, preferences and handoffs as editable notes. Other agents with library access can read them.</span>}
+                    {mode === 'remember' && <span className="text-xs font-normal">Keep notes and a log in your vault as it works, and save decisions, preferences and handoffs, without asking each time. Other agents with library access can read them.</span>}
                   </label>}
                   {request.canMac && access !== 'workspace' && <label className="mt-3 flex items-start gap-3 text-sm font-medium">
                     <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mac} disabled={busy} onChange={event => setMac(event.target.checked)} />

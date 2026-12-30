@@ -7,6 +7,7 @@ import { NOTE_MAX_BYTES } from '@/server/captures/edit-note';
 import { publishSync } from '@/server/drops-hub';
 import { captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
+import { noteEntry } from '@/server/vault';
 import { flushOutboxEvent, outboxEvent, webhookEnv, webhookItem } from '@/server/webhooks';
 
 export type CreateNoteResult =
@@ -18,9 +19,9 @@ export type CreateNoteResult =
  * A note the user wrote, pasted or dropped in the web app. Stored like a note
  * from one of their Macs (the Markdown in R2, its text on the row for search),
  * with no device and no app name, so it reads as theirs and every signed-in Mac
- * brings it in.
+ * brings it in. With `savedBy`, an assistant's note, shown and logged as its own.
  */
-export async function createNote(args: { userId: string; text: string; title?: string; folderId?: string | null }): Promise<CreateNoteResult> {
+export async function createNote(args: { userId: string; text: string; title?: string; folderId?: string | null; savedBy?: { id: string; name: string } }): Promise<CreateNoteResult> {
   const { userId, text } = args;
   if (!text.trim()) return { ok: false, reason: 'empty' };
   const body = new TextEncoder().encode(text);
@@ -47,7 +48,7 @@ export async function createNote(args: { userId: string; text: string; title?: s
       captureMode: 'note',
       source: 'web',
       // Written by the person in Eavesy, so it is never taken for an assistant's note saved before that was recorded.
-      noteAuthor: 'person',
+      ...(args.savedBy ? { appName: args.savedBy.name, savedByConnectionId: args.savedBy.id } : { noteAuthor: 'person' as const }),
       title,
       r2Key,
       contentType: 'text/markdown',
@@ -57,7 +58,7 @@ export async function createNote(args: { userId: string; text: string; title?: s
       folderId,
       createdAt: chargedAt,
     });
-    await db.batch([note.insert, created.insert]);
+    await db.batch([note.insert, noteEntry(db, userId, id, { agent: null, connection: args.savedBy?.name ?? null }, 'created', null, chargedAt), created.insert]);
   } catch (error) {
     await deleteObject(r2Key).catch((cause: unknown) => console.warn('[captures] orphan cleanup failed', r2Key, cause));
     await refundUserQuota(userId, 'capture-sync', chargedAt);

@@ -56,6 +56,7 @@ export async function editNote(args: {
   try {
     await putObject(r2Key, body, 'text/markdown');
     for (let attempt = 0; attempt < 3; attempt++) {
+      const change = await capturesRepo.personEdit(db, note.id, current.r2Key);
       const updatedAt = await capturesRepo.replaceNote(db, {
         captureId: note.id,
         userId,
@@ -66,11 +67,12 @@ export async function editNote(args: {
         ifNotUpdatedAfter: ifUpdatedAt,
         // A title that was only ever the first line follows it; one someone chose is kept.
         title: noteTitleAfterEdit({ current: note.title, before: note.transcript, after: text }),
+        change,
       });
       if (updatedAt !== null) {
         const replaced = current.r2Key;
         await publishSync(userId, null);
-        await deleteObject(replaced).catch((cause: unknown) => console.error('[captures] replaced note object left behind', replaced, cause));
+        if (!change) await deleteObject(replaced).catch((cause: unknown) => console.error('[captures] replaced note object left behind', replaced, cause));
         return { ok: true, updatedAt };
       }
       const now = await capturesRepo.get(db, { captureId: note.id, userId });

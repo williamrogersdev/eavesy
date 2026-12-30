@@ -1,3 +1,4 @@
+import { VaultTabs } from '@/components/vault/vault-tabs';
 import { MemoryDashboard } from '@/components/memory-dashboard';
 import { createFileRoute } from '@tanstack/react-router';
 import { Loader2, Sparkles } from 'lucide-react';
@@ -98,6 +99,7 @@ function Memory() {
     <AppPage width="reading">
       <AppPageHeader
         title="Memory" description="Review what your assistants know and carry work between conversations." />
+      <VaultTabs current="memory" />
       <MemoryDashboard />
       <AppPageHeader title="Ask your library"
         description="Find decisions, commitments and open questions across completed recordings. Answers quote their sources and link to the recording."

@@ -350,6 +350,20 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the signed-in account’s agents and messages. Isolation is exercised in agent-room.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; sends and deletes only in the signed-in account. Exercised in agent-room.test.ts.' },
   },
+  '/api/vault/': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Reads only the signed-in account’s notes and projects. Isolation is exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/log': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Reads only the signed-in account’s log. Isolation is exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/notes/$id': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'The note is looked up under the signed-in account. Isolation is exercised in vault-web.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; the note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/files/$id': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'The file’s note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+    DELETE: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; the file’s note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+  },
   '/api/browser-jobs': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },

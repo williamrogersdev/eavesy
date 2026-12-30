@@ -2,9 +2,11 @@ import { createFileRoute } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Download, ExternalLink, Loader2, Monitor, Trash2 } from 'lucide-react';
 import { Link } from '@/components/ui/app-link';
 import { useRouter } from '@/lib/next-compat/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TranscriptPanel } from '@/components/transcript/transcript-panel';
 import { NotePanel } from '@/components/notes/note-panel';
+import { NoteLinks } from '@/components/notes/note-markdown';
+import { NoteAroundPanel, useNoteAround } from '@/components/vault/note-around';
 import { useCapture } from '@/lib/api/use-captures';
 import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
@@ -28,6 +30,9 @@ function CaptureDetailPage() {
   const data = loaded && noteEdit && noteEdit.over === loaded
     ? { ...loaded, transcript: noteEdit.text, updatedAt: noteEdit.updatedAt ?? loaded.updatedAt }
     : loaded;
+  const isNote = data?.kind === 'note' && data.captureMode === 'note';
+  const kept = useNoteAround(id, isNote, data?.updatedAt);
+  const noteLinks = useMemo(() => new Map((kept.around?.links ?? []).flatMap((link) => (link.id ? [[link.title.toLowerCase(), link.id], [link.id.toLowerCase(), link.id]] : []) as [string, string][])), [kept.around]);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -78,11 +83,11 @@ function CaptureDetailPage() {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href={data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
+        href={isNote ? '/app/vault' : data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        Library
+        {isNote ? 'Vault' : 'Library'}
       </Link>
 
       {error ? (
@@ -239,7 +244,7 @@ function CaptureDetailPage() {
           )}
 
           {data.kind === 'note' && data.captureMode !== 'context_snapshot' && data.transcript?.trim() ? (
-            <NotePanel
+            <NoteLinks.Provider value={noteLinks}><NotePanel
               id={id}
               text={data.transcript}
               updatedAt={data.updatedAt ?? null}
@@ -250,13 +255,14 @@ function CaptureDetailPage() {
                 reload();
               }}
               onReload={() => { setNoteEdit(null); reload(); }}
-            />
+            /></NoteLinks.Provider>
           ) : <TranscriptPanel
             title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? (data.captureMode === 'context_snapshot' ? 'Context Markdown' : 'Note') : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}
           />}
+          {isNote ? <NoteAroundPanel key={id} id={id} updatedAt={data.updatedAt ?? null} {...kept} onRestored={() => { setNoteEdit(null); refreshLibrary(); reload(); }} /> : null}
         </>
       )}
     </AppPage>

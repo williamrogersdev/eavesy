@@ -166,15 +166,18 @@ describe('OAuth reconnect and note ownership', () => {
     expect(new Set(entries.map((entry) => entry.connection_id)).size).toBe(1);
   });
 
-  it('a different OAuth client with the same display name never gains the first client’s notes, even after it reconnects', async () => {
+  it('a different OAuth client with the same display name never counts as the first, though any agent of the account may add to its notes', async () => {
     const a = await authorize(await client('Claude'));
     const bClient = await client('Claude');
     const b = await authorize(bClient);
     const saved = await rpc(a.access_token, 'save_note', { text: 'A only' });
-    const r = await rpc(b.access_token, 'update_note', { id: saved.ok && saved.value.id, text: 'B' });
-    expect(r.ok).toBe(false);
-    const bAgain = await authorize(bClient);
-    expect((await rpc(bAgain.access_token, 'update_note', { id: saved.ok && saved.value.id, text: 'B' })).ok).toBe(false);
-    expect((await rpc(a.access_token, 'update_note', { id: saved.ok && saved.value.id, text: 'still A' })).ok).toBe(true);
+    const id = saved.ok && saved.value.id;
+    // Allowed since the vault (docs/vault.md): the log names the connection. Whose note it is does not change.
+    const added = await rpc(b.access_token, 'update_note', { id, text: 'B' });
+    expect(added.ok && added.value.saved_by_this_connection).toBe(false);
+    const again = await rpc((await authorize(bClient)).access_token, 'update_note', { id, text: 'B again' });
+    expect(again.ok && again.value.saved_by_this_connection).toBe(false);
+    const own = await rpc(a.access_token, 'update_note', { id, text: 'still A' });
+    expect(own.ok && own.value.saved_by_this_connection).toBe(true);
   });
 });

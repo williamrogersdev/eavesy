@@ -18,6 +18,8 @@ import {
 import { aiRunner } from '@/lib/ai/workers-ai';
 import { embedTexts, type WorkersAiRunner } from '@/lib/ai/embed';
 import { parseSpeakerNames, speakerName } from '@/lib/transcription/two-track';
+import { keepNote } from '@/server/captures/keep-note';
+import { GENERAL, openVault } from '@/server/vault';
 import { consumeRateLimit, userQuotaPolicy } from '@/server/rate-limit-store';
 import { searchItems, type SemanticMatch } from '@/server/search/library';
 
@@ -66,12 +68,25 @@ export const libraryActionItemsSchema = z.object({
 
 export const libraryProjectsSchema = z.object({});
 
+export const vaultOpenSchema = z.object({
+  project: z.string().trim().max(120).optional(),
+  query: z.string().trim().max(200).optional(),
+});
+
+export const vaultNoteSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(10_000),
+  project: z.string().trim().max(120).optional(),
+});
+
 export const assistantLibraryRequestSchema = z.discriminatedUnion('action', [
   librarySearchSchema.extend({ action: z.literal('search') }),
   libraryListSchema.extend({ action: z.literal('list') }),
   libraryGetSchema.extend({ action: z.literal('get') }),
   libraryActionItemsSchema.extend({ action: z.literal('action_items') }),
   libraryProjectsSchema.extend({ action: z.literal('projects') }),
+  vaultOpenSchema.extend({ action: z.literal('open_vault') }),
+  vaultNoteSchema.extend({ action: z.literal('keep_note') }),
 ]);
 
 export type LibrarySearchInput = z.infer<typeof librarySearchSchema>;
@@ -815,6 +830,15 @@ export async function listLibraryProjects(db: AppDb, userId: string) {
   };
 }
 
+/** The project a vault tool names, null for General, or undefined for none named. */
+async function vaultPlace(db: AppDb, userId: string, name: string | undefined): Promise<{ id: string | null; name: string } | undefined> {
+  if (!name) return undefined;
+  if (name.toLowerCase() === GENERAL.toLowerCase()) return { id: null, name: GENERAL };
+  const scope = await resolveProjectScope(db, userId, name);
+  if (!scope.project) throw new LibraryInputError(`No project is called "${name}". The projects: ${scope.projects.map((p) => p.name).join(', ') || 'none yet'}. Leave project out for ${GENERAL}.`);
+  return { id: scope.project.id, name: scope.project.name };
+}
+
 export async function runLibraryAction(
   db: AppDb,
   env: AssistantLibraryEnv,
@@ -845,6 +869,21 @@ export async function runLibraryAction(
       const data = await listLibraryProjects(db, userId);
       const count = data.projects.length;
       return { summary: count === 1 ? '1 project' : `${count} projects`, data };
+    }
+    case 'open_vault': {
+      const place = await vaultPlace(db, userId, req.project);
+      const view = await openVault(db, userId, { ...(place ? { folderId: place.id } : {}), query: req.query });
+      const count = view.notes.length;
+      return { summary: count === 1 ? '1 note' : `${count} notes`, data: { about: DATA_WARNING, ...view } };
+    }
+    case 'keep_note': {
+      const place = await vaultPlace(db, userId, req.project);
+      const kept = await keepNote({ userId, title: req.title, text: req.text, folderId: place?.id ?? null });
+      if (!kept.ok) throw new LibraryInputError(kept.error);
+      return {
+        summary: `${kept.added ? 'Added to' : 'Started'} "${kept.title}"`,
+        data: { id: kept.id, title: kept.title, project: place?.name ?? GENERAL, added_to_existing: kept.added, url: `https://eavesy.com/app/captures/${kept.id}` },
+      };
     }
   }
 }

@@ -15,6 +15,7 @@ import {
   updateWebhookEndpoint,
 } from '../../../web/src/server/webhooks';
 import { UserFacingError } from './errors';
+import { fileResponse, LOG_PAGE_MAX, readFile, VaultError } from '../../../web/src/server/vault';
 import { ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
 
 export interface ApiEnv {
@@ -68,6 +69,7 @@ const CODES: Record<number, string> = {
   404: 'not_found',
   405: 'method_not_allowed',
   409: 'conflict',
+  413: 'too_large',
   429: 'rate_limited',
   500: 'internal_error',
 };
@@ -111,6 +113,11 @@ function parseLimit(query: URLSearchParams, max?: number): number | undefined {
 /** As rename's own limit. */
 const TITLE_MAX_CHARS = 200;
 
+/** The text parameters a tool takes, by their names in the query string. */
+function textParams(query: URLSearchParams, names: Record<string, string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(names).flatMap(([from, to]) => (query.get(from) ? [[to, query.get(from)]] : [])));
+}
+
 function notFound(): never {
   throw new UserFacingError('not found', 404);
 }
@@ -118,6 +125,7 @@ function notFound(): never {
 export const API_ROUTES: ApiRoute[] = [
   { method: 'GET', path: '/me', scope: 'read', handle: ({ ctx }) => ctx.call('get_account_info', {}) },
   { method: 'GET', path: '/projects', scope: 'read', handle: ({ ctx }) => ctx.call('list_projects', {}) },
+  { method: 'POST', path: '/projects', scope: 'write', handle: async ({ ctx, body }) => apiJson(await ctx.call('create_project', await body()), 201) },
   { method: 'GET', path: '/items', scope: 'read', handle: ({ ctx, query }) => ctx.call('recent', itemFilters(query)) },
   {
     method: 'GET',
@@ -192,8 +200,49 @@ export const API_ROUTES: ApiRoute[] = [
     scope: 'write',
     handle: async ({ ctx, params, body }) => {
       const input = await body();
-      return ctx.call('update_note', { id: params.id, text: input.text, mode: input.mode, if_updated_at: input.if_updated_at, request_id: input.request_id });
+      return ctx.call('update_note', { id: params.id, text: input.text, mode: input.mode, if_updated_at: input.if_updated_at, request_id: input.request_id, agent: input.agent });
     },
+  },
+  {
+    method: 'POST',
+    path: '/notes/{id}/files',
+    scope: 'write',
+    handle: async ({ ctx, params, body }) => apiJson(await ctx.call('attach_file', { ...(await body()), note_id: params.id }), 201),
+  },
+  {
+    method: 'GET',
+    path: '/files/{id}',
+    scope: 'read',
+    handle: async ({ ctx, params }) => {
+      const { file } = await readFile(drizzle(ctx.env.DB, { schema }), ctx.userId, params.id);
+      const response = await fileResponse(ctx.env.AUDIO_BUCKET, file);
+      if (!response) notFound();
+      for (const [name, value] of Object.entries(CORS_HEADERS)) response.headers.set(name, value);
+      return response;
+    },
+  },
+  {
+    method: 'GET',
+    path: '/vault',
+    scope: 'read',
+    handle: ({ ctx, query }) => ctx.call('open_vault', textParams(query, { project: 'project', q: 'query' })),
+  },
+  {
+    method: 'GET',
+    path: '/vault/log',
+    scope: 'read',
+    handle: ({ ctx, query }) =>
+      ctx.call('vault_log', {
+        ...textParams(query, { project: 'project', note_id: 'note_id', agent: 'agent', since: 'since', before: 'before' }),
+        limit: parseLimit(query, LOG_PAGE_MAX),
+        version: query.get('version') === null ? undefined : Number(query.get('version')),
+      }),
+  },
+  {
+    method: 'POST',
+    path: '/vault/log',
+    scope: 'write',
+    handle: async ({ ctx, body }) => apiJson(await ctx.call('log_work', await body()), 201),
   },
   {
     method: 'POST',
@@ -322,7 +371,7 @@ export async function routeApi(request: Request, ctx: ApiContext, segments: stri
     const result = await route.handle({ ctx, params, query: new URL(request.url).searchParams, body });
     return result instanceof Response ? result : apiJson(result);
   } catch (error) {
-    if (error instanceof UserFacingError) return apiError(error.status, error.message);
+    if (error instanceof UserFacingError || error instanceof VaultError) return apiError(error.status, error.message);
     if (error instanceof WebhookInputError || error instanceof AgentInboxError) return apiError(400, error.message);
     reportError('REST API call failed', error, { route: `${route.method} ${route.path}` });
     return apiError(500, 'The request failed. Please try again.');

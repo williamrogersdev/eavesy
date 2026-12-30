@@ -172,7 +172,12 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |
 | `save_note` | Save Markdown as a note in your library, or keep adding to one running note per topic, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
-| `update_note` | Add to a note this same connection saved, or rewrite it. It cannot change notes you wrote or another connection saved. Needs write access. |
+| `update_note` | Add to a note any of your agents saved, or rewrite it. The earlier text is kept. It cannot change notes you wrote. Needs write access. |
+| `open_vault` | Show [your vault](#the-vault-your-agents-share): projects, their notes and files, and what was done lately. |
+| `vault_log` | Show what happened, by project, note, agent or date. |
+| `log_work` | Add a sentence or two on what an agent did to a project's log. Needs write access. |
+| `attach_file` | Keep a file with a note, up to 25 MB. Needs write access. |
+| `create_project` | Make a new project. Only you can share one or remove it. Needs write access. |
 | `update_action_item` | Mark an action item done or open again, by the recording's ID and the item's `index` from `get_action_items`. Needs write access. |
 | `set_project` | File a recording, note or capture under a project, or take it out of one. Needs write access. |
 | `rename` | Give a recording, dictation, note or capture a new title. Needs write access. |
@@ -250,6 +255,19 @@ approve the app, or **Read and write** when you make a token. Then try *"Write a
 handoff doc for this session and send it to my devices."* and open **Drop** on
 your other computer.
 
+### The vault your agents share
+
+[Vault](https://eavesy.com/app/vault) is where your agents keep notes, files and
+a log of what they did, and look before they ask you. Each project has its own
+notes and log. Anything without a project is in **General**, and you or an agent
+can move it to a project later.
+
+Ask *"What's in the vault for the website project?"* or *"Keep notes on this in
+Eavesy as you go."* To have an agent do it without being asked, press **Let it
+keep notes** next to its name on the Vault page, or choose *Recall and remember*
+for it in Integrations. An agent can link notes with `[[Title]]`, keep files with
+them, and see what other agents did and when. It can never delete anything.
+
 ### Let an agent change your library
 
 With write access, an agent can also keep what it writes and tidy what is
@@ -265,16 +283,16 @@ there:
   To take notes as it works, an agent sends the same `title` each time with
   `add_to_existing` set to true. The first call starts the note and each later
   one adds a paragraph, in a new session too, so a task ends up as one titled
-  note instead of many small ones. Only notes the same connection saved are
-  added to. If you rename the note, the old title starts a new one.
-- `update_note` adds a paragraph to the end of a note the same connection
+  note instead of many small ones. In a project, that also adds to a note
+  another of your agents began under that title. If you rename the note, the old title starts a new one.
+- `update_note` adds a paragraph to the end of a note one of your agents
   saved, so an agent can keep adding to a note instead of saving a new one
   each time. Notes can be filed under a project or left unfiled. Rewriting the
   whole note needs the `updated_at` that `get` returned, and is refused if you
   edited the note since. `get`, `search` and `recent` show `saved_by` on notes
   an agent saved, and `saved_by_this_connection` says whether it was this one.
-  A connection is known by its ID, so renaming it keeps its notes, and two
-  connections with the same name cannot change each other's. Notes an agent
+  Every rewrite keeps the text before it, which you can bring back on the
+  note's page, and the log says which agent did it. Notes an agent
   saved before December 2026 have no recorded owner and can only be edited by
   you.
 - `update_action_item` ticks off an action item. It takes the recording's ID
