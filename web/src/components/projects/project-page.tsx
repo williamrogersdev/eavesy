@@ -200,6 +200,7 @@ const ROLE = { view: 'can view', work: 'can work', manage: 'can manage' } as con
 
 function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => void }) {
   const [state, setState] = useState<{ manages: boolean; people: { userId: string; name: string | null; email: string | null; role: keyof typeof ROLE | null; owner: boolean }[] } | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`/api/projects/${encodeURIComponent(project.id)}/people`, { cache: 'no-store', signal: controller.signal })
@@ -212,7 +213,6 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
     return () => controller.abort();
     // The project is a new object each time the list is read again, as after its people changed.
   }, [project]);
-  const [failed, setFailed] = useState(false);
   const inIt = state?.people.filter((person) => person.role) ?? [];
   return (
     <section aria-label="People" className="flex flex-col gap-2">
