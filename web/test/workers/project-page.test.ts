@@ -100,8 +100,7 @@ describe('a project page', () => {
     expect((await tasks()).sort()).toEqual(['Early task', 'Ship it']);
     const here = await room();
     expect(here.messages.map((one) => one.text)).toEqual(['To the launch', 'Early words']);
-    // Each connection has its own row, as each says what it is doing; the overview only names who is there.
-    expect(here.agents.map((one) => one.agent)).toEqual(['Claude · mini', 'Claude · mini']);
+    expect(here.agents.map((one) => one.agent)).toEqual(['Claude · mini']);
 
     expect((await vault('general')).files?.map((one) => one.name)).toEqual(['Loose.txt']);
     expect(await tasks('general')).toEqual(['Loose task']);
