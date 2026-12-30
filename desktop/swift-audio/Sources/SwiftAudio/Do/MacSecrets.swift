@@ -44,7 +44,9 @@ enum MacSecretField {
     func keep(_ value: String, called name: String, from place: String, job: UUID, agent: String, folder: String?) throws -> Held {
         guard !value.isEmpty else { throw DoError("There's nothing in that field.") }
         guard !["•", "…", "...", "***"].contains(where: { value.contains($0) }) else { throw DoError("It's only shown in part. Reveal it first, or use mac_point so the person can copy it.") }
-        guard (4...8000).contains(value.count) else { throw DoError("That's too short or too long to be a password or key.") }
+        // Hiding a PIN everywhere would blank ordinary numbers and words, and not hiding it would show it.
+        guard value.count >= 8 else { throw DoError("That's too short for Eavesy to keep hidden. Use mac_point so the person can copy it.") }
+        guard value.count <= 8000 else { throw DoError("That's too long to be a password or key.") }
         // Copied twice in one task, it's the same one. Another agent's copy is its own.
         if let same = held.first(where: { !$0.ended && $0.job == job && $0.value == value && $0.name == name && $0.from == place }) { return same }
         guard held.filter({ !$0.ended }).count < Self.limit else { throw DoError("Eavesy is holding \(Self.limit) secrets already. Stop a task first.") }
@@ -63,13 +65,8 @@ enum MacSecretField {
     /// Takes out everything it holds, and anything shaped like a key. A page can
     /// show a secret again after it's been put there.
     func hide(_ text: String) -> String {
-        // The longest first, so a short one can't break up one it's part of.
-        (held.map(\.value) + MacPolicy.keys(in: text)).sorted { $0.count > $1.count }.reduce(text) { text, value in
-            guard value.count < 8 else { return text.replacingOccurrences(of: value, with: MacPolicy.hidden) }
-            // A short one, such as a PIN, turns up inside other words and numbers.
-            let alone = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: value) + #"(?![\p{L}\p{N}])"#
-            return text.replacingOccurrences(of: alone, with: MacPolicy.hidden, options: .regularExpression)
-        }
+        // The longest first, so one can't break up another it's part of.
+        (held.map(\.value) + MacPolicy.keys(in: text)).sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: MacPolicy.hidden) }
     }
 
     func end(_ job: UUID) {
