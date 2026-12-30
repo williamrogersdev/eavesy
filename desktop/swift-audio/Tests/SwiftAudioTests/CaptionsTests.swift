@@ -461,6 +461,33 @@ final class CaptionsTests: XCTestCase {
     }
 }
 
+final class SFSpeechSpanTests: XCTestCase {
+    func testLinesOfOneRequestKeepTheirStart() {
+        var span = SFSpeechEngine.Span()
+        span.sound(fromMs: 1_700, toMs: 1_800)
+        // The lines while you talk come without times.
+        var at = span.line(openedMs: 0, heardMs: 2_000, timedMs: nil)
+        XCTAssertEqual(at.startMs, 1_700)
+        XCTAssertEqual(at.endMs, 1_800)
+        span.sound(fromMs: 3_800, toMs: 3_900)
+        at = span.line(openedMs: 0, heardMs: 4_500, timedMs: nil)
+        XCTAssertEqual(at.startMs, 1_700)
+        XCTAssertEqual(at.endMs, 3_900)
+        // The last one has them: still the same phrase.
+        at = span.line(openedMs: 0, heardMs: 5_000, timedMs: (1_800, 3_930))
+        XCTAssertEqual(at.startMs, 1_700)
+        XCTAssertEqual(at.endMs, 3_930)
+    }
+
+    func testAMicTooQuietToMeasureStillHasAStart() {
+        var span = SFSpeechEngine.Span()
+        XCTAssertEqual(span.line(openedMs: 500, heardMs: 900, timedMs: nil).startMs, 500)
+        let at = span.line(openedMs: 500, heardMs: 2_000, timedMs: (800, 1_600))
+        XCTAssertEqual(at.startMs, 500)
+        XCTAssertEqual(at.endMs, 1_600)
+    }
+}
+
 final class SFSpeechRolloverTests: XCTestCase {
     func testWaitsForAPauseAfterThirtySeconds() {
         XCTAssertFalse(SFSpeechEngine.rollsOver(elapsedMs: 29_000, quietMs: 1_000))

@@ -86,6 +86,7 @@ final class SFSpeechEngine: SpeechEngine {
         let startMs: Int64
         var lastMs: Int64
         var quietMs: Int64 = 0
+        var span = Span()
         var settled = false
 
         init(startMs: Int64, vocabulary: [String]) {
@@ -125,10 +126,31 @@ final class SFSpeechEngine: SpeechEngine {
         window.request.append(buffer)
         let durationMs = Int64(Double(buffer.frameLength) / buffer.format.sampleRate * 1000)
         window.lastMs = atMs + durationMs
-        window.quietMs = Self.rms(buffer) < Self.pauseRms ? window.quietMs + durationMs : 0
+        let quiet = Self.rms(buffer) < Self.pauseRms
+        window.quietMs = quiet ? window.quietMs + durationMs : 0
+        if !quiet { window.span.sound(fromMs: atMs, toMs: window.lastMs) }
         if Self.rollsOver(elapsedMs: window.lastMs - window.startMs, quietMs: window.quietMs) {
             window.request.endAudio()
             current = nil
+        }
+    }
+
+    /// Where a request's words are in the recording. Its lines are all one phrase, told apart
+    /// from the next by where it starts, but only the late ones come with times (the rest say
+    /// 0 to 0). So it goes by when there was sound, and keeps the start it first gave.
+    struct Span {
+        private var soundMs: (first: Int64, last: Int64)?
+        private var startMs: Int64?
+
+        mutating func sound(fromMs: Int64, toMs: Int64) {
+            soundMs = (soundMs?.first ?? fromMs, toMs)
+        }
+
+        /// `timedMs` is where the recognizer says the words are, when it does.
+        mutating func line(openedMs: Int64, heardMs: Int64, timedMs: (start: Int64, end: Int64)?) -> (startMs: Int64, endMs: Int64) {
+            let start = startMs ?? timedMs?.start ?? soundMs?.first ?? openedMs
+            startMs = start
+            return (start, max(start, timedMs?.end ?? soundMs?.last ?? heardMs))
         }
     }
 
@@ -178,12 +200,16 @@ final class SFSpeechEngine: SpeechEngine {
         if let result {
             let text = result.bestTranscription.formattedString
             let segments = result.bestTranscription.segments
-            let startMs = window.startMs + Int64((segments.first?.timestamp ?? 0) * 1000)
-            let endMs =
-                segments.last.map { window.startMs + Int64(($0.timestamp + $0.duration) * 1000) }
-                ?? window.lastMs
+            let timed = segments.last.flatMap { last -> (start: Int64, end: Int64)? in
+                let end = last.timestamp + last.duration
+                guard let first = segments.first, end > 0 else { return nil }
+                return (window.startMs + Int64(first.timestamp * 1000), window.startMs + Int64(end * 1000))
+            }
+            lock.lock()
+            let at = window.span.line(openedMs: window.startMs, heardMs: window.lastMs, timedMs: timed)
+            lock.unlock()
             sink?.recognized(
-                text: text, isFinal: result.isFinal, startMs: startMs, endMs: max(endMs, startMs), preview: false)
+                text: text, isFinal: result.isFinal, startMs: at.startMs, endMs: at.endMs, preview: false)
         }
         if let error, !Self.isBenign(error) {
             sink?.engineFailed(error.localizedDescription)

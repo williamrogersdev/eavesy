@@ -123,9 +123,27 @@ final class AudioFileTests: XCTestCase {
         }
     }
 
-    /// Two channels that aren't left and right, as an audio interface or a virtual mic gives.
     func testSoundOnNumberedChannelsIsKept() throws {
-        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2))
+        try checkSoundIsKept(XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2)))
+    }
+
+    /// Left and right, but described one by one: what the test VM's mic sends.
+    func testSoundOnDescribedChannelsIsKept() throws {
+        let size = MemoryLayout<AudioChannelLayout>.size + MemoryLayout<AudioChannelDescription>.stride
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        defer { raw.deallocate() }
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        let layout = raw.assumingMemoryBound(to: AudioChannelLayout.self)
+        layout.pointee.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions
+        layout.pointee.mNumberChannelDescriptions = 2
+        let first = try XCTUnwrap(MemoryLayout<AudioChannelLayout>.offset(of: \.mChannelDescriptions))
+        let described = (raw + first).assumingMemoryBound(to: AudioChannelDescription.self)
+        described[0].mChannelLabel = kAudioChannelLabel_Left
+        described[1].mChannelLabel = kAudioChannelLabel_Right
+        try checkSoundIsKept(AVAudioChannelLayout(layout: layout))
+    }
+
+    private func checkSoundIsKept(_ layout: AVAudioChannelLayout) throws {
         for (sample, interleaved) in [(AVAudioCommonFormat.pcmFormatFloat32, false), (.pcmFormatFloat32, true), (.pcmFormatInt16, true)] {
             for rate in [48_000.0, 44_100] {
                 let format = AVAudioFormat(commonFormat: sample, sampleRate: rate, interleaved: interleaved, channelLayout: layout)

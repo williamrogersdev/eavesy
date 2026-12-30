@@ -72,10 +72,10 @@ extension AudioRecorder {
         return toMixFormat(oneChannel(srcBuffer) ?? srcBuffer)
     }
 
-    /// The average of a buffer's channels. AVAudioConverter only mixes channels it knows
-    /// the place of (left, right): from an audio interface or a virtual mic, whose channels
-    /// are only numbered, it gives silence. Nil when there's nothing to mix, or the samples
-    /// aren't plain ones.
+    /// The average of a buffer's channels. AVAudioConverter only mixes the ordinary stereo
+    /// layout: channels that are numbered, or described one by one as a mic from
+    /// AVCaptureSession can be, come out silent. Nil when there's nothing to mix, or the
+    /// samples aren't plain ones.
     static func oneChannel(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         let channels = Int(buffer.format.channelCount)
         guard channels > 1,
