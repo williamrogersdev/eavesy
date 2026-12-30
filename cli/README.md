@@ -54,6 +54,13 @@ eavesy agents check-in --wait 50     # wait for an answer
 `--as` (or `EAVESY_AGENT`) names the agent, and the host name is added to it.
 Messages that `check-in` or `send` prints count as read.
 
+`eavesy agents hook claude` and `eavesy agents hook codex` are for those apps to
+run as a hook on `SessionStart` and `UserPromptSubmit`. The hook checks the agent
+in and adds the messages waiting for it to what it reads, before Eavesy's own
+tools have loaded. It waits at most 2 seconds before a prompt (4 when a session
+starts), and prints nothing when there is no key, no answer or no message.
+It sends the folder's name and its `owner/repo`, never the prompt.
+
 ## MCP
 
 `eavesy mcp` is a read-only stdio MCP server with three tools, using the
