@@ -292,6 +292,8 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
   `(updated_at, id)` position per table. `meeting` is true for a recording a
   device started as a meeting (`meetings.kind`), one linked to a calendar
   event, or one the meeting bot took.
+- Notes, their files, earlier versions and the log agents keep are the
+  [vault](vault.md).
 - `GET/POST/PUT /api/devices/captures` list, upload and edit captures. A note
   `PUT` with `x-if-updated-at` answers 409 when the note changed since.
 - `GET` or `DELETE /api/devices/captures/:id`; `?thumb=1` returns the small

@@ -196,12 +196,12 @@ describe('REST API', () => {
     expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'New', mode: 'replace', if_updated_at: '2020-01-01T00:00:00.000Z' })).toMatchObject({ status: 409 });
     expect(await apiJson(key, 'PATCH', `/notes/${noteId}`, { text: 'New', mode: 'replace', if_updated_at: read.updated_at })).toMatchObject({ status: 200 });
     expect(await row('SELECT transcript FROM captures WHERE id = ?', noteId)).toEqual({ transcript: 'New' });
-    // Another key of the same account, with the same name, cannot.
+    // Another key of the same account may add to it too; the note stays the first key's.
     const otherKey = await mint(['read', 'write']);
-    expect(await apiJson(otherKey, 'PATCH', `/notes/${noteId}`, { text: 'x' })).toMatchObject({ status: 403 });
+    expect(await apiJson(otherKey, 'PATCH', `/notes/${noteId}`, { text: 'x' })).toMatchObject({ status: 200, body: { saved_by_this_connection: false } });
     expect(await apiJson(otherKey, 'PATCH', '/notes/cap_missing', { text: 'x' })).toMatchObject({ status: 404 });
     expect(await apiJson(await mint(), 'PATCH', `/notes/${noteId}`, { text: 'x' })).toMatchObject({ status: 403 });
-    expect(await row('SELECT transcript FROM captures WHERE id = ?', noteId)).toEqual({ transcript: 'New' });
+    expect(await row('SELECT transcript FROM captures WHERE id = ?', noteId)).toEqual({ transcript: 'New\n\nx\n' });
 
     expect(await apiJson(key, 'GET', '/action-items?limit=abc')).toMatchObject({ status: 400 });
     expect(await apiJson(key, 'GET', '/action-items?limit=0')).toMatchObject({ status: 400 });

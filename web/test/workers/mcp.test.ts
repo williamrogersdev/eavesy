@@ -247,6 +247,8 @@ describe('MCP scopes', () => {
       'resume_work',
       'list_shared_tasks',
       'get_shared_task',
+      'open_vault',
+      'vault_log',
     ]);
     expect(tools.every((tool) => tool.scope === undefined)).toBe(true);
   });
@@ -273,6 +275,9 @@ describe('MCP scopes', () => {
       'create_shared_task',
       'claim_shared_task',
       'update_shared_task',
+      'log_work',
+      'attach_file',
+      'create_project',
     ]);
     const refused = (await rpc(token, 'tools/call', { name: 'recent_meetings', arguments: {} })).result;
     expect(refused?.isError).toBe(true);
@@ -282,7 +287,7 @@ describe('MCP scopes', () => {
   it('treat an unreadable scopes value as read-only', async () => {
     const { token } = await mint(['write']);
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET scopes_json = 'oops'`).run();
-    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(17);
+    expect((await rpc(token, 'tools/list')).result?.tools?.length).toBe(19);
   });
 });
 
@@ -340,7 +345,7 @@ describe('MCP account tools', () => {
     expect((await callJson(first.token, 'sign_out')).status).toBe('signed_out');
     const after = await call('https://mcp.eavesy.com/', { authorization: `Bearer ${first.token}` });
     expect(after.status).toBe(401);
-    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(17);
+    expect((await rpc(second.token, 'tools/list')).result?.tools?.length).toBe(19);
   });
 });
 
@@ -1112,10 +1117,9 @@ describe('MCP write tools', () => {
     expect(await filedUnder(named.id)).toBe('p1');
     expect(await error(token, 'save_note', { text: 'h', project: 'nope', context: 'eavesy' })).toContain('No project is named "nope"');
 
-    // No project and no context: a plain unfiled note, with nothing said about filing.
+    // No project and no context: in General, and the agent is told how to file it.
     const plain = await call(token, 'save_note', { text: 'i' });
-    expect(plain).toMatchObject({ project: null });
-    expect(plain).not.toHaveProperty('note');
+    expect(plain).toMatchObject({ project: null, note: expect.stringContaining('in General') });
 
     // A project the user cannot see never matches, and a context that is too long or not text is refused before anything is stored.
     await testEnv.DB.prepare(`INSERT INTO users (id, default_transcription_engine, default_language, is_anonymous, created_at, updated_at) VALUES ('user_x', 'whisper', 'en', 0, 1, 1)`).run();
@@ -1143,22 +1147,20 @@ describe('MCP write tools', () => {
     expect(saved).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: true });
     expect(await row('SELECT saved_by_connection_id, app_name FROM captures WHERE id = ?', saved.id)).toEqual({ saved_by_connection_id: first.id, app_name: 'Claude' });
 
-    // The namesake reads it and sees it is not its own, in get and in a list, and cannot change it.
+    // The namesake reads it and sees it is not its own, in get and in a list, but may add to it: the log keeps who did.
     expect(await call(second.token, 'get', { id: saved.id })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
     expect((await call(second.token, 'recent', { kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by_this_connection: false })]);
     expect((await call(second.token, 'search', { query: 'log', kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by_this_connection: false })]);
-    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x' })).toContain('not saved by this connection');
-    const read = await call(second.token, 'get', { id: saved.id });
-    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x', mode: 'replace', if_updated_at: read.updated_at })).toContain('not saved by this connection');
-    expect(await row('SELECT transcript FROM captures WHERE id = ?', saved.id)).toEqual({ transcript: 'First connection’s log' });
+    expect(await call(second.token, 'get', { id: saved.id })).toMatchObject({ can_update: true });
+    expect(await call(second.token, 'update_note', { id: saved.id, text: 'From the second.' })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
 
     // Renamed, the owner still owns it, and a connection that takes its old name gains nothing.
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET name = 'Skydive' WHERE id = ?`).bind(first.id).run();
     expect((await call(first.token, 'recent', { kinds: ['note'] })).items).toEqual([expect.objectContaining({ id: saved.id, saved_by: 'Claude', saved_by_this_connection: true })]);
     expect(await call(first.token, 'update_note', { id: saved.id, text: 'After the rename.' })).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: true });
-    expect(await error(second.token, 'update_note', { id: saved.id, text: 'x' })).toContain('not saved by this connection');
+    expect((await call(second.token, 'get', { id: saved.id })).saved_by_this_connection).toBe(false);
     expect(await row('SELECT transcript, app_name, saved_by_connection_id FROM captures WHERE id = ?', saved.id)).toEqual({
-      transcript: 'First connection’s log\n\nAfter the rename.\n',
+      transcript: 'First connection’s log\n\nFrom the second.\n\nAfter the rename.\n',
       app_name: 'Claude',
       saved_by_connection_id: first.id,
     });
@@ -1188,8 +1190,8 @@ describe('MCP write tools', () => {
     expect(await error(token, 'update_note', { id: 'cap_web', text: 'x' })).toContain('before Eavesy recorded');
     expect(await call(token, 'get', { id: 'cap_web' })).toMatchObject({ author_recorded: false });
     expect((await call(token, 'get', { id: 'cap_person' })).author_recorded).toBeUndefined();
-    for (const id of ['cap_mac', 'cap_person', 'cap_other', 'cap_forged']) {
-      expect(await error(token, 'update_note', { id, text: 'x' })).toContain('not saved by this connection');
+    for (const id of ['cap_mac', 'cap_person', 'cap_forged']) {
+      expect(await error(token, 'update_note', { id, text: 'x' })).toContain('The user wrote that note');
     }
     const human = await call(token, 'get', { id: 'cap_mac' });
     expect(human.saved_by).toBeUndefined();
@@ -1730,7 +1732,7 @@ describe('MCP tool results and transport', () => {
     const body = (await (await post(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })).json()) as {
       result: { serverInfo: unknown };
     };
-    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.9.0', websiteUrl: 'https://eavesy.com' });
+    expect(body.result.serverInfo).toEqual({ name: 'eavesy', title: 'Eavesy', version: '0.10.0', websiteUrl: 'https://eavesy.com' });
   });
 });
 

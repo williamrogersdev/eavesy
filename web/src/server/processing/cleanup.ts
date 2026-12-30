@@ -11,6 +11,7 @@ import {
   meetingSegments,
   meetingUploads,
   users,
+  vaultLog,
 } from '@/db/schema';
 import { DROP_TTL_MS } from '@/db/repo/drops';
 import { RETAIN_MS as AGENT_MESSAGE_RETAIN_MS } from '@/server/agent-inbox';
@@ -86,6 +87,8 @@ export async function handlePurgeAccount(userId: string, db: Db, env: Processing
 /** Tables purged by user_id when an account is deleted; exported for the test that checks none is missing. */
 export const ACCOUNT_TABLES = [
   'memory_cards', 'memory_reviews',
+  'note_files',
+  'vault_log',
   'meeting_attachments',
   'recording_imports',
   'embeddings',
@@ -144,11 +147,14 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
   // Objects first, rows after: if an R2 delete fails, the rows are still
   // there for the next run to find.
   const deletedCaptures = await db
-    .select({ id: captures.id, r2Key: captures.r2Key, thumbR2Key: captures.thumbR2Key })
+    .select({ id: captures.id, userId: captures.userId, kind: captures.kind, r2Key: captures.r2Key, thumbR2Key: captures.thumbR2Key })
     .from(captures)
     .where(lte(captures.deletedAt, cutoff))
     .limit(200);
   await deleteObjects(env, deletedCaptures.flatMap((capture) => (capture.thumbR2Key ? [capture.r2Key, capture.thumbR2Key] : [capture.r2Key])));
+  // A note's earlier versions and files are kept beside its text, under its own id.
+  const notes = deletedCaptures.filter((capture) => capture.kind === 'note');
+  for (const note of notes) await deletePrefix(env.AUDIO_BUCKET, `users/${note.userId}/captures/${note.id}`);
   await deleteRows(db, captures, captures.id, deletedCaptures.map((capture) => capture.id));
 
   const deletedDictations = await db
@@ -172,6 +178,8 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
   const oldMessages = await env.DB.prepare('DELETE FROM agent_messages WHERE expires_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
   await env.DB.prepare('DELETE FROM agent_listeners WHERE seen_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
   await env.DB.prepare('DELETE FROM agent_mail WHERE created_at <= ?').bind(now - AGENT_MAIL_KEPT_MS).run();
+  // Files an agent asked to attach and never sent.
+  await env.DB.prepare('DELETE FROM note_files WHERE uploaded_at IS NULL AND created_at <= ?').bind(cutoff).run();
   await env.DB.prepare('DELETE FROM agent_presence WHERE seen_at <= ?').bind(now - AGENT_MAIL_KEPT_MS).run();
   await env.DB.prepare('DELETE FROM mac_requests WHERE expires_at <= ?').bind(now).run();
   await env.DB.prepare('DELETE FROM mac_links WHERE seen_at <= ?').bind(now - LINK_RETAIN_MS).run();
@@ -194,6 +202,8 @@ export const NOTE_OBJECT_SWEEP_WINDOW_MS = 48 * 60 * 60 * 1_000;
  */
 export const NOTE_OBJECT_GRACE_MS = 60 * 60 * 1_000;
 export const NOTE_OBJECT_SWEEP_LIMIT = 200;
+/** Earlier texts kept for one note. */
+export const NOTE_VERSIONS_KEPT = 50;
 
 /**
  * Deletes the Markdown objects an edit left behind. Editing a note writes its
@@ -230,6 +240,10 @@ export async function sweepOrphanedNoteObjects(env: ProcessingEnv, now = Date.no
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     if (!candidates.length) continue;
+    // Earlier versions past the newest few are let go here: the entry stays in the log, its text does not.
+    await env.DB.prepare(
+      'UPDATE vault_log SET r2_key = NULL WHERE capture_id = ?1 AND r2_key IS NOT NULL AND id NOT IN (SELECT id FROM vault_log WHERE capture_id = ?1 AND r2_key IS NOT NULL ORDER BY id DESC LIMIT ?2)',
+    ).bind(note.id, NOTE_VERSIONS_KEPT).run();
     // Read again, from every row of the account (no other account's row names an object under it):
     // the note may have moved since the list above.
     const live = new Set<string>();
@@ -239,6 +253,8 @@ export async function sweepOrphanedNoteObjects(env: ProcessingEnv, now = Date.no
         .from(captures)
         .where(and(eq(captures.userId, note.userId), inArray(captures.r2Key, keys)));
       for (const row of named) live.add(row.r2Key);
+      const versions = await db.select({ r2Key: vaultLog.r2Key }).from(vaultLog).where(inArray(vaultLog.r2Key, keys));
+      for (const row of versions) if (row.r2Key) live.add(row.r2Key);
     }
     const orphans = candidates.filter((key) => !live.has(key));
     if (orphans.length) {

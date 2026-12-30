@@ -11,9 +11,10 @@ import { getCloudflareContext } from '@/server/cloudflare-context';
 import { resolveIngestActor } from '@/server/device-auth';
 import { guardBurst } from '@/server/rate-limit';
 
-const MAX_LIBRARY_BYTES = 16 * 1024;
+/** Room for a note of 10,000 characters in any script. */
+const MAX_LIBRARY_BYTES = 64 * 1024;
 
-/** Device-authenticated library retrieval for Eavesy's Mac assistant. */
+/** Device-authenticated library retrieval, and notes in the vault, for Eavesy's Mac assistant. */
 export const Route = createFileRoute('/api/assistant/library')({
   server: {
     handlers: {

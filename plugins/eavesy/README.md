@@ -65,7 +65,11 @@ and need write access.
 | `report_feedback` | Flag a typo or an unclear passage for you to review. Changes nothing until you accept it. |
 | `sign_out` | Disconnect this connection. |
 | `save_note` | Save Markdown as a note, or keep one running note per topic by its title. Write access. |
-| `update_note` | Add to, or rewrite, a note this connection saved. Write access. |
+| `update_note` | Add to, or rewrite, a note one of your agents saved. The earlier text is kept. Write access. |
+| `open_vault` | See the vault your agents share: projects, their notes and files, and what was done. |
+| `vault_log`, `log_work` | Read the log by project, note or agent, or add what was done to it. Logging needs write access. |
+| `attach_file` | Keep a file with a note. Write access. |
+| `create_project` | Make a project for notes and a log of its own. Write access. |
 | `check_in`, `message_agents` | See what your other agents are working on, on any computer, and send and get messages. Write access. |
 | `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |

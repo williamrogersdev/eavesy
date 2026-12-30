@@ -238,7 +238,7 @@ describe('a Mac edit made from older text', () => {
     const res = await macSend(mac!, 'PUT', clientId, 'Log\n\nmac', { 'x-if-updated-at': String(before.updated_at) });
     expect(res.status).toBe(409);
     expect((await note(id)).transcript).toBe('Log\n\nweb');
-    expect((await objectsFor((await row<{ user_id: string }>('SELECT user_id FROM captures WHERE id = ?', id))!.user_id)).length).toBe(1);
+    expect((await objectsFor((await row<{ user_id: string }>('SELECT user_id FROM captures WHERE id = ?', id))!.user_id)).length, 'the text, and the one the web edit replaced').toBe(2);
   });
 
   it('a stale Mac edit never erases an update_note append, with or without a base', async () => {
@@ -436,7 +436,7 @@ describe('failed and retried writes', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('ownership and permissions', () => {
-  it('two connections with the same name: only the one that saved a note can change it, and each is told which notes are its own', async () => {
+  it('two connections with the same name: both can add to an agent’s note, and each is told which notes are its own', async () => {
     await freshUser();
     const a = await mint('Claude');
     const b = await mint('Claude');
@@ -445,10 +445,8 @@ describe('ownership and permissions', () => {
     expect((await tool(b.token, 'get', { id: saved.id })).saved_by_this_connection).toBe(false);
     const listed = (await tool(b.token, 'recent', { kinds: ['note'] })).items.find((i: { id: string }) => i.id === saved.id);
     expect(listed).toMatchObject({ saved_by: 'Claude', saved_by_this_connection: false });
-    const r = await rpc(b.token, 'update_note', { id: saved.id, text: 'B tries' });
-    expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/not saved by this connection/);
-    expect((await note(saved.id)).transcript).toBe('Owned by A');
+    expect(await tool(b.token, 'update_note', { id: saved.id, text: 'B adds' })).toMatchObject({ saved_by_this_connection: false });
+    expect((await note(saved.id)).transcript).toBe('Owned by A\n\nB adds\n');
   });
 
   it('another user’s note id answers exactly like an id that does not exist', async () => {
@@ -492,7 +490,7 @@ describe('ownership and permissions', () => {
     for (const id of [webId, macId]) {
       const r = await rpc(token, 'update_note', { id, text: 'agent' });
       expect(r.ok).toBe(false);
-      expect(r.error).toMatch(/not saved by this connection/);
+      expect(r.error).toMatch(/The user wrote that note/);
     }
     expect((await note(webId)).transcript).toBe('Typed by hand');
   });
@@ -532,12 +530,12 @@ describe('ownership and permissions', () => {
     const read = (await (await rest(key.token, 'GET', `/items/${id}`)).json()) as { text: string; updated_at: string; saved_by_this_connection: boolean };
     expect(read).toMatchObject({ text: 'REST note\n\nappended over REST\n', updated_at: body.updated_at, saved_by_this_connection: true });
 
-    expect((await rest(other.token, 'PATCH', `/notes/${id}`, { text: 'x' })).status).toBe(403);
+    expect((await rest(other.token, 'PATCH', `/notes/${id}`, { text: 'x' })).status).toBe(200);
     expect((await rest(ro.token, 'PATCH', `/notes/${id}`, { text: 'x' })).status).toBe(403);
     expect((await rest(key.token, 'PATCH', `/notes/${id}`, { text: 'x', mode: 'replace', if_updated_at: '2020-01-01T00:00:00.000Z' })).status).toBe(409);
     expect((await rest(key.token, 'PATCH', `/notes/${id}`, {})).status).toBe(400);
     expect((await rest(key.token, 'PATCH', '/notes/cap_nope', { text: 'x' })).status).toBe(404);
-    expect((await note(id)).transcript).toBe('REST note\n\nappended over REST\n');
+    expect((await note(id)).transcript).toBe('REST note\n\nappended over REST\n\nx\n');
   });
 
   it('REST POST /v1/notes with "context": null is refused (400) rather than treated as absent', async () => {

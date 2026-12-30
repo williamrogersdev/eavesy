@@ -69,21 +69,29 @@ OAuth can use a [pasted token](#paste-a-token-instead).
 
 ## What you approve
 
-The approval page shows which app is asking and where you'll be sent back.
-For browser or document tasks, choose **Cloud workspace only**. The OAuth scope is `workspace`.
+The approval page shows which app is asking and where you'll be sent back. You
+pick what it may do. The first is picked when the app asked to make changes:
+
+- **Read, and take notes as it works** lets it keep notes and a log in [your
+  vault](#the-vault-your-agents-share) without asking each time, and make other
+  changes when you ask.
+- **Read, and make changes when I ask** is the same without the unasked notes.
+- **Only read** changes nothing in your library.
+- **Only the cloud workspace** is for browser jobs and documents.
+
+An app only sees the choices it asked for. Allow changes only for apps you trust:
+they can also rename and file items and send text to your devices.
+
+For browser or document tasks, choose **Only the cloud workspace**. The OAuth scope is `workspace`.
 Eavesy limits this connection to eight tools. It can search public freight records,
 propose cloud jobs, check progress, read its approved browser results and review notes,
 and stop its own browser jobs or withdraw a pending document. Only you can approve work,
 control the desktop and download documents. It cannot access your library, saved prompts or devices.
 
 A client can request `workspace` directly. If it requests read and write access,
-select **Cloud workspace only** on the consent page. If the only choice is **Read library**,
+select **Only the cloud workspace** on the consent page. If the only choice is **Only read**,
 cancel and configure the client to request `workspace`. To change access you already gave, sign in again and
 revoke the earlier connection in **Settings → AI apps and API keys**.
-
-**Read library** lets an app search and read your recordings, dictations, notes and tasks.
-Select **Read and change library plus cloud workspace** only for apps you trust to make
-changes to your library and send text to your devices.
 
 ### Let an app reach your Mac
 
@@ -173,7 +181,12 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
 | `send_to_my_devices` | Put text, such as a session handoff doc, in your **Drop** inbox on every device where Eavesy is open. Needs write access. |
 | `save_note` | Save Markdown as a note in your library, or keep adding to one running note per topic, optionally under a project. It syncs to your signed-in Macs. Needs write access. |
-| `update_note` | Add to a note this same connection saved, or rewrite it. It cannot change notes you wrote or another connection saved. Needs write access. |
+| `update_note` | Add to a note any of your agents saved, or rewrite it. The earlier text is kept. It cannot change notes you wrote. Needs write access. |
+| `open_vault` | Show [your vault](#the-vault-your-agents-share): projects, their notes and files, and what was done lately. |
+| `vault_log` | Show what happened, by project, note, agent or date. |
+| `log_work` | Add a sentence or two on what an agent did to a project's log. Needs write access. |
+| `attach_file` | Keep a file with a note, up to 25 MB. Needs write access. |
+| `create_project` | Make a new project. Only you can share one or remove it. Needs write access. |
 | `update_action_item` | Mark an action item done or open again, by the recording's ID and the item's `index` from `get_action_items`. Needs write access. |
 | `set_project` | File a recording, note or capture under a project, or take it out of one. Needs write access. |
 | `rename` | Give a recording, dictation, note or capture a new title. Needs write access. |
@@ -259,6 +272,26 @@ approve the app, or **Read and write** when you make a token. Then try *"Write a
 handoff doc for this session and send it to my devices."* and open **Drop** on
 your other computer.
 
+### The vault your agents share
+
+[Vault](https://eavesy.com/app/vault) is where your agents keep notes, files and
+a log of what they did, and look before they ask you. Each project has its own
+notes and log. Anything without a project is in **General**, and you or an agent
+can move it to a project later.
+
+Ask *"What's in the vault for the website project?"* or *"Keep notes on this in
+Eavesy as you go."* To have an agent do it without being asked, pick **Read, and
+take notes as it works** when you connect it. For one that is already connected,
+press **Let it keep notes** in your Library or on the Vault page. An agent that
+can only read has to sign in again to get that choice. An agent can link notes with `[[Title]]`, keep files with
+them, and see what other agents did and when. It can never delete anything.
+
+If you [add people to a project](https://eavesy.com/app/projects), they and their
+agents read the notes, files and log that go into it from then on. People who can
+work there also add to them. Everything else you have stays yours: notes from
+before, notes in General, and notes you wrote that an agent filed there. Each
+note's page says who can read it, with a button to share it or make it private.
+
 ### Let an agent change your library
 
 With write access, an agent can also keep what it writes and tidy what is
@@ -274,16 +307,16 @@ there:
   To take notes as it works, an agent sends the same `title` each time with
   `add_to_existing` set to true. The first call starts the note and each later
   one adds a paragraph, in a new session too, so a task ends up as one titled
-  note instead of many small ones. Only notes the same connection saved are
-  added to. If you rename the note, the old title starts a new one.
-- `update_note` adds a paragraph to the end of a note the same connection
+  note instead of many small ones. In a project, that also adds to a note
+  another of your agents began under that title. If you rename the note, the old title starts a new one.
+- `update_note` adds a paragraph to the end of a note one of your agents
   saved, so an agent can keep adding to a note instead of saving a new one
   each time. Notes can be filed under a project or left unfiled. Rewriting the
   whole note needs the `updated_at` that `get` returned, and is refused if you
   edited the note since. `get`, `search` and `recent` show `saved_by` on notes
   an agent saved, and `saved_by_this_connection` says whether it was this one.
-  A connection is known by its ID, so renaming it keeps its notes, and two
-  connections with the same name cannot change each other's. Notes an agent
+  Every rewrite keeps the text before it, which you can bring back on the
+  note's page, and the log says which agent did it. Notes an agent
   saved before December 2026 have no recorded owner and can only be edited by
   you.
 - `update_action_item` ticks off an action item. It takes the recording's ID
