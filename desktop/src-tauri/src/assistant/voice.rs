@@ -233,13 +233,21 @@ pub fn hud_assistant(app: AppHandle, window: WebviewWindow, action: String) -> R
     }
 }
 
-/// The mic button in the Eavesy tab: starts a recording for Eavesy, or stops the one
-/// that's open, exactly as tapping the Talk to Eavesy shortcut does.
+/// The mic button in the Eavesy tab, and Do it on the bar: starts a recording for Eavesy,
+/// or stops the one that's open, exactly as tapping the Talk to Eavesy shortcut does.
 #[tauri::command]
 pub fn assistant_talk(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    super::from_conversation(&window)?;
+    if !on_bar(window.label()) {
+        super::from_conversation(&window)?;
+    }
     crate::dictate::toggle_talk(&app);
     Ok(())
+}
+
+/// The bar can start and end a Talk to Eavesy, as the shortcut can. It holds no
+/// conversation: reading one, or pressing its cards, stays with `from_conversation`.
+fn on_bar(label: &str) -> bool {
+    label == "hud"
 }
 
 /// Opens the whole conversation in the panel, from the answer in the search window.
@@ -363,6 +371,14 @@ fn has_code_or_path(sentence: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_can_start_a_talk_but_holds_no_conversation() {
+        assert!(on_bar("hud") && !crate::assistant::holds_conversation("hud"));
+        for label in ["main", "settings", crate::spotlight::LABEL, "agent-card", ""] {
+            assert!(!on_bar(label));
+        }
+    }
 
     #[test]
     fn copied_image_requests_open_review_only_for_a_specific_combination() {
