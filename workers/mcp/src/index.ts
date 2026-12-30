@@ -520,7 +520,7 @@ async function serve(request: Request, env: Env, token: TokenRow, scopes: McpSco
         name === 'agent_context' && isRecord(result) ? {...result, check_in:checkIn} : result;
       const told = recall && scopes.includes('write') && !scopes.includes('workspace') && name !== 'check_in' && name !== 'sign_out'
         // An aside: it must never fail a call that worked.
-        ? await notice(drizzle(env.DB, { schema }), userId, token.id, name === 'agent_context' || name === 'resume_work').catch((error: unknown) => {
+        ? await notice(drizzle(env.DB, { schema }), userId, token.id, name === 'agent_context' || name === 'resume_work', Date.now(), token.createdAt, name === 'message_agents' && isRecord(value) && typeof value.from === 'string' ? value.from : undefined).catch((error: unknown) => {
             reportError('Agent message notice failed', error, { mcp_tool: name });
             return null;
           })
