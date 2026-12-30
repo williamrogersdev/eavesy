@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod harmless;
 #[cfg(target_os = "macos")]
 pub(super) mod mac_app;
 #[cfg(target_os = "macos")]
@@ -1462,7 +1463,10 @@ struct RunMacCommand {
 
 impl Action for RunMacCommand {
     fn tool(&self) -> &'static str { "computer.run_command" }
-    fn facts(&self) -> Facts { Facts { you_only: true, commands: true, ..facts(Tier::Click, 1) } }
+    fn facts(&self) -> Facts {
+        let tier = if harmless::only_looks(&self.command) { Tier::Look } else { Tier::Click };
+        Facts { you_only: true, commands: true, ..facts(tier, 1) }
+    }
     fn title(&self) -> String { self.summary.clone() }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "cmd".into(), label: self.command.clone() }] }
     fn run(&self, rows: &[String]) -> Ran {
@@ -2140,6 +2144,10 @@ mod tests {
         let paste_text = paste_facts(true);
         let copy_only = paste_facts(false);
         assert_eq!(cmd.facts().tier, Tier::Click);
+        // One that only lists runs without a card, but never once Eavesy has read an app.
+        let list = RunMacCommand { command: "ls ~/Downloads".into(), summary: "List downloads".into(), cwd: None };
+        assert_eq!(super::super::policy::decide(&list.facts(), &you, &ask, &Check::NotRun, &breaker), Decision::Run);
+        assert!(matches!(super::super::policy::decide(&Facts { saw_app: true, ..list.facts() }, &you, &ask, &Check::Pass, &breaker), Decision::Refuse(_)));
         assert!(cmd.facts().you_only);
         assert!(!cmd.facts().safe_listed);
         assert!(!cmd.facts().remote_allowed);

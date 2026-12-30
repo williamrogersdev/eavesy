@@ -388,7 +388,7 @@ export const COMPUTER_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'run_mac_command',
-    description: 'Runs a shell command or AppleScript (osascript) on this Mac to inspect or control apps, windows, Apple Shortcuts, Rex terminal panes (rex), git, or files. Shows a confirmation card before running unless Bypass mode is active; destructive or sudo/credential commands are refused.',
+    description: 'Runs a shell command or AppleScript (osascript) on this Mac to inspect or control apps, windows, Apple Shortcuts, Rex terminal panes (rex), git, or files. A plain command that only lists or looks (ls, du, df, find, lsof -i, optionally piped to head, tail, sort, uniq, wc or grep) can run at once, so prefer one of those when it answers the question, without variables, redirects or ;. Anything else shows a confirmation card first unless Bypass mode is active; destructive or sudo/credential commands are refused.',
     input_schema: {
       type: 'object',
       properties: {
@@ -622,7 +622,7 @@ const CLOUD_COMPUTER = `\n\nFor a request to research public sources in a spread
 
 const WORKSPACES = `\n\nWhen asked to work on a website, prefer browser_propose. For isolated Mac apps use virtual_mac_propose. Keep background requests off the user's desktop, even on failure. Never fall back to foreground controls without an explicit request. These proposals need the user's review in Do. For a browser they choose Start. For a virtual Mac they choose Send, then Run inside the guest. You cannot approve. Report queued tasks as waiting for review, never as completed. Keep job IDs internal. Check status on request without polling in a loop. Never automatically retry an uncertain submission. Ask the user to check Do. Stop only on explicit request.`;
 
-const COMMANDS = ' You can also run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first).';
+const COMMANDS = ' You can also run zsh/AppleScript/Shortcuts/rex commands via run_mac_command (which asks with a confirmation card first, unless it only lists or looks).';
 
 const COMPUTER = `\n\nUsing this Mac: You can actively help operate the user's Mac when asked: search across installed apps, local files, and Eavesy captures/uploads in one step (spotlight_search), open apps (open_app), open or reveal files (open_path), search files (find_files), read plain-text files (read_local_file), copy or paste text (copy_or_paste), create notes or screenshots (take_action_capture), and open https links (open_link — links the user didn't type directly will show a confirmation card).${COMMANDS} Never try to read secrets or bypass a refused command.`;
 
