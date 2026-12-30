@@ -17,6 +17,8 @@ const DONE: Duration = Duration::from_millis(1_200);
 const MID_SENTENCE: Duration = Duration::from_millis(3_000);
 /// No new words for this long is the end in a room that never goes quiet.
 const NOISY: Duration = Duration::from_millis(4_000);
+/// How much longer the mic stays open after you press Stop on what Eavesy is doing.
+const AFTER_STOP: Duration = Duration::from_secs(4);
 const CHECK_EVERY: Duration = Duration::from_millis(100);
 
 /// Words nobody ends a request on.
@@ -80,6 +82,10 @@ impl Ear {
         now.duration_since(self.last_word) >= NOISY || self.quiet(now) >= if leads_on(&last.text) { MID_SENTENCE } else { DONE }
     }
 
+    fn wait(&mut self, now: Instant) {
+        self.last_word = now + AFTER_STOP;
+    }
+
     fn quiet(&self, now: Instant) -> Duration {
         now.duration_since(self.last_sound).min(now.duration_since(self.last_word))
     }
@@ -134,6 +140,17 @@ pub fn caption(caption: &Caption) {
     if let Some(ear) = ear().as_mut() {
         ear.heard(caption, Instant::now());
     }
+}
+
+/// You stopped what Eavesy was doing but the mic is still open: leaves you time to say
+/// what you want instead. Answers with all it has heard, drafts too.
+pub fn stopped(session_id: &str) -> Option<String> {
+    let mut ear = ear();
+    let ear = ear.as_mut().filter(|ear| ear.session_id == session_id)?;
+    ear.wait(Instant::now());
+    let mut heard: Vec<&Caption> = ear.phrases.iter().collect();
+    heard.sort_by_key(|phrase| (phrase.start_ms, phrase.end_ms));
+    Some(heard.iter().map(|phrase| phrase.text.trim()).collect::<Vec<_>>().join(" "))
 }
 
 /// The mic's level, ten times a second.
@@ -222,6 +239,18 @@ mod tests {
         let mut ear = Ear::new("s", start);
         ear.heard(&said("Okay.", 0, true), start);
         assert_eq!(ear.so_far(at(1_000)), None);
+    }
+
+    #[test]
+    fn a_stop_leaves_time_to_say_something_else() {
+        let start = Instant::now();
+        let mut ear = Ear::new("s", start);
+        ear.heard(&said("Open Linear.", 0, true), start);
+        ear.wait(start);
+        assert!(!after(&ear, start, 5_000));
+        assert!(after(&ear, start, 5_200));
+        ear.heard(&said("Open Notes.", 3_000, true), start + Duration::from_secs(3));
+        assert!(after(&ear, start, 4_200));
     }
 
     #[test]

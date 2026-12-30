@@ -535,6 +535,8 @@ impl Step {
         thread::with_apps(&self.app, |apps| {
             if let Some(held) = apps.job(&self.held.job) {
                 (held.phase, held.doing) = (Phase::Working, self.doing.clone());
+                // Said of each step, by Do.
+                held.went_well = false;
             }
         });
         thread::changed(&self.app);

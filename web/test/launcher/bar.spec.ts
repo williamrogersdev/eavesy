@@ -63,3 +63,22 @@ test('while Eavesy works in an app the pill says so and can stop it', async ({ p
   await emit(page, 'assistant:thread', { busy: false, turns: [], apps: [] });
   await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
 });
+
+test('while you talk and Eavesy is already working, one button stops the work and one ends it all', async ({ page }) => {
+  await openBar(page);
+  const count = async (name: string) => (await calls(page)).filter((call) => call === name).length;
+  await emit(page, 'hud:state', { phase: 'recording', sessionId: 's1', mode: 'assistant', startedAtMs: Date.now() - 60_000 });
+  // Nothing to stop yet: Stop sends what you've said.
+  await expect(page.getByRole('button', { name: 'Cancel recording' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
+  await emit(page, 'assistant:thread', { busy: true, turns: [], apps: [{ name: 'Notes', state: 'working', doing: 'Press “New Note”' }] });
+  await page.getByRole('button', { name: 'Stop Eavesy' }).click();
+  await expect.poll(() => count('assistant_stop')).toBe(1);
+  // Still listening.
+  expect(await count('stop_capture')).toBe(0);
+  expect(await count('cancel_capture')).toBe(0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.getByRole('button', { name: 'End', exact: true }).click();
+  await expect.poll(() => count('cancel_capture')).toBe(1);
+  expect(await count('assistant_stop')).toBe(2);
+});

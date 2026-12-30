@@ -17,8 +17,10 @@ use super::tools::{mac_app::{self, AppView, Apps, Picture}, workspace::{self, Di
 
 /// Model steps per message before Eavesy stops and says so.
 const MAX_STEPS: usize = 8;
-/// The same once it's working in one of your apps, where each click is a step.
+/// The same once it's working in one of your apps.
 const APP_STEPS: usize = 60;
+/// Tool calls run for one message, however many come in a reply.
+const MAX_CALLS: usize = 100;
 /// Tool calls taken from one reply. The model is asked for up to 8 steps at a time.
 const CALLS_AT_ONCE: usize = 12;
 /// Messages sent to the model: the latest ones, starting at something you said.
@@ -440,11 +442,11 @@ pub(super) fn stop_answering(app: &AppHandle) {
         }
         thread.busy
     };
-    #[cfg(target_os = "macos")]
     if busy {
+        super::voice::stopped();
+        #[cfg(target_os = "macos")]
         mac_app::interrupt(app);
     }
-    let _ = busy;
 }
 
 /// Whether something Eavesy read in one of your apps could be steering this conversation.
@@ -663,7 +665,8 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
     let mut limit = MAX_STEPS;
     // What you asked for in this answer, which can come in parts.
     let mut parts = 1;
-    while step < limit {
+    let mut called = 0;
+    while step < limit && called < MAX_CALLS {
         step += 1;
         // Before taking up what you added, so nothing said after that is missed.
         let mut more = MORE.subscribe();
@@ -742,9 +745,10 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
                 super::tools::ToolResult { content: "Not done: the user said more. Go by their newest words.".into(), is_error: true }
             } else if at >= CALLS_AT_ONCE {
                 super::tools::ToolResult { content: "Not done: that's too many steps at once. Go on from here.".into(), is_error: true }
-            } else if step == limit {
+            } else if step == limit || called == MAX_CALLS {
                 super::tools::ToolResult { content: "Stopped: that took too many steps.".into(), is_error: true }
             } else {
+                called += 1;
                 call_tool(app, &name, &input, &requester, &said_by_you, &request, &asked)
             };
             #[cfg(target_os = "macos")]
