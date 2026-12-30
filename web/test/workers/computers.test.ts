@@ -68,6 +68,7 @@ describe('connecting a computer', () => {
     const [one, two] = await Promise.all([script({ secret }), script({ secret })]);
     const got = one.status === 'done' ? one : two;
     expect([one.status, two.status].sort()).toEqual(['done', 'expired']);
+    expect(got.name).toBe('Mac mini');
     expect(new Set([got['key-claude-code'], got['key-codex'], got['key-cli']]).size).toBe(3);
     // The keys are kept as hashes only.
     const kept = JSON.stringify((await testEnv.DB.prepare('SELECT * FROM computer_links').all()).results) + JSON.stringify((await testEnv.DB.prepare('SELECT * FROM mcp_tokens').all()).results);

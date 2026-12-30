@@ -126,11 +126,12 @@ describe('connect.sh', () => {
   }, 30_000);
 
   it('uses Claude Code’s own command, with the key kept out of its arguments', async () => {
-    file('bin/claude', `#!/bin/sh\necho "$*" >>"$HOME/calls"\n[ "$2" = add-json ] && cat >>"$HOME/stdin"\nexit 0\n`);
+    file('bin/claude', `#!/bin/sh\necho "$*" >>"$HOME/calls"\n[ "$2" = add-json ] && cat >"$HOME/stdin"\nexit 0\n`);
     Bun.spawnSync(['chmod', '+x', join(home, 'bin/claude')]);
     expect((await connect()).code).toBe(0);
     expect(file('calls')).toContain('mcp add-json --scope user eavesy -\n');
-    expect(file('calls')).toContain('plugin install eavesy@eavesy --scope user');
+    // The plugin is offered, never added unasked.
+    expect(file('calls')).not.toContain('plugin');
     expect(file('calls')).not.toContain('nt_');
     expect(JSON.parse(file('stdin')).headers.Authorization).toBe(`Bearer ${KEY('claude-code')}`);
   }, 30_000);
@@ -145,6 +146,8 @@ describe('connect.sh', () => {
     const refused = await connect();
     expect(refused).toMatchObject({ code: 1, out: expect.stringContaining('✗ Claude Code'), err: expect.stringContaining('claude update') });
     expect(file('calls')).not.toContain('nt_');
+    // What was there still is.
+    expect(file('calls')).not.toMatch(/mcp remove --scope user eavesy(-library)?\n/);
     expect(file('.claude.json')).toBe('');
   }, 30_000);
 

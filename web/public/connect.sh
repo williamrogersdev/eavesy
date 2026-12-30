@@ -202,20 +202,21 @@ codex_guide() {
 
 # Claude Code changes its settings itself when it can: a session that is open writes that file too.
 claude_cli() { (cd "$HOME_DIR" && "$CLAUDE" "$@") >/dev/null 2>&1 </dev/null; }
+# Only from stdin: as an argument, the key would show in the process list.
+claude_add() { (cd "$HOME_DIR" && printf '%s' "$2" | "$CLAUDE" mcp add-json --scope user "$1" -) >/dev/null 2>&1; }
 connect_claude() {
   if [ -n "$CLAUDE" ]; then
     entry="{\"type\":\"http\",\"url\":\"$MCP\",\"headers\":{\"Authorization\":\"Bearer $1\"}}"
-    claude_cli mcp remove --scope user eavesy-library
-    claude_cli mcp remove --scope user eavesy
-    # Only from stdin: as an argument, the key would show in the process list.
-    if ! (cd "$HOME_DIR" && printf '%s' "$entry" | "$CLAUDE" mcp add-json --scope user eavesy -) >/dev/null 2>&1; then
+    # Tried under another name first, so a Claude Code that can't take it keeps the entry it had.
+    claude_cli mcp remove --scope user eavesy-new
+    if claude_add eavesy-new "$entry"; then
+      claude_cli mcp remove --scope user eavesy-new
+      claude_cli mcp remove --scope user eavesy-library
+      claude_cli mcp remove --scope user eavesy
+      claude_add eavesy "$entry" || return 1
+    else
       problem 'Claude Code did not take the connection. Update it with "claude update" and run this again.'
       return 1
-    fi
-    # The skills are a help, not a need, so a failure here is not one of connecting.
-    if command -v git >/dev/null 2>&1 && ! grep -q '"eavesy@eavesy": *true' "$HOME_DIR/.claude/settings.json" 2>/dev/null; then
-      claude_cli plugin marketplace add williamrogersdev/eavesy
-      claude_cli plugin install eavesy@eavesy --scope user && : >"$STATE/plugin"
     fi
   else
     edit_json "$HOME_DIR/.claude.json" claude "$1" || return 1
@@ -264,7 +265,6 @@ remove() {
   fi
   if [ -n "$CLAUDE" ]; then
     claude_cli mcp remove --scope user eavesy
-    [ -e "$STATE/plugin" ] && claude_cli plugin uninstall eavesy@eavesy
   else
     edit_json "$HOME_DIR/.claude.json" claude ''
   fi
@@ -275,7 +275,7 @@ remove() {
     edit_guide "$HOME_DIR/$guide" remove
   done
   grep -q "$COMMAND_JS" "$COMMAND" 2>/dev/null && rm -f "$COMMAND"
-  rm -f "$COMMAND_JS" "$STATE/plugin"
+  rm -f "$COMMAND_JS"
   # The key is what can still disconnect this computer, so it goes last.
   [ -z "$left" ] || die "The agents here no longer use Eavesy, but Eavesy could not be reached to disconnect this computer. Run this again, or disconnect it at $SITE/app/agents."
   rm -f "$STATE/key"
@@ -385,6 +385,9 @@ main() {
   fi
   say "Connected to Eavesy${email:+ as $email}. Start a new session in each agent to use it."
   if grep -q '"check_in"' "$TMP/tools"; then say 'They can now see and message your agents on other computers.'; fi
+  if [ -n "$CLAUDE" ]; then
+    say 'For commands such as /eavesy:recap in Claude Code, add the plugin there: /plugin marketplace add williamrogersdev/eavesy, then /plugin install eavesy@eavesy'
+  fi
   case ":$PATH:" in *":$HOME_DIR/.local/bin:"*) ;; *) [ ! -e "$COMMAND" ] || say "The eavesy command is at $COMMAND, which is not on your PATH." ;; esac
   [ -z "$failed" ] || exit 1
 }

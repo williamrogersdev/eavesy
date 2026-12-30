@@ -20,7 +20,7 @@ const answer = z.object({ code, access: z.enum([...COMPUTER_ACCESS, 'deny']), na
 
 /** One `name value` per line: `connect.sh` reads it with nothing but the shell. */
 const lines = (entries: [string, string][], status = 200) =>
-  new Response(entries.map(([name, value]) => `${name} ${value}\n`).join(''), { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  new Response(entries.map(([name, value]) => `${name} ${value.replace(/[\r\n]+/g, ' ')}\n`).join(''), { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 
 /**
  * How a computer asks to connect (server/computers.ts). The script POSTs a form: its details to begin,
@@ -39,7 +39,7 @@ export const Route = createFileRoute('/api/computers/link')({
           if (!parsed.success) return lines([['error', 'invalid_request']], 400);
           const got = await collectKeys(getDb(), parsed.data);
           if (got.status !== 'done') return lines([['status', got.status]]);
-          return lines([['status', 'done'], ...(got.email ? [['email', got.email] as [string, string]] : []), ...got.keys.map(({ app, key }): [string, string] => [`key-${app}`, key])]);
+          return lines([['status', 'done'], ['name', got.name], ...(got.email ? [['email', got.email] as [string, string]] : []), ...got.keys.map(({ app, key }): [string, string] => [`key-${app}`, key])]);
         }
         const parsed = start.safeParse(form);
         if (!parsed.success) return lines([['error', 'Eavesy could not read this computer’s details. Get the command again from eavesy.com.']], 400);

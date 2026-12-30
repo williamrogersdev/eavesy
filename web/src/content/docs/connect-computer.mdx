@@ -49,8 +49,10 @@ computer, change the name on the page.
 - An `eavesy` entry in each agent's own settings, with a key only that agent uses.
 - A marked block in the instructions file of Claude Code, Codex and Gemini CLI
   that tells them when to use Eavesy.
-- The [Eavesy plugin](/docs/connect-mcp#claude-code), in Claude Code.
 - The `eavesy` command in `~/.local/bin`, when the computer has Node 18 or newer.
+
+It doesn't add the [Eavesy plugin](/docs/connect-mcp#claude-code), which gives Claude Code
+commands such as `/eavesy:recap`. Add that yourself if you want it.
 
 Settings files that hold a key are readable only by you. A settings file that is a
 link, or that it can't change safely, is left alone and the command says so. Codex

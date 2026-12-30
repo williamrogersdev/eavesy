@@ -94,7 +94,7 @@ export async function answerLink(db: Db, userId: string, code: string, access: C
 
 export type Collected =
   | { status: 'waiting' | 'denied' | 'expired' }
-  | { status: 'done'; email: string | null; keys: { app: ComputerApp; key: string }[] };
+  | { status: 'done'; name: string; email: string | null; keys: { app: ComputerApp; key: string }[] };
 
 /** The script's side: the keys, once, when the person has allowed it. */
 export async function collectKeys(db: Db, secret: string, now = Date.now()): Promise<Collected> {
@@ -127,7 +127,7 @@ export async function collectKeys(db: Db, secret: string, now = Date.now()): Pro
     await replaceConnections(db, userId, id, and(eq(tokens.userId, userId), eq(tokens.computerId, computerId), eq(tokens.app, app), ne(tokens.id, id), isNull(tokens.revokedAt)), now);
   }
   const [user] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
-  return { status: 'done', email: user?.email ?? null, keys: made.map(({ app, key }) => ({ app, key })) };
+  return { status: 'done', name, email: user?.email ?? null, keys: made.map(({ app, key }) => ({ app, key })) };
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
