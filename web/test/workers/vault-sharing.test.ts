@@ -15,6 +15,8 @@ import { Route as CaptureRoute } from '../../src/routes/api/captures/$id';
 import { Route as FileRoute } from '../../src/routes/api/vault/files/$id';
 import { Route as NoteRoute } from '../../src/routes/api/vault/notes/$id';
 import { createNote } from '../../src/server/captures/create-note';
+import { handlePurgeAccount, rehomeRecentNotes } from '../../src/server/processing/cleanup';
+import type { ProcessingEnv } from '../../src/server/processing/shared';
 import { keepNote } from '../../src/server/captures/keep-note';
 import { handler, insertUser, resetTables } from './support';
 
@@ -206,9 +208,72 @@ describe('a project with other people', () => {
     const theirs = await save(ada, 'By Ada', 'x');
     await set(BO, null);
     await expect(bo('get', { id: theirs.id })).rejects.toThrow('No');
-    expect(await bo('get', { id: mine.id })).toMatchObject({ project: null });
-    await expect(ada('get', { id: mine.id })).rejects.toThrow('No');
+    await expect(bo('get', { id: mine.id })).rejects.toThrow('No');
+    expect(await ada('get', { id: mine.id })).toMatchObject({ project: 'Launch', saved_by: "Bo's Claude" });
     expect(JSON.stringify(await bo('vault_log'))).not.toContain('By Ada');
+  });
+
+  it.each(['is taken out of the project', 'leaves the team', 'is removed from the team', 'owned the project'])('keeps what someone shared, and only that, when they %s', async (how) => {
+    await set(BO, 'work');
+    const leaver = how === 'owned the project' ? ADA : BO;
+    const [theirs, other] = leaver === ADA ? [ada, bo] : [bo, ada];
+    const heir = leaver === ADA ? BO : ADA;
+    const note = await save(theirs, 'Secret draft', 'Never for others', {});
+    await theirs('update_note', { id: note.id, mode: 'replace', text: 'Fit to share', if_updated_at: (await theirs<Note>('get', { id: note.id })).updated_at });
+    await theirs('rename', { id: note.id, title: 'Handbook' });
+    await theirs('set_project', { id: note.id, project: 'Launch' });
+    await theirs('attach_file', { note_id: note.id, name: 'a.txt', text: 'attached' });
+    await theirs('update_note', { id: note.id, mode: 'replace', text: 'Fit to share, twice', if_updated_at: (await theirs<Note>('get', { id: note.id })).updated_at });
+    const wrote = await createNote({ userId: leaver, text: 'By hand', title: 'By hand', folderId: project });
+    if (!wrote.ok) throw new Error(wrote.reason);
+    const personal = await save(theirs, 'Diary', 'x', {});
+    as(leaver);
+    const kept = await createNote({ userId: leaver, text: 'Kept back', title: 'Kept back', folderId: project });
+    if (!kept.ok) throw new Error(kept.reason);
+    expect((await patch(kept.id, { shared: false })).status).toBe(200);
+
+    await theirs('log_work', { agent: 'Codex', text: 'Released 1.2', project: 'Launch' });
+    await theirs('log_work', { agent: 'Codex', text: 'Bought milk' });
+
+    if (how === 'is taken out of the project') await set(BO, null);
+    else if (how === 'is removed from the team') await teams.removeMember(db, { teamId: (await testEnv.DB.prepare('SELECT id FROM teams').first<{ id: string }>())!.id, actorRole: 'owner', userId: BO });
+    else await teams.depart(db, leaver);
+
+    // The leaver: their private notes, out of the project, and nothing they shared.
+    expect((await titles(theirs)).sort()).toEqual(['Diary', 'Kept back']);
+    expect(await theirs('get', { id: kept.id })).toMatchObject({ project: null });
+    for (const id of [note.id, wrote.id]) await expect(theirs('get', { id })).rejects.toThrow('No');
+    await expect(theirs('vault_log', { note_id: note.id })).resolves.toEqual({ entries: [] });
+    expect(JSON.stringify(await theirs('vault_log'))).not.toContain('Released');
+    // The project: what was shared, by name, and nothing from before.
+    const did = JSON.stringify(await other('vault_log'));
+    expect(did).toContain('Released 1.2');
+    expect(did).not.toContain('milk');
+    const check = async () => {
+      const read = await other<Note>('get', { id: note.id });
+      expect(read).toMatchObject({ text: 'Fit to share, twice', project: 'Launch', can_update: true, saved_by: `${NAMES[leaver]}'s Claude`, files: [{ added_by: `${NAMES[leaver]}'s Claude` }] });
+      expect((await other<{ text: string }>('get', { id: read.files[0].id })).text).toBe('attached');
+      const { entries } = await other<{ entries: Entry[] }>('vault_log', { note_id: note.id });
+      expect(entries.map((one) => one.did)).toEqual(['rewrote', 'attached a file to']);
+      expect(JSON.stringify([entries, await other('vault_log')])).not.toMatch(/Secret|Never/);
+      expect((await other<{ text: string }>('vault_log', { note_id: note.id, version: entries[0].earlier_version })).text).toBe('Fit to share');
+    };
+    await check();
+    expect(await other('get', { id: wrote.id })).toMatchObject({ saved_by: NAMES[leaver], can_update: false });
+    for (const id of [personal.id, kept.id]) await expect(other('get', { id })).rejects.toThrow('No');
+    await other('update_note', { id: note.id, text: 'Carried on' });
+    await other('update_note', { id: note.id, mode: 'replace', text: 'Fit to share, twice', if_updated_at: (await other<Note>('get', { id: note.id })).updated_at });
+    await testEnv.DB.prepare('DELETE FROM vault_log WHERE capture_id = ? AND user_id = ? AND id > (SELECT min(id) + 1 FROM vault_log WHERE capture_id = ? AND user_id = ?)').bind(note.id, heir, note.id, heir).run();
+
+    // Their bytes come along, so they outlive the leaver's account.
+    const env_ = { ...testEnv, VECTORIZE: { deleteByIds: async () => undefined } } as unknown as ProcessingEnv;
+    if (how !== 'leaves the team') expect(await rehomeRecentNotes(env_)).toBeGreaterThan(0);
+    expect(how === 'leaves the team' ? 0 : await rehomeRecentNotes(env_)).toBe(0);
+    await check();
+    await handlePurgeAccount(leaver, db as unknown as Parameters<typeof handlePurgeAccount>[1], env_);
+    expect((await testEnv.AUDIO_BUCKET.list({ prefix: `users/${leaver}/` })).objects).toEqual([]);
+    expect((await other<Note>('get', { id: note.id })).text).toBe('Fit to share, twice');
+    expect((await other<{ text: string }>('get', { id: (await other<Note>('get', { id: note.id })).files[0].id })).text).toBe('attached');
   });
 
   it('gives a teammate on the web the note, its files and its history, but not the move, the bin or its files\' removal', async () => {
