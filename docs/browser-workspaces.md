@@ -54,6 +54,8 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 ## Your own Mac apps
 
+Eavesy itself can work in your apps too. Click **Do it** on the bar and say something like “In Linear, open the issue about the login page and set it to In progress.” Naming the app stands in for the first card below, when a second check agrees you asked for it. Without a name, Eavesy asks for the app first. Steps in the table that need your yes still ask. While it works the bar says what it's doing, with **Stop**, which gives the app back.
+
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A bar appears at the top of the screen without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 
 - **Only let it look** lets it read the text in that app's front window. If text isn't enough, it can ask you for a picture of the window.

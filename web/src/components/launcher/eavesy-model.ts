@@ -38,6 +38,14 @@ const TOOL_LABELS: Record<string, string> = {
   copy_or_paste: 'Clipboard',
   take_action_capture: 'Saved capture',
   run_mac_command: 'Ran Mac command',
+  use_app: 'Asked for the app',
+  app_look: 'Looked',
+  app_act: 'Used a control',
+  app_scroll: 'Scrolled',
+  app_key: 'Pressed a key',
+  app_picture: 'Took a picture',
+  app_click: 'Clicked',
+  app_done: 'Gave it back',
   // The names the action core logs to Activity.
   'machine.overview': 'Looked at this Mac',
   'agents.sessions': 'Checked your agent sessions',
@@ -70,6 +78,8 @@ const TOOL_LABELS: Record<string, string> = {
   'computer.clipboard': 'Clipboard',
   'eavesy.capture': 'Saved capture',
   'computer.run_command': 'Ran Mac command',
+  'mac.app': 'Used an app',
+  'mac.app_step': 'Step in an app',
 };
 
 export function toolLabel(tool: string): string {
@@ -218,12 +228,79 @@ export function splitAsk(text: string): { question: string; about: string[] } {
  * last (or that it's still answering) and how many cards wait for your click.
  * Null when there's no conversation and nothing waiting.
  */
-export function peekLine(thread: Pick<AssistantThread, 'busy' | 'turns'>, waiting: number): { text: string; waiting: number } | null {
-  if (thread.busy) return { text: 'Eavesy is answering…', waiting };
+export function peekLine(thread: Pick<AssistantThread, 'busy' | 'turns' | 'apps'>, waiting: number): { text: string; waiting: number } | null {
+  if (thread.busy) return { text: workingLine(thread.apps) ?? 'Eavesy is answering…', waiting };
   const last = [...thread.turns].reverse().find((turn) => turn.who === 'eavesy' && turn.text.trim());
   if (!last && waiting <= 0) return null;
   const line = last ? last.text.trim().split('\n')[0] : '';
   return { text: line || 'Waiting for your click', waiting: Math.max(0, waiting) };
+}
+
+type Turn = AssistantThread['turns'][number];
+type AppNow = NonNullable<AssistantThread['apps']>[number];
+
+/** What Eavesy is doing in one of your apps right now. */
+export function appLine(app: AppNow): string {
+  switch (app.state) {
+    case 'asking': return `Asking you for ${app.name}`;
+    case 'opening': return `Opening ${app.name}`;
+    case 'waiting': return `${app.name}: waiting for your answer on the card`;
+    case 'working': return app.doing ? `${app.name}: ${app.doing}` : `Working in ${app.name}`;
+    case 'ready': return `Working in ${app.name}`;
+  }
+}
+
+/** The one line for all of them: what needs you first, then what's moving. Null when it's in none of your apps. */
+export function workingLine(apps: AssistantThread['apps']): string | null {
+  const order: AppNow['state'][] = ['asking', 'waiting', 'working', 'opening', 'ready'];
+  const [first] = [...(apps ?? [])].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
+  return first ? appLine(first) : null;
+}
+
+/** A run of steps in your apps, shown as one line you can open. */
+export interface AppWork {
+  id: number;
+  apps: string[];
+  /** Each step, and what Eavesy noted on the way. */
+  lines: { text: string; ok: boolean }[];
+  steps: number;
+}
+
+export type ConversationItem = { turn: Turn; work?: undefined } | { work: AppWork; turn?: undefined };
+
+/**
+ * The conversation with each run of steps in your apps folded into one item. A task is up to 60 steps,
+ * and what you came for is the answer under them. When nothing came after the steps, as when you stopped it,
+ * what Eavesy last wrote stays in view.
+ */
+export function foldAppWork(turns: readonly Turn[]): ConversationItem[] {
+  const items: ConversationItem[] = [];
+  turns.forEach((turn, i) => {
+    if (turn.who !== 'eavesy' || turn.steps.length === 0 || !turn.steps.every((step) => step.app)) {
+      items.push({ turn });
+      return;
+    }
+    let work = items.at(-1)?.work;
+    if (!work) {
+      work = { id: turn.id, apps: [], lines: [], steps: 0 };
+      items.push({ work });
+    }
+    const last = turns[i + 1]?.who !== 'eavesy';
+    if (turn.text.trim() && !last) work.lines.push({ text: turn.text.trim(), ok: true });
+    for (const step of turn.steps) {
+      if (step.app && !work.apps.includes(step.app)) work.apps.push(step.app);
+      work.lines.push({ text: step.line ?? `${toolLabel(step.tool)}…`, ok: step.ok });
+      work.steps += 1;
+    }
+    if (turn.text.trim() && last) items.push({ turn: { ...turn, steps: [] } });
+  });
+  return items;
+}
+
+/** "Worked in Linear and Notes · 14 steps". */
+export function workLabel(work: AppWork): string {
+  const apps = work.apps.length > 1 ? `${work.apps.slice(0, -1).join(', ')} and ${work.apps.at(-1)}` : work.apps[0];
+  return `Worked in ${apps} · ${work.steps === 1 ? '1 step' : `${work.steps} steps`}`;
 }
 
 /** "1 waiting" for the peek and the conversation's way back. Empty when nothing is. */

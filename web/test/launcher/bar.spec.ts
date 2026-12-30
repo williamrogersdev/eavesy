@@ -31,6 +31,8 @@ async function openBar(page: Page, settings: Record<string, unknown> = {}) {
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __stub: Stub }).__stub.calls);
+const emit = (page: Page, name: string, payload: unknown) =>
+  page.evaluate(([event, body]) => (window as unknown as { __stub: Stub }).__stub.emit(event as string, body), [name, payload] as const);
 const doIt = (page: Page) => page.getByRole('button', { name: 'Do it: tell Eavesy what you want done' });
 
 test('Do it is on the resting pill and the open bar, apart from dictation', async ({ page }) => {
@@ -45,4 +47,19 @@ test('Do it is on the resting pill and the open bar, apart from dictation', asyn
   expect(await calls(page)).not.toContain('start_capture');
   await page.getByRole('button', { name: 'Talk to dictate' }).click();
   await expect.poll(() => calls(page)).toContain('start_capture');
+});
+
+test('while Eavesy works in an app the pill says so and can stop it', async ({ page }) => {
+  await openBar(page);
+  await expect(doIt(page)).toBeVisible();
+  await emit(page, 'hud:state', { phase: 'transcribing', sessionId: 's1', mode: 'assistant' });
+  await expect(page.getByText('Eavesy’s thinking')).toBeVisible();
+  // Nothing to stop until your words reached Eavesy.
+  await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
+  await emit(page, 'assistant:thread', { busy: true, turns: [], apps: [{ name: 'Notes', state: 'working', doing: 'Press “New Note”' }] });
+  await expect(page.getByText('Notes: Press “New Note”')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop Eavesy' }).click();
+  await expect.poll(() => calls(page)).toContain('assistant_stop');
+  await emit(page, 'assistant:thread', { busy: false, turns: [], apps: [] });
+  await expect(page.getByRole('button', { name: 'Stop Eavesy' })).toHaveCount(0);
 });

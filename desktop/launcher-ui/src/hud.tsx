@@ -1,6 +1,8 @@
 import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
+import type { AssistantThread } from '@/lib/desktop/bridge';
+import { workingLine } from '@/components/launcher/eavesy-model';
 import type { LiveRow } from '@/lib/desktop/live-captions';
 import { clock } from '@/components/launcher/history-model';
 import { DISCARD_ASKS_AFTER_SEC, DISCARD_CONFIRM_MS } from '@/components/launcher/discard';
@@ -749,6 +751,17 @@ function Hud() {
       .then((off) => { if (disposed) off?.(); else unlisten = off; });
     return () => { disposed = true; unlisten?.(); };
   }, []);
+
+  // While Eavesy answers, the pill says what it's doing in your apps and can stop it.
+  const [answeringNow, setAnsweringNow] = useState<{ line: string | null } | null>(() => {
+    // Browser preview: ?hud=transcribing&eavesy&doing=<line>.
+    const doing = tauri() ? null : new URLSearchParams(window.location.search).get('doing');
+    return doing === null ? null : { line: doing || null };
+  });
+  useEvent('assistant:thread', (payload) => {
+    const thread = payload as Pick<AssistantThread, 'busy' | 'apps'>;
+    setAnsweringNow(thread.busy ? { line: workingLine(thread.apps) } : null);
+  });
 
   useEvent('recording:captions_status', (payload) => {
     const status = payload as { sessionId: string; live: boolean };
@@ -1835,8 +1848,9 @@ function Hud() {
     );
     else if (!video && look.lines) below = transcriptEditor(opening ? 'Opening the mic…' : noLiveWords ? `Live words are off on this Mac. Talk, then ${doneHint}` : elapsedSec >= 2 ? `Recording. Waiting for live words… ${doneHint}` : `${eavesy ? 'Say what to do' : replying ? `Answering ${replying.name || 'Claude'}` : 'Listening'}… ${doneHint}`);
   } else if (state.phase === 'transcribing') {
-    top = <>{errorSay ?? <span className="ctl-say">{video ? 'Saving' : state.mode === 'meeting' ? 'Saving the meeting' : eavesy ? 'Eavesy’s thinking' : 'Writing it down'}<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>}<span className="ctl-fill" /></>;
-    if (!video && look.lines) below = transcriptEditor(eavesy ? 'Sending what you said…' : 'Turning your words into text…');
+    top = <>{errorSay ?? <span className="ctl-say">{video ? 'Saving' : state.mode === 'meeting' ? 'Saving the meeting' : eavesy ? answeringNow?.line ?? 'Eavesy’s thinking' : 'Writing it down'}<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>}<span className="ctl-fill" />
+      {eavesy && answeringNow && <button type="button" onClick={() => act('assistant_stop')} aria-label="Stop Eavesy" title="Stop: Eavesy gives your apps back. What it already did stays done." className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>}</>;
+    if (!video && look.lines) below = transcriptEditor(eavesy ? (answeringNow ? 'Working on it…' : 'Sending what you said…') : 'Turning your words into text…');
   } else if (state.phase === 'done' && eavesy) {
     // Eavesy's answer: in full here, a sentence or two out loud (assistant.md B4).
     top = (

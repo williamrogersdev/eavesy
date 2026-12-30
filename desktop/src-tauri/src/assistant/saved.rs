@@ -25,23 +25,23 @@ pub fn load(conn: &Connection) -> Result<Option<(String, u64, Vec<Turn>)>, Strin
         .map_err(failed("read the saved conversation"))?;
     let Some(conversation) = newest else { return Ok(None) };
     let mut statement = conn
-        .prepare("SELECT id, at_ms, message, spoken, notes, failed, unremembered, position FROM assistant_turns WHERE conversation_id=?1 ORDER BY id")
+        .prepare("SELECT id, at_ms, message, spoken, notes, failed, unremembered, position, saw_app FROM assistant_turns WHERE conversation_id=?1 ORDER BY id")
         .map_err(failed("read the saved conversation"))?;
     let rows = statement
         .query_map([&conversation], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?, row.get::<_, bool>(6)?, row.get::<_, i64>(7)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?, row.get::<_, bool>(6)?, row.get::<_, i64>(7)?, row.get::<_, bool>(8)?))
         })
         .map_err(failed("read the saved conversation"))?;
     let mut turns = Vec::new();
     let mut first_turn = 0;
     for row in rows {
-        let (id, at_ms, message, spoken, notes, failed, unremembered, position) = row.map_err(self::failed("read the saved conversation"))?;
+        let (id, at_ms, message, spoken, notes, failed, unremembered, position, saw_app) = row.map_err(self::failed("read the saved conversation"))?;
         let Ok(message) = serde_json::from_str::<Message>(&message) else { break };
         if turns.is_empty() {
             first_turn = (id - position).max(0) as u64;
         }
         let notes = serde_json::from_str(&notes).unwrap_or_default();
-        turns.push(Turn { id: id.max(0) as u64, message, at_ms: at_ms.max(0) as u64, spoken, notes, failed, unremembered });
+        turns.push(Turn { id: id.max(0) as u64, message, at_ms: at_ms.max(0) as u64, spoken, notes, failed, unremembered, saw_app });
     }
     // Nothing of it reads: there's no conversation to bring back.
     Ok((!turns.is_empty()).then_some((conversation, first_turn, turns)))
@@ -53,9 +53,9 @@ pub fn save_turn(conn: &Connection, conversation: &str, turn: &Turn, position: u
     let message = serde_json::to_string(&turn.message).map_err(|error| format!("save a turn: {error}"))?;
     let notes = serde_json::to_string(&turn.notes).map_err(|error| format!("save a turn: {error}"))?;
     conn.execute(
-        "INSERT OR REPLACE INTO assistant_turns (conversation_id, id, position, at_ms, message, spoken, notes, failed, unremembered)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![conversation, turn.id as i64, position as i64, turn.at_ms as i64, message, turn.spoken, notes, turn.failed, turn.unremembered],
+        "INSERT OR REPLACE INTO assistant_turns (conversation_id, id, position, at_ms, message, spoken, notes, failed, unremembered, saw_app)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![conversation, turn.id as i64, position as i64, turn.at_ms as i64, message, turn.spoken, notes, turn.failed, turn.unremembered, turn.saw_app],
     )
     .map_err(failed("save a turn"))?;
     // Anything from an earlier conversation goes too: only one is ever saved.
@@ -162,25 +162,37 @@ pub struct Kept {
     /// When its source last changed.
     pub source_updated_ms: u64,
     pub brief: Brief,
+    /// Eavesy had read one of your apps in that conversation.
+    #[serde(skip)]
+    pub saw_app: bool,
+}
+
+/// How far a brief reads, when its source last changed, and whether Eavesy had read one of
+/// your apps there.
+#[derive(Clone, Copy)]
+pub struct UpTo {
+    pub covers: u64,
+    pub updated_ms: u64,
+    pub saw_app: bool,
 }
 
 /// Stores a brief. One that reads less of its source than the brief already kept
 /// changes nothing, so a slow answer never replaces a newer one; and nothing is stored
 /// for a source you had forgotten. True when stored.
-pub fn put_brief(conn: &Connection, source_type: &str, source_id: &str, brief: &Brief, covers: u64, source_updated_ms: u64, now_ms: u64) -> Result<bool, String> {
+pub fn put_brief(conn: &Connection, source_type: &str, source_id: &str, brief: &Brief, upto: UpTo, now_ms: u64) -> Result<bool, String> {
     let content = serde_json::to_string(brief).map_err(|error| format!("save a brief: {error}"))?;
     let changed = conn
         .execute(
             // One statement, so the check for a forgotten source and the write can't come apart.
-            "INSERT INTO briefs (source_type, source_id, version, title, status, content, search_text, covers, source_updated_ms, updated_ms)
-             SELECT ?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+            "INSERT INTO briefs (source_type, source_id, version, title, status, content, search_text, covers, source_updated_ms, updated_ms, saw_app)
+             SELECT ?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
              WHERE NOT EXISTS (SELECT 1 FROM brief_skips WHERE source_type=?1 AND source_id=?2)
              ON CONFLICT(source_type, source_id) DO UPDATE SET
                version=briefs.version+1, title=excluded.title, status=excluded.status, content=excluded.content,
                search_text=excluded.search_text, covers=excluded.covers, source_updated_ms=excluded.source_updated_ms,
-               updated_ms=excluded.updated_ms
+               updated_ms=excluded.updated_ms, saw_app=MAX(briefs.saw_app, excluded.saw_app)
              WHERE excluded.covers>=briefs.covers",
-            params![source_type, source_id, brief.title, brief.outcome.status.as_str(), content, brief.search_text(), covers as i64, source_updated_ms as i64, now_ms as i64],
+            params![source_type, source_id, brief.title, brief.outcome.status.as_str(), content, brief.search_text(), upto.covers as i64, upto.updated_ms as i64, now_ms as i64, upto.saw_app],
         )
         .map_err(failed("save a brief"))?;
     Ok(changed > 0)
@@ -197,10 +209,11 @@ fn kept(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Kept>> {
         covers: row.get::<_, i64>(3)?.max(0) as u64,
         source_updated_ms: row.get::<_, i64>(4)?.max(0) as u64,
         brief,
+        saw_app: row.get(6)?,
     }))
 }
 
-const KEPT_COLUMNS: &str = "source_type, source_id, version, covers, source_updated_ms, content";
+const KEPT_COLUMNS: &str = "source_type, source_id, version, covers, source_updated_ms, content, saw_app";
 
 pub fn brief(conn: &Connection, source_type: &str, source_id: &str) -> Result<Option<Kept>, String> {
     conn.query_row(&format!("SELECT {KEPT_COLUMNS} FROM briefs WHERE source_type=?1 AND source_id=?2"), params![source_type, source_id], kept)
@@ -293,7 +306,11 @@ mod tests {
     }
 
     fn turn(id: u64, role: Role, text: &str) -> Turn {
-        Turn { id, message: Message { role, content: vec![Block::Text { text: text.into() }] }, at_ms: 100 + id, spoken: false, notes: vec!["a card ran".into()], failed: false, unremembered: false }
+        Turn { id, message: Message { role, content: vec![Block::Text { text: text.into() }] }, at_ms: 100 + id, spoken: false, notes: vec!["a card ran".into()], failed: false, unremembered: false, saw_app: false }
+    }
+
+    fn upto(covers: u64, updated_ms: u64) -> UpTo {
+        UpTo { covers, updated_ms, saw_app: false }
     }
 
     fn a_brief(title: &str) -> Brief {
@@ -314,7 +331,7 @@ mod tests {
         let conn = db();
         assert_eq!(load(&conn).unwrap(), None);
         save_turn(&conn, "c1", &turn(0, Role::User, "hello"), 0, 0).unwrap();
-        save_turn(&conn, "c1", &turn(1, Role::Assistant, "hi"), 1, 0).unwrap();
+        save_turn(&conn, "c1", &Turn { saw_app: true, ..turn(1, Role::Assistant, "hi") }, 1, 0).unwrap();
         set_spoken(&conn, "c1", 1).unwrap();
         set_unremembered(&conn, "c1", 0).unwrap();
         let (id, first_turn, turns) = load(&conn).unwrap().unwrap();
@@ -322,6 +339,7 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert!(turns[0].unremembered && !turns[0].spoken);
         assert!(turns[1].spoken);
+        assert_eq!((turns[0].saw_app, turns[1].saw_app), (false, true));
         assert_eq!(turns[0].notes, vec!["a card ran".to_string()]);
         assert_eq!(turns[1].message, turn(1, Role::Assistant, "hi").message);
     }
@@ -359,10 +377,10 @@ mod tests {
     #[test]
     fn a_brief_is_replaced_only_by_one_that_reads_as_far() {
         let conn = db();
-        assert!(put_brief(&conn, CONVERSATION, "c1", &a_brief("First"), 4, 1_000, 1).unwrap());
-        assert!(put_brief(&conn, CONVERSATION, "c1", &a_brief("Second"), 9, 2_000, 2).unwrap());
+        assert!(put_brief(&conn, CONVERSATION, "c1", &a_brief("First"), upto(4, 1_000), 1).unwrap());
+        assert!(put_brief(&conn, CONVERSATION, "c1", &a_brief("Second"), upto(9, 2_000), 2).unwrap());
         // A slow answer about turn 4 arrives after the one about turn 9.
-        assert!(!put_brief(&conn, CONVERSATION, "c1", &a_brief("Late"), 4, 1_000, 3).unwrap());
+        assert!(!put_brief(&conn, CONVERSATION, "c1", &a_brief("Late"), upto(4, 1_000), 3).unwrap());
         let kept = brief(&conn, CONVERSATION, "c1").unwrap().unwrap();
         assert_eq!((kept.brief.title.as_str(), kept.version, kept.covers, kept.source_updated_ms), ("Second", 2, 9, 2_000));
         let text: String = conn.query_row("SELECT search_text FROM briefs", [], |row| row.get(0)).unwrap();
@@ -372,10 +390,21 @@ mod tests {
     }
 
     #[test]
+    fn a_brief_from_a_conversation_that_read_an_app_stays_marked() {
+        let conn = db();
+        let marked = |id| brief(&conn, CONVERSATION, id).unwrap().unwrap().saw_app;
+        put_brief(&conn, CONVERSATION, "c1", &a_brief("First"), UpTo { saw_app: true, ..upto(1, 1_000) }, 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c1", &a_brief("Second"), upto(2, 2_000), 2).unwrap();
+        put_brief(&conn, CONVERSATION, "c2", &a_brief("Other"), upto(1, 1_000), 1).unwrap();
+        assert_eq!((marked("c1"), marked("c2")), (true, false));
+        assert!(search_briefs(&conn, "", 5).unwrap().iter().any(|kept| kept.saw_app));
+    }
+
+    #[test]
     fn briefs_list_newest_first_and_can_be_forgotten() {
         let conn = db();
-        put_brief(&conn, CONVERSATION, "c1", &a_brief("Older"), 1, 1_000, 1).unwrap();
-        put_brief(&conn, CONVERSATION, "c2", &a_brief("Newer"), 1, 2_000, 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c1", &a_brief("Older"), upto(1, 1_000), 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c2", &a_brief("Newer"), upto(1, 2_000), 1).unwrap();
         conn.execute("INSERT INTO briefs (source_type, source_id, title, status, content, search_text, source_updated_ms, updated_ms) VALUES ('conversation','c3','x','done','{}','x',3000,1)", []).unwrap();
         let titles: Vec<String> = briefs(&conn, 10).unwrap().into_iter().map(|kept| kept.brief.title).collect();
         assert_eq!(titles, vec!["Newer", "Older"]);
@@ -391,24 +420,24 @@ mod tests {
     #[test]
     fn a_forgotten_source_is_never_briefed_again() {
         let conn = db();
-        put_brief(&conn, CONVERSATION, "c1", &a_brief("Kept"), 1, 1_000, 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c1", &a_brief("Kept"), upto(1, 1_000), 1).unwrap();
         forget_brief(&conn, CONVERSATION, "c1").unwrap();
         // The answer that was on its way when you forgot it.
-        assert!(!put_brief(&conn, CONVERSATION, "c1", &a_brief("Late"), 5, 2_000, 2).unwrap());
+        assert!(!put_brief(&conn, CONVERSATION, "c1", &a_brief("Late"), upto(5, 2_000), 2).unwrap());
         // Forgotten before it was ever briefed, and forgotten with everything else.
         forget_brief(&conn, CONVERSATION, "c2").unwrap();
-        assert!(!put_brief(&conn, CONVERSATION, "c2", &a_brief("Never"), 1, 1_000, 1).unwrap());
-        put_brief(&conn, CONVERSATION, "c3", &a_brief("Third"), 1, 1_000, 1).unwrap();
+        assert!(!put_brief(&conn, CONVERSATION, "c2", &a_brief("Never"), upto(1, 1_000), 1).unwrap());
+        put_brief(&conn, CONVERSATION, "c3", &a_brief("Third"), upto(1, 1_000), 1).unwrap();
         // "open" is still being talked in; "cleared" was cleared and its brief is on its way.
         forget_briefs(&conn, CONVERSATION, &["open", "cleared"]).unwrap();
-        assert!(!put_brief(&conn, CONVERSATION, "c3", &a_brief("Again"), 9, 3_000, 3).unwrap());
-        assert!(!put_brief(&conn, CONVERSATION, "open", &a_brief("Open"), 1, 1_000, 1).unwrap());
-        assert!(!put_brief(&conn, CONVERSATION, "cleared", &a_brief("Late"), 1, 1_000, 1).unwrap());
+        assert!(!put_brief(&conn, CONVERSATION, "c3", &a_brief("Again"), upto(9, 3_000), 3).unwrap());
+        assert!(!put_brief(&conn, CONVERSATION, "open", &a_brief("Open"), upto(1, 1_000), 1).unwrap());
+        assert!(!put_brief(&conn, CONVERSATION, "cleared", &a_brief("Late"), upto(1, 1_000), 1).unwrap());
         assert!(briefs(&conn, 10).unwrap().is_empty());
-        assert!(put_brief(&conn, CONVERSATION, "c4", &a_brief("Other"), 1, 1_000, 1).unwrap());
+        assert!(put_brief(&conn, CONVERSATION, "c4", &a_brief("Other"), upto(1, 1_000), 1).unwrap());
         // Dropped, not forgotten: the next brief is stored, even one that reads less far.
         drop_brief(&conn, CONVERSATION, "c4").unwrap();
-        assert!(put_brief(&conn, CONVERSATION, "c4", &a_brief("Rewritten"), 0, 500, 2).unwrap());
+        assert!(put_brief(&conn, CONVERSATION, "c4", &a_brief("Rewritten"), upto(0, 500), 2).unwrap());
     }
 
     #[test]
@@ -418,8 +447,8 @@ mod tests {
         done.outcome.status = Status::Done;
         let mut active = a_brief("HUD phase sync");
         active.outcome.status = Status::InProgress;
-        put_brief(&conn, CONVERSATION, "c_done", &done, 1, 2_000, 1).unwrap();
-        put_brief(&conn, CONVERSATION, "c_active", &active, 1, 1_000, 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c_done", &done, upto(1, 2_000), 1).unwrap();
+        put_brief(&conn, CONVERSATION, "c_active", &active, upto(1, 1_000), 1).unwrap();
         let hits = search_briefs(&conn, "HUD phase", 5).unwrap();
         assert_eq!(hits.iter().map(|k| k.source_id.as_str()).collect::<Vec<_>>(), vec!["c_active", "c_done"]);
         assert!(search_briefs(&conn, "nonexistent_xyz", 5).unwrap().is_empty());
