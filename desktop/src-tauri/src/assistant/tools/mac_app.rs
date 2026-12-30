@@ -292,8 +292,12 @@ const ORDINARY: [&str; 52] = [
     "reminders", "shortcuts", "signal", "slack", "spark", "stocks", "teams", "terminal", "things", "tips", "todo", "tv", "warp", "weather", "word", "zoom",
 ];
 
-/// Whether this ordinary word is the app's name here: capitalized inside a sentence, or
-/// followed by "app". Anything else gets the card.
+/// Words that can come after "open Notes" and leave it at that.
+const THEN: [&str; 9] = ["again", "and", "for", "instead", "now", "please", "so", "then", "to"];
+
+/// Whether this ordinary word is the app's name here: capitalized inside a sentence,
+/// followed by "app", or all that's asked to be opened, as speech is often written down
+/// without capitals. Anything else gets the card.
 fn meant(said: &str, name: &str) -> bool {
     let mut starts = true;
     let words: Vec<(&str, bool)> = said
@@ -306,8 +310,11 @@ fn meant(said: &str, name: &str) -> bool {
     // Written All In Capitals, or entirely in them, a capital says nothing.
     let telling = words.iter().any(|(word, _)| word.chars().next().is_some_and(char::is_lowercase));
     words.iter().enumerate().any(|(i, (word, first))| {
+        let before = |back: usize| i.checked_sub(back).map(|at| words[at].0.to_lowercase()).unwrap_or_default();
+        let next = words.get(i + 1).filter(|(_, first)| !first).map(|(next, _)| next.to_lowercase());
+        let opened = matches!(before(1).as_str(), "open" | "launch") || before(1) == "to" && matches!(before(2).as_str(), "switch" | "go");
         word.to_lowercase() == name
-            && (telling && !first && word.chars().next().is_some_and(char::is_uppercase) || words.get(i + 1).is_some_and(|(next, _)| next.eq_ignore_ascii_case("app")))
+            && (opened && next.is_none_or(|next| THEN.contains(&next.as_str())) || telling && !first && word.chars().next().is_some_and(char::is_uppercase) || words.get(i + 1).is_some_and(|(next, _)| next.eq_ignore_ascii_case("app")))
     })
 }
 
@@ -840,10 +847,10 @@ mod tests {
 
     #[test]
     fn an_ordinary_word_names_an_app_only_when_you_mean_the_app() {
-        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("Any news? Messages from Dana?", "Messages"), ("zoom in on the chart", "zoom.us"), ("zoom in on the chart", "Zoom"), ("cut them some slack", "Slack"), ("excel at this", "Microsoft Excel")] {
+        for (message, app) in [("take notes on this", "Notes"), ("Notes on the call, please", "Notes"), ("what do the numbers say", "Numbers"), ("send mail to Dana", "Mail"), ("a word about pricing", "Microsoft Word"), ("TAKE NOTES ON THIS", "Notes"), ("open notes from the call", "Notes"), ("open the files", "Files"), ("open messages Dana sent", "Messages"), ("Any news? Messages from Dana?", "Messages"), ("zoom in on the chart", "zoom.us"), ("zoom in on the chart", "Zoom"), ("cut them some slack", "Slack"), ("excel at this", "Microsoft Excel")] {
             assert!(!named(message, app), "{message}");
         }
-        for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome"), ("reply to Dana in Slack", "Slack"), ("open the zoom app", "Zoom")] {
+        for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome"), ("reply to Dana in Slack", "Slack"), ("open the zoom app", "Zoom"), ("actually open reminders instead", "Reminders"), ("open notes and add milk", "Notes"), ("go to calendar.", "Calendar"), ("open notes. add milk", "Notes")] {
             assert!(named(message, app), "{message}");
         }
     }

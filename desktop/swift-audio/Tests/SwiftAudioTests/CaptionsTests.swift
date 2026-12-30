@@ -462,29 +462,55 @@ final class CaptionsTests: XCTestCase {
 }
 
 final class SFSpeechSpanTests: XCTestCase {
+    private typealias Line = SFSpeechEngine.Span.Line
+
     func testLinesOfOneRequestKeepTheirStart() {
         var span = SFSpeechEngine.Span()
         span.sound(fromMs: 1_700, toMs: 1_800)
         // The lines while you talk come without times.
-        var at = span.line(openedMs: 0, heardMs: 2_000, timedMs: nil)
-        XCTAssertEqual(at.startMs, 1_700)
-        XCTAssertEqual(at.endMs, 1_800)
+        XCTAssertEqual(
+            span.line("List", openedMs: 0, heardMs: 2_000, timedMs: nil).line,
+            Line(text: "List", startMs: 1_700, endMs: 1_800))
         span.sound(fromMs: 3_800, toMs: 3_900)
-        at = span.line(openedMs: 0, heardMs: 4_500, timedMs: nil)
-        XCTAssertEqual(at.startMs, 1_700)
-        XCTAssertEqual(at.endMs, 3_900)
+        XCTAssertEqual(
+            span.line("List the files", openedMs: 0, heardMs: 4_500, timedMs: nil).line,
+            Line(text: "List the files", startMs: 1_700, endMs: 3_900))
         // The last one has them: still the same phrase.
-        at = span.line(openedMs: 0, heardMs: 5_000, timedMs: (1_800, 3_930))
-        XCTAssertEqual(at.startMs, 1_700)
-        XCTAssertEqual(at.endMs, 3_930)
+        let last = span.line("List the files", openedMs: 0, heardMs: 5_000, timedMs: (1_800, 3_930))
+        XCTAssertNil(last.ended)
+        XCTAssertEqual(last.line, Line(text: "List the files", startMs: 1_700, endMs: 3_930))
+    }
+
+    func testTextThatStartsOverIsTheNextPhrase() {
+        var span = SFSpeechEngine.Span()
+        span.sound(fromMs: 100, toMs: 3_860)
+        _ = span.line("Open Notes and look", openedMs: 0, heardMs: 4_000, timedMs: nil)
+        let settled = span.line("Open Notes and look", openedMs: 0, heardMs: 6_000, timedMs: (200, 4_020))
+        XCTAssertNil(settled.ended)
+        span.sound(fromMs: 7_000, toMs: 7_300)
+        let next = span.line("What", openedMs: 0, heardMs: 7_400, timedMs: nil)
+        XCTAssertEqual(next.ended, settled.line)
+        XCTAssertEqual(next.line, Line(text: "What", startMs: 7_000, endMs: 7_300))
+        let last = span.line("What is this?", openedMs: 0, heardMs: 9_500, timedMs: (7_050, 9_420))
+        XCTAssertNil(last.ended)
+        XCTAssertEqual(last.line, Line(text: "What is this?", startMs: 7_000, endMs: 9_420))
+    }
+
+    func testTextThatGoesOnIsTheSamePhrase() {
+        var span = SFSpeechEngine.Span()
+        span.sound(fromMs: 100, toMs: 900)
+        _ = span.line("Open Notes", openedMs: 0, heardMs: 2_000, timedMs: (100, 900))
+        span.sound(fromMs: 2_500, toMs: 3_000)
+        let more = span.line("open notes and look", openedMs: 0, heardMs: 3_100, timedMs: nil)
+        XCTAssertNil(more.ended)
+        XCTAssertEqual(more.line.startMs, 100)
     }
 
     func testAMicTooQuietToMeasureStillHasAStart() {
         var span = SFSpeechEngine.Span()
-        XCTAssertEqual(span.line(openedMs: 500, heardMs: 900, timedMs: nil).startMs, 500)
-        let at = span.line(openedMs: 500, heardMs: 2_000, timedMs: (800, 1_600))
-        XCTAssertEqual(at.startMs, 500)
-        XCTAssertEqual(at.endMs, 1_600)
+        XCTAssertEqual(span.line("Open", openedMs: 500, heardMs: 900, timedMs: nil).line.startMs, 500)
+        let last = span.line("Open Notes", openedMs: 500, heardMs: 2_000, timedMs: (800, 1_600))
+        XCTAssertEqual(last.line, Line(text: "Open Notes", startMs: 500, endMs: 1_600))
     }
 }
 

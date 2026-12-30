@@ -135,22 +135,48 @@ final class SFSpeechEngine: SpeechEngine {
         }
     }
 
-    /// Where a request's words are in the recording. Its lines are all one phrase, told apart
-    /// from the next by where it starts, but only the late ones come with times (the rest say
-    /// 0 to 0). So it goes by when there was sound, and keeps the start it first gave.
+    /// Sorts a request's lines into phrases. Only the lines that settle something come with
+    /// times (the rest say 0 to 0), and after one of those, once you've paused, the text
+    /// starts over with what you say next. A phrase is told apart by where it starts, so
+    /// each goes by when there was sound and keeps the start it first gave.
     struct Span {
+        struct Line: Equatable {
+            var text: String
+            var startMs: Int64
+            var endMs: Int64
+        }
+
         private var soundMs: (first: Int64, last: Int64)?
         private var startMs: Int64?
+        private var settled: Line?
 
         mutating func sound(fromMs: Int64, toMs: Int64) {
             soundMs = (soundMs?.first ?? fromMs, toMs)
         }
 
-        /// `timedMs` is where the recognizer says the words are, when it does.
-        mutating func line(openedMs: Int64, heardMs: Int64, timedMs: (start: Int64, end: Int64)?) -> (startMs: Int64, endMs: Int64) {
+        /// `timedMs` is where the recognizer says the words are, when it does. `ended` is the
+        /// phrase before this one, when this line starts another: no more of it will come.
+        mutating func line(
+            _ text: String, openedMs: Int64, heardMs: Int64, timedMs: (start: Int64, end: Int64)?
+        ) -> (ended: Line?, line: Line) {
+            var ended: Line?
+            if timedMs == nil, let before = settled, !Self.goesOn(before.text, text) {
+                ended = before
+                startMs = max(soundMs?.first ?? before.endMs, before.endMs)
+            }
             let start = startMs ?? timedMs?.start ?? soundMs?.first ?? openedMs
             startMs = start
-            return (start, max(start, timedMs?.end ?? soundMs?.last ?? heardMs))
+            let line = Line(text: text, startMs: start, endMs: max(start, timedMs?.end ?? soundMs?.last ?? heardMs))
+            settled = timedMs == nil ? nil : line
+            // Sound from here on may be the next phrase's.
+            if timedMs != nil { soundMs = nil }
+            return (ended, line)
+        }
+
+        /// Whether `after` is `before` with more to it, not the text starting over.
+        private static func goesOn(_ before: String, _ after: String) -> Bool {
+            let words = [before, after].map { $0.lowercased().split { !$0.isLetter && !$0.isNumber } }
+            return words[1].count >= words[0].count && words[0].first == words[1].first
         }
     }
 
@@ -206,10 +232,15 @@ final class SFSpeechEngine: SpeechEngine {
                 return (window.startMs + Int64(first.timestamp * 1000), window.startMs + Int64(end * 1000))
             }
             lock.lock()
-            let at = window.span.line(openedMs: window.startMs, heardMs: window.lastMs, timedMs: timed)
+            let (ended, line) = window.span.line(
+                text, openedMs: window.startMs, heardMs: window.lastMs, timedMs: timed)
             lock.unlock()
+            if let ended {
+                sink?.recognized(
+                    text: ended.text, isFinal: true, startMs: ended.startMs, endMs: ended.endMs, preview: false)
+            }
             sink?.recognized(
-                text: text, isFinal: result.isFinal, startMs: at.startMs, endMs: at.endMs, preview: false)
+                text: text, isFinal: result.isFinal, startMs: line.startMs, endMs: line.endMs, preview: false)
         }
         if let error, !Self.isBenign(error) {
             sink?.engineFailed(error.localizedDescription)
