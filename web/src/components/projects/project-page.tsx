@@ -218,8 +218,8 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
     <section aria-label="People" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <h2 className={heading}>People</h2>
-        {/* The full panel carries its own name for this. */}
-        <button type="button" aria-label={`People in ${project.name}`} className={appButton('secondary', 'sm')} onClick={onOpen}><Users className="h-3.5 w-3.5" /> {state && !state.manages ? 'See' : project.access ? 'Change' : 'Add people'}</button>
+        {/* Not for a teammate who can file here and was not added: who is in it is not theirs to see. The full panel carries its own name for this. */}
+        {state || project.access ? <button type="button" aria-label={`People in ${project.name}`} className={appButton('secondary', 'sm')} onClick={onOpen}><Users className="h-3.5 w-3.5" /> {state && !state.manages ? 'See' : project.access ? 'Change' : 'Add people'}</button> : null}
       </div>
       {project.access && inIt.length ? (
         <ul className="flex flex-col gap-1 text-sm">
@@ -227,7 +227,7 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
         </ul>
       ) : project.access ? (
         <p className="text-sm text-ev-ink-2">{failed ? 'Other people are in this project. Their names could not be loaded.' : 'Loading…'}</p>
-      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Your team can file into it. Nobody was added to read what is here.' : 'Only you. Nobody else sees anything here.'}</p>}
+      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Your team can file into it. Only you see what you file here.' : 'Only you. Nobody else sees anything here.'}</p>}
     </section>
   );
 }
