@@ -84,6 +84,8 @@ beforeEach(async () => {
   await say('To the other', { project: other });
   await say('To all');
   await checkIn(db, ADA, { id: 'c1', name: 'Claude' }, { agent: 'Claude', computer: 'mini', folderId: launch });
+  // The same agent on another connection.
+  await checkIn(db, ADA, { id: 'c2', name: 'Claude' }, { agent: 'Claude', computer: 'mini', folderId: launch });
   await checkIn(db, ADA, { id: 'c1', name: 'Claude' }, { agent: 'Claude', computer: 'laptop', folderId: other });
 });
 
@@ -96,7 +98,7 @@ describe('a project page', () => {
     expect((await tasks()).sort()).toEqual(['Early task', 'Ship it']);
     const here = await room();
     expect(here.messages.map((one) => one.text)).toEqual(['To the launch', 'Early words']);
-    expect(here.agents.map((one) => one.agent)).toEqual(['Claude · mini']);
+    expect(here.agents.map((one) => one.agent)).toEqual(['Claude · mini', 'Claude · mini']);
 
     expect((await vault('general')).files?.map((one) => one.name)).toEqual(['Loose.txt']);
     expect(await tasks('general')).toEqual(['Loose task']);

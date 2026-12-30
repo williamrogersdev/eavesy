@@ -14,6 +14,7 @@ export function NoteRows({ notes, projects, hideProject, onMove }: {
     <ul className="flex flex-col divide-y divide-ev-line">
       {notes.map((note) => {
         const fits = note.may_belong_to ? projects.find((one) => one.name === note.may_belong_to) : undefined;
+        const unfiled = !projects.some((one) => one.name === note.project);
         const others = projects.filter((one) => one !== fits);
         return (
           <li key={note.id} className="flex flex-col gap-1 py-3">
@@ -27,7 +28,7 @@ export function NoteRows({ notes, projects, hideProject, onMove }: {
               {note.only_you ? <span>· Only you see this</span> : null}
               {note.files ? <span className="inline-flex items-center gap-0.5">· <Paperclip className="h-3 w-3" /> {note.files} {note.files === 1 ? 'file' : 'files'}</span> : null}
               {fits ? <button type="button" className="font-semibold text-ev-coat hover:text-ev-coat-hover" onClick={() => onMove(note.id, fits.id)}>Move to {fits.name}{fits.access ? ' (others will read it)' : ''}</button> : null}
-              {note.project === 'General' && !note.teammate && others.length ? (
+              {unfiled && !note.teammate && others.length ? (
                 <select aria-label={`Move ${note.title} to a project`} value="" onChange={(event) => onMove(note.id, event.target.value)} className="max-w-40 cursor-pointer rounded-[6px] bg-transparent font-semibold text-ev-ink-2 hover:text-ev-ink">
                   <option value="" disabled>{fits ? 'Another project…' : 'Move to…'}</option>
                   {others.map((one) => <option key={one.id} value={one.id}>{one.name}{one.access ? ' (others will read it)' : ''}</option>)}

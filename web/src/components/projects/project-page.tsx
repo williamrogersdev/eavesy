@@ -1,5 +1,5 @@
 import { ArrowLeft, FileText, Paperclip, Pencil, Plus, Search, Users } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { RoomAgents, RoomMessages, useRoom } from '@/components/agent-room';
 import { api, NewTask, TaskList } from '@/components/agent-tasks';
@@ -26,8 +26,26 @@ const FEW = 5;
 const heading = 'font-round text-[15px] font-bold text-ev-ink';
 const more = 'w-fit text-sm font-semibold text-ev-coat hover:text-ev-coat-hover';
 
-/** Everything in one project: notes, files, tasks, messages, people, recordings and log. `project` is null for General. */
-export function ProjectPage({ id, project, projects, view }: { id: string; project: ProjectSummary | null; projects: ProjectSummary[]; view?: 'log' }) {
+/** A project's page, or with `view` its whole log. `project` is null for General. */
+export function ProjectPage({ view, ...page }: { id: string; project: ProjectSummary | null; projects: ProjectSummary[]; view?: 'log' }) {
+  const { id, project } = page;
+  if (view !== 'log') return <Everything {...page} />;
+  const name = project?.name ?? 'General';
+  return (
+    <AppPage>
+      <Back href={`/app/projects/${encodeURIComponent(id)}`}>{name}</Back>
+      <AppPageHeader title={`${name} log`} description="What you and the agents did here, newest first." />
+      <LogPages project={id} />
+    </AppPage>
+  );
+}
+
+function Back({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"><ArrowLeft className="h-3.5 w-3.5" /> {children}</Link>;
+}
+
+/** Everything in one project: notes, files, tasks, messages, people, recordings and log. */
+function Everything({ id, project, projects }: { id: string; project: ProjectSummary | null; projects: ProjectSummary[] }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<'note' | 'edit' | 'people' | null>(null);
@@ -53,23 +71,9 @@ export function ProjectPage({ id, project, projects, view }: { id: string; proje
     }
   };
 
-  const back = (
-    <Link href={view === 'log' ? `/app/projects/${encodeURIComponent(id)}` : '/app/projects'} className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink">
-      <ArrowLeft className="h-3.5 w-3.5" /> {view === 'log' ? name : 'Projects'}
-    </Link>
-  );
-  if (view === 'log') {
-    return (
-      <AppPage>
-        {back}
-        <AppPageHeader title={`${name} log`} description="What you and the agents did here, newest first." />
-        <LogPages project={id} />
-      </AppPage>
-    );
-  }
   return (
     <AppPage>
-      {back}
+      <Back href="/app/projects">Projects</Back>
       <AppPageHeader
         title={name}
         description={project ? (project.about ?? undefined) : 'What has no project yet. Move a note into one whenever you know where it belongs.'}
@@ -199,11 +203,16 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`/api/projects/${encodeURIComponent(project.id)}/people`, { cache: 'no-store', signal: controller.signal })
-      .then(async (response) => { if (response.ok) setState(await response.json()); })
-      .catch(() => undefined);
+      .then(async (response) => {
+        if (!response.ok) throw new Error('load');
+        setState(await response.json());
+        setFailed(false);
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
     // The project is a new object each time the list is read again, as after its people changed.
   }, [project]);
+  const [failed, setFailed] = useState(false);
   const inIt = state?.people.filter((person) => person.role) ?? [];
   return (
     <section aria-label="People" className="flex flex-col gap-2">
@@ -216,6 +225,8 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
         <ul className="flex flex-col gap-1 text-sm">
           {inIt.map((person) => <li key={person.userId} className="flex justify-between gap-2"><span className="truncate text-ev-ink">{person.name || person.email || 'Someone'}</span><span className="shrink-0 text-ev-ink-2">{person.owner ? 'owner' : person.role ? ROLE[person.role] : ''}</span></li>)}
         </ul>
+      ) : project.access ? (
+        <p className="text-sm text-ev-ink-2">{failed ? 'Other people are in this project. Their names could not be loaded.' : 'Loading…'}</p>
       ) : <p className="text-sm text-ev-ink-2">Only you. Nobody else sees anything here.</p>}
     </section>
   );

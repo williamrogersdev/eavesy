@@ -22,7 +22,8 @@ export async function projectOverview(db: DrizzleD1Database<typeof schema>, user
   const [notes, tasks, agents] = await Promise.all([
     db.select({ folderId: c.folderId, n: count, changed: sql<number>`max(${c.updatedAt})` }).from(c).where(readableNote(userId)).groupBy(c.folderId),
     db.select({ folderId: t.folderId, n: count, changed: sql<number>`max(${t.updatedAt})` }).from(t).where(and(readable(t, userId), inArray(t.status, ['open', 'working', 'blocked']))).groupBy(t.folderId),
-    db.select({ folderId: p.folderId, agent: p.agent }).from(p).where(and(readable(p, userId), gt(p.seenAt, now - ACTIVE_MS))).orderBy(desc(p.seenAt)).limit(100),
+    // One name on two connections is named once.
+    db.select({ folderId: p.folderId, agent: p.agent }).from(p).where(and(readable(p, userId), gt(p.seenAt, now - ACTIVE_MS))).groupBy(p.folderId, p.agent).orderBy(desc(sql`max(${p.seenAt})`)),
   ]);
   const places: Record<string, PlaceOverview> = {};
   const place = (id: string | null) => (places[id ?? 'general'] ??= { notes: 0, tasks: 0, agents: [], changed: 0 });
