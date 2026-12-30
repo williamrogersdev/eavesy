@@ -17,6 +17,7 @@ export function LogList({ entries, hideProject }: { entries: LogEntry[]; hidePro
             <time dateTime={entry.at}>{vaultWhen(entry.at)}</time>
             {hideProject ? '' : ` · ${entry.project}`}
             {'via' in entry && entry.via && entry.via !== entry.who ? ` · through ${entry.via}` : ''}
+            {'teammate' in entry && entry.teammate && entry.teammate !== entry.who ? ` · for ${entry.teammate}` : ''}
           </p>
         </li>
       ))}

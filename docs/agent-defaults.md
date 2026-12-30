@@ -1,12 +1,12 @@
 # Let agents use Eavesy automatically
 
-In the Mac app go to **Settings → AI and agents → Connections**. Quit the clients, then choose **Set up all**, or **Set up** beside one client. This also turns on Workspace access. Reopen the clients and authorize the Eavesy library in each one. If you want a client to save decisions, give it write access and select **Recall and remember**.
+In the Mac app go to **Settings → AI and agents → Connections**. Quit the clients, then choose **Set up all**, or **Set up** beside one client. This also turns on Workspace access. Reopen the clients and authorize the Eavesy library in each one. If you want a client to save decisions, pick **Read, and take notes as it works** when it signs in.
 
 For ChatGPT or another hosted assistant, connect the remote MCP server at https://mcp.eavesy.com through the client's supported connector flow. If it needs a standing preference, open [Integrations](https://eavesy.com/app/integrations) and copy the custom instructions under Shared agent memory. A hosted connection alone cannot launch a local Mac tool. Tool choice, availability and extra confirmations depend on the client.
 
 ## Choose what each assistant remembers
 
-- **Recall automatically** is the default for library readers. Agents are instructed to look up missing context once when relevant. Try “What did we decide about the Tulip launch?” in a fresh conversation.
+- **Recall automatically** is for library readers. Agents are instructed to look up missing context once when relevant. Try “What did we decide about the Tulip launch?” in a fresh conversation.
 - **Recall and remember** adds permission to keep notes and a log in [the vault](vault.md) while working, and for automatic saves of confirmed decisions, stable preferences and useful handoffs. An agent should skip sensitive details, guesses and duplicates. This requires read and write access. Saved notes can sync to devices and trigger existing note integrations.
 - **Only when asked** hides the automatic tools (`agent_context`, `resume_work` and `remember`) and instructs the agent to wait for a request. Existing search and note permissions remain. Revoke the connection to block access entirely.
 

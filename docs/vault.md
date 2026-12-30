@@ -28,9 +28,10 @@ places are the person's projects.
 Eavesy's own assistant on the Mac has `open_vault` and `keep_note`, and is told
 to write there instead of in TextEdit or on the clipboard.
 
-A connection in *Recall* mode, the default, writes when the user asks. In *Recall
-and remember* it keeps notes and logs its work without being asked. The Vault
-page offers that change for each connection.
+A connection in *Recall* mode writes when the user asks. In *Recall
+and remember* it keeps notes and logs its work without being asked. The person
+picks when an agent signs in, with taking notes picked to begin with, and the
+Library asks once about each connection that still waits (the Vault page keeps offering it).
 
 ## Rules
 

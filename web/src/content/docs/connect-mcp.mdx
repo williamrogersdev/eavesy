@@ -69,20 +69,28 @@ OAuth can use a [pasted token](#paste-a-token-instead).
 
 ## What you approve
 
-The approval page shows which app is asking and where you'll be sent back.
-For browser or document tasks, choose **Cloud workspace only**. The OAuth scope is `workspace`.
+The approval page shows which app is asking and where you'll be sent back. You
+pick what it may do. The first is picked when the app asked to make changes:
+
+- **Read, and take notes as it works** lets it keep notes and a log in [your
+  vault](#the-vault-your-agents-share) without asking each time, and make other
+  changes when you ask.
+- **Read, and make changes when I ask** is the same without the unasked notes.
+- **Only read** changes nothing in your library.
+- **Only the cloud workspace** is for browser jobs and documents.
+
+An app only sees the choices it asked for. Allow changes only for apps you trust:
+they can also rename and file items and send text to your devices.
+
+For browser or document tasks, choose **Only the cloud workspace**. The OAuth scope is `workspace`.
 Eavesy limits this connection to eight tools. It can search public freight records,
 propose cloud jobs, check progress, read its approved browser results and review notes,
 and stop its own browser jobs or withdraw a pending document. Only you can approve work,
 control the desktop and download documents. It cannot access your library, saved prompts or devices.
 
 A client can request `workspace` directly. If it requests read and write access,
-select **Cloud workspace only** on the consent page. If the only choice is **Read library**,
+select **Only the cloud workspace** on the consent page. If the only choice is **Only read**,
 cancel and configure the client to request `workspace`. Sign in again to replace an existing grant.
-
-**Read library** lets an app search and read your recordings, dictations, notes and tasks.
-Select **Read and change library plus cloud workspace** only for apps you trust to make
-changes to your library and send text to your devices.
 
 ### Let an app reach your Mac
 
@@ -263,9 +271,10 @@ notes and log. Anything without a project is in **General**, and you or an agent
 can move it to a project later.
 
 Ask *"What's in the vault for the website project?"* or *"Keep notes on this in
-Eavesy as you go."* To have an agent do it without being asked, press **Let it
-keep notes** next to its name on the Vault page, or choose *Recall and remember*
-for it in Integrations. An agent can link notes with `[[Title]]`, keep files with
+Eavesy as you go."* To have an agent do it without being asked, pick **Read, and
+take notes as it works** when you connect it. For one that is already connected,
+press **Let it keep notes** in your Library or on the Vault page. An agent that
+can only read has to sign in again to get that choice. An agent can link notes with `[[Title]]`, keep files with
 them, and see what other agents did and when. It can never delete anything.
 
 ### Let an agent change your library

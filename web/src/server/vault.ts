@@ -14,6 +14,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, gte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { pid } from '../db/ids';
+import { teammateNames } from './project-sharing';
 import * as projectsRepo from '../db/repo/projects';
 import * as schema from '../db/schema';
 import { projectsNamedIn, PROJECT_LIMITS } from '../lib/projects';
@@ -229,7 +230,7 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
     noteId
       ? []
       : db
-          .select({ kind: e.kind, agent: e.agent, connection: e.connection, words: sql<string>`substr(${e.text}, 1, 1000)`, at: e.createdAt, id: t.id, title: t.title, folderId: t.folderId })
+          .select({ kind: e.kind, agent: e.agent, connection: e.connection, authorId: e.authorId, words: sql<string>`substr(${e.text}, 1, 1000)`, at: e.createdAt, id: t.id, title: t.title, folderId: t.folderId })
           .from(e)
           .innerJoin(t, eq(t.id, e.taskId))
           .where(
@@ -247,6 +248,8 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
     projectsRepo.listLabelsForUser(db, userId),
   ]);
   const names = new Map(projects.map((project) => [project.id, project.name]));
+  // A teammate's words on the user's task are never shown as the user's own.
+  const mates = await teammateNames(db, userId, work.map((row) => row.authorId));
   const said = (words: string | null) => (words ? { text: noteId ? short(words, 1000) : short(words, 400) } : {});
   const all = [
     ...changes.map(({ row, title, folderId: at }) => ({
@@ -266,8 +269,9 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
       ms: row.at,
       entry: {
         at: iso(row.at),
-        who: row.agent,
+        who: row.connection === null ? (mates.get(row.authorId ?? '') ?? row.agent) : row.agent,
         ...(row.connection ? { via: row.connection } : {}),
+        ...(mates.has(row.authorId ?? '') ? { teammate: mates.get(row.authorId ?? '') } : {}),
         did: TASK_DID[row.kind] ?? row.kind,
         task: { id: row.id, title: row.title },
         project: names.get(row.folderId ?? '') ?? GENERAL,
