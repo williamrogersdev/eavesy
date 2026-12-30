@@ -4,6 +4,7 @@ import { pid } from '../ids';
 import { captures, folders, meetingBots, meetings, summaries } from '../schema';
 import { contextFor, membershipOf } from './teams';
 import { cleanList, parseStringList, PROJECT_LIMITS, type Project, type TeamContext } from '@/lib/projects';
+import { joinedProjects, type ProjectRole } from '@/server/project-sharing';
 import { isDictationStyle, type DictationStyle } from '@/lib/transcription/dictation-style';
 
 type FolderRow = typeof folders.$inferSelect;
@@ -17,6 +18,7 @@ type FolderRow = typeof folders.$inferSelect;
  * creator and the team's owners and admins edit, unshare and delete it.
  * A shared project is the team's: a creator who leaves the team loses it with
  * the team's other projects, and the team keeps it.
+ * Someone can also be added to a project by name, to work in it together (./project-people): they see and use it too.
  * Sharing never shows anyone else's recordings: those stay with their authors.
  */
 const teamOf = (userId: string) => sql`(SELECT tm.team_id FROM team_members tm WHERE tm.user_id = ${userId})`;
@@ -25,8 +27,12 @@ const managedTeamOf = (userId: string) =>
 
 /** Projects `userId` sees and may file into: their own unshared ones, and their team's. */
 function usable(userId: string): SQL {
-  return sql`((${folders.userId} = ${userId} AND ${folders.teamId} IS NULL) OR ${folders.teamId} = ${teamOf(userId)})`;
+  return sql`((${folders.userId} = ${userId} AND ${folders.teamId} IS NULL) OR ${folders.teamId} = ${teamOf(userId)} OR ${folders.id} IN ${joinedProjects(userId)})`;
 }
+
+/** What `userId` may do in a project with other people in it; null in any other. */
+const accessColumn = (userId: string) => sql<ProjectRole | null>`(SELECT pm.role FROM project_members pm WHERE pm.folder_id = "folders"."id" AND pm.user_id = ${userId}
+  AND pm.folder_id IN ${joinedProjects(userId)} AND EXISTS (SELECT 1 FROM project_members o WHERE o.folder_id = pm.folder_id AND o.user_id <> pm.user_id))`;
 
 /**
  * Projects `userId` may edit, unshare or delete: their own unshared ones, the
@@ -59,8 +65,8 @@ export function toProject(row: FolderRow): Project {
   };
 }
 
-function withAccess(row: FolderRow, canEdit: unknown): Project {
-  return { ...toProject(row), canEdit: Boolean(Number(canEdit)) };
+function withAccess(row: FolderRow, canEdit: unknown, access: ProjectRole | null): Project {
+  return { ...toProject(row), canEdit: Boolean(Number(canEdit)), ...(access ? { access } : {}) };
 }
 
 /** MCP filters only need labels. Avoid counting recordings and loading project context on every search. */
@@ -83,6 +89,7 @@ export async function listForUser(db: AppDb, userId: string): Promise<ProjectWit
     .select({
       folder: folders,
       canEdit: canEditColumn(userId),
+      access: accessColumn(userId),
       // Your own recordings in it: a shared project's other recordings are their authors'.
       recordingCount: sql<number>`(select count(*) from meetings m where m.folder_id = "folders"."id" and m.user_id = ${userId} and m.deleted_at is null)`,
     })
@@ -90,19 +97,19 @@ export async function listForUser(db: AppDb, userId: string): Promise<ProjectWit
     .where(usable(userId))
     // Your own first, then the team's.
     .orderBy(sql`${folders.userId} <> ${userId}`, asc(folders.sortOrder), asc(folders.name));
-  return rows.map((row) => ({ ...withAccess(row.folder, row.canEdit), recordingCount: Number(row.recordingCount) || 0 }));
+  return rows.map((row) => ({ ...withAccess(row.folder, row.canEdit, row.access), recordingCount: Number(row.recordingCount) || 0 }));
 }
 
 /** A project `userId` can see and use: their own or their team's. */
 export async function getForUser(db: AppDb, args: { id: string; userId: string }): Promise<Project | null> {
   const row = (
     await db
-      .select({ folder: folders, canEdit: canEditColumn(args.userId) })
+      .select({ folder: folders, canEdit: canEditColumn(args.userId), access: accessColumn(args.userId) })
       .from(folders)
       .where(and(eq(folders.id, args.id), usable(args.userId)))
       .limit(1)
   )[0];
-  return row ? withAccess(row.folder, row.canEdit) : null;
+  return row ? withAccess(row.folder, row.canEdit, row.access) : null;
 }
 
 export async function getForMeeting(
@@ -210,11 +217,13 @@ export async function update(db: AppDb, args: { id: string; userId: string } & P
   if (teamId === null) {
     // Only if the project did go to `ownerId`: the permission is checked again in the write.
     const unshared = sql`EXISTS (SELECT 1 FROM folders f WHERE f.id = ${id} AND f.team_id IS NULL AND f.user_id = ${ownerId})`;
+    // Someone added by name still uses it.
+    const stranger = (table: typeof meetings | typeof captures | typeof meetingBots) => sql`${table.userId} NOT IN (SELECT pm.user_id FROM project_members pm WHERE pm.folder_id = ${id})`;
     await db.batch([
       ...writes,
-      db.update(meetings).set({ folderId: null }).where(and(eq(meetings.folderId, id), ne(meetings.userId, ownerId), unshared)),
-      db.update(captures).set({ folderId: null }).where(and(eq(captures.folderId, id), ne(captures.userId, ownerId), unshared)),
-      db.update(meetingBots).set({ folderId: null }).where(and(eq(meetingBots.folderId, id), ne(meetingBots.userId, ownerId), unshared)),
+      db.update(meetings).set({ folderId: null }).where(and(eq(meetings.folderId, id), ne(meetings.userId, ownerId), unshared, stranger(meetings))),
+      db.update(captures).set({ folderId: null }).where(and(eq(captures.folderId, id), ne(captures.userId, ownerId), unshared, stranger(captures))),
+      db.update(meetingBots).set({ folderId: null }).where(and(eq(meetingBots.folderId, id), ne(meetingBots.userId, ownerId), unshared, stranger(meetingBots))),
     ]);
   } else {
     await db.batch(writes);

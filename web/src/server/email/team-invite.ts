@@ -25,7 +25,7 @@ export function renderTeamInvite(content: TeamInviteContent) {
   const intro = `Someone on Eavesy invited you to join their team as ${role}.`;
   const fields = [['Invited by', inviter], ['Team', team]] as const;
   const how = 'Sign in to Eavesy, or create an account, with this email address. Then accept the invitation on the Team page.';
-  const notice = 'Team owners and admins can see the recordings you make after you join.';
+  const notice = 'Joining shows the team none of your recordings, notes or projects. You choose what to share.';
   const expiry = `The invitation is open until ${until}. If you weren’t expecting it, you can ignore this email.`;
   const safety = 'Eavesy never asks for your password or payment details by email.';
 

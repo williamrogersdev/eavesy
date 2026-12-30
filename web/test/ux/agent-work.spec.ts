@@ -88,6 +88,9 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
   await context.request.post('/api/agent-tasks', { headers, data: { action: 'delete', id } });
 });
 
+/** A place in the list, under the agents and messages, where the seventh task is on screen: pressing one that is not would scroll. */
+const LIST_PLACE = 650;
+
 test('a page followed to opens at its top, and Back returns to where it was', async ({ page, context }) => {
   await page.setViewportSize({ width: 1024, height: 400 });
   const headers = { origin: 'http://127.0.0.1:4173' };
@@ -109,7 +112,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   const task = page.getByRole('heading', { name: `Scroll ${stamp} 6.` });
 
   await page.goto('/app/agents', { waitUntil: 'networkidle' });
-  await scrollTo(300);
+  await scrollTo(LIST_PLACE);
   await page.getByRole('button', { name: `Scroll ${stamp} 6.` }).click();
   await expect(task).toBeInViewport();
   await expect.poll(top).toBe(0);
@@ -126,7 +129,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   // The task's own way back, which is at its top, returns to the place in the list.
   await page.getByRole('button', { name: 'All agent work' }).click();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(LIST_PLACE);
   await page.goBack();
   await expect(task).toBeInViewport();
   await scrollTo(700);
@@ -140,7 +143,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await expect.poll(top).toBe(700);
   await page.goBack();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(LIST_PLACE);
 
   // A reload keeps the place on the page, and the ones behind it.
   await page.goForward();
@@ -151,7 +154,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await expect.poll(top).toBe(700);
   await page.goBack();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(LIST_PLACE);
 
   for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
 });
@@ -263,7 +266,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   slowList = false;
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
-  await scrollTo(300);
+  await scrollTo(LIST_PLACE);
   await page.getByRole('button', { name: `Slow ${stamp} 6.` }).click();
   await expect(task).toBeAttached();
   await expect.poll(top).toBe(0);
@@ -283,7 +286,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   await expect.poll(top).toBe(700);
   await page.goBack({ waitUntil: 'commit' });
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(LIST_PLACE);
   await page.waitForTimeout(1_500);
   await page.goForward();
   await expect(task).toBeAttached();
@@ -296,7 +299,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
 
   // From one visit of the list straight to another, past the task between them.
   await page.evaluate(() => history.go(-2));
-  await expect.poll(top).toBe(300);
+  await expect.poll(top).toBe(LIST_PLACE);
   await page.waitForTimeout(1_500);
   await page.goForward();
   await expect(task).toBeAttached();
@@ -311,4 +314,54 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   await expect.poll(top).toBe(0);
 
   for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
+});
+
+test('a person sees who is at work and can write to them', async ({ page }) => {
+  await page.goto('/app/agents', { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+  const text = `Freeze deploys ${Date.now()}`;
+  await page.getByLabel('Message your agents').fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const message = page.getByRole('list', { name: 'Messages' }).getByRole('listitem').filter({ hasText: text });
+  await expect(message).toContainText('(you) to everyone');
+  await expect(message).toContainText('Not read yet');
+  await expect(page.getByLabel('Message your agents')).toHaveValue('');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await message.getByRole('button', { name: 'Delete' }).click();
+  await expect(message).toHaveCount(0);
+});
+
+test('people are added to one project with a level each, and taken out again', async ({ page, context }) => {
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const name = `Launch ${Date.now()}`;
+  expect((await context.request.post('/api/projects', { headers, data: { name } })).ok()).toBe(true);
+  // The teammate is made up here; who may change what is covered in test/workers/project-people.test.ts.
+  let role: string | null = null;
+  await page.route('**/api/projects/*/people', async (route) => {
+    if (route.request().method() === 'PUT') {
+      role = (route.request().postDataJSON() as { role: string | null }).role;
+      return route.fulfill({ json: { ok: true } });
+    }
+    const people = [
+      { userId: 'me', name: 'Local tester', email: 'me@example.com', role: role ? 'manage' : null, owner: true },
+      { userId: 'sam', name: 'Sam Lee', email: 'sam@example.com', role, owner: false },
+    ];
+    return route.fulfill({ json: { me: 'me', manages: true, people } });
+  });
+  await page.goto('/app/projects', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: `People in ${name}` }).click();
+  const panel = page.getByRole('region', { name: `People in ${name}` });
+  await expect(panel.getByText('Owner', { exact: true })).toBeVisible();
+  const level = panel.getByLabel('What Sam Lee can do');
+  await expect(level).toHaveValue('');
+  await level.selectOption({ label: 'Can work' });
+  await expect(level).toBeEnabled();
+  await expect(level).toHaveValue('work');
+  expect(role).toBe('work');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/people.png' });
+  await level.selectOption({ label: 'No access' });
+  await expect(level).toHaveValue('');
+  await panel.getByRole('button', { name: 'Done' }).click();
+  await expect(panel).toHaveCount(0);
 });

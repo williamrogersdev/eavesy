@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
@@ -523,10 +523,13 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   // still change them. Matched by connection id only, never by name, so no other client gains any.
   // The same goes for the shared tasks it holds and what it logged on them, or an agent whose context
   // was reset could not pick its own work up after a reconnect.
+  // Those can belong to a teammate, in a project they share, so they go by connection alone.
   // One batch, so a connection is never revoked with its work left behind.
   const replaced = db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier);
   const entry = schema.agentTaskEntries;
   const newer = alias(entry, 'newer');
+  const presence = schema.agentPresence;
+  const fresher = alias(presence, 'fresher');
   await db.batch([
     db
       .update(schema.captures)
@@ -540,21 +543,42 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     db
       .update(schema.agentTasks)
       .set({ holderConnectionId: id })
-      .where(and(eq(schema.agentTasks.userId, row.userId), inArray(schema.agentTasks.holderConnectionId, replaced))),
+      .where(inArray(schema.agentTasks.holderConnectionId, replaced)),
     // A request id is unique in a connection. Should two replaced ones share one, the newest entry keeps it.
     db
       .update(entry)
       .set({ requestId: null })
       .where(
         and(
-          eq(entry.userId, row.userId),
           inArray(entry.connectionId, replaced),
           exists(
-            db.select({ id: newer.id }).from(newer).where(and(eq(newer.userId, row.userId), eq(newer.requestId, entry.requestId), inArray(newer.connectionId, replaced), gt(newer.id, entry.id))),
+            db.select({ id: newer.id }).from(newer).where(and(eq(newer.requestId, entry.requestId), inArray(newer.connectionId, replaced), gt(newer.id, entry.id))),
           ),
         ),
       ),
-    db.update(entry).set({ connectionId: id }).where(and(eq(entry.userId, row.userId), inArray(entry.connectionId, replaced))),
+    db.update(entry).set({ connectionId: id }).where(inArray(entry.connectionId, replaced)),
+    // Who is here, and how far each has read. Should two replaced ones share a name, the last one seen keeps it.
+    db.delete(presence).where(
+      and(
+        eq(presence.userId, row.userId),
+        inArray(presence.connectionId, replaced),
+        exists(
+          db
+            .select({ key: fresher.agentKey })
+            .from(fresher)
+            .where(
+              and(
+                eq(fresher.userId, row.userId),
+                eq(fresher.agentKey, presence.agentKey),
+                inArray(fresher.connectionId, replaced),
+                or(gt(fresher.seenAt, presence.seenAt), and(eq(fresher.seenAt, presence.seenAt), gt(fresher.connectionId, presence.connectionId))),
+              ),
+            ),
+        ),
+      ),
+    ),
+    db.update(presence).set({ connectionId: id }).where(and(eq(presence.userId, row.userId), inArray(presence.connectionId, replaced))),
+    db.update(schema.agentMail).set({ connectionId: id }).where(and(eq(schema.agentMail.userId, row.userId), inArray(schema.agentMail.connectionId, replaced))),
     db.update(schema.mcpTokens).set({ revokedAt: now }).where(earlier),
   ]);
   return tokenResponse(tokens, scopes);

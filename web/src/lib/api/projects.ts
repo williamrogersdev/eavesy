@@ -27,6 +27,7 @@ export function parseProject(value: unknown): ProjectSummary | null {
     shared: value.shared === true,
     // Older servers don't say: everything they list is the reader's own.
     canEdit: value.canEdit !== false,
+    ...(value.access === 'view' || value.access === 'work' || value.access === 'manage' ? { access: value.access } : {}),
   };
 }
 

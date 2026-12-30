@@ -1,6 +1,7 @@
 import { createFileRoute, Link as RouterLink, useLocation, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AgentRoom } from '@/components/agent-room';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
@@ -62,6 +63,7 @@ function AgentsPage() {
   const [list, setList] = useState<{ filter: Filter; tasks: TaskSummary[]; more: boolean } | null>(null);
   // What is open, and by which visit: null until mounted, since the server knows neither.
   const [{ selected, visit }, setShown] = useState<{ selected: string; visit: string | null }>({ selected: '', visit: null });
+  const [roomLoaded, setRoomLoaded] = useState(false);
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef(0);
@@ -117,10 +119,10 @@ function AgentsPage() {
   }
   return (
     <AppPage width="reading">
-      <KeepPlace key={visit} visit={visit} ready={list !== null} otherwise={returning ? leftAt.current : 0} />
+      <KeepPlace key={visit} visit={visit} ready={list !== null && roomLoaded} otherwise={returning ? leftAt.current : 0} />
       <AppPageHeader
         title="Agent work"
-        description="Tasks your agents share: who has each one, what they found, and what is waiting to be picked up."
+        description="Who is working on what, what your agents tell each other, and the tasks they share."
         action={
           creating ? null : (
             <button type="button" className={appButton('primary')} onClick={() => setCreating(true)}>
@@ -130,6 +132,8 @@ function AgentsPage() {
         }
       />
       {creating ? <NewTask onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); open(id); }} /> : null}
+      <AgentRoom onLoaded={setRoomLoaded} />
+      <h2 className="font-round text-[15px] font-bold text-ev-ink">Tasks</h2>
       <div role="group" aria-label="Show" className="flex gap-2">
         {FILTERS.map(({ status, label }) => (
           <button key={status} type="button" aria-pressed={filter === status} onClick={() => setFilter(status)} className={cn(appButton(filter === status ? 'secondary' : 'ghost'), filter === status && 'bg-ev-coat-soft text-ev-coat')}>
@@ -325,7 +329,7 @@ function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | n
               <p className="text-ev-ink-2">
                 <strong className="text-ev-ink">{entry.agent}</strong>
                 {/* An agent picks its own name; the connection is the one the person approved. */}
-                {'person' in entry ? ' (you)' : entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
+                {entry.person ? ' (you)' : entry.teammate && entry.teammate !== entry.agent ? ` (${entry.teammate})` : ''}{!entry.connection || entry.connection === entry.agent ? '' : ` through ${entry.connection}`} {KIND_LABEL[entry.kind]} · {when(entry.at)}
               </p>
               {entry.kind === 'created' || (entry.kind === 'claimed' && entry.text === 'Claimed.') ? null : <div className="break-words text-ev-ink"><NoteMarkdown text={entry.text} /></div>}
               {entry.refs?.length ? (
@@ -343,7 +347,7 @@ function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | n
           <button type="submit" disabled={busy || !message} className={appButton('primary')}>Comment</button>
           {task.holder ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('release', message)}>Free it for another agent</button> : null}
           {finished ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('reopen', message)}>Reopen</button> : null}
-          {confirming ? null : (
+          {confirming || (finished && 'created_by_teammate' in task) ? null : (
             <button type="button" disabled={busy} className={appButton('ghost')} onClick={() => setConfirming(finished ? 'delete' : 'cancel')}>{finished ? 'Delete task' : 'Cancel task'}</button>
           )}
         </div>

@@ -14,6 +14,7 @@ import {
 } from '@/db/schema';
 import { DROP_TTL_MS } from '@/db/repo/drops';
 import { RETAIN_MS as AGENT_MESSAGE_RETAIN_MS } from '@/server/agent-inbox';
+import { KEPT_MS as AGENT_MAIL_KEPT_MS } from '@/server/agent-room';
 import { LINK_RETAIN_MS } from '@/server/mac-requests';
 import { type Db, type ProcessingEnv, runBatched } from './shared';
 import { deleteEmbeddings, deletePrefix } from './embed';
@@ -101,6 +102,9 @@ export const ACCOUNT_TABLES = [
   'saved_prompts',
   'agent_task_entries',
   'agent_tasks',
+  'agent_presence',
+  'agent_mail',
+  'project_members',
   'agent_messages',
   'agent_feedback',
   'agent_listeners',
@@ -167,6 +171,8 @@ export async function purgeDeleted(env: ProcessingEnv, now = Date.now()) {
   // Agent messages are only useful while someone waits on them.
   const oldMessages = await env.DB.prepare('DELETE FROM agent_messages WHERE expires_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
   await env.DB.prepare('DELETE FROM agent_listeners WHERE seen_at <= ?').bind(now - AGENT_MESSAGE_RETAIN_MS).run();
+  await env.DB.prepare('DELETE FROM agent_mail WHERE created_at <= ?').bind(now - AGENT_MAIL_KEPT_MS).run();
+  await env.DB.prepare('DELETE FROM agent_presence WHERE seen_at <= ?').bind(now - AGENT_MAIL_KEPT_MS).run();
   await env.DB.prepare('DELETE FROM mac_requests WHERE expires_at <= ?').bind(now).run();
   await env.DB.prepare('DELETE FROM mac_links WHERE seen_at <= ?').bind(now - LINK_RETAIN_MS).run();
 

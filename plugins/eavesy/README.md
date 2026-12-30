@@ -66,6 +66,7 @@ and need write access.
 | `sign_out` | Disconnect this connection. |
 | `save_note` | Save Markdown as a note, or keep one running note per topic by its title. Write access. |
 | `update_note` | Add to, or rewrite, a note this connection saved. Write access. |
+| `check_in`, `message_agents` | See what your other agents are working on, on any computer, and send and get messages. Write access. |
 | `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
 | `update_action_item` | Mark an action item done or open again. Write access. |

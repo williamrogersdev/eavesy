@@ -63,7 +63,7 @@ beforeEach(async () => {
   await testEnv.DB.batch([
     testEnv.DB.prepare("INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES (?, 'Core Team', ?, ?, ?)").bind(TEAM, OWNER, JOINED - 10_000, JOINED - 10_000),
     testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(TEAM, OWNER, JOINED - 10_000),
-    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)").bind(TEAM, TEAMMATE, JOINED),
+    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at, shares_recordings) VALUES (?, ?, 'member', ?, 1)").bind(TEAM, TEAMMATE, JOINED),
     testEnv.DB.prepare("INSERT INTO folders (id, user_id, name, about, team_id, created_at, updated_at) VALUES ('proj_web', ?, 'Repackify Web', 'Marketing site and leads funnel', ?, ?, ?)").bind(OWNER, TEAM, JOINED, JOINED),
   ]);
 

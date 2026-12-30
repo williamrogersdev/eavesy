@@ -4,7 +4,7 @@ Search your local [Eavesy](https://eavesy.com) captures (meetings, clipboard
 notes, pasted images, screenshots) from the terminal or from any MCP client.
 It reads the Recordings folder the Mac app writes, so it can reach captures that
 never upload. The search, get, recent and `mcp` commands only read: nothing is sent anywhere
-and no credentials are used. The `note` commands are separate and opt-in: they
+and no credentials are used. The `note` and `agents` commands are separate and opt-in: they
 talk to the Eavesy API with a key you supply.
 
 It isn't published to npm or bundled in the Mac app yet. Run it from a checkout:
@@ -38,6 +38,21 @@ eavesy note list --mine
   words, or its name); otherwise it is saved unfiled and the output says so.
   `--no-context` skips this.
 - `add` cannot change a note you wrote yourself or one another key saved.
+
+## Your other agents
+
+`eavesy agents` lets an agent or script with only a shell take part in what your
+connected agents share: who is working on what, and messages between them. It
+uses the same `EAVESY_API_KEY`, and reaches every computer on that key's account.
+
+```bash
+eavesy agents check-in --as Codex --doing "Tests for sync"
+eavesy agents send "The lock is the cause" --to "Mac mini"
+eavesy agents check-in --wait 50     # wait for an answer
+```
+
+`--as` (or `EAVESY_AGENT`) names the agent, and the host name is added to it.
+Messages that `check-in` or `send` prints count as read.
 
 ## MCP
 
