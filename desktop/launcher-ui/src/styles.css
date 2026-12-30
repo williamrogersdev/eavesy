@@ -506,6 +506,8 @@ body {
 }
 .ctl-btn:hover:not(:disabled) { background: var(--ctl-hover); color: var(--ctl-ink); }
 .ctl-btn:disabled { opacity: 0.35; }
+.ctl-do { background: var(--ev-brand); color: var(--ev-on-brand); }
+.ctl-do:hover:not(:disabled) { background: var(--ev-brand-hover); color: var(--ev-on-brand); }
 .ctl-icon { width: 24px; padding: 0; }
 .ctl-primary { background: var(--ctl-ink); color: var(--ctl-on-ink); font-weight: 650; padding: 0 10px 0 9px; }
 .ctl-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ctl-ink) 88%, rgb(var(--ctl-bg))); color: var(--ctl-on-ink); }
@@ -1365,6 +1367,22 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
   font-size: 12px;
   font-weight: 600;
 }
+/* Next to the mic, and named: it does what you say instead of typing it. */
+.ctl-mini-do {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 13px;
+  background: var(--ev-brand);
+  color: var(--ev-on-brand);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ctl-mini-do:hover:not(:disabled) { background: var(--ev-brand-hover); }
 .ctl-mini-lib:hover { background: rgb(var(--ctl-fg) / 0.18); color: rgb(var(--ctl-fg)); }
 .ctl-mini-go {
   flex: none;

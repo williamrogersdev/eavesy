@@ -8,6 +8,8 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## Ask Eavesy by voice or chat
 
+Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. Click Stop, or press the shortcut again, to send it. The mic next to it is dictation: it types what you say.
+
 On a Mac build with assistant workspaces, say or type “In a background browser, visit www.python.org then type asyncio into Search.” Open Do and check the steps labeled **Eavesy assistant**. Choose **Start in private browser** or decline. For a prepared virtual Mac, try “In the virtual Mac, calculate 24 times 7 then write the result into TextEdit.” Choose Send, then review and run inside the guest.
 
 For a direct voice or text command, start with “In a background browser” or “In the virtual Mac” followed by a step such as visit, search or calculate. Try “In a background browser, search Wikipedia for solar energy.” Eavesy sends these steps straight to Do for review. It never retries a rejected direct command through the model. Normal transcription, conversation history and brief settings still apply.
