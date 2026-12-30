@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { getDb } from '@/db/client';
 import * as projectsRepo from '@/db/repo/projects';
-import { projectActor, projectFieldsSchema } from '@/server/project-input';
+import { projectActor, projectFieldsSchema, reservedName } from '@/server/project-input';
 
 const MAX_PROJECTS = 200;
 
@@ -34,6 +34,8 @@ export const Route = createFileRoute('/api/projects/')({
         if (shared) {
           return Response.json({ error: 'invalid_request', message: 'Create the project first, then share it.' }, { status: 400 });
         }
+        const reserved = reservedName(fields.name);
+        if (reserved) return reserved;
         const db = getDb();
         // Only the ones you made count: a team's shared projects don't use up yours.
         if ((await projectsRepo.countOwn(db, actor.userId)) >= MAX_PROJECTS) {

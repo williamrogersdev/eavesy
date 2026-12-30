@@ -11,6 +11,8 @@ import * as teams from '../../src/db/repo/teams';
 import * as schema from '../../src/db/schema';
 import { Route as RoomRoute } from '../../src/routes/api/agent-room';
 import { Route as TasksRoute } from '../../src/routes/api/agent-tasks';
+import { Route as ProjectRoute } from '../../src/routes/api/projects/$id/index';
+import { Route as ProjectsRoute } from '../../src/routes/api/projects/index';
 import { Route as OverviewRoute } from '../../src/routes/api/projects/overview';
 import { Route as VaultRoute } from '../../src/routes/api/vault/index';
 import { Route as NoteRoute } from '../../src/routes/api/vault/notes/$id';
@@ -98,6 +100,7 @@ describe('a project page', () => {
     expect((await tasks()).sort()).toEqual(['Early task', 'Ship it']);
     const here = await room();
     expect(here.messages.map((one) => one.text)).toEqual(['To the launch', 'Early words']);
+    // Each connection has its own row, as each says what it is doing; the overview only names who is there.
     expect(here.agents.map((one) => one.agent)).toEqual(['Claude · mini', 'Claude · mini']);
 
     expect((await vault('general')).files?.map((one) => one.name)).toEqual(['Loose.txt']);
@@ -163,5 +166,16 @@ describe('a project page', () => {
     expect((await room()).messages.map((one) => one.text)).toContain('An answer');
     as(BO);
     expect((await room()).messages.map((one) => one.text)).not.toContain('An answer');
+  });
+
+  it('keeps the name General for what has no project', async () => {
+    as(ADA);
+    const patch = (id: string, body: object) =>
+      (handler(ProjectRoute as never, 'PATCH') as Handler)({ request: new Request(`${ORIGIN}/api/projects/${id}`, { method: 'PATCH', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(body) }), params: { id } });
+    expect((await post(ProjectsRoute, '/api/projects', { name: ' general ' })).status).toBe(400);
+    expect((await patch(launch, { name: 'General' })).status).toBe(400);
+    const before = await projects.create(db, ADA, { name: 'General' });
+    expect((await patch(before, { name: 'General', about: 'Older' })).status).toBe(200);
+    expect((await patch(before, { name: 'Renamed' })).status).toBe(200);
   });
 });

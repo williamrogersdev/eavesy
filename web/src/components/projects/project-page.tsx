@@ -227,7 +227,7 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
         </ul>
       ) : project.access ? (
         <p className="text-sm text-ev-ink-2">{failed ? 'Other people are in this project. Their names could not be loaded.' : 'Loading…'}</p>
-      ) : <p className="text-sm text-ev-ink-2">Only you. Nobody else sees anything here.</p>}
+      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Your team can file into it. Nobody was added to read what is here.' : 'Only you. Nobody else sees anything here.'}</p>}
     </section>
   );
 }
