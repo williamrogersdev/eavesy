@@ -547,6 +547,13 @@
       "when": 1798570985958,
       "tag": "0077_memory_vault",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1798667706424,
+      "tag": "0078_agent_room",
+      "breakpoints": true
     }
   ]
 }

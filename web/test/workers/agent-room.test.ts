@@ -1,0 +1,255 @@
+// Agents on different computers finding and writing to each other through the MCP server, against a real D1.
+// Synthetic users and tokens only.
+import { env } from 'cloudflare:workers';
+import { applyD1Migrations } from 'cloudflare:test';
+import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+import { drizzle } from 'drizzle-orm/d1';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { worker as mcpWorker } from '../../../workers/mcp/src/index';
+import * as mcpRepo from '../../src/db/repo/mcp';
+import * as schema from '../../src/db/schema';
+import { checkIn, deleteMessage, room, sendMessage } from '../../src/server/agent-room';
+
+const testEnv = env as unknown as { DB: D1Database; AUDIO_BUCKET: R2Bucket; TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
+const db = drizzle(testEnv.DB, { schema });
+const USER = 'user_room';
+const OTHER = 'user_room_other';
+
+vi.mock('../../src/server/drops-hub', async (original) => ({ ...(await original<object>()), publishSync: async () => undefined }));
+
+interface CheckedIn {
+  you: string;
+  project: string | null;
+  changed?: boolean;
+  messages: { id: number; from: string; from_user?: true; text: string; read_by: string[]; task?: { title: string }; refs?: { title: string }[] }[];
+  earlier_messages?: { text: string }[];
+  agents: { agent: string; computer: string | null; doing: string | null; active: boolean; tasks?: { title: string }[] }[];
+  tasks: { title: string }[];
+  notes: { title: string }[];
+  connected_not_checked_in?: { connection: string }[];
+  sent?: { read_by: string[] }[];
+}
+interface Sent {
+  id: number;
+  reaches: { agent: string }[];
+  note: string;
+  replayed?: boolean;
+}
+
+class Client {
+  constructor(readonly token: string) {}
+  static async connect(name: string, scopes: ('read' | 'write')[] = ['read', 'write'], userId = USER) {
+    return new Client((await mcpRepo.mintToken(db, { userId, name, scopes })).rawToken);
+  }
+  async rpc(method: string, params: Record<string, unknown> = {}) {
+    const response = await mcpWorker.fetch(
+      new Request('https://mcp.eavesy.com/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${this.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      }),
+      { DB: testEnv.DB, AUDIO_BUCKET: testEnv.AUDIO_BUCKET, AI: {}, VECTORIZE: {}, PROCESSING_QUEUE: { send: async () => undefined } } as unknown as Parameters<typeof mcpWorker.fetch>[1],
+    );
+    return (await response.json<{ result: { tools: { name: string }[]; instructions: string; isError?: boolean; content: { text: string }[] } }>()).result;
+  }
+  async call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+    const result = await this.rpc('tools/call', { name, arguments: args });
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text) as T;
+  }
+  checkIn = (agent: string, args: Record<string, unknown> = {}) => this.call<CheckedIn>('check_in', { agent, ...args });
+  send = (agent: string, text: string, args: Record<string, unknown> = {}) => this.call<Sent>('message_agents', { agent, text, ...args });
+  /** What a tool's answer adds about waiting messages. */
+  told = async (name: string, args: Record<string, unknown> = {}) => (await this.rpc('tools/call', { name, arguments: args })).content[1]?.text;
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
+});
+
+let claude: Client;
+let codex: Client;
+beforeEach(async () => {
+  await testEnv.DB.batch(
+    ['agent_mail', 'agent_presence', 'agent_task_entries', 'agent_tasks', 'webhook_outbox', 'captures', 'rate_limits', 'mcp_tokens', 'folders', 'users'].map((table) => testEnv.DB.prepare(`DELETE FROM ${table}`)),
+  );
+  const now = Date.now();
+  await testEnv.DB.batch(
+    [USER, OTHER].map((id) =>
+      testEnv.DB.prepare(`INSERT INTO users (id, default_transcription_engine, default_language, is_anonymous, created_at, updated_at) VALUES (?, 'whisper', 'en', 0, ?, ?)`).bind(id, now, now),
+    ),
+  );
+  claude = await Client.connect('Claude');
+  codex = await Client.connect('Codex');
+});
+
+describe('agents on two computers', () => {
+  it('see each other, and one guides the other without the user carrying a note', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini', doing: 'Fixing sync', workspace: 'acme/api' });
+    expect(mini).toMatchObject({ you: 'Claude Code · Mac mini', messages: [], agents: [] });
+    const laptop = await codex.checkIn('Codex', { computer: 'Linux laptop', doing: 'Tests for sync', workspace: '~/code/api' });
+    expect(laptop.agents).toMatchObject([{ agent: 'Claude Code · Mac mini', computer: 'Mac mini', doing: 'Fixing sync', active: true }]);
+
+    const sent = await claude.send(mini.you, 'The lock is the cause. Can you test two writers?', { to: 'the Linux laptop' });
+    expect(sent.reaches.map((one) => one.agent)).toEqual([laptop.you]);
+
+    // Told in the middle of other work, and still unread until it checks in.
+    expect(await codex.told('list_shared_tasks')).toContain(`1 unread message for "${laptop.you}" from "${mini.you}"`);
+    const got = await codex.checkIn(laptop.you);
+    expect(got.messages).toMatchObject([{ id: sent.id, from: mini.you, text: 'The lock is the cause. Can you test two writers?' }]);
+    expect((await codex.checkIn(laptop.you)).messages).toEqual([]);
+    expect(await codex.told('list_shared_tasks')).toBeUndefined();
+    expect((await codex.checkIn(laptop.you, { include_read: true })).earlier_messages).toHaveLength(1);
+
+    await codex.send(laptop.you, 'Two writers fail as you said.', { reply_to: sent.id });
+    const back = await claude.checkIn(mini.you);
+    expect(back.messages).toMatchObject([{ from: laptop.you }]);
+    expect(back.sent).toMatchObject([{ read_by: [laptop.you] }]);
+  });
+
+  it('keep apart on the one connection a hosted assistant has', async () => {
+    await claude.checkIn('Claude', { computer: 'Mac mini' });
+    await claude.checkIn('Claude', { computer: 'MacBook Pro' });
+    const sent = await claude.send('Claude · Mac mini', 'Yours to merge.', { to: 'macbook' });
+    expect(sent.reaches.map((one) => one.agent)).toEqual(['Claude · MacBook Pro']);
+    expect((await claude.checkIn('Claude · Mac mini')).messages).toEqual([]);
+    expect((await claude.checkIn('Claude · MacBook Pro')).messages).toHaveLength(1);
+  });
+
+  it('get in one call the project’s tasks and notes, and who holds what', async () => {
+    const now = Date.now();
+    await testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, created_at, updated_at) VALUES ('f1', ?, 'Billing', ?, ?), ('f2', ?, 'Garden', ?, ?)`).bind(USER, now, now, USER, now, now).run();
+    const note = await claude.call<{ id: string }>('save_note', { title: 'Invoice rules', text: 'Net 30.', project: 'Billing' });
+    await claude.call('create_shared_task', { agent: 'Claude Code', title: 'Move invoices', brief: 'All of them.', project: 'Billing', claim: true });
+    await claude.call('create_shared_task', { agent: 'Claude Code', title: 'Plant beans', brief: 'Two rows.', project: 'Garden' });
+    await claude.checkIn('Claude Code', { workspace: 'acme/billing' });
+    await claude.send('Claude Code', 'Read this first.', { refs: [note.id] });
+
+    const seen = await codex.checkIn('Codex', { workspace: 'acme/billing' });
+    expect(seen.project).toBe('Billing');
+    expect(seen.tasks.map((task) => task.title)).toEqual(['Move invoices']);
+    expect(seen.notes.map((one) => one.title)).toEqual(['Invoice rules']);
+    expect(seen.agents[0].tasks?.map((task) => task.title)).toEqual(['Move invoices']);
+    expect(seen.messages[0].refs).toMatchObject([{ title: 'Invoice rules' }]);
+    // Sent to its own project, so not to an agent in another. "everyone" is.
+    expect((await codex.checkIn('Gardener', { project: 'Garden' })).messages).toEqual([]);
+    await claude.send('Claude Code', 'Deploys are frozen.', { to: 'everyone' });
+    expect((await codex.checkIn('Gardener')).messages.map((one) => one.text)).toEqual(['Deploys are frozen.']);
+  });
+
+  it('are told when a session starts that others are at work', async () => {
+    await claude.checkIn('Claude Code', { computer: 'Mac mini', doing: 'Fixing sync' });
+    expect(await codex.told('resume_work')).toContain('"Claude Code · Mac mini"');
+    expect(await codex.told('list_projects')).toBeUndefined();
+  });
+});
+
+describe('messages', () => {
+  it('wait for an agent that has not checked in yet', async () => {
+    const sent = await claude.send('Claude Code', 'Start with the parser.', { to: 'Linux laptop' });
+    expect(sent.reaches).toEqual([]);
+    expect(sent.note).toContain('NOT DELIVERED YET');
+    // Which apps are connected at all, so "not started" can be told from "not connected".
+    await codex.call('list_projects');
+    expect((await claude.checkIn('Claude Code')).connected_not_checked_in).toMatchObject([{ connection: 'Codex' }]);
+    expect((await codex.checkIn('Codex', { computer: 'Mac mini' })).messages).toEqual([]);
+    expect((await codex.checkIn('Codex', { computer: 'Linux laptop' })).messages).toHaveLength(1);
+  });
+
+  it('are sent once when a reply is lost', async () => {
+    const args = { to: 'everyone', request_id: 'request-1' };
+    const first = await claude.send('Claude Code', 'Hello.', args);
+    expect(await claude.send('Claude Code', 'Hello.', args)).toMatchObject({ id: first.id, replayed: true });
+    await expect(claude.send('Claude Code', 'Different.', args)).rejects.toThrow('already used');
+  });
+
+  it('come a page at a time, none lost', async () => {
+    for (let i = 0; i < 25; i += 1) await sendMessage(db, USER, { person: 'Will' }, { text: `m${i}`, to: 'everyone' });
+    const first = await codex.checkIn('Codex');
+    const second = await codex.checkIn('Codex');
+    expect([...first.messages, ...second.messages].map((one) => one.text)).toEqual(Array.from({ length: 25 }, (_, i) => `m${i}`));
+  });
+
+  it('are found past hundreds between other agents, also while waiting', async () => {
+    const connection = { id: 'c1', name: 'Codex' };
+    await testEnv.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 450) INSERT INTO agent_mail (user_id, sender, recipient, text, created_at) SELECT ?, 'A', 'Gemini', 'x', ? FROM n`).bind(USER, Date.now()).run();
+    let clock = Date.now();
+    const waited = await checkIn(db, USER, connection, { agent: 'Codex', waitSec: 50 }, {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        await sendMessage(db, USER, { person: 'Will' }, { text: 'Yours.', to: 'Codex' }, clock);
+      },
+    });
+    expect(waited.messages.map((one) => one.text)).toEqual(['Yours.']);
+  });
+
+  it('are announced when newer ones between others bury them, and a look goes only so far at once', async () => {
+    await codex.checkIn('Codex');
+    await sendMessage(db, USER, { person: 'Will' }, { text: 'First.', to: 'Codex' });
+    const others = (count: number) =>
+      testEnv.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO agent_mail (user_id, sender, recipient, text, created_at) SELECT ?, 'A', 'Gemini', 'x', ? FROM n`).bind(count, USER, Date.now()).run();
+    await others(1100);
+    expect(await codex.told('list_projects')).toContain('1 unread message for "Codex" from "Will"');
+    await sendMessage(db, USER, { person: 'Will' }, { text: 'Last.', to: 'Codex' });
+    const first = await codex.checkIn('Codex');
+    expect(first).toMatchObject({ messages: [{ text: 'First.' }], more_messages: true });
+    expect(await codex.checkIn('Codex')).toMatchObject({ messages: [{ text: 'Last.' }] });
+  });
+
+  it('end a wait as soon as one comes', async () => {
+    const connection = { id: 'c1', name: 'Codex' };
+    let clock = Date.now();
+    const waited = await checkIn(db, USER, connection, { agent: 'Codex', waitSec: 50 }, {
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        await sendMessage(db, USER, { person: 'Will' }, { text: 'Go.' }, clock);
+      },
+    });
+    expect(waited).toMatchObject({ changed: true, messages: [{ from: 'Will', from_user: true, text: 'Go.' }] });
+  });
+
+  it('stay with their account, need write access, refuse secrets and go when the user deletes them', async () => {
+    const stranger = await Client.connect('Claude', ['read', 'write'], OTHER);
+    const sent = await claude.send('Claude Code', 'Private.', { to: 'everyone' });
+    expect(await stranger.checkIn('Claude Code 2')).toMatchObject({ messages: [], agents: [] });
+    await expect(stranger.send('X', 'Hi', { reply_to: sent.id })).rejects.toThrow('no message');
+    const reader = await Client.connect('Reader', ['read']);
+    await expect(reader.checkIn('Reader')).rejects.toThrow('write access');
+    expect((await reader.rpc('initialize')).instructions).not.toContain('check_in once');
+    await expect(claude.send('Claude Code', 'password: hunter2')).rejects.toThrow('password');
+    await deleteMessage(db, OTHER, sent.id);
+    expect((await room(db, USER)).messages).toHaveLength(1);
+    await deleteMessage(db, USER, sent.id);
+    expect((await room(db, USER)).messages).toEqual([]);
+  });
+
+  it('are not announced to a connection that acts only when asked', async () => {
+    await codex.checkIn('Codex');
+    await testEnv.DB.prepare(`UPDATE mcp_tokens SET agent_mode = 'manual'`).run();
+    await claude.send('Claude Code', 'Hello.', { to: 'everyone' });
+    expect(await codex.told('list_projects')).toBeUndefined();
+    expect((await codex.rpc('initialize')).instructions).not.toContain('check_in once');
+    expect((await codex.checkIn('Codex')).messages).toHaveLength(1);
+  });
+
+  it('work over the REST API too, which the command line uses', async () => {
+    await codex.checkIn('Codex', { computer: 'Linux laptop' });
+    const api = (path: string, body: object) =>
+      mcpWorker.fetch(
+        new Request(`https://mcp.eavesy.com/v1${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${claude.token}` }, body: JSON.stringify(body) }),
+        { DB: testEnv.DB, AUDIO_BUCKET: testEnv.AUDIO_BUCKET } as unknown as Parameters<typeof mcpWorker.fetch>[1],
+      );
+    const seen = await (await api('/agents/check-in', { agent: 'CLI', computer: 'mini' })).json();
+    expect(seen).toMatchObject({ you: 'CLI · mini', agents: [{ agent: 'Codex · Linux laptop' }] });
+    const sent = await api('/agents/messages', { agent: 'CLI · mini', text: 'Hi', to: 'Codex' });
+    expect(sent.status).toBe(201);
+    expect((await codex.checkIn('Codex · Linux laptop')).messages).toMatchObject([{ from: 'CLI · mini', text: 'Hi' }]);
+  });
+
+  it('put the way agents reach each other first in the instructions', async () => {
+    const { instructions } = await claude.rpc('initialize');
+    expect(instructions.slice(0, 200)).toContain('check_in');
+  });
+});

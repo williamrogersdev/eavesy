@@ -1145,7 +1145,8 @@ export function Spotlight() {
     };
     if (openMode === 'note') return [{
       id: 'save-note', label: 'Save note', icon: <StickyNote className="h-4 w-4" />,
-      run: async () => { close(); await executeRow(currentRow); },
+      // The keyboard goes back at once: what is typed right after saving must not be lost.
+      run: async () => { setActionsOpen(false); focusField(); await executeRow(currentRow); },
     }];
     const q = query.trim() || undefined;
 
@@ -1431,7 +1432,7 @@ export function Spotlight() {
           },
         ];
     }
-  }, [ask, currentRow, openMode, executeRow, favoriteSet, flash, focusSearch, handleToggleFavorite, query]);
+  }, [ask, currentRow, openMode, executeRow, favoriteSet, flash, focusField, focusSearch, handleToggleFavorite, query]);
 
   const filteredActions = useMemo(() => {
     const q = actionsQuery.trim().toLowerCase();

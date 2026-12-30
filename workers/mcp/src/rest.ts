@@ -196,6 +196,18 @@ export const API_ROUTES: ApiRoute[] = [
     },
   },
   {
+    method: 'POST',
+    path: '/agents/check-in',
+    scope: 'write',
+    handle: async ({ ctx, body }) => ctx.call('check_in', await body()),
+  },
+  {
+    method: 'POST',
+    path: '/agents/messages',
+    scope: 'write',
+    handle: async ({ ctx, body }) => apiJson(await ctx.call('message_agents', await body()), 201),
+  },
+  {
     method: 'GET',
     path: '/action-items',
     scope: 'read',

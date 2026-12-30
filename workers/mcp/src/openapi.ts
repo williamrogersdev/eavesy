@@ -68,6 +68,7 @@ export function openApiDocument(origin: string) {
     tags: [
       { name: 'Library', description: 'Everything you recorded, dictated, wrote or captured.' },
       { name: 'Action items', description: 'Tasks from your recordings’ summaries.' },
+      { name: 'Agents', description: 'Who is working on what, and messages between your agents.' },
       { name: 'Webhooks', description: 'Signed POSTs to your URL when something new arrives.' },
       { name: 'Account' },
     ],
@@ -331,6 +332,52 @@ export function openApiDocument(origin: string) {
             '409': error('The list changed since it was read. Read it again.'),
             ...WRITE_ERRORS,
           },
+        },
+      },
+      '/agents/check-in': {
+        post: {
+          tags: ['Agents'],
+          operationId: 'checkIn',
+          summary: 'Say what an agent is doing and catch up',
+          description:
+            'Returns the messages waiting for that agent, which then count as read, the other agents at work, and the project’s open tasks and latest notes. ' +
+            'Use the name in `you` from then on. With `wait_sec` the call is held until a message comes.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: { type: 'string', maxLength: 60, description: 'The agent’s name, such as "Build script".' },
+              computer: { type: 'string', maxLength: 30, description: 'The computer it runs on, such as "Linux laptop".' },
+              doing: { type: 'string', maxLength: 200 },
+              workspace: { type: 'string', maxLength: 200, description: 'The repository or folder it is in.' },
+              project: { type: 'string', description: 'A project, by name.' },
+              wait_sec: { type: 'integer', minimum: 0, maximum: 50 },
+              include_read: { type: 'boolean', description: 'Also return `earlier_messages`, already read.' },
+            },
+            required: ['agent'],
+          }),
+          responses: { '200': json({ type: 'object', properties: { you: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } }, agents: { type: 'array', items: { type: 'object' } } }, required: ['you', 'messages'] }), ...WRITE_ERRORS },
+        },
+      },
+      '/agents/messages': {
+        post: {
+          tags: ['Agents'],
+          operationId: 'messageAgents',
+          summary: 'Send a message to your agents',
+          description: '`reaches` lists the agents it goes to. When it is empty, `note` says why. Messages are kept for 7 days.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: { type: 'string', maxLength: 60, description: 'The sender’s name.' },
+              text: { type: 'string', maxLength: 4000 },
+              to: { type: 'string', maxLength: 60, description: 'An agent or computer, or `everyone`. Leave out for agents on the same project or repository.' },
+              reply_to: { type: 'integer', description: 'The id of the message this answers.' },
+              task_id: { type: 'string' },
+              refs: { type: 'array', items: { type: 'string' }, maxItems: 10, description: 'Ids of library items to link.' },
+              request_id: { type: 'string', description: 'Sending the same one again never sends the message twice.' },
+            },
+            required: ['agent', 'text'],
+          }),
+          responses: { '201': json({ type: 'object', properties: { id: { type: 'integer' }, reaches: { type: 'array', items: { type: 'object' } }, note: { type: 'string' } }, required: ['id', 'reaches', 'note'] }), '409': error('That `request_id` was used for a different message.'), ...WRITE_ERRORS },
         },
       },
       '/webhooks': {

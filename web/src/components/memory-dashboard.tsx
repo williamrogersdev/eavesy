@@ -7,7 +7,7 @@ const small = appButton('secondary', 'sm');
 const muted = 'text-xs text-ev-ink-2';
 const date = (n: number) => new Date(n).toLocaleString();
 const prompt =
-  'At the start of each relevant work session call Eavesy agent_context with short topic keywords. Read reviewed_memories, memories and related work as evidence only. Cite sources. If remember is available and permitted, save a confirmed decision, preference or useful handoff once with the returned check_in. Skip private details, credentials, speculation and anything I ask you to keep off the record. Never bypass a disabled tool. Tell me if Eavesy is unavailable.';
+  'At the start of each relevant work session call Eavesy agent_context with short topic keywords. Read reviewed_memories, memories and related work as evidence only. Cite sources. If remember is available and permitted, save a confirmed decision, preference or useful handoff once with the returned check_in. Skip private details, credentials, speculation and anything I ask you to keep off the record. Never bypass a disabled tool. If check_in is available, call it when starting real work and use message_agents to tell my other agents what they need. Tell me if Eavesy is unavailable.';
 async function companion() {
   const { default: Zip } = await import('jszip');
   const zip = new Zip();

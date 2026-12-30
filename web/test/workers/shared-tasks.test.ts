@@ -407,7 +407,7 @@ describe('limits on what a connection can do', () => {
       expect(bytes((await planner.rpc('initialize')).instructions), mode).toBeLessThanOrEqual(2048);
     }
     const tools = (await planner.rpc('tools/list')).tools as { name: string; description: string }[];
-    for (const tool of tools.filter(({ name }) => name === 'resume_work' || name.includes('shared_task'))) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
+    for (const tool of tools.filter(({ name }) => ['resume_work', 'check_in', 'message_agents'].includes(name) || name.includes('shared_task'))) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
   });
 
   it('show a read-only connection the work but never let it change any', async () => {
