@@ -68,6 +68,14 @@ final class MacPointerTests: XCTestCase {
         XCTAssertEqual(secrets.hide("hunter 1, gatherer 1"), "[hidden], [hidden]")
     }
 
+    @MainActor func testAShortSecretIsHiddenOnlyOnItsOwn() throws {
+        let secrets = MacSecrets(), job = UUID()
+        for value in ["4821", "sun.", "4821-sunrise"] { _ = try secrets.keep(value, called: "x", from: "y", job: job, agent: "Codex", folder: nil) }
+        XCTAssertEqual(secrets.hide("PIN: 4821, order 148219, (4821)"), "PIN: [hidden], order 148219, ([hidden])")
+        XCTAssertEqual(secrets.hide("sunk sun. sun"), "sunk [hidden] sun")
+        XCTAssertEqual(secrets.hide("4821-sunrise"), "[hidden]")
+    }
+
     func testAViewNamesSecretsWithoutThem() throws {
         var view = MacWindow(title: "Keys")
         XCTAssertTrue(view.add(MacSecretSpot(kind: .value, label: "sk-a…9f2c", filled: true)))

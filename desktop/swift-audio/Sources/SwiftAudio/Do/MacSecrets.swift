@@ -63,7 +63,13 @@ enum MacSecretField {
     /// Takes out everything it holds, and anything shaped like a key. A page can
     /// show a secret again after it's been put there.
     func hide(_ text: String) -> String {
-        (held.map(\.value) + MacPolicy.keys(in: text)).reduce(text) { $0.replacingOccurrences(of: $1, with: MacPolicy.hidden) }
+        // The longest first, so a short one can't break up one it's part of.
+        (held.map(\.value) + MacPolicy.keys(in: text)).sorted { $0.count > $1.count }.reduce(text) { text, value in
+            guard value.count < 8 else { return text.replacingOccurrences(of: value, with: MacPolicy.hidden) }
+            // A short one, such as a PIN, turns up inside other words and numbers.
+            let alone = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: value) + #"(?![\p{L}\p{N}])"#
+            return text.replacingOccurrences(of: alone, with: MacPolicy.hidden, options: .regularExpression)
+        }
     }
 
     func end(_ job: UUID) {
