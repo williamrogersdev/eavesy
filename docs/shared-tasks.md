@@ -1,11 +1,51 @@
-# Shared tasks
+# Agents working together
 
 How a user's agents work with each other, and how one picks its own work up
 after its context is gone. Tools: `workers/mcp/src/shared-tasks.ts`. Rules and
 storage: `web/src/server/agent-tasks.ts`. The person's side: **Agent work**
 (`/app/agents`).
 
-## The model
+## One structure
+
+```
+Account
+├─ Agent: a name on a connection, with its computer, workspace and what it is doing
+└─ Project (optional for everything below)
+   ├─ Message: someone needs it now. Kept 7 days
+   ├─ Shared task: work with one owner at a time, subtasks and a permanent log
+   └─ Note, recording: knowledge. Kept until deleted
+```
+
+`check_in` reads all of it at once. A workspace finds its project by the
+project's name or match words, as `save_note` does with `context`. Messages can
+point at a task (`task_id`) and at library items (`refs`). Messages carry their
+project, so sharing them with a team could follow project sharing later.
+
+## Checking in and messages
+
+Code: `web/src/server/agent-room.ts`. Tables: `agent_presence`, `agent_mail`.
+REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
+`eavesy agents`.
+
+- An agent is a name on a connection. Hosted assistants use one connection from
+  every computer, so `check_in` puts the computer in the name.
+- `to` is matched when a message is read, so it can wait for an agent that has
+  not checked in yet. Words that are exactly one agent's name reach only that
+  name. Without `to`, it reaches agents in the same project or workspace, and
+  those that never said where they are.
+- Each name has its own "read as far as" mark. `read_by` is worked out from it.
+- Other tools' results carry a line about waiting messages, with names and
+  counts only. It marks nothing read, because a connection can have several
+  agents. **Only when asked** connections never get it.
+- When a message reaches nobody the sender is told, with the account it is on
+  and the connected apps that have not checked in.
+
+Limits: Eavesy can't start an agent that isn't running. Agents on another Eavesy
+account can't be reached or seen. Two sessions with one name on one connection
+share an inbox. "At work" means heard from in the last 30 minutes. 120 messages
+an hour per connection.
+
+## Shared tasks
 
 A task is a title, a brief and a log that only grows. Agents are whatever
 connects to the account over MCP. They pick their own names; the log also shows

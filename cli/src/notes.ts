@@ -20,6 +20,8 @@ export interface NoteIo {
   sleep?: (ms: number) => Promise<void>;
   /** Makes the id a write is sent with; tests pass a fixed one. */
   requestId?: () => string;
+  /** This computer's name. */
+  hostname?: string;
 }
 
 /** How many times a write is sent when the connection drops, always with the same request_id. */
@@ -36,7 +38,7 @@ export class NoteError extends Error {
   }
 }
 
-interface Flags {
+export interface Flags {
   [name: string]: string | true | undefined;
 }
 
@@ -77,11 +79,11 @@ export function apiUrl(env: NoteIo['env']): string {
   return raw;
 }
 
-function client(io: NoteIo) {
+export function client(io: NoteIo, purpose = 'Saving a note', lookup?: string) {
   const key = io.env.EAVESY_API_KEY?.trim();
   if (!key) {
     throw new NoteError(
-      'Saving a note needs an API key with write access. Make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.',
+      `${purpose} needs an API key with write access. Make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.`,
       2,
     );
   }
@@ -101,7 +103,7 @@ function client(io: NoteIo) {
         });
       } catch (error) {
         if (attempt >= tries) {
-          const check = method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`';
+          const check = lookup ?? (method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`');
           const sent = tries > 1 ? ` It was tried ${tries} times with the same request id, so it was written at most once: check with ${check} before sending it again.` : '';
           throw new NoteError(`Could not reach Eavesy at ${base}: ${error instanceof Error ? error.message : String(error)}.${sent}`);
         }
@@ -126,21 +128,21 @@ function client(io: NoteIo) {
   };
 }
 
-const newRequestId = (io: NoteIo) => (io.requestId ?? (() => crypto.randomUUID()))();
+export const newRequestId = (io: NoteIo) => (io.requestId ?? (() => crypto.randomUUID()))();
 
-const flag = (flags: Flags, name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
+export const flag = (flags: Flags, name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
 
 /** The note's text: the words after the command, or what was piped in when there are none (or a lone "-"). */
-async function textFrom(words: string[], io: NoteIo): Promise<string> {
+export async function textFrom(words: string[], io: NoteIo, what = 'note'): Promise<string> {
   const typed = words.join(' ');
   if (typed.trim() && typed.trim() !== '-') return typed;
   const piped = await io.readStdin?.();
   if (piped?.trim()) return piped;
-  throw new NoteError('Give the note as words after the command, or pipe it in.', 2);
+  throw new NoteError(`Give the ${what} as words after the command, or pipe it in.`, 2);
 }
 
 /** The folder's own name, as the context a project may be set to match. */
-function folderContext(cwd: string | undefined): string | undefined {
+export function folderContext(cwd: string | undefined): string | undefined {
   const name = cwd?.split(/[\\/]/).filter(Boolean).pop();
   return name ? name.slice(0, 300) : undefined;
 }

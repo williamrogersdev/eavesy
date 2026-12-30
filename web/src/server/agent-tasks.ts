@@ -84,7 +84,7 @@ export interface Request {
 
 const SECRET = /(?:password|passcode|secret|api[_ -]?key|access[_ -]?token)\s*[:=]\s*\S|bearer\s+[\w.~+/-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i;
 
-function text(value: unknown, field: string, max: number): string {
+export function text(value: unknown, field: string, max: number): string {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw new AgentTaskError(`${field} must be text`);
   if ([...value.trim()].length > max) {
@@ -95,7 +95,7 @@ function text(value: unknown, field: string, max: number): string {
   return clean;
 }
 
-function line(value: unknown, field: string, max: number): string {
+export function line(value: unknown, field: string, max: number): string {
   return text(typeof value === 'string' ? value.replace(/\s+/g, ' ') : value, field, max);
 }
 
@@ -105,7 +105,7 @@ export function agentName(value: unknown): string {
   return name;
 }
 
-function requestId(value: string | undefined): string | null {
+export function requestId(value: string | undefined): string | null {
   if (value === undefined) return null;
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(value)) {
     throw new AgentTaskError('request_id must be 8 to 128 letters, digits, dots, colons, dashes or underscores, such as a UUID.');
@@ -128,7 +128,7 @@ interface LibraryItem {
 }
 
 /** The user's own items among `ids`, deleted ones left out. */
-async function libraryItems(db: Db, userId: string, ids: string[]): Promise<LibraryItem[]> {
+export async function libraryItems(db: Db, userId: string, ids: string[]): Promise<LibraryItem[]> {
   const { captures, meetings, dictations } = schema;
   const found: LibraryItem[] = [];
   for (let i = 0; i < ids.length; i += IDS_PER_QUERY) {
@@ -148,7 +148,7 @@ async function libraryItems(db: Db, userId: string, ids: string[]): Promise<Libr
 }
 
 /** Ids of the user's own library items, checked so an agent never follows a dead or made-up link. */
-async function refsArg(db: Db, userId: string, value: unknown): Promise<string[]> {
+export async function refsArg(db: Db, userId: string, value: unknown): Promise<string[]> {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((ref) => typeof ref !== 'string')) throw new AgentTaskError('refs must be a list of item ids');
   const refs = [...new Set(value as string[])];
@@ -208,7 +208,7 @@ function parseFacts(json: string | null): Facts | null {
 
 // ── Showing tasks ───────────────────────────────────────────────────────────
 
-const iso = (ms: number) => new Date(ms).toISOString();
+export const iso = (ms: number) => new Date(ms).toISOString();
 const claimable = (row: TaskRow, now: number) => !FINISHED.includes(row.status) && (!row.claimId || (row.leaseUntil ?? 0) <= now);
 
 function summary(row: TaskRow, project: string | null, now: number) {
@@ -232,7 +232,7 @@ function summary(row: TaskRow, project: string | null, now: number) {
 }
 export type TaskSummary = ReturnType<typeof summary>;
 
-function parseRefs(json: string): string[] {
+export function parseRefs(json: string): string[] {
   try {
     const value: unknown = JSON.parse(json);
     return Array.isArray(value) ? value.filter((ref): ref is string => typeof ref === 'string') : [];
@@ -312,7 +312,7 @@ async function summaries(db: Db, rows: TaskRow[], now: number): Promise<TaskSumm
   return rows.map((row) => summary(row, names.get(row.folderId ?? '') ?? null, now));
 }
 
-async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
+export async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
   const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.userId, userId))).limit(1);
   if (!row) throw new AgentTaskError(`No shared task has the id "${id}". Find it with list_shared_tasks.`, 404);
   return row;
@@ -368,7 +368,7 @@ function standing(rows: FactRow[], finished: boolean) {
 }
 
 /** As SQLite's lower(), which leaves everything but A to Z alone: both sides of a comparison have to agree. */
-const sqlLower = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+export const sqlLower = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** The words of a question worth looking for in a task. */
 function searchWords(query: string): string[] {
@@ -428,6 +428,13 @@ export async function relatedTasks(db: Db, userId: string, query: string, folder
     .orderBy(desc(sql.join(words.map((word) => sql`(CASE WHEN ${mentions(word)} THEN 1 ELSE 0 END)`), sql` + `)), desc(t.updatedAt))
     .limit(3);
   return summaries(db, rows, now);
+}
+
+/** The newest unfinished tasks, each with what agent-room.ts needs to tell whose they are and where they belong. */
+export async function unfinishedTasks(db: Db, userId: string, now = Date.now()) {
+  const rows = await db.select().from(t).where(and(eq(t.userId, userId), inArray(t.status, ['open', 'working', 'blocked']))).orderBy(desc(t.updatedAt), desc(t.id)).limit(OPEN_TASKS_MAX);
+  const shown = await summaries(db, rows, now);
+  return rows.map((row, i) => ({ folderId: row.folderId, holderConnectionId: row.holderConnectionId, task: shown[i] }));
 }
 
 /** As many entries as fit one page, taken from the front of `rows`. Always at least one. */
@@ -504,7 +511,7 @@ const CHOICES = 5;
 
 const clip = (value: string, max: number) => ([...value].length > max ? `${[...value].slice(0, max - 1).join('')}…` : value);
 /** "github.com/acme/api.git", "~/code/api" and "api" are the same place to the agents in it. */
-const placeName = (value: string) => value.toLowerCase().replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)?.replace(/\.git$/, '').trim() ?? '';
+export const placeName = (value: string) => value.toLowerCase().replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)?.replace(/\.git$/, '').trim() ?? '';
 
 export interface ResumeInput {
   id?: unknown;

@@ -1375,6 +1375,63 @@ export const agentTaskEntries = sqliteTable(
   ],
 );
 
+/**
+ * An agent that said it is here: what it calls itself, where it is working and on what, and how far it has
+ * read its messages (server/agent-room.ts, docs/shared-tasks.md). One row per name on a connection.
+ */
+export const agentPresence = sqliteTable(
+  'agent_presence',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull(),
+    /** The name in lower case, which is what tells two agents on one connection apart. */
+    agentKey: text('agent_key').notNull(),
+    agent: text('agent').notNull(),
+    connection: text('connection').notNull(),
+    /** What the user calls the computer it runs on, as the agent gave it. */
+    computer: text('computer'),
+    doing: text('doing'),
+    workspace: text('workspace'),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** The newest message it was given, or that was passed over because it was not for it. */
+    readId: integer('read_id').notNull().default(0),
+    seenAt: integer('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.connectionId, t.agentKey] }), index('agent_presence_seen_idx').on(t.seenAt)],
+);
+
+/** Messages between the user's agents, and from the user to them. Kept for a week: what should last goes in a note. */
+export const agentMail = sqliteTable(
+  'agent_mail',
+  {
+    /** Counts up, so "read as far as" is one number. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sender: text('sender').notNull(),
+    /** Null for the person, who has no connection. */
+    connection: text('connection'),
+    connectionId: text('connection_id'),
+    /** Who it is for, in the sender's words. Null: whoever works in the same place. */
+    recipient: text('recipient'),
+    /** Set when those words are exactly one agent's name: then it is for that name only. */
+    recipientKey: text('recipient_key'),
+    workspace: text('workspace'),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    text: text('text').notNull(),
+    refsJson: text('refs_json').notNull().default('[]'),
+    taskId: text('task_id'),
+    replyTo: integer('reply_to'),
+    /** The connection and its request_id, so a retry is answered and not sent twice. */
+    requestKey: text('request_key'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('agent_mail_user_idx').on(t.userId, t.id), index('agent_mail_created_idx').on(t.createdAt), uniqueIndex('agent_mail_request_uq').on(t.userId, t.requestKey)],
+);
+
 export const memoryReviews = sqliteTable('memory_reviews', {
   userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   enabled: integer('enabled').notNull(),

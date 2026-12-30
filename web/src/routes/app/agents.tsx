@@ -1,6 +1,7 @@
 import { createFileRoute, Link as RouterLink, useLocation, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AgentRoom } from '@/components/agent-room';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
@@ -62,6 +63,7 @@ function AgentsPage() {
   const [list, setList] = useState<{ filter: Filter; tasks: TaskSummary[]; more: boolean } | null>(null);
   // What is open, and by which visit: null until mounted, since the server knows neither.
   const [{ selected, visit }, setShown] = useState<{ selected: string; visit: string | null }>({ selected: '', visit: null });
+  const [roomLoaded, setRoomLoaded] = useState(false);
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef(0);
@@ -117,10 +119,10 @@ function AgentsPage() {
   }
   return (
     <AppPage width="reading">
-      <KeepPlace key={visit} visit={visit} ready={list !== null} otherwise={returning ? leftAt.current : 0} />
+      <KeepPlace key={visit} visit={visit} ready={list !== null && roomLoaded} otherwise={returning ? leftAt.current : 0} />
       <AppPageHeader
         title="Agent work"
-        description="Tasks your agents share: who has each one, what they found, and what is waiting to be picked up."
+        description="Who is working on what, what your agents tell each other, and the tasks they share."
         action={
           creating ? null : (
             <button type="button" className={appButton('primary')} onClick={() => setCreating(true)}>
@@ -130,6 +132,8 @@ function AgentsPage() {
         }
       />
       {creating ? <NewTask onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); open(id); }} /> : null}
+      <AgentRoom onLoaded={setRoomLoaded} />
+      <h2 className="font-round text-[15px] font-bold text-ev-ink">Tasks</h2>
       <div role="group" aria-label="Show" className="flex gap-2">
         {FILTERS.map(({ status, label }) => (
           <button key={status} type="button" aria-pressed={filter === status} onClick={() => setFilter(status)} className={cn(appButton(filter === status ? 'secondary' : 'ghost'), filter === status && 'bg-ev-coat-soft text-ev-coat')}>
