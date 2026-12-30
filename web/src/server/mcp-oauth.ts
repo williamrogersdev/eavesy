@@ -512,12 +512,16 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     refreshHash: await refreshTokenHash(tokens.refreshToken),
     refreshExpiresAt: tokens.refreshExpiresAt,
   });
-  // Re-authorizing the same client replaces its earlier connection rather than piling up rows.
+  // Re-authorizing the same client replaces its earlier connection rather than piling up rows. A client
+  // that registered itself is one install. One known by its document has the same id on every computer
+  // and in every account of the app, so signing in on a second one must not sign the first one out: only
+  // its connections that have ended are replaced.
   const earlier = and(
     eq(schema.mcpTokens.userId, row.userId),
     eq(schema.mcpTokens.clientId, clientId),
     ne(schema.mcpTokens.id, id),
     isNull(schema.mcpTokens.revokedAt),
+    isClientDocumentUrl(clientId) ? lte(schema.mcpTokens.refreshExpiresAt, now) : undefined,
   );
   // The notes that connection saved stay its own: the same client, reconnected by the same user, can
   // still change them. Matched by connection id only, never by name, so no other client gains any.
