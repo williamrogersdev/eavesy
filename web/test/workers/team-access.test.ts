@@ -75,9 +75,9 @@ beforeEach(async () => {
   await testEnv.DB.prepare("UPDATE users SET display_name = 'Bo Brown' WHERE id = ?").bind(BO).run();
   await testEnv.DB.batch([
     testEnv.DB.prepare("INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES (?, 'Acme', ?, ?, ?)").bind(TEAM, ADA, JOINED - 10_000, JOINED - 10_000),
-    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(TEAM, ADA, JOINED - 10_000),
+    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at, shares_recordings) VALUES (?, ?, 'owner', ?, 1)").bind(TEAM, ADA, JOINED - 10_000),
     testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)").bind(TEAM, CY, JOINED - 5_000),
-    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)").bind(TEAM, BO, JOINED),
+    testEnv.DB.prepare("INSERT INTO team_members (team_id, user_id, role, created_at, shares_recordings) VALUES (?, ?, 'member', ?, 1)").bind(TEAM, BO, JOINED),
   ]);
   await addMeeting(BEFORE, BO, JOINED - 60_000);
   await addMeeting(AFTER, BO, JOINED + 60_000);
@@ -182,6 +182,16 @@ describe('team owners and admins reading teammates’ recordings', () => {
     expect((await getAudio('user_eve', audioKey(AFTER))).status).toBe(403);
     expect((await getMedia('user_eve', shotKey(AFTER))).status).toBe(403);
     expect((await listRecordings('user_eve')).body.items).toEqual([]);
+  });
+
+  it('shows them nothing until the member turns it on, and nothing once it is off again', async () => {
+    const share = (on: boolean) => call(BO, TeamRoute, 'PATCH', '/api/team', {}, { sharesRecordings: on });
+    expect((await share(false)).status).toBe(200);
+    expect((await getMeeting(ADA, AFTER)).status).toBe(404);
+    expect((await getAudio(ADA, audioKey(AFTER))).status).toBe(403);
+    expect((await listRecordings(ADA)).body.items).toEqual([]);
+    expect((await share(true)).status).toBe(200);
+    expect((await getMeeting(ADA, AFTER)).status).toBe(200);
   });
 
   it('ends an admin’s access when they are made a member', async () => {

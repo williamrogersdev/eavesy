@@ -330,3 +330,38 @@ test('a person sees who is at work and can write to them', async ({ page }) => {
   await message.getByRole('button', { name: 'Delete' }).click();
   await expect(message).toHaveCount(0);
 });
+
+test('people are added to one project with a level each, and taken out again', async ({ page, context }) => {
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const name = `Launch ${Date.now()}`;
+  expect((await context.request.post('/api/projects', { headers, data: { name } })).ok()).toBe(true);
+  // The teammate is made up here; who may change what is covered in test/workers/project-people.test.ts.
+  let role: string | null = null;
+  await page.route('**/api/projects/*/people', async (route) => {
+    if (route.request().method() === 'PUT') {
+      role = (route.request().postDataJSON() as { role: string | null }).role;
+      return route.fulfill({ json: { ok: true } });
+    }
+    const people = [
+      { userId: 'me', name: 'Local tester', email: 'me@example.com', role: role ? 'manage' : null, owner: true },
+      { userId: 'sam', name: 'Sam Lee', email: 'sam@example.com', role, owner: false },
+    ];
+    return route.fulfill({ json: { me: 'me', manages: true, people } });
+  });
+  await page.goto('/app/projects', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: `People in ${name}` }).click();
+  const panel = page.getByRole('region', { name: `People in ${name}` });
+  await expect(panel.getByText('Owner', { exact: true })).toBeVisible();
+  const level = panel.getByLabel('What Sam Lee can do');
+  await expect(level).toHaveValue('');
+  await level.selectOption({ label: 'Can work' });
+  await expect(level).toBeEnabled();
+  await expect(level).toHaveValue('work');
+  expect(role).toBe('work');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/people.png' });
+  await level.selectOption({ label: 'No access' });
+  await expect(level).toHaveValue('');
+  await panel.getByRole('button', { name: 'Done' }).click();
+  await expect(panel).toHaveCount(0);
+});

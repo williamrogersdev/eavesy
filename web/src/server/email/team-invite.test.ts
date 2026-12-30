@@ -18,7 +18,7 @@ describe('renderTeamInvite', () => {
     expect(text).toContain('Team: Acme & Co');
     expect(text).toContain('as a member');
     expect(text).toContain('December 1, 2026');
-    expect(text).toContain('owners and admins can see the recordings');
+    expect(text).toContain('shows the team none of your recordings');
   });
 
   it('escapes names in the HTML', () => {

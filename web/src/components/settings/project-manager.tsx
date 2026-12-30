@@ -8,6 +8,7 @@ import { createProject, deleteProject, listProjects, updateProject, type Project
 import { projectWords } from '@/lib/projects';
 import { cn } from '@/lib/utils';
 import { ProjectEditor, type ProjectSave } from './project-editor';
+import { ProjectPeople } from './project-people';
 
 let cache: ProjectSummary[] | null = null;
 
@@ -20,19 +21,12 @@ function plural(count: number, word: string) {
 export function ProjectManager() {
   const [items, setItemsState] = useState<ProjectSummary[] | null>(cache);
   const [editing, setEditing] = useState<string | null>(null);
+  const [peopleOf, setPeopleOf] = useState<string | null>(null);
   const [retry, setRetry] = useState<ProjectSummary | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const toast = useSaveToast();
-  // Sharing needs a team; without one the share button stays hidden.
-  const [inTeam, setInTeam] = useState(false);
-  useEffect(() => {
-    void fetch('/api/team')
-      .then(async (response) => (response.ok ? await response.json<{ team?: unknown }>() : null))
-      .then((body) => setInTeam(Boolean(body?.team)))
-      .catch(() => setInTeam(false));
-  }, []);
   const local = useRef({ added: new Set<string>(), edited: new Set<string>(), deleted: new Set<string>() });
   const saves = useRef(new Map<string, { attempt: number; confirmedAttempt: number; confirmed: ProjectSummary }>());
 
@@ -130,7 +124,7 @@ export function ProjectManager() {
     const shared = !project.shared;
     setItems((current) => current.map((item) => (item.id === project.id ? { ...item, shared } : item)));
     setError(null);
-    toast.show(shared ? 'Shared with your team' : 'No longer shared');
+    toast.show(shared ? 'Your team can use it' : 'Your team no longer uses it');
     void updateProject(project.id, { shared })
       .then((after) => {
         // Unsharing a teammate's project hands it back to them: it leaves this list.
@@ -210,12 +204,26 @@ export function ProjectManager() {
               <li key={project.id}>
                 <ProjectEditor project={project} onSave={(fields) => save(project, fields)} onCancel={close} />
               </li>
+            ) : peopleOf === project.id ? (
+              <li key={project.id}>
+                <ProjectPeople
+                  project={project}
+                  onTeamUse={() => share(project)}
+                  onDone={() => {
+                    setPeopleOf(null);
+                    void listProjects().then((fresh) => setItems(() => fresh)).catch(() => setError('Could not refresh your projects. Reload the page.'));
+                  }}
+                  onLeft={() => {
+                    setPeopleOf(null);
+                    setItems((current) => current.filter((item) => item.id !== project.id));
+                  }}
+                />
+              </li>
             ) : (
               <ProjectRow
                 key={project.id}
                 project={project}
-                canShare={inTeam}
-                onShare={() => share(project)}
+                onPeople={() => setPeopleOf(project.id)}
                 confirming={confirming === project.id}
                 onEdit={() => {
                   setError(null);
@@ -238,16 +246,14 @@ export function ProjectManager() {
 
 function ProjectRow({
   project,
-  canShare,
-  onShare,
+  onPeople,
   confirming,
   onEdit,
   onDelete,
   onCancelDelete,
 }: {
   project: ProjectSummary;
-  canShare: boolean;
-  onShare: () => void;
+  onPeople: () => void;
   confirming: boolean;
   onEdit: () => void;
   onDelete: () => void;
@@ -258,6 +264,11 @@ function ProjectRow({
   const readOnly = project.canEdit === false;
   const words = projectWords(project);
   const shown = words.slice(0, 8);
+  const people = (
+    <button type="button" onClick={onPeople} disabled={pending} aria-label={`People in ${project.name}`} title="Who can see and work in this project" className={cn(appButton('ghost', 'sm'), project.access && 'text-ev-leaf')}>
+      <Users className="h-3.5 w-3.5" />
+    </button>
+  );
   return (
     <li
       className={cn(
@@ -282,7 +293,12 @@ function ProjectRow({
           {project.shared ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ev-coat-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-coat">
               <Users className="h-3 w-3" />
-              {readOnly ? 'Your team’s' : 'Shared with team'}
+              {readOnly ? 'Your team’s' : 'Used by team'}
+            </span>
+          ) : null}
+          {project.access ? (
+            <span className="shrink-0 rounded-full bg-ev-leaf-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-leaf">
+              {project.access === 'view' ? 'With others · you can view' : 'With others'}
             </span>
           ) : null}
         </span>
@@ -308,20 +324,9 @@ function ProjectRow({
               Delete
             </button>
           </>
-        ) : readOnly ? null : (
+        ) : readOnly ? (project.access ? people : null) : (
           <>
-            {canShare || project.shared ? (
-              <button
-                type="button"
-                onClick={onShare}
-                disabled={pending}
-                aria-label={project.shared ? `Stop sharing ${project.name} with your team` : `Share ${project.name} with your team`}
-                title={project.shared ? 'Stop sharing with your team' : 'Share with your team: everyone can file recordings into it, and its words and context help their notes'}
-                className={cn(appButton('ghost', 'sm'), project.shared && 'text-ev-coat')}
-              >
-                <Users className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
+            {!readOnly || project.access ? people : null}
             <button type="button" onClick={onEdit} disabled={pending} aria-label={`Edit ${project.name}`} className={appButton('ghost', 'sm')}>
               <Pencil className="h-3.5 w-3.5" />
             </button>

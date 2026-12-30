@@ -68,7 +68,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
       <section className="grid gap-2">
         <h2 className={heading}>Agents</h2>
         {room.agents.length ? (
-          <ul aria-label="Agents" className={panel}>{room.agents.map((agent) => <Agent key={`${agent.connection}/${agent.agent}`} agent={agent} />)}</ul>
+          <ul aria-label="Agents" className={panel}>{room.agents.map((agent) => <Agent key={`${agent.teammate ?? ''}/${agent.connection}/${agent.agent}`} agent={agent} />)}</ul>
         ) : (
           <p className="text-sm text-ev-ink-2">No agent has checked in this week. Connected agents with write access do it when they start work, or ask one to “check in with Eavesy”.</p>
         )}
@@ -81,7 +81,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
               <li key={message.id} className="grid gap-1 px-4 py-3 text-sm">
                 <p className="break-words text-ev-ink-2">
                   <strong className="text-ev-ink">{message.from}</strong>
-                  {'from_user' in message ? ' (you)' : ''} to {message.to} · {when(message.at)}
+                  {'from_user' in message ? ' (you)' : 'teammate' in message && message.teammate !== message.from ? ` (${message.teammate})` : ''} to {message.to} · {when(message.at)}
                 </p>
                 <div className="break-words text-ev-ink"><NoteMarkdown text={message.text} /></div>
                 {message.task || message.refs ? (
@@ -95,7 +95,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
                   <span>{message.read_by.length ? `Read by ${message.read_by.join(', ')}` : 'Not read yet'}</span>
                   {'from_user' in message ? null : <button type="button" className={appButton('ghost', 'sm')} onClick={() => setAnswering(message)}>Reply</button>}
-                  <button type="button" className={appButton('ghost', 'sm')} onClick={() => void remove(message.id)}>Delete</button>
+                  {'teammate' in message ? null : <button type="button" className={appButton('ghost', 'sm')} onClick={() => void remove(message.id)}>Delete</button>}
                 </div>
               </li>
             ))}
@@ -114,7 +114,7 @@ function Agent({ agent }: { agent: RoomAgent }) {
   return (
     <li className="flex flex-col items-start gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <span className="min-w-0 max-w-full">
-        <span className="block truncate font-round text-[15px] font-bold text-ev-ink">{agent.agent}</span>
+        <span className="block truncate font-round text-[15px] font-bold text-ev-ink">{agent.agent}{agent.teammate ? ` · ${agent.teammate}` : ''}</span>
         <span className="block break-words text-[13px] text-ev-ink-2">{[agent.doing, place].filter(Boolean).join(' · ') || 'Did not say what it is doing'}</span>
       </span>
       <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold', agent.active ? 'bg-ev-leaf-soft text-ev-leaf' : 'bg-ev-well text-ev-ink-2')}>

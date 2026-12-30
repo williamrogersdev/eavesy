@@ -577,6 +577,19 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       },
     },
   },
+  '/api/projects/$id/people': {
+    GET: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT } }, status: 404 },
+    },
+    PUT: {
+      unauthenticated: SIGNED_IN,
+      crossUser: {
+        call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT }, body: json({ userId: TEAMMATE, role: 'manage' }), headers: { origin: 'https://eavesy.test' } },
+        unchanged: () => row('SELECT count(*) AS n FROM project_members WHERE folder_id = ?', PROJECT),
+      },
+    },
+  },
   '/api/projects/$id/suggestions': {
     GET: {
       unauthenticated: SIGNED_IN,
