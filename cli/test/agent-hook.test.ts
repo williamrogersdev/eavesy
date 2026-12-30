@@ -31,16 +31,17 @@ test('a prompt brings the messages that wait, and Eavesy is not told the prompt'
   const { context, sent } = await hook(prompt, { ...seen, messages: [letter] });
   expect(context?.hookEventName).toBe('UserPromptSubmit');
   expect(context?.additionalContext).toContain('[4] from "Codex · Laptop":\nLock first.');
-  expect(context?.additionalContext).toContain('"/home/me/.local/bin/eavesy" agents send --as "Claude Code · api" --computer "Mac-mini"');
+  expect(context?.additionalContext).toContain(`'/home/me/.local/bin/eavesy' agents send --as 'Claude Code · api' --computer 'Mac-mini'`);
   // Unread until printed, then read as far as it was.
   const me = { agent: 'Claude Code · api', computer: 'Mac-mini', workspace: 'acme/api' };
   expect(sent).toEqual([{ ...me, read_to: 0 }, { ...me, read_to: 4 }]);
 });
 
 test('goes by the name the person gave the computer', async () => {
-  const { sent } = await hook(prompt, seen, { args: ['--computer', 'Will’s "Mac" $(mini)'] });
-  // The same in the check-in as in the command it gives the agent.
-  expect(sent).toMatchObject([{ computer: 'Will’s Mac mini' }]);
+  const { sent, context } = await hook(prompt, { ...seen, messages: [letter] }, { args: ['--computer', `Will's $(Mac)`] });
+  // The same in the check-in as in the command it gives the agent, where the shell acts on none of it.
+  expect(sent[0]).toMatchObject({ computer: `Will's $(Mac)` });
+  expect(context?.additionalContext).toContain(`--computer 'Will'\\''s $(Mac)'`);
 });
 
 test('a prompt with nothing waiting adds nothing', async () => {
