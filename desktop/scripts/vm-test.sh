@@ -38,8 +38,9 @@ BUNDLE_ID=com.eavesy.desktop
 die() { echo "vm-test: $*" >&2; exit 1; }
 command -v tart >/dev/null || die "Tart isn't installed. See docs/TESTING-ENVIRONMENTS.md."
 
-exists() { tart list --quiet 2>/dev/null | grep -qx "$1"; }
-running() { tart list 2>/dev/null | awk -v n="$1" '$2==n {print $NF}' | grep -qx running; }
+# Not `grep -q`: it quits at the first match, and pipefail then counts the cut-off `tart list` as a failure.
+exists() { tart list --quiet 2>/dev/null | grep -x "$1" >/dev/null; }
+running() { tart list 2>/dev/null | awk -v n="$1" '$2==n {print $NF}' | grep -x running >/dev/null; }
 g() { tart exec "$RUN" "$@"; }
 gsh() { tart exec "$RUN" /bin/zsh -lc "$1"; }
 

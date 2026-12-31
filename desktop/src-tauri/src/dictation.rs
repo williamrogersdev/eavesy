@@ -211,6 +211,7 @@ pub(crate) fn reject_late(app: &AppHandle, id: &str) {
     let _ = crate::performance::take_stop(id);
     let _ = crate::agents::take_answer(id);
     crate::assistant::voice::take(id);
+    crate::assistant::voice::heard_out(id);
     crate::live_typing::cancel(id);
     crate::hud::advance_from(app, id, &[crate::hud::Phase::Transcribing], crate::hud::HudState {
         phase: crate::hud::Phase::Failed,

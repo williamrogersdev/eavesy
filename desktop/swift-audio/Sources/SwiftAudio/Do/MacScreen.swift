@@ -256,7 +256,7 @@ enum MacBlock {
 
     /// Eavesy asks, as it does everywhere else: with the card of what to click beside System Settings.
     static func askForAccess() {
-        FileHandle.standardOutput.write(Data("access\n".utf8))
+        try? FileHandle.standardOutput.write(contentsOf: Data("access\n".utf8))
     }
 
     static func error(_ name: String) -> DoError {

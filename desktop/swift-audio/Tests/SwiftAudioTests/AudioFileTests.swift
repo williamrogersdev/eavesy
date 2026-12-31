@@ -122,4 +122,49 @@ final class AudioFileTests: XCTestCase {
             XCTAssertEqual(a[0][100], b[0][100])
         }
     }
+
+    func testSoundOnNumberedChannelsIsKept() throws {
+        try checkSoundIsKept(XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2)))
+    }
+
+    /// Left and right, but described one by one: what the test VM's mic sends.
+    func testSoundOnDescribedChannelsIsKept() throws {
+        let size = MemoryLayout<AudioChannelLayout>.size + MemoryLayout<AudioChannelDescription>.stride
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        defer { raw.deallocate() }
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        let layout = raw.assumingMemoryBound(to: AudioChannelLayout.self)
+        layout.pointee.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions
+        layout.pointee.mNumberChannelDescriptions = 2
+        let first = try XCTUnwrap(MemoryLayout<AudioChannelLayout>.offset(of: \.mChannelDescriptions))
+        let described = (raw + first).assumingMemoryBound(to: AudioChannelDescription.self)
+        described[0].mChannelLabel = kAudioChannelLabel_Left
+        described[1].mChannelLabel = kAudioChannelLabel_Right
+        try checkSoundIsKept(AVAudioChannelLayout(layout: layout))
+    }
+
+    private func checkSoundIsKept(_ layout: AVAudioChannelLayout) throws {
+        for (sample, interleaved) in [(AVAudioCommonFormat.pcmFormatFloat32, false), (.pcmFormatFloat32, true), (.pcmFormatInt16, true)] {
+            for rate in [48_000.0, 44_100] {
+                let format = AVAudioFormat(commonFormat: sample, sampleRate: rate, interleaved: interleaved, channelLayout: layout)
+                let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+                pcm.frameLength = 480
+                // Sound on the first channel only: a mic in input 1.
+                for frame in 0..<480 {
+                    for channel in 0..<2 {
+                        let value: Float = channel == 0 ? 0.5 : 0
+                        pcm.floatChannelData?[channel][frame * pcm.stride] = value
+                        pcm.int16ChannelData?[channel][frame * pcm.stride] = Int16(value * 32_767)
+                    }
+                }
+                let buffer = try XCTUnwrap(AudioRecorder.toCMSampleBuffer(pcm, pts: .zero, format: format.formatDescription))
+                let mono = try XCTUnwrap(AudioRecorder.toFloatBuffer(buffer))
+                try withExtendedLifetime(mono) {
+                    let data = try XCTUnwrap(mono.floatChannelData)
+                    XCTAssertEqual(mono.format.channelCount, 1)
+                    XCTAssertEqual(data[0][Int(mono.frameLength) / 2], 0.25, accuracy: 0.02)
+                }
+            }
+        }
+    }
 }

@@ -4,9 +4,9 @@
 //! or two. Esc, the shortcut, or starting any dictation stops it talking.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
@@ -27,6 +27,8 @@ const LONGEST_SPEECH: Duration = Duration::from_secs(120);
 static STARTING: AtomicBool = AtomicBool::new(false);
 /// Recordings whose words go to Eavesy.
 static SESSIONS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// One past the last answer said out loud.
+static SAID: AtomicU64 = AtomicU64::new(0);
 /// Eavesy has Esc while it's talking.
 static HOLDS_ESC: AtomicBool = AtomicBool::new(false);
 
@@ -64,6 +66,142 @@ pub fn is_for(session_id: &str) -> bool {
 /// Whether this recording was for Eavesy. Taken once, with its words or without.
 pub fn take(session_id: &str) -> bool {
     sessions(|all| all.remove(session_id))
+}
+
+/// The message you're saying right now, as far as Eavesy has it.
+struct Talk {
+    session_id: String,
+    sent: String,
+    /// You stopped Eavesy while saying it. `sent` was all you'd said by then, so none of that starts it again.
+    stopped: bool,
+    /// Nothing more has been said since that stop.
+    quiet_since: bool,
+    /// When its recording was first seen to be over.
+    over: Option<Instant>,
+}
+
+static TALK: Mutex<Option<Talk>> = Mutex::new(None);
+/// Longest an answer is held for the last words of a recording that's over. Later ones are a message of their own.
+const WORDS_LOST: Duration = Duration::from_secs(5);
+
+fn talk() -> std::sync::MutexGuard<'static, Option<Talk>> {
+    TALK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What `now` adds to `before`, or nothing when it isn't the same words with more after them.
+fn added<'a>(before: &str, now: &'a str) -> Option<&'a str> {
+    let mut letters = before.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).peekable();
+    let mut rest = now.char_indices();
+    while letters.peek().is_some() {
+        let (_, c) = rest.next()?;
+        if c.is_alphanumeric() && !c.to_lowercase().all(|c| letters.next() == Some(c)) {
+            return None;
+        }
+    }
+    let rest = rest.as_str();
+    // "open note" isn't the start of "open notes".
+    if !before.is_empty() && rest.starts_with(char::is_alphanumeric) {
+        return None;
+    }
+    Some(rest.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end())
+}
+
+/// What Eavesy, which has `before`, still has to hear of `now`: the rest of it, or all of
+/// it when a word it already has turned out to be another. `cut` is what you'd said by the
+/// time you pressed Stop, which isn't repeated.
+fn news(before: &str, stopped: bool, cut: Option<&str>, now: &str) -> Option<String> {
+    let since = cut.filter(|_| stopped).and_then(|cut| added(cut, now));
+    match added(before, now) {
+        Some(more) => (!more.is_empty()).then(|| more.to_string()),
+        // Only the settled part of the same words, while you talk on.
+        None if added(now, before).is_some() => None,
+        None if since.is_some() => since.filter(|since| !since.is_empty()).map(|since| format!("To be exact, I said: {since}")),
+        // The words you stopped, heard a little differently.
+        None if stopped && now.split_whitespace().count() <= before.split_whitespace().count() => None,
+        None if stopped => Some(format!("I pressed Stop partway through this. Do only what I ask for after that, if anything: {now}")),
+        None => Some(format!("To be exact, I said: {now}")),
+    }
+}
+
+/// Eavesy was stopped, by the button or by saying so. The mic may still be open.
+pub fn stopped() {
+    if let Some(talk) = talk().as_mut() {
+        talk.stopped = true;
+        talk.quiet_since = true;
+        if let Some(heard) = super::listening::stopped(&talk.session_id) {
+            talk.sent = heard;
+        }
+    }
+}
+
+/// What you've said so far, while you're still saying it: Eavesy starts on it. Later parts
+/// go to the answer it's already working on.
+pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
+    // These words open an editor of their own once you're done.
+    if prompt_request(so_far) {
+        return;
+    }
+    let cut = super::listening::before_stop(session_id);
+    let more = {
+        let mut talk = talk();
+        if let Some(talk) = talk.as_mut().filter(|talk| talk.session_id == session_id && talk.quiet_since) {
+            // The recognizer may still be settling what you said before the stop.
+            if let Some(before) = &cut {
+                talk.sent = before.clone();
+            }
+        }
+        let (before, stopped) = talk.as_ref().filter(|talk| talk.session_id == session_id).map_or(("", false), |talk| (talk.sent.as_str(), talk.stopped));
+        let Some(more) = news(before, stopped, cut.as_deref(), so_far) else { return };
+        *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, quiet_since: false, over: None });
+        more
+    };
+    if super::thread::add(app, &more) {
+        return;
+    }
+    // Claimed here, so whoever waits for this answer can't look before it has begun.
+    match super::thread::claim_send(app, more.clone()) {
+        Ok((text, guard)) => {
+            let app = app.clone();
+            std::thread::spawn(move || super::thread::run_claimed(&app, text, true, guard));
+        }
+        // Something else got in first: this goes with it.
+        Err(error) => {
+            if !super::thread::add(app, &more) {
+                tracing::warn!(%error, "assistant: couldn't start on what you were saying");
+            }
+        }
+    }
+}
+
+/// The recording Eavesy has started on, while you may still be talking in it.
+pub fn hearing() -> Option<String> {
+    talk().as_ref().map(|talk| talk.session_id.clone())
+}
+
+/// Whether more of what you're saying may be on its way.
+pub fn still_talking(app: &AppHandle) -> bool {
+    let mut talk = talk();
+    let Some(now) = talk.as_mut() else { return false };
+    if crate::dictate::is_dictating(app, &now.session_id) {
+        return true;
+    }
+    if now.over.get_or_insert_with(Instant::now).elapsed() < WORDS_LOST {
+        return true;
+    }
+    *talk = None;
+    false
+}
+
+/// No more words are coming from this recording. What Eavesy already has stands.
+pub fn heard_out(session_id: &str) {
+    talk().take_if(|talk| talk.session_id == session_id);
+}
+
+/// You threw this recording away: Eavesy stops working on what it heard of it.
+pub fn thrown_away(app: &AppHandle, session_id: &str) {
+    if talk().take_if(|talk| talk.session_id == session_id).is_some() {
+        super::thread::stop_answering(app);
+    }
 }
 
 /// Puts the pill on a failure that names what happened to your words.
@@ -114,11 +252,12 @@ fn prompt_request(text: &str) -> bool {
 }
 
 pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
-    if text.trim().is_empty() {
+    let early = talk().as_ref().filter(|talk| talk.session_id == session_id).map(|talk| (talk.sent.clone(), talk.stopped));
+    if text.trim().is_empty() && early.is_none() {
         fail(app, session_id, "Didn't hear anything, so nothing was sent to Eavesy.".into());
         return;
     }
-    if prompt_request(text) {
+    if early.is_none() && prompt_request(text) {
         hud::advance_from(app, session_id, &[Phase::Recording, Phase::Transcribing],
             HudState { session_id: Some(session_id.to_string()), ..HudState::idle() });
         crate::spotlight::open_with(app, crate::spotlight::Opened {
@@ -138,7 +277,17 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
     };
     hud::advance_from(app, session_id, &[Phase::Recording, Phase::Transcribing], thinking);
     let existing_cards = super::conversation_cards(app);
-    if let Err(error) = super::thread::send(app, text.to_string(), true) {
+    let rest = match &early {
+        None => text.to_string(),
+        Some(_) if text.trim().is_empty() => String::new(),
+        // The words settled differently from what it started on.
+        Some((sent, stopped)) => news(sent, *stopped, super::listening::before_stop(session_id).as_deref(), text).unwrap_or_default(),
+    };
+    // Added before the talk is closed, so an answer being held for you doesn't go out without it.
+    let sent = rest.is_empty() || super::thread::add(app, &rest);
+    heard_out(session_id);
+    let sent = if sent { super::thread::wait_until_free(app); Ok(()) } else { super::thread::send(app, rest, true) };
+    if let Err(error) = sent {
         // Not an answer: your words weren't sent, and the pill says so in its own voice.
         fail(app, session_id, format!("{error} What you said wasn't sent."));
         return;
@@ -175,7 +324,8 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
     if !in_search && super::conversation_cards(app).iter().any(|id| !existing_cards.contains(id)) {
         crate::hotkeys::show_launcher_and_emit(app, Some(super::EVENT_SHOW));
     }
-    let said = say(app, Some(turn), &reply).is_ok();
+    // Two messages can end in one answer. It's said once.
+    let said = SAID.swap(turn + 1, Ordering::SeqCst) != turn + 1 && say(app, Some(turn), &reply).is_ok();
     if on_pill && !in_search {
         let app = app.clone();
         let session_id = session_id.to_string();
@@ -371,6 +521,44 @@ fn has_code_or_path(sentence: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_what_you_said_since_it_started() {
+        assert_eq!(added("", "Open Linear."), Some("Open Linear."));
+        assert_eq!(added("open linear", "Open Linear."), Some(""));
+        assert_eq!(added("Open Linear.", "Open Linear, and find the log in bug."), Some("and find the log in bug."));
+        assert_eq!(added("find the login", "Find the log in."), Some(""));
+        // The words changed, or only looked finished.
+        assert_eq!(added("ask Dana", "ask Dina about it"), None);
+        assert_eq!(added("open note", "open notes"), None);
+        assert_eq!(added("open Linear now", "open Linear"), None);
+        assert_eq!(added("écris à Zoé", "Écris à Zoé demain"), Some("demain"));
+    }
+
+    #[test]
+    fn a_word_heard_wrong_is_put_right_once() {
+        let right = "Ask Dina about the deck.";
+        assert_eq!(news("Ask Dana", false, None, right).as_deref(), Some("To be exact, I said: Ask Dina about the deck."));
+        // That's what it has now, so it isn't told again.
+        assert_eq!(news(right, false, None, right), None);
+        assert_eq!(news(right, false, None, "Ask Dina about the deck. And Sam").as_deref(), Some("And Sam"));
+        // You talk on, and only the first sentence is settled so far.
+        assert_eq!(news("Open Linear. File a bug", false, None, "Open Linear."), None);
+    }
+
+    #[test]
+    fn what_you_stopped_does_not_start_again() {
+        assert_eq!(news("open linear and file a bug", true, None, "Open Linear and file a bug."), None);
+        assert_eq!(news("open linear and vial a bug", true, None, "Open Linear and file a bug."), None);
+        assert_eq!(news("open linear", true, None, "Open Linear. No, open Notes.").as_deref(), Some("No, open Notes."));
+        assert!(news("open linnea", true, None, "Open Linear. No, open Notes.").unwrap().starts_with("I pressed Stop"));
+        // Put right after the stop: only what came after it goes again, however short.
+        let cut = Some("Open Notes");
+        let first = "Open Notes The calculator, please";
+        assert_eq!(news(first, true, cut, "Open Notes Open the calculator, please").as_deref(), Some("To be exact, I said: Open the calculator, please"));
+        assert_eq!(news(first, true, cut, "Open Notes. Calculator").as_deref(), Some("To be exact, I said: Calculator"));
+        assert_eq!(news("Open Notes the", true, cut, "Open Notes."), None);
+    }
 
     #[test]
     fn the_bar_can_start_a_talk_but_holds_no_conversation() {
