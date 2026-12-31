@@ -361,8 +361,8 @@ export interface NewMessage {
   admit?: () => Promise<void>;
 }
 
-/** Sends a message. From an agent when `from` is its presence, else from the person. */
-export async function sendMessage(db: Db, userId: string, from: Presence | { person: string }, input: NewMessage, now = Date.now()) {
+/** Sends a message. From an agent when `from` is its presence, else from the person, in the project they write it in. */
+export async function sendMessage(db: Db, userId: string, from: Presence | { person: string; folderId?: string | null }, input: NewMessage, now = Date.now()) {
   const words = text(input.text, 'text', MESSAGE_MAX);
   if (!words) throw new AgentTaskError('text is required');
   const agent = 'person' in from ? null : from;
@@ -398,7 +398,7 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
   let recipient: string | null = line(input.to, 'to', AGENT_MAX) || null;
   let recipientUserId: string | null = null;
   // Where it is said: the sender's own project, or the one a teammate is spoken to in.
-  let folderId = agent?.folderId ?? null;
+  let folderId = from.folderId ?? null;
   if (input.replyTo !== undefined) {
     const [asked] = await db.select().from(m).where(and(readable(m, userId), eq(m.id, input.replyTo))).limit(1);
     if (!asked) throw new AgentTaskError(`There is no message ${input.replyTo}. Messages are kept for 7 days.`, 404);
@@ -406,7 +406,8 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
       recipient = asked.sender;
       recipientUserId = asked.userId;
     }
-    if (asked.shared) folderId = asked.folderId;
+    // A person answers from a page that shows every project, so the answer goes where the question was.
+    if (asked.shared || !agent) folderId = asked.folderId;
   }
   if (recipient && /^(everyone|everybody|all|all agents|anyone)$/i.test(recipient)) recipient = EVERYONE;
   // The sender's own agent of that name before a teammate's.
@@ -498,14 +499,20 @@ export async function notice(db: Db, userId: string, connectionId: string, start
   return lines.length ? `Eavesy: ${lines.join(' ')}` : null;
 }
 
-/** The person's view: every agent heard from in a week, and every message. */
-export async function room(db: Db, userId: string, now = Date.now()) {
+/** The person's view: every agent heard from in a week, and every message. `folderId` narrows it to a project, or with null to what has none. */
+export async function room(db: Db, userId: string, { folderId }: { folderId?: string | null } = {}, now = Date.now()) {
   const everyone = await presences(db, userId, now);
+  const here = folderId === undefined ? everyone : everyone.filter((agent) => agent.folderId === folderId);
   const [projects, mail] = await Promise.all([
-    folderNames(db, everyone),
-    db.select().from(m).where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(50),
+    folderNames(db, here),
+    db
+      .select()
+      .from(m)
+      .where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS), folderId === undefined ? undefined : folderId === null ? isNull(m.folderId) : eq(m.folderId, folderId)))
+      .orderBy(desc(m.id))
+      .limit(50),
   ]);
-  return { agents: everyone.map((agent) => shownAgent(agent, projects, now)), messages: await shownMail(db, userId, mail, everyone) };
+  return { agents: here.map((agent) => shownAgent(agent, projects, now)), messages: await shownMail(db, userId, mail, everyone) };
 }
 export type Room = Awaited<ReturnType<typeof room>>;
 

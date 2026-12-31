@@ -3,7 +3,7 @@
 How a user's agents work with each other, and how one picks its own work up
 after its context is gone. Tools: `workers/mcp/src/shared-tasks.ts`. Rules and
 storage: `web/src/server/agent-tasks.ts`. The person's side: **Agent work**
-(`/app/agents`).
+(`/app/agents`) for every project, and each project's own page (`/app/projects/<id>`).
 
 ## One structure
 
