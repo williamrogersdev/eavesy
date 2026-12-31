@@ -799,7 +799,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             }
             if let guided {
                 return try await wrapUp(guided == .skip
-                    ? "The person skipped this step: \(guide.note) Don't show it again unless they ask."
+                    ? "The person skipped this step: “\(guide.note)”. Don't show it again unless they ask."
                     : "The person says it's done. Check the view.")
             }
             switch guide.until {
@@ -1340,7 +1340,7 @@ private struct ChoiceRow: ButtonStyle {
 
 struct StopButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 8)
+        configuration.label.font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 16).padding(.vertical, 8)
             .background(Bar.row, in: Capsule()).contentShape(Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
