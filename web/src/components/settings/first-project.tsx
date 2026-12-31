@@ -29,6 +29,7 @@ export function FirstProject({ onMade, onFound }: { onMade: (project: ProjectSum
     };
     window.addEventListener('focus', look);
     document.addEventListener('visibilitychange', look);
+    look();
     return () => {
       current = false;
       window.removeEventListener('focus', look);
