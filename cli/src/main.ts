@@ -1,11 +1,17 @@
 import { serveStdio, summarize } from './mcp';
 import { getCapture, isKind, KINDS, RECORDING_TYPES, recent, resolveRoot, search, type Capture, type Kind } from './store';
 import { runAgents } from './agents';
+import { runConnect, runStatus } from './computer';
 import { NoteError, type NoteIo, runNote } from './notes';
 import { runVault } from './vault';
 import { VERSION } from './version';
 
 export const USAGE = `eavesy ${VERSION}: your local Eavesy captures, for you and your agents
+
+Connect this computer's agents to your Eavesy account, all at once:
+  eavesy connect [--name <name>]  Find them, and approve once in the browser
+  eavesy connect --remove         Undo it
+  eavesy status                   Whether this computer is connected, and your others
 
 Usage:
   eavesy mcp                      Run a read-only stdio MCP server (search, get, recent)
@@ -13,7 +19,7 @@ Usage:
   eavesy get <id>                 Print one capture (id, id prefix or folder name)
   eavesy recent [--kind <kind>]   List recent captures, newest first
 
-Notes in your Eavesy library (these use the Eavesy API and need EAVESY_API_KEY):
+Notes in your Eavesy library (these need \`eavesy connect\`, or an API key in EAVESY_API_KEY):
   eavesy note save [text…]        Save a note; with no text, reads what is piped in
   eavesy note add <id> [text…]    Add to the end of a note an agent saved
   eavesy note show <id>           Print a note, its project and who saved it
@@ -82,8 +88,8 @@ interface Parsed {
   flags: Record<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context', 'as', 'computer', 'doing', 'wait', 'to', 'reply-to', 'query', 'agent', 'before', 'about']);
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'no-context', 'running']);
+const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context', 'as', 'computer', 'doing', 'wait', 'to', 'reply-to', 'name', 'query', 'agent', 'before', 'about']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'remove', 'no-context', 'running']);
 
 export function parseArgs(argv: string[]): Parsed {
   const positionals: string[] = [];
@@ -163,6 +169,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (flags.help || !command || command === 'help') {
     io.out(USAGE);
     return command || flags.help ? 0 : 2;
+  }
+
+  if (command === 'connect' || command === 'status') {
+    try {
+      return await (command === 'connect' ? runConnect : runStatus)(flags, io);
+    } catch (error) {
+      io.err(`eavesy: ${error instanceof Error ? error.message : String(error)}\n`);
+      return error instanceof NoteError ? error.code : 1;
+    }
   }
 
   // Notes and messages go over the API, so they need no Recordings folder.

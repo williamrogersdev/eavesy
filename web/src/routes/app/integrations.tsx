@@ -2,6 +2,7 @@ import { AgentMemory } from '@/components/integrations/agent-memory';
 import { createFileRoute } from '@tanstack/react-router';
 import { Apple, Bot, Check, Copy, Sparkles, Terminal, Webhook } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ConnectCommand } from '@/components/computers';
 import { ApiKeysCard } from '@/components/integrations/api-keys';
 import { GoogleCalendarCards, googleOutcome } from '@/components/integrations/google-calendar';
 import { IntegrationCard, IntegrationGroup } from '@/components/integrations/integration-card';
@@ -10,7 +11,7 @@ import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
 import { isDesktop } from '@/lib/desktop/bridge';
 import { isRecord } from '@/lib/json';
-import { CLAUDE_CODE_ADD, MCP_URL } from '@/lib/mcp-tokens';
+import { MCP_URL } from '@/lib/mcp-tokens';
 
 export const Route = createFileRoute('/app/integrations')({ component: IntegrationsPage });
 
@@ -164,17 +165,14 @@ function IntegrationsPage() {
       </IntegrationGroup>
 
       <IntegrationGroup title="AI assistants">
+        <IntegrationCard icon={<Terminal />} name="Agents on a computer" blurb="Claude Code, Codex, Gemini CLI and Cursor, all in one step" action={<Link href="/app/agents" className={appButton('secondary', 'sm')}>See your computers</Link>}>
+          <ConnectCommand />
+        </IntegrationCard>
         <IntegrationCard
           icon={<Bot />}
           name="Claude and ChatGPT"
-          blurb={`Add ${MCP_URL} as a connector and sign in`}
+          blurb={`On the web, add ${MCP_URL} as a connector and sign in`}
           action={<CopyButton text={MCP_URL} label="Copy URL" />}
-        />
-        <IntegrationCard
-          icon={<Terminal />}
-          name="Claude Code"
-          blurb="Run one command in your terminal, then sign in"
-          action={<CopyButton text={CLAUDE_CODE_ADD} label="Copy command" />}
         />
         <AgentMemory instructions={<details className="w-full">
           <summary className="cursor-pointer">If your assistant needs custom instructions</summary>

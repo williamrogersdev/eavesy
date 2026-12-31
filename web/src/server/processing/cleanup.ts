@@ -123,6 +123,7 @@ export const ACCOUNT_TABLES = [
   'webhook_endpoints',
   'browser_jobs',
   'mcp_tokens',
+  'computer_links',
   'oauth_codes',
   'device_tokens',
   'devices',

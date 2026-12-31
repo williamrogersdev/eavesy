@@ -34,9 +34,9 @@ const QUICK_LINKS = [
     icon: Download,
   },
   {
-    href: '/docs/connect-mcp',
-    title: 'Connect an agent',
-    desc: 'Add Eavesy to your agent by URL over MCP.',
+    href: '/docs/connect-computer',
+    title: 'Connect your agents',
+    desc: 'One command connects every agent on a Mac or Linux computer.',
     icon: Bot,
   },
 ];

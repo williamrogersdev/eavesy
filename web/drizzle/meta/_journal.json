@@ -575,6 +575,13 @@
       "when": 1798672040693,
       "tag": "0081_shared_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1798673364644,
+      "tag": "0082_computers",
+      "breakpoints": true
     }
   ]
 }
