@@ -517,6 +517,24 @@ final class SFSpeechSpanTests: XCTestCase {
         XCTAssertEqual(more.line.startMs, 100)
     }
 
+    func testASecondTryAtAWordIsTheSamePhraseAndAnotherWordIsNot() {
+        let same = [
+            ("open the note", "Open the notes"),
+            ("Pen Notes", "Open Notes"),
+            ("open Notes", "Open Notes and look for milk"),
+            ("Open the project notes and look for milk", "So open the project notes and look for milk"),
+        ]
+        for (before, after) in same { XCTAssertTrue(SFSpeechEngine.Span.goesOn(before, after), after) }
+        let next = [
+            ("Open the notes", "Open the calendar"),
+            ("Open the notes", "Open the"),
+            ("Open Notes", "Open Mail"),
+            ("Close the tab", "Close the app"),
+            ("Open Notes and look", "What"),
+        ]
+        for (before, after) in next { XCTAssertFalse(SFSpeechEngine.Span.goesOn(before, after), after) }
+    }
+
     func testAMicTooQuietToMeasureStillHasAStart() {
         var span = SFSpeechEngine.Span()
         XCTAssertEqual(span.line("Open", openedMs: 500, heardMs: 900, timedMs: nil).line.startMs, 500)

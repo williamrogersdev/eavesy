@@ -176,13 +176,29 @@ final class SFSpeechEngine: SpeechEngine {
             return (ended, line)
         }
 
-        /// Whether `after` is `before` with more to it, not the text starting over. One word
-        /// in four may have turned out to be another. In a short phrase none may: one word is
-        /// all that tells "open the notes" from "open the calendar".
-        private static func goesOn(_ before: String, _ after: String) -> Bool {
-            let words = [before, after].map { $0.lowercased().split { !$0.isLetter && !$0.isNumber } }
-            let changed = zip(words[0], words[1]).filter { $0 != $1 }.count
-            return words[1].count >= words[0].count && changed <= words[0].count / 4
+        /// Whether `after` is `before` with more to it, not the text starting over. Told by
+        /// spelling, since a word that's heard again better looks much like the first try
+        /// ("note", "notes") and another word doesn't ("notes", "calendar"). One letter in
+        /// six may be added, dropped or changed, wherever it is.
+        static func goesOn(_ before: String, _ after: String) -> Bool {
+            let (old, new) = (letters(before), letters(after))
+            // Row by row, the fewest changes from the start of `old` to each start of `new`.
+            var changes = Array(0...new.count)
+            for (row, letter) in old.enumerated() {
+                var diagonal = changes[0]
+                changes[0] = row + 1
+                for column in new.indices {
+                    let above = changes[column + 1]
+                    changes[column + 1] = min(
+                        diagonal + (new[column] == letter ? 0 : 1), above + 1, changes[column] + 1)
+                    diagonal = above
+                }
+            }
+            return (changes.min() ?? 0) <= old.count / 6
+        }
+
+        private static func letters(_ text: String) -> [Character] {
+            Array(text.lowercased().filter { $0.isLetter || $0.isNumber })
         }
     }
 
