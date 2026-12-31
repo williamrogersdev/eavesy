@@ -9,7 +9,8 @@
 //
 //   setup                                       make the accounts, their team and shared project (safe to repeat)
 //   approve-mac <code> [account]                approve the Mac app's sign-in (/connect/mac?code=…)
-//   approve-computer <code> [account] [access]  allow a `connect.sh` request (/connect/computer?code=…)
+//   approve-computer <code> [account] [access]  allow a `connect.sh` request (/connect/computer?code=…);
+//                                               name=<computer's name> works in place of the code
 //   list                                        what is signed in to each account
 //   sign-out <account>                          end every sign-in, key and uncollected approval of one account
 import { pathToFileURL } from 'node:url';
@@ -119,12 +120,17 @@ export async function testAccounts(cloudflare, accountId, argv) {
     const access = rest[2] ?? 'notes';
     const grants = { notes: ['["read","write"]', 'remember'], write: ['["read","write"]', 'recall'], read: ['["read"]', 'recall'] };
     if (!Object.hasOwn(grants, access)) throw new Error('Access is notes, write or read.');
-    const codeHash = await hash(plainCode(rest[0]));
+    // By name for a computer whose link nobody can see, as in connect-test.yml. The name must be its own.
+    const name = /^name=(.+)$/.exec(rest[0] ?? '')?.[1];
+    const which = name ?? (await hash(plainCode(rest[0])));
     const user = await existing(rest[1] ?? 'solo');
+    if (name && (await sql(`SELECT 1 FROM computer_links WHERE name = ? AND status = 'waiting' AND expires_at > ?`, name, now)).length > 1) {
+      throw new Error('More than one computer waits under that name.');
+    }
     const [link] = await sql(
       `UPDATE computer_links SET user_id = ?, status = 'allowed', scopes_json = ?, agent_mode = ?
-       WHERE code_hash = ? AND status = 'waiting' AND expires_at > ? RETURNING name`,
-      user, ...grants[access], codeHash, now,
+       WHERE ${name ? 'name' : 'code_hash'} = ? AND status = 'waiting' AND expires_at > ? RETURNING name`,
+      user, ...grants[access], which, now,
     );
     if (!link) throw new Error('That code ran out or was answered. Run the connect command again for a new one.');
     return { approved: link.name, account: user, access };
