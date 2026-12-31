@@ -11,7 +11,7 @@
 //   approve-mac <code> [account]                approve the Mac app's sign-in (/connect/mac?code=…)
 //   approve-computer <code> [account] [access]  allow a `connect.sh` request (/connect/computer?code=…)
 //   list                                        what is signed in to each account
-//   sign-out <account>                          end every sign-in and key of one account
+//   sign-out <account>                          end every sign-in, key and uncollected approval of one account
 import { pathToFileURL } from 'node:url';
 
 /**
@@ -90,11 +90,15 @@ export async function testAccounts(cloudflare, accountId, argv) {
     );
     if (!pairing) throw new Error('That code ran out or was used. Click Sign in in the app again for a new one.');
     try {
-      await sql(
+      const accounts = Object.keys(ACCOUNTS).map(userId);
+      // Checked again as it writes: a real account may have taken this Mac since.
+      const written = await sql(
         `INSERT INTO devices (id, user_id, name, platform, root_folder_path, last_seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, name = excluded.name, platform = excluded.platform, root_folder_path = excluded.root_folder_path, last_seen_at = excluded.last_seen_at`,
-        pairing.device_id, user, pairing.name, pairing.platform ?? 'macos', pairing.root_folder_path, now, now,
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, name = excluded.name, platform = excluded.platform, root_folder_path = excluded.root_folder_path, last_seen_at = excluded.last_seen_at
+         WHERE devices.user_id IN (${accounts.map(() => '?').join(', ')}) RETURNING id`,
+        pairing.device_id, user, pairing.name, pairing.platform ?? 'macos', pairing.root_folder_path, now, now, ...accounts,
       );
+      if (!written.length) throw new Error('That Mac belongs to a real account, so it was left alone.');
       await sql('UPDATE device_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', now, pairing.device_id);
       const token = `eavesy_device_${random()}`;
       await sql('INSERT INTO device_tokens (id, user_id, device_id, token_hash, name, created_at) VALUES (?, ?, ?, ?, ?, ?)', `dtok_test_${random().slice(0, 26)}`, user, pairing.device_id, await hash(token), pairing.name, now);
@@ -102,7 +106,7 @@ export async function testAccounts(cloudflare, accountId, argv) {
       await sql('UPDATE device_pairing_codes SET raw_token = ? WHERE code_hash = ?', token, codeHash);
     } catch (error) {
       // The same code can be tried again.
-      await sql('UPDATE device_pairing_codes SET claimed_by_user_id = NULL WHERE code_hash = ? AND raw_token IS NULL', codeHash);
+      await sql('UPDATE device_pairing_codes SET claimed_by_user_id = NULL WHERE code_hash = ? AND raw_token IS NULL', codeHash).catch(() => {});
       throw error;
     }
     return { approved: pairing.name, account: user };
@@ -126,8 +130,8 @@ export async function testAccounts(cloudflare, accountId, argv) {
 
   if (command === 'list') {
     return {
-      macs: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM device_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL`),
-      agents: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM mcp_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`, now),
+      macs: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM device_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL ORDER BY t.user_id, t.name`),
+      agents: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM mcp_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?) ORDER BY t.user_id, t.name`, now),
     };
   }
 

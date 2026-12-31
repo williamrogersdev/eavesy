@@ -1,7 +1,7 @@
 /** scripts/test-accounts.mjs writes to the live tables itself, so it is held here to what the real sign-ins expect. */
 import { applyD1Migrations } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/db/schema';
 import { COMPUTER_ACCESS } from '../../src/lib/computers';
 import { answerLink, startLink } from '../../src/server/computers';
@@ -39,6 +39,10 @@ beforeAll(async () => {
   await run('setup');
 });
 
+afterEach(() => {
+  failOn = null;
+});
+
 describe('test accounts', () => {
   it('signs a waiting Mac in to a test account, and out again', async () => {
     const deviceId = crypto.randomUUID();
@@ -67,6 +71,7 @@ describe('test accounts', () => {
     const { code } = await startMac(deviceId);
     await expect(run('approve-mac', code)).rejects.toThrow('belongs to a real account');
     expect(await testEnv.DB.prepare('SELECT user_id FROM devices WHERE id = ?').bind(deviceId).first('user_id')).toBe('user_real');
+    expect((await macStatus(code, deviceId)).status).toBe('failed');
     await expect(run('approve-mac', code, 'user_real')).rejects.toThrow('Unknown test account');
   });
 
