@@ -46,7 +46,6 @@ jobs:
         run: bun scripts/connect-test/run.ts
         env:
           CONNECT_TEST_LOGS: ${{ runner.temp }}/connect-test
-          VITE_CLERK_PUBLISHABLE_KEY: pk_test_cGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA
       - name: What it saw
         if: failure()
         run: tail -n 60 "$RUNNER_TEMP"/connect-test/*.{log,err} || true
