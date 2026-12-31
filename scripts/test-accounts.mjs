@@ -106,7 +106,9 @@ export async function testAccounts(cloudflare, accountId, argv) {
       await sql('UPDATE device_pairing_codes SET raw_token = ? WHERE code_hash = ?', token, codeHash);
     } catch (error) {
       // The same code can be tried again.
-      await sql('UPDATE device_pairing_codes SET claimed_by_user_id = NULL WHERE code_hash = ? AND raw_token IS NULL', codeHash).catch(() => {});
+      await sql('UPDATE device_pairing_codes SET claimed_by_user_id = NULL WHERE code_hash = ? AND raw_token IS NULL', codeHash).catch((release) => {
+        throw new Error(`${error.message} The code could not be freed either (${release.message}), so click Sign in in the app again for a new one.`, { cause: error });
+      });
       throw error;
     }
     return { approved: pairing.name, account: user };

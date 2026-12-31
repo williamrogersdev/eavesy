@@ -14,12 +14,12 @@ import { handler, insertUser, testEnv } from './support';
 
 const SITE = 'https://eavesy.com';
 /** The Cloudflare API, as far as the script uses it. */
-let failOn: string | null = null;
+let failOn: RegExp | null = null;
 const cloudflare = {
   async request({ method, body }: { method: string; path: string; body?: unknown }) {
     if (method === 'GET') return { result: [{ name: 'eavesy', uuid: 'db' }] };
     const { sql, params } = body as { sql: string; params: unknown[] };
-    if (failOn && sql.startsWith(failOn)) throw new Error('D1 went away');
+    if (failOn && failOn.test(sql)) throw new Error('D1 went away');
     return { result: [{ results: (await testEnv.DB.prepare(sql).bind(...params).all()).results }] };
   },
 };
@@ -92,11 +92,17 @@ describe('test accounts', () => {
   it('lets the same code be tried again when an approval breaks off', async () => {
     const deviceId = crypto.randomUUID();
     const { code } = await startMac(deviceId);
-    failOn = 'INSERT INTO device_tokens';
-    await expect(run('approve-mac', code)).rejects.toThrow('D1 went away');
+    failOn = /^INSERT INTO device_tokens/;
+    await expect(run('approve-mac', code)).rejects.toThrow(/^D1 went away$/);
     failOn = null;
     await run('approve-mac', code);
     expect((await macStatus(code, deviceId)).status).toBe('paired');
+  });
+
+  it('says so when the code could not be freed', async () => {
+    const { code } = await startMac(crypto.randomUUID());
+    failOn = /^INSERT INTO device_tokens|claimed_by_user_id = NULL/;
+    await expect(run('approve-mac', code)).rejects.toThrow('could not be freed');
   });
 
   it('takes back what was approved but not collected when it signs out', async () => {
