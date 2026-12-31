@@ -661,10 +661,9 @@ function ConnectedApps({
 /** Every agent on this Mac at once: Terminal runs the connect script, and one Allow in the browser does the rest. */
 function ThisMac({ tokens, onConnected }: { tokens: McpToken[] | null; onConnected: () => void }) {
   const [waiting, setWaiting] = useState<number | null>(null);
-  /** The sign-ins from before Terminal opened, so new ones stand out. */
+  /** The sign-ins from before Terminal opened, so new ones stand out. Without that list, their time tells. */
   const [before, setBefore] = useState<Set<string> | null>(null);
-  const added = before ? (tokens ?? []).filter((token) => !before.has(token.id)) : [];
-  const connected = added.length > 0;
+  const connected = (tokens ?? []).some((token) => (before ? !before.has(token.id) : waiting !== null && token.createdAt > waiting));
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     // The keys are all made at once, so the first one ends the wait.

@@ -400,7 +400,7 @@ pub fn sign_in_claude_code(window: WebviewWindow) -> Result<(), String> {
 /// The one step from eavesy.com/docs/connect-computer: it finds Claude Code, Codex, Gemini CLI and
 /// Cursor, you press Allow once in the browser, and each gets its own key. In a Terminal window, since
 /// Claude Code takes a new connection only from you, never from an agent's own session.
-/// The script comes with the app, so what runs is what was released.
+/// The script comes with the app. It still downloads the `eavesy` command from eavesy.com.
 const CONNECT_SCRIPT: &str = concat!(
     "#!/bin/sh\nclear\n(\n",
     include_str!("../../../../web/public/connect.sh"),
