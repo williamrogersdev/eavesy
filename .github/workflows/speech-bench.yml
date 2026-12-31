@@ -1,0 +1,62 @@
+name: Speech model bench
+
+# Scores speech-to-text models on public recordings with human transcripts (web/bench/engines).
+# Costs about $1 of Workers AI for the default engines, so it only runs when asked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      engines:
+        description: Engines to compare (web/bench/engines/README.md)
+        default: whisper,nova
+      minutes:
+        description: Minutes of each recording, up to 30 (cost grows with it)
+        default: '10'
+      sets:
+        description: Recordings to use, fleurs (read sentences) and ami (meetings)
+        default: fleurs,ami
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-bench
+
+jobs:
+  bench:
+    # The token deploys production, so only reviewed code may use it.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          cd web && bun install --frozen-lockfile
+      - name: Fetch public recordings
+        working-directory: web
+        env:
+          MINUTES: ${{ inputs.minutes }}
+          SETS: ${{ inputs.sets }}
+        run: bun bench/engines/public.ts "$RUNNER_TEMP/cases" --minutes "$MINUTES" --sets "$SETS"
+      - name: Compare
+        working-directory: web
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ENGINES: ${{ inputs.engines }}
+        run: |
+          bun bench/engines/compare.ts --cases "$RUNNER_TEMP/cases" --engines "$ENGINES"
+          cat bench/out/engines/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: speech-bench
+          path: web/bench/out/engines
+          if-no-files-found: ignore
