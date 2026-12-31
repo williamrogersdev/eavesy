@@ -3,8 +3,8 @@ import { answeredBy, refusalFallback, replyText } from './client';
 
 describe('refusalFallback', () => {
   test('asks for a server-side fallback, except from Haiku, which has none', () => {
-    expect(refusalFallback('claude-sonnet-5-5')).toEqual({ betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
-    expect(refusalFallback('claude-opus-5-5')).toMatchObject({ fallbacks: 'default' });
+    expect(refusalFallback('claude-sonnet-5-6')).toEqual({ betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+    expect(refusalFallback('claude-opus-5-6')).toMatchObject({ fallbacks: 'default' });
     expect(refusalFallback('claude-haiku-5-5')).toEqual({});
   });
 });
@@ -24,9 +24,9 @@ describe('replyText', () => {
 
 describe('answeredBy', () => {
   test('names another Claude model only when the API reports one', () => {
-    expect(answeredBy('claude-sonnet-5-5', 'claude-sonnet-5')).toBe('claude-sonnet-5');
-    expect(answeredBy('claude-sonnet-5-5', 'claude-sonnet-5-5')).toBe('claude-sonnet-5-5');
-    expect(answeredBy('claude-sonnet-5-5', undefined)).toBe('claude-sonnet-5-5');
-    expect(answeredBy('claude-sonnet-5-5', 'test')).toBe('claude-sonnet-5-5');
+    expect(answeredBy('claude-sonnet-5-6', 'claude-sonnet-5')).toBe('claude-sonnet-5');
+    expect(answeredBy('claude-sonnet-5-6', 'claude-sonnet-5-6')).toBe('claude-sonnet-5-6');
+    expect(answeredBy('claude-sonnet-5-6', undefined)).toBe('claude-sonnet-5-6');
+    expect(answeredBy('claude-sonnet-5-6', 'test')).toBe('claude-sonnet-5-6');
   });
 });
