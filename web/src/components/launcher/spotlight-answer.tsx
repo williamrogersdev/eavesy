@@ -14,8 +14,8 @@ import {
   type AssistantThread,
 } from '@/lib/desktop/bridge';
 import { errMsg } from '@/lib/desktop/errors';
-import { ActionCard } from './eavesy-conversation';
-import { latestExchange, splitAsk, toolLabel } from './eavesy-model';
+import { ActionCard, AppSteps, WorkingNow } from './eavesy-conversation';
+import { foldAppWork, latestExchange, splitAsk, toolLabel } from './eavesy-model';
 import { useLiveLines } from './use-live-lines';
 import type { Flash } from './types';
 
@@ -86,20 +86,24 @@ export function SpotlightAnswer({ thread, cards, reload, listeningTo, writing, f
   const last = answer.filter((turn) => turn.text.trim()).at(-1);
   const failed = (fallback: string) => (error: unknown) => flash(errMsg(error, fallback), 4500);
 
+  // Eavesy can start on what you're saying before you're done. Work on an earlier question isn't this one's.
+  const alreadyWorking = listening && thread.busy && thread.hearing === listeningTo;
+
   // A new question starts at the top; its answer is read from there.
   const top = `${asked?.id}:${listening}`;
 
   return (
     <Answer opened={opened} top={top}>
-      {listening || writing ? (
+      {listening || writing ? <>
         <p className="sp-heard" data-empty={!heard || undefined} aria-live="off">
           {heard || (listening ? 'Ask a question, or say what you need done.' : 'Writing it down…')}
         </p>
-      ) : <>
+        {alreadyWorking && <WorkingNow apps={thread.apps} flash={flash} />}
+      </> : <>
         {!asked && cards.length === 0 && <p className="sp-heard" data-empty>Ask a question, or say what you need done.</p>}
         {asked && <p className="sp-asked">{splitAsk(asked.text).question}</p>}
         <div aria-live="polite">
-          {answer.map((turn) => (
+          {foldAppWork(answer).map(({ turn, work }) => work ? <AppSteps key={`work-${work.id}`} work={work} /> : (
             <div key={turn.id}>
               {turn.steps.map((step, i) => (
                 <p key={`${step.tool}-${i}`} className="sp-step" data-ok={step.ok}>
@@ -110,8 +114,8 @@ export function SpotlightAnswer({ thread, cards, reload, listeningTo, writing, f
               {turn.text && <p className="sp-said">{turn.text}</p>}
             </div>
           ))}
-          {thread.busy && <span className="ev-turn-thinking" role="img" aria-label="Eavesy is working on it"><i /><i /><i /></span>}
         </div>
+        {thread.busy && <WorkingNow apps={thread.apps} flash={flash} />}
         {last && !thread.busy && (
           <p className="sp-after">
             <button type="button" onClick={() => void copyText(last.text).then(() => flash('Copied'), failed('Couldn’t copy that'))}>Copy</button>

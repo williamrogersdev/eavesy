@@ -132,6 +132,24 @@ test('a question is answered under the bar, and a follow-up goes on from it', as
   expect(await called(page, 'spotlight_hide')).toBe(0);
 });
 
+test('Return pressed the moment the answer shows sends the follow-up', async ({ page }) => {
+  await page.keyboard.type('what did Sam say about pricing');
+  await page.keyboard.press('Enter');
+  await emit(page, 'assistant:thread', { busy: true, turns: [turn(0, 'you', 'what did Sam say about pricing')] });
+  await expect(page.getByRole('img', { name: 'Eavesy is working on it' })).toBeVisible();
+  await followUp(page).fill('and Ann?');
+  // Pressed from inside the page, as soon as the answer is in it: a key sent from here arrives too late to tell.
+  await followUp(page).evaluate((box) => {
+    new MutationObserver((_, watch) => {
+      if (!document.body.textContent?.includes('Sam wants it under $20.')) return;
+      watch.disconnect();
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Sam wants it under $20.')] });
+  await expect.poll(() => sent(page)).toEqual(['what did Sam say about pricing', 'and Ann?']);
+});
+
 test('Return on a word or two never sends it to Eavesy', async ({ page }) => {
   await page.keyboard.type('pricing');
   await expect(page.getByRole('option').first()).toBeVisible();
@@ -155,6 +173,42 @@ test('Return finishes talking', async ({ page }) => {
   await emit(page, 'capture:state', { phase: 'recording', sessionId: 's1', mode: 'assistant', startedAtMs: 1 });
   await open(page, { wasVisible: false, mode: 'talk' });
   await page.keyboard.press('Enter');
+  await expect.poll(() => called(page, 'assistant_talk')).toBe(1);
+});
+
+test('it says what Eavesy is doing in your apps, and Stop ends it', async ({ page }) => {
+  await page.keyboard.type('make a note called groceries');
+  await page.keyboard.press('Enter');
+  const asked = turn(0, 'you', 'make a note called groceries');
+  const step = (id: number, line: string) => ({ ...turn(id, 'eavesy', ''), steps: [{ tool: 'app_act', line, ok: true, app: 'Notes' }] });
+  await emit(page, 'assistant:thread', { busy: true, turns: [asked, step(1, 'Press “New Note”'), step(2, 'Type “groceries”')], apps: [{ name: 'Notes', state: 'working', doing: 'Type “groceries”' }] });
+  await expect(page.getByText('Notes: Type “groceries”')).toBeVisible();
+  // The steps are one line until you open it.
+  await expect(page.getByText('Press “New Note”')).toBeHidden();
+  await page.getByText('Worked in Notes · 2 steps').click();
+  await expect(page.getByText('Press “New Note”')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => called(page, 'assistant_stop')).toBe(1);
+  await emit(page, 'assistant:thread', { busy: false, turns: [asked, step(1, 'Press “New Note”'), turn(3, 'eavesy', 'Stopped.')], apps: [] });
+  await expect(page.getByText('Stopped.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+});
+
+test('when Eavesy starts before you’re done talking, you can stop it or finish', async ({ page }) => {
+  await emit(page, 'capture:state', { phase: 'recording', sessionId: 's1', mode: 'assistant', startedAtMs: 1 });
+  await open(page, { wasVisible: false, mode: 'talk' });
+  await emit(page, 'recording:caption', { sessionId: 's1', track: 'mic', startMs: 0, endMs: 900, text: 'Open Notes and', isFinal: false });
+  const apps = [{ name: 'Notes', state: 'working', doing: 'Press “New Note”' }];
+  // Work on something else isn't this one's.
+  await emit(page, 'assistant:thread', { busy: true, turns: [], apps, hearing: null });
+  await expect(page.getByText('Open Notes and')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+  await emit(page, 'assistant:thread', { busy: true, turns: [], apps, hearing: 's1' });
+  await expect(page.getByText('Open Notes and')).toBeVisible();
+  await expect(page.getByText('Notes: Press “New Note”')).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => called(page, 'assistant_stop')).toBe(1);
+  await page.getByRole('button', { name: 'Done talking' }).click();
   await expect.poll(() => called(page, 'assistant_talk')).toBe(1);
 });
 

@@ -796,6 +796,9 @@
 @media (prefers-reduced-motion: reduce) { .ev-onb-rec { animation: none; } }
 .ev-onb-try:focus-visible { background: var(--ev-raised); box-shadow: var(--ev-focus), var(--ev-e-2); }
 .ev-onb-foot { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 24px 16px; border-top: 1px solid var(--ev-line); }
+/* The first screen's two ways on: sign in, and a quiet line under it for staying on this Mac. */
+.ev-onb-ways { display: grid; flex: 1; justify-items: end; gap: 8px; }
+.ev-onb-ways .ev-link { color: var(--ev-ink-3); font: 500 12px/17px var(--ev-font-round); }
 
 /* ---------- shortcut rows (Settings + onboarding, DESIGN.md §5) ---------- */
 .ev-shortcut { padding: 10px 12px; }

@@ -49,7 +49,7 @@ import { ASK_CAPTURES, askMessage, type AskCapture } from './eavesy-model';
 import { LauncherToast } from './launcher-toast';
 import { controlListName, isLimited, usesFnKey } from './permission-checklist';
 import { ResizeHandles } from './resize-handles';
-import { AFTER_SIGN_IN, SetupView } from './setup-view';
+import { AFTER_SIGN_IN, SetupView, setWentWithoutAccount, wentWithoutAccount } from './setup-view';
 import { TitleBar } from './title-bar';
 import { ProjectChip } from './project-chip';
 import { Button, Composer, IconButton, type ComposerHandle } from './ui';
@@ -230,8 +230,8 @@ export function DesktopPanel() {
     try {
       const status = await getSetupStatus();
       if (status) setSetupPaired(status.paired);
-      // Eavesy reopened partway through (some permissions need that): carry on after signing in.
-      if (status?.paired && !status.completed && !setupForced.current) setSetupStep((step) => Math.max(step, AFTER_SIGN_IN));
+      // Eavesy reopened partway through (some permissions need that): carry on after the sign-in screen.
+      if (status && (status.paired || wentWithoutAccount()) && !status.completed && !setupForced.current) setSetupStep((step) => Math.max(step, AFTER_SIGN_IN));
       if (chooseView) {
         setView((current) =>
           current === 'setup' && setupForced.current
@@ -411,7 +411,7 @@ export function DesktopPanel() {
           setContextOpenId(null);
           setCaptureRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, open: true, kind: null }));
         }),
-        onLauncherSetup(() => { setupForced.current = true; setSetupStep(0); setView('setup'); }),
+        onLauncherSetup(() => { setupForced.current = true; setWentWithoutAccount(false); setSetupStep(0); setView('setup'); }),
       ]);
       if (disposed) listeners.forEach((off) => off()); else unlisteners.push(...listeners);
     });
@@ -591,6 +591,7 @@ export function DesktopPanel() {
   const finishSetup = useCallback(async (): Promise<boolean> => {
     try {
       await completeSetup();
+      setWentWithoutAccount(false);
       setupForced.current = false;
       setView('list');
       searchRef.current?.focus();

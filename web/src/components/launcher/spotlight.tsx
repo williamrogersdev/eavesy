@@ -427,7 +427,8 @@ export function Spotlight() {
   const [opened, setOpened] = useState(0);
   const conversation = useConversation();
   const busy = useRef(false);
-  useEffect(() => { busy.current = conversation.thread.busy; }, [conversation.thread.busy]);
+  // As the answer is drawn, not after: Return pressed the moment it shows is sent, not refused.
+  useLayoutEffect(() => { busy.current = conversation.thread.busy; }, [conversation.thread.busy]);
   // The note just saved, kept on screen with the way back to it until the next save or Dismiss.
   const [savedNote, setSavedNote] = useState<{ text: string; id: string } | null>(null);
   // Set by the Quick note shortcut: "Save as note" comes first until the next open.
@@ -1795,7 +1796,7 @@ export function Spotlight() {
               <ArrowUp size={18} strokeWidth={2.2} />
             </button>
           ) : (
-            <button type="button" className="ag-round" data-listening={!!listeningTo || undefined} title={listeningTo ? 'Done talking' : 'Talk to Eavesy'} aria-label={listeningTo ? 'Done talking' : 'Talk to Eavesy'} disabled={conversation.thread.busy || (!!live && !listeningTo)} onClick={talk}>
+            <button type="button" className="ag-round" data-listening={!!listeningTo || undefined} title={listeningTo ? 'Done talking' : 'Talk to Eavesy'} aria-label={listeningTo ? 'Done talking' : 'Talk to Eavesy'} disabled={!listeningTo && (conversation.thread.busy || !!live)} onClick={talk}>
               <Mic size={17} strokeWidth={2} />
             </button>
           ))}

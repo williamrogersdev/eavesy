@@ -736,7 +736,7 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
     },
     spotlight_search_files: () => [],
     spotlight_snapshot: () => ({
-      apps: ['Safari', 'Slack', 'Mail', 'Figma', 'Terminal', 'Notes'].map((app, i) => ({
+      apps: ['Safari', 'Slack', 'Mail', 'Figma', 'Terminal', 'Notes'].map((name, i) => ({
         id: `app:/Applications/${name}.app`, name, path: `/Applications/${name}.app`, bundleId: null, category: null, iconPath: null, isRunning: i < 3, isActive: false, pid: null,
         lastUsedMs: now - i * 60_000, useCount: 50 - i, launchCount: 5, frecency: 5, isFavorite: i === 0, favoriteOrder: i === 0 ? 0 : null, queryAffinities: {}, smartScore: 100 - i,
       })),

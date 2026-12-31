@@ -12,17 +12,39 @@ import { useLiveLines } from './use-live-lines';
 
 /**
  * Sign in first: an account is what makes Eavesy useful (sync, summaries, agents), so it is the
- * way in, not an option at the end. Then access, then the AI agents already on this Mac (skipped
- * when there are none), then an optional try. Each step has one primary button, always in the same
- * place. The order is also the analytics order (`SETUP_STEPS` in desktop/src-tauri/src/commands.rs).
+ * main way in, with a quiet link under it for staying on this Mac. Then access, then the AI agents
+ * already on this Mac (skipped when there are none), then an optional try. Each step has one
+ * primary button, always in the same place. The order is also the analytics order (`SETUP_STEPS` in
+ * desktop/src-tauri/src/commands.rs).
  */
 export const STEPS = ['Sign in', 'Permissions', 'Agents', 'Try it'] as const;
 const SIGN_IN = 0;
 const PERMISSIONS = 1;
 const AGENTS = 2;
 const TRY_IT = 3;
-/** Where setup picks up when Eavesy reopens partway through, already signed in. */
+/** Where setup picks up when Eavesy reopens partway through, past the sign-in screen. */
 export const AFTER_SIGN_IN = PERMISSIONS;
+
+const WITHOUT_ACCOUNT = 'eavesy.setup.without-account';
+/**
+ * Chose to go on without an account. Kept until setup is finished, started again or taken back to
+ * the sign-in screen, even across a quit: a permission can make Eavesy reopen partway through.
+ */
+export function wentWithoutAccount(): boolean {
+  try {
+    return window.localStorage.getItem(WITHOUT_ACCOUNT) === 'true';
+  } catch {
+    return false;
+  }
+}
+export function setWentWithoutAccount(on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(WITHOUT_ACCOUNT, 'true');
+    else window.localStorage.removeItem(WITHOUT_ACCOUNT);
+  } catch {
+    // No storage: reopening partway through starts at the sign-in screen again.
+  }
+}
 
 /** What Eavesy is for, on the first screen: nobody signs in to an app they can't picture. */
 const PROMISES: { icon: LucideIcon; title: string; text: string }[] = [
@@ -174,7 +196,13 @@ export function SetupView({
         ? 'thinking'
         : 'idle';
 
-  const back = step > 0 ? <Button variant="ghost" size="md" onClick={() => setStep(steps[at - 1] ?? step)}>Back</Button> : <span />;
+  const goBack = () => {
+    const to = steps[at - 1] ?? step;
+    // On the sign-in screen, the choice is open again.
+    if (to === SIGN_IN) setWentWithoutAccount(false);
+    setStep(to);
+  };
+  const back = step > 0 ? <Button variant="ghost" size="md" onClick={goBack}>Back</Button> : <span />;
   const next = (disabled = false, title?: string) => (
     <Button variant="primary" size="md" disabled={disabled} title={title} onClick={onward}>Continue</Button>
   );
@@ -215,7 +243,10 @@ export function SetupView({
         <Button variant="primary" size="md" loading disabled>Waiting for you in the browser…</Button>
       </>
     ) : (
-      <><span /><Button variant="primary" size="md" onClick={onConnect}>Sign in at eavesy.com</Button></>
+      <div className="ev-onb-ways">
+        <Button variant="primary" size="md" onClick={onConnect}>Sign in at eavesy.com</Button>
+        <button type="button" className="ev-link" onClick={() => { setWentWithoutAccount(true); onward(); }}>Use without an account</button>
+      </div>
     );
   } else if (step === PERMISSIONS) {
     const kinds: SetupPermissionKind[] = ['mic', 'accessibility'];

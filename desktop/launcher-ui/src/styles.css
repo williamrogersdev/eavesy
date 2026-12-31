@@ -2214,7 +2214,11 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .sp-answer .sp-step { margin-top: 8px; color: var(--ag-ink-2); font-size: 13px; line-height: 18px; }
 .sp-answer .sp-step[data-ok='false'] { color: var(--ev-warn-ink); }
 .sp-answer .sp-said { margin-top: 10px; font-size: 16px; line-height: 24px; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
-.sp-answer .ev-turn-thinking { padding: 14px 0 0; }
+.sp-answer .ev-turn-now { margin-top: 14px; }
+.sp-answer .ev-turn-doing { color: var(--ag-ink-2); font: 400 13px/18px var(--ev-font-text); }
+.sp-answer .ev-work { margin-top: 8px; }
+.sp-answer .ev-work > summary, .sp-answer .ev-work .ev-turn-step { color: var(--ag-ink-2); font: 400 13px/18px var(--ev-font-text); }
+.sp-answer .ev-work .ev-turn-step[data-ok='false'] { color: var(--ev-warn-ink); }
 .sp-answer .sp-after { display: flex; gap: 14px; margin-top: 12px; }
 .sp-after button { padding: 0; border: 0; background: none; color: var(--ag-ink-2); font: 400 13px/18px var(--ev-font-text); cursor: default; }
 .sp-after button:hover { color: var(--ag-ink); }
