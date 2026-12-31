@@ -21,7 +21,8 @@ test('a project has everything on one page, and a note in General moves into it'
   await expect(page.getByText('No note here has all of those words.')).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Projects' }).click();
-  await page.getByRole('main').getByRole('link', { name: new RegExp(name) }).first().click();
+  // The log beside the list links to the note, which has the project's name in its own.
+  await page.getByRole('main').locator(`a[href="/app/projects/${project}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`/app/projects/${project}$`));
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   await expect(page.getByRole('link', { name: `${name} loose` }).first()).toBeVisible();

@@ -1,7 +1,7 @@
 import type { AnyRouter } from '@tanstack/react-router';
 
 /**
- * Where each visit to Agent work was left. The router does this for the other pages (see router.tsx), but
+ * Where each visit to the Agents page was left. The router does this for the other pages (see router.tsx), but
  * restores a page as soon as it has rendered, and this one loads its tasks after that.
  */
 const SAVED = 'eavesy-scroll-places';
