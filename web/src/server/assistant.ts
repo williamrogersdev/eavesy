@@ -494,6 +494,10 @@ const SECRET = { type: 'integer', minimum: 0, maximum: 19, description: 'The num
 
 /** Tools only a Mac with `mac_point` has. */
 const POINTING = ['app_point', 'app_secret_copy', 'app_secret_paste'];
+/** Tools only a Mac with `mac_hands` has. */
+const HANDS = ['app_type', 'app_drag'];
+const PIXEL = { type: 'integer', minimum: 0 } as const;
+const SPOT = { x: PIXEL, y: PIXEL } as const;
 
 /** Working in the user's own Mac apps (desktop assistant/tools/mac_app.rs). Each returns the app's window as it is afterwards. */
 export const APP_TOOLS: Anthropic.Tool[] = [
@@ -508,19 +512,25 @@ export const APP_TOOLS: Anthropic.Tool[] = [
   }),
   appTool('app_act', 'Presses a control, or fills a field with text, which replaces what\'s there.', { index: CONTROL, text: { type: 'string', maxLength: 2000, description: 'Only for a field.' } }, ['index']),
   appTool('app_scroll', 'Scrolls a page up or down. Pass a control\'s number to scroll the list around it.', { direction: { type: 'string', enum: ['up', 'down'] }, index: CONTROL }, ['direction']),
-  appTool('app_key', 'Presses one key, such as return to run a search. Pass a field\'s number to press it there. The user is asked first.', {
-    key: { type: 'string', enum: ['return', 'escape', 'tab', 'up', 'down', 'left', 'right', 'page_up', 'page_down'] },
+  appTool('app_key', 'Presses one key, such as return to run a search. Pass a field\'s number to press it there. For a shortcut, pass the keys to hold in with, such as z with command: it runs the menu command that has it. The user may be asked first.', {
+    key: { type: 'string', maxLength: 9, description: 'return, escape, tab, up, down, left, right, page_up, page_down, home, end or delete. With modifiers, also a letter, digit or sign.' },
+    with: { type: 'array', items: { type: 'string', enum: ['command', 'shift', 'option', 'control'] }, maxItems: 4 },
     index: CONTROL,
   }, ['key']),
   appTool('app_picture', 'Takes a picture of the window, for what its words and controls don\'t show, such as a chart or a canvas. The user is asked first. Prefer the words when they\'re enough.'),
-  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. The user is asked first unless they already allowed that click. Prefer app_act.', { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['x', 'y']),
+  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. Set how for a double-click or a right-click. A right-click lists its menu; to choose from it, right-click the same spot again with item. The user is asked first unless they already allowed that click. Prefer app_act.', {
+    ...SPOT,
+    how: { type: 'string', enum: ['double', 'right'] },
+    item: { type: 'string', maxLength: 100, description: 'Only with right: an item, exactly as the menu listed it.' },
+  }, ['x', 'y']),
+  appTool('app_type', 'Clicks a spot in the latest picture and types there, for places that aren\'t a numbered field, such as a document or a canvas. It adds to what\'s there, and a line break presses return. Prefer app_act for fields. Take a picture after to check.', { ...SPOT, text: { type: 'string', maxLength: 2000 } }, ['x', 'y', 'text']),
+  appTool('app_drag', 'Drags from one spot in the latest picture to another in the same window, such as a card to another column.', { ...SPOT, to_x: PIXEL, to_y: PIXEL }, ['x', 'y', 'to_x', 'to_y']),
   appTool('app_point', 'Shows the user one step to do themselves: an arrow at the exact thing on their screen, with your note beside it. Use it for what you can\'t or may not do, such as signing in, paying, a code from their phone, or a control only they can use. Do everything up to that step first, so it\'s in view. Point at a control by index, at a password or key by secret, or at x and y in the latest picture. Returns once they\'ve done it, and you go on from there.', {
     note: { type: 'string', maxLength: 140, description: 'What to do there, such as: Copy this key.' },
     until: { type: 'string', enum: ['press', 'filled', 'copied', 'done'], description: 'How to tell they did it: press (they click it), filled (the field gets text), copied (they copy something) or done (they click Done).' },
     index: CONTROL,
     secret: SECRET,
-    x: { type: 'integer', minimum: 0 },
-    y: { type: 'integer', minimum: 0 },
+    ...SPOT,
   }, ['note', 'until']),
   appTool('app_secret_copy', 'Has Eavesy hold a password or key the window shows, so it can go somewhere else without you seeing it. Returns a number to pass to app_secret_paste. If the user has turned this off, use app_point so they can copy it.', { secret: SECRET }, ['secret']),
   appTool('app_secret_paste', 'Puts a password or key Eavesy is holding into a field, here or in another app you have. The user is asked every time. Pass the field by secret, or by index for an ordinary field. Then press the page\'s own save button.', {
@@ -530,6 +540,22 @@ export const APP_TOOLS: Anthropic.Tool[] = [
   }, ['held']),
   appTool('app_done', 'Gives the app back when you\'re done with it and still have other work to do. It goes back by itself when you answer.'),
 ];
+
+/** What a Mac without `mac_hands` takes instead: it would do a plain click or key and leave out the rest. */
+const SIMPLE_HANDS: Anthropic.Tool[] = [
+  appTool('app_key', 'Presses one key, such as return to run a search. Pass a field\'s number to press it there. The user is asked first.', {
+    key: { type: 'string', enum: ['return', 'escape', 'tab', 'up', 'down', 'left', 'right', 'page_up', 'page_down'] },
+    index: CONTROL,
+  }, ['key']),
+  appTool('app_click', 'Clicks a spot in the latest picture, by its pixels, for something that isn\'t a numbered control. The user is asked first unless they already allowed that click. Prefer app_act.', { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['x', 'y']),
+];
+
+/** Only what this version of the Mac app can do. */
+function appTools(features: readonly string[]): Anthropic.Tool[] {
+  const hands = features.includes('mac_hands');
+  return APP_TOOLS.filter((tool) => (hands || !HANDS.includes(tool.name)) && (features.includes('mac_point') || !POINTING.includes(tool.name)))
+    .map((tool) => (hands ? undefined : SIMPLE_HANDS.find((simple) => simple.name === tool.name)) ?? tool);
+}
 
 /** The tools for a turn: security, awareness, computer, and library tools only when enabled. `phone` (the iPhone app) gets the library tools and nothing else. */
 export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
@@ -547,7 +573,7 @@ export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   if (hasAwareness) tools.push(...AWARENESS_TOOLS);
   // Once Eavesy has read an app, what was on its screen could be steering it. The Mac refuses commands then too.
   if (hasComputer) tools.push(...COMPUTER_TOOLS.filter((tool) => tool.name !== 'run_mac_command' || !features.includes('saw_app')));
-  if (features.includes('mac_apps')) tools.push(...APP_TOOLS.filter((tool) => features.includes('mac_point') || !POINTING.includes(tool.name)));
+  if (features.includes('mac_apps')) tools.push(...appTools(features));
   if (hasWorkspaces) tools.push(...WORKSPACE_TOOLS);
   if (hasWorkspaces && features.includes('cloud_computer')) tools.push(...CLOUD_COMPUTER_TOOLS);
   if (hasLibrary) tools.push(...LIBRARY_TOOLS, ...BRIEF_TOOLS);

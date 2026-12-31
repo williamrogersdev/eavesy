@@ -17,7 +17,9 @@ static REPLIES: LazyLock<Mutex<Replies>> = LazyLock::new(Mutex::default);
 const UNCERTAIN: &str = "Submission uncertain";
 
 /// The keys `mac_key` takes, as MacKey in MacScreen.swift spells them.
-pub const KEYS: [&str; 9] = ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"];
+pub const KEYS: [&str; 12] = ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down", "home", "end", "delete"];
+/// What a shortcut holds down.
+pub const MODIFIERS: [&str; 4] = ["command", "shift", "option", "control"];
 
 /// How Do can tell that you did what `mac_point` shows, as MacUntil in MacPointer.swift spells them.
 pub const UNTIL: [&str; 4] = ["press", "filled", "copied", "done"];
@@ -80,7 +82,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if agent.cloud { message["cloud"] = json!(true); }
             }
         }
-        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" | "mac_point" | "mac_secret_copy" | "mac_secret_paste" => {
+        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_type" | "mac_drag" | "mac_key" | "mac_act" | "mac_stop" | "mac_point" | "mac_secret_copy" | "mac_secret_paste" => {
             let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
             message["job"] = json!(id("job").ok_or("Invalid job ID.")?);
             if name == "mac_look" {
@@ -101,15 +103,38 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                     message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 }
             }
-            if name == "mac_click" {
+            if matches!(name, "mac_click" | "mac_type" | "mac_drag") {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
-                for key in ["x", "y"] {
-                    message[key] = json!(args[key].as_u64().filter(|n| *n < 10_000).ok_or("Give x and y in the picture's pixels.")?);
+                let ends: &[(&str, &str)] = if name == "mac_drag" { &[("x", "x"), ("y", "y"), ("to_x", "toX"), ("to_y", "toY")] } else { &[("x", "x"), ("y", "y")] };
+                for (key, field) in ends {
+                    message[*field] = json!(args[*key].as_u64().filter(|n| *n < 10_000).ok_or_else(|| format!("Give {key} in the picture's pixels."))?);
+                }
+            }
+            if name == "mac_type" {
+                message["value"] = json!(args["text"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Give the text, up to 2,000 characters.")?);
+            }
+            if name == "mac_click" {
+                if let Some(how) = args.get("how") {
+                    message["how"] = json!(how.as_str().filter(|s| ["double", "right"].contains(s)).ok_or("how is double or right.")?);
+                }
+                if let Some(item) = args.get("item") {
+                    if message["how"] != "right" {
+                        return Err("item goes with how set to right.".into());
+                    }
+                    message["item"] = json!(item.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 100).ok_or("Give the item as the menu showed it.")?);
                 }
             }
             if name == "mac_key" {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
-                message["key"] = json!(args["key"].as_str().filter(|s| KEYS.contains(s)).ok_or("Unknown key.")?);
+                let with: Vec<&str> = match args.get("with") {
+                    Some(with) => with.as_array().and_then(|with| with.iter().map(|one| one.as_str().filter(|s| MODIFIERS.contains(s))).collect()).ok_or("with takes command, shift, option and control.")?,
+                    None => Vec::new(),
+                };
+                let sign = |s: &str| s.len() == 1 && s.bytes().all(|b| b.is_ascii_graphic());
+                message["key"] = json!(args["key"].as_str().filter(|s| KEYS.contains(s) || (!with.is_empty() && sign(s))).ok_or("Unknown key.")?);
+                if !with.is_empty() {
+                    message["with"] = json!(with);
+                }
                 if let Some(index) = args.get("index") {
                     message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 }
@@ -502,7 +527,30 @@ mod tests {
         for key in ["cmd+q", "a", ""] {
             assert!(request("mac_key", &json!({"job":id,"revision":id,"key":key}), id, false, None).is_err());
         }
-        assert!(!only_reads("mac_click") && !only_reads("mac_key"));
+        let shortcut = json!({"job":id,"revision":id,"key":"k","with":["command","shift"]});
+        let message: Value = serde_json::from_str(&request("mac_key", &shortcut, id, false, None).unwrap()).unwrap();
+        assert_eq!((&message["key"], &message["with"]), (&json!("k"), &json!(["command","shift"])));
+        for bad in [json!({"key":"k"}), json!({"key":"k","with":[]}), json!({"key":"k","with":["fn"]}), json!({"key":"k","with":"command"}), json!({"key":"kk","with":["command"]}), json!({"key":" ","with":["command"]})] {
+            let mut args = json!({"job":id,"revision":id});
+            args.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(request("mac_key", &args, id, false, None).is_err(), "{args}");
+        }
+        let drag = json!({"job":id,"revision":id,"x":1,"y":2,"to_x":3,"to_y":4});
+        let message: Value = serde_json::from_str(&request("mac_drag", &drag, id, false, None).unwrap()).unwrap();
+        assert_eq!(message, json!({"request":id,"operation":"mac_drag","job":id,"revision":id,"x":1,"y":2,"toX":3,"toY":4}));
+        assert!(request("mac_drag", &click, id, false, None).is_err());
+        let mut typing = click.clone();
+        assert!(request("mac_type", &typing, id, false, None).is_err());
+        typing["text"] = json!("Hi\nthere");
+        assert!(request("mac_type", &typing, id, false, None).unwrap().contains(r#""value":"Hi\nthere""#));
+        let mut right = click.clone();
+        (right["how"], right["item"]) = (json!("right"), json!("Rename"));
+        assert!(request("mac_click", &right, id, false, None).is_ok());
+        for how in ["triple", "double"] {
+            right["how"] = json!(how);
+            assert!(request("mac_click", &right, id, false, None).is_err());
+        }
+        assert!(["mac_click", "mac_key", "mac_type", "mac_drag"].iter().all(|name| !only_reads(name)));
     }
 
     #[test]

@@ -58,6 +58,8 @@ struct BridgeRequest: Decodable {
     var direction: String?
     var x: Int?
     var y: Int?
+    var toX: Int?
+    var toY: Int?
     var key: String?
     /// What to tell you, beside what an agent points at.
     var note: String?
@@ -67,6 +69,11 @@ struct BridgeRequest: Decodable {
     var secret: Int?
     /// A secret Eavesy is holding for it.
     var held: UUID?
+    /// Keys held down with that one.
+    var with: [String]?
+    /// How to click, and the item to choose from a right-click menu.
+    var how: String?
+    var item: String?
 }
 
 struct ClosedJobs {

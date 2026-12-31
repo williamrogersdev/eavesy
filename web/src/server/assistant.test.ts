@@ -145,14 +145,18 @@ describe('runTurn', () => {
     const names = (features: string[]) => toolsFor(features).map((tool) => tool.name);
     const apps = APP_TOOLS.map((tool) => tool.name);
     expect(names(['computer']).filter((name) => apps.includes(name))).toEqual([]);
-    expect(names(['computer', 'mac_apps', 'mac_point'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
-    expect(names(['computer', 'mac_apps', 'mac_point', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
+    expect(names(['computer', 'mac_apps', 'mac_point', 'mac_hands'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
+    expect(names(['computer', 'mac_apps', 'mac_point', 'mac_hands', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
     expect(names(['computer', 'mac_apps', 'saw_app'])).not.toContain('run_mac_command');
+    // An older Mac app can't show a step or move a key, and would turn a right-click into a click and a shortcut into a key.
+    const older = toolsFor(['computer', 'mac_apps']).filter((tool) => apps.includes(tool.name));
+    expect(older.map((tool) => tool.name)).toEqual(apps.filter((name) => !/^app_(point|secret_|type|drag)/.test(name)));
+    expect(JSON.stringify(older)).not.toMatch(/"how"|"item"|"with"/);
+    // The release before mac_hands has one and not the other.
+    expect(names(['computer', 'mac_apps', 'mac_point']).filter((name) => apps.includes(name))).toEqual(apps.filter((name) => !/^app_(type|drag)/.test(name)));
     // Everything a Mac can send at once (thread.rs FEATURES, and the two it adds).
-    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_point', 'saw_app', 'listening'];
+    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_point', 'mac_hands', 'saw_app', 'listening'];
     expect(turnInput.safeParse({ features: all, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] }).success).toBe(true);
-    // An older Mac app can't show a step or move a key.
-    expect(names(['computer', 'mac_apps']).filter((name) => apps.includes(name))).toEqual(apps.filter((name) => !/^app_(point|secret_)/.test(name)));
     expect(systemPrompt(undefined, undefined, ['mac_apps', 'mac_point'])).toContain('app_point');
     expect(systemPrompt(undefined, undefined, ['mac_apps'])).not.toContain('app_point');
     const ready = systemPrompt(undefined, undefined, ['computer', 'mac_apps']);
