@@ -174,7 +174,8 @@ audio, not Eavesy's own recordings, and it doesn't score speaker labels.
 
 To switch it on, in this order:
 
-1. Get the owner's decision. The comparison is above.
+1. Get the owner's decision. The owner chose public audio for the comparison
+   above, so no private recording was sent to a new vendor to run it.
 2. Name ElevenLabs, and what it keeps, on the privacy page and its
    subprocessor list, and deploy that.
 3. Set both on the processing Worker:
