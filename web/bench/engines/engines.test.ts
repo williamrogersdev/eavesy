@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { deepinfraForm, deepinfraTurns, nemotronPrompt, nemotronRequest, nemotronTurns } from './nemotron';
 import { novaText, novaTranscriber } from './nova';
+import { whisperInput, whisperVariant } from './whisper-variant';
 import { amiReference, fleursRows } from './references';
 import { cpErrors, parseReference, withoutFillers, wordErrors, words } from './score';
 
@@ -190,4 +191,11 @@ describe('Nova-3', () => {
     expect(novaText(reply(''))).toBe('');
     expect(() => novaText({ results: {} })).toThrow('without a transcript');
   });
+});
+
+test('a Whisper variant changes only the settings it names', () => {
+  const variant = whisperVariant('whisper?vad_filter=false&initial_prompt=null&piece=60');
+  expect(variant).toEqual({ input: { vad_filter: false, initial_prompt: null }, pieceMs: 60_000 });
+  expect(whisperInput({ audio: 'x', vad_filter: true, initial_prompt: 'Eavesy.' }, variant)).toEqual({ audio: 'x', vad_filter: false });
+  expect(() => whisperVariant('whisper?piece=no')).toThrow('piece');
 });

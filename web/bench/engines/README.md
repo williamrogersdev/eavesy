@@ -9,6 +9,7 @@ from our own kind of audio, not the vendor's leaderboard.
 | Engine | How it runs here |
 |---|---|
 | `whisper` | The production call (`WorkersAiSegmentTranscriber`, Whisper Large v3 Turbo on Workers AI) on 4-minute pieces, as the app uploads them, with the production hallucination filter. |
+| `whisper?…` | The production call with settings changed, to try an idea: `whisper?vad_filter=false&piece=60` turns the voice filter off and sends one-minute pieces. Any Workers AI input field works; `null` leaves it out. |
 | `nova` | Deepgram Nova-3 on Workers AI, the model that already labels speakers, on the same 4-minute pieces and with the same filter. $0.31 an hour of audio; keeps nothing. It is not sent `terms.txt`. |
 | `scribe` | ElevenLabs Scribe v3 through `ElevenLabsSegmentTranscriber`, on the same 4-minute pieces and with the same filter. Compare this one with `whisper`. Needs `ELEVENLABS_API_KEY`; $0.20 an hour of audio, $0.25 with key terms, which it always sends. |
 | `scribe-whole` | The same model on the whole file at once with speaker labels, as a one-file recording could use it. |
@@ -84,6 +85,6 @@ anything else fails and names the file to record again.
   `scribe-whole` label speakers on one track; Whisper's "you" and "them" come from the two-track
   split, which `bench/score.ts` measures.
 - **Speed**: audio length over the time the calls took, including the
-  network.
+  network. Engines run side by side on each recording.
 
 `bun test bench/engines` checks the scoring and Nemotron parsing.
