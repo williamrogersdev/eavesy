@@ -85,6 +85,7 @@ anything else fails and names the file to record again.
   `scribe-whole` label speakers on one track; Whisper's "you" and "them" come from the two-track
   split, which `bench/score.ts` measures.
 - **Speed**: audio length over the time the calls took, including the
-  network. Engines run side by side on each recording.
+  network. `whisper?…` engines run side by side, so
+  don't read much into theirs.
 
 `bun test bench/engines` checks the scoring and Nemotron parsing.

@@ -293,7 +293,7 @@ function inputIdentity(engine: Engine, c: Case): string {
   const hash = createHash('sha256').update(new Uint8Array(c.samples.buffer, c.samples.byteOffset, c.samples.byteLength));
   const settings =
     engine.variant
-      ? { language: c.language, terms: c.terms, segmentMs: SEGMENT_MS, ...engine.variant }
+      ? { language: c.language, terms: c.terms, segmentMs: engine.variant.pieceMs ?? SEGMENT_MS, input: engine.variant.input }
       : engine === whisper
       ? { language: c.language, terms: c.terms, segmentMs: SEGMENT_MS }
       : engine === nova
@@ -307,7 +307,7 @@ function inputIdentity(engine: Engine, c: Case): string {
 }
 
 async function measure(engine: Engine, c: Case): Promise<Row> {
-  const file = join(OUT, c.name, `${engine.name.replace(/[^\w.=-]+/g, '_')}.json`);
+  const file = join(OUT, c.name, `${encodeURIComponent(engine.name)}.json`);
   const base = { case: c.name, engine: engine.name, seconds: c.samples.length / RATE };
   const input = inputIdentity(engine, c);
   let saved: Saved = { input, ms: 0, responses: [] };
@@ -382,7 +382,7 @@ function report(rows: Row[]): string {
 }
 
 const known = [whisper, nova, scribe, scribeWhole, nemotron, nemotronDeepinfra];
-const asked = args.engines.split(',').map((name) => name.trim()).filter(Boolean);
+const asked = [...new Set(args.engines.split(',').map((name) => name.trim()).filter(Boolean))];
 const variants = asked.filter((name) => name.startsWith('whisper?')).map((name) => whisperEngine(name, whisperVariant(name)));
 known.push(...variants);
 const unknown = asked.filter((name) => !known.some((engine) => engine.name === name));
@@ -413,11 +413,14 @@ if (active.length === 0) {
 
 const rows: Row[] = [];
 for (const c of cases) {
-  rows.push(...(await Promise.all(active.map(async (engine) => {
+  const score = async (engine: Engine) => {
     const row = await measure(engine, c);
     console.log(`${c.name} / ${engine.name}: ${row.error ?? pct(row.wer)}`);
-    return row;
-  }))));
+    rows.push(row);
+  };
+  // One at a time, so speeds compare; Whisper's variants are the same model, so they can share.
+  for (const engine of active.filter((engine) => !engine.variant)) await score(engine);
+  await Promise.all(active.filter((engine) => engine.variant).map(score));
 }
 const markdown = report(rows);
 mkdirSync(OUT, { recursive: true });
