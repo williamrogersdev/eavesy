@@ -15,7 +15,7 @@ export const Route = createFileRoute('/(marketing)/features/')({
     seoHead({
       title: 'Features',
       description:
-        'Save clipboard text, screenshots, dictation and recordings as Markdown context for any AI agent, with search, MCP access and files you own.',
+        'Let your AI agents message each other, share projects and keep notes. Record meetings, dictate, take screenshots and search it all.',
       path: '/features',
     }),
   component: FeaturesPage,
@@ -26,8 +26,8 @@ function FeaturesPage() {
     <main className="flex flex-1 flex-col">
       <PageHero
         eyebrow="Features"
-        title="Everything you need to give your AI context"
-        description="Eavesy is a local assistant: you drop in text, screenshots, dictation, and recordings, and it keeps them as clean Markdown you can paste into any agent, all in files you own. Here's how each piece works."
+        title="What you and your agents can do"
+        description="Your agents work together and keep what they learn. You talk, record and save as you go, and they can find it. Here’s how each part works."
       >
         <Breadcrumbs
           items={[

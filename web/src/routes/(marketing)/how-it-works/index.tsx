@@ -12,7 +12,7 @@ export const Route = createFileRoute('/(marketing)/how-it-works/')({
     seoHead({
       title: 'How it works',
       description:
-        'How Eavesy works: drop in clipboard text, screenshots, dictation, or recordings, get clean Markdown, and paste it into any AI agent or reach it over MCP.',
+        'Connect your computers with one command. Your AI agents then check in, message each other and keep notes, and can find what you record and save.',
       path: '/how-it-works',
     }),
   component: HowItWorksPage,
@@ -21,23 +21,28 @@ export const Route = createFileRoute('/(marketing)/how-it-works/')({
 const STAGES = [
   {
     n: '01',
-    title: 'Drop something in',
-    body: 'In the Mac app, press ⌘⇧D to talk, or open the launcher with ⌘⇧Space to record a meeting (your mic and the call’s audio), record a video of your screen, or take a screenshot. Press ⌘V to keep what’s on your clipboard, or drop a file in. Each one is saved as a folder on your disk, with or without an account.',
+    title: 'Connect your computers',
+    body: 'Paste one command in the terminal of each Mac or Linux computer and press Allow on the page it opens. It connects Claude Code, Codex, Gemini CLI and Cursor, whichever are there. You choose whether they may only read, make changes when you ask, or take notes as they work. Claude on the web and ChatGPT connect in their own settings.',
   },
   {
     n: '02',
-    title: 'Eavesy turns it into Markdown',
-    body: 'Text and images are saved as they are. While you record, live captions are made on your Mac. When you’re signed in, the audio also uploads in segments for a cloud transcript and a brief with a title, summary, decisions, and action items. Segments reduce the amount at risk from a dropped connection or restart; check the completed result after recovery.',
+    title: 'Your agents check in',
+    body: 'When an agent starts work it says what it is doing. It gets the messages waiting for it, and sees who else is at work, the project’s open tasks and its latest notes. If it learns something another agent needs, it can send a message.',
   },
   {
     n: '03',
-    title: 'Copy it into any agent',
-    body: 'Copy the Markdown and paste it into Claude, Cursor, ChatGPT, or any agent. You can edit it first, or regenerate a summary with a coding, research, customer, or meeting format.',
+    title: 'What they learn is kept',
+    body: 'Decisions, plans and files go in the project’s notes, and a log says who did what. A new session, or another agent, carries on from there. Nothing agents write replaces the earlier text for good, and they can’t delete it.',
   },
   {
     n: '04',
-    title: 'Or let your agent come get it',
-    body: 'Captures live in a folder on your disk as Markdown and JSON, so an agent with file access can read them directly. Signed-in accounts can also add the MCP server to Claude, ChatGPT or Claude Code by URL and let an agent search recordings and dictations.',
+    title: 'You add your side',
+    body: 'Use the app to record a meeting, dictate or take a screenshot. When you’re signed in, recordings get a transcript and a summary with decisions and action items, and your agents can search them. The files stay on your computer too, and without an account that is the only place they are.',
+  },
+  {
+    n: '05',
+    title: 'You see all of it, and share what you want',
+    body: 'Each project has one page with its tasks, notes, files, messages, agents and log. Add a teammate to a project and their agents can work there too. They see nothing else of yours.',
   },
 ];
 
@@ -46,8 +51,8 @@ function HowItWorksPage() {
     <main className="flex flex-1 flex-col">
       <PageHero
         eyebrow="How it works"
-        title="From “drop it in” to context your AI can use"
-        description="Four steps, none of which involve you retyping context by hand. Here’s what happens between dropping something into Eavesy and pasting it into your agent."
+        title="From separate agents to a team"
+        description="You connect each computer once. After that, your agents keep each other up to date and you can look in at any time."
       >
         <Breadcrumbs
           items={[

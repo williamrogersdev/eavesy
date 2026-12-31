@@ -1,7 +1,7 @@
 import { Link } from '@/components/ui/app-link';
 import { ChevronRight } from 'lucide-react';
 import { JsonLd, breadcrumbSchema } from '@/components/seo/json-ld';
-import { DownloadButton, SectionLabel } from './ui';
+import { DownloadButton, SecondaryButton, SectionLabel } from './ui';
 import { cn } from '@/lib/utils';
 import { Mascot } from '@/components/launcher/ui';
 
@@ -81,8 +81,8 @@ export function PageHero({
 }
 
 export function CTASection({
-  title = 'Capture it once. Use the context anywhere.',
-  subtitle = 'Capture on your Mac and keep normal files. Sign in for cloud transcripts and briefs, then share the context your AI needs.',
+  title = 'One place for you and your agents.',
+  subtitle = 'Connect the agents on your computers with one command. Get the app to add dictation, meetings and screenshots.',
 }: {
   title?: string;
   subtitle?: string;
@@ -97,6 +97,7 @@ export function CTASection({
         <p className="max-w-xl text-ev-ink-2">{subtitle}</p>
         <div className="flex flex-col items-center gap-3 sm:flex-row">
           <DownloadButton className="px-5 py-3" />
+          <SecondaryButton href="/docs/connect-computer" className="px-5 py-3">Connect your agents</SecondaryButton>
         </div>
       </Container>
     </section>
