@@ -155,6 +155,17 @@ describe('two computers on one connection, as claude.ai gives them', () => {
     await claude.call('message_agents', { agent: mini.you, to: cloud.you, text: 'Will do.' });
     expect(await claude.told('message_agents', send)).toContain(`for "${cloud.you}"`);
   });
+
+  it('are not told at every call of mail for one that has stopped', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    await claude.checkIn('Claude Code', { computer: 'Cloud' });
+    await claude.send('Claude Code', 'The build is red.', { computer: 'Cloud', to: mini.you });
+    expect(await claude.told('list_projects')).toContain('Only if you checked in as that agent');
+    await testEnv.DB.prepare("UPDATE agent_presence SET seen_at = seen_at - 1200000 WHERE computer = 'Mac mini'").run();
+    expect(await claude.told('list_projects')).toBeUndefined();
+    // A session that opens may be that agent coming back.
+    expect(await claude.told('resume_work')).toContain(`1 unread message for "${mini.you}"`);
+  });
 });
 
 describe('one agent on two connections, as the command line’s hook and the app’s own tools make it', () => {

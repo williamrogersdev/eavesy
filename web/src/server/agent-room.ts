@@ -472,7 +472,10 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
  */
 export async function notice(db: Db, userId: string, connectionId: string, starting: boolean, now = Date.now(), connectedAt = now, caller?: string): Promise<string | null> {
   const everyone = await presences(db, userId, now);
-  const own = everyone.filter((agent) => agent.userId === userId && comesFrom(agent, connectionId) && agent.seenAt > now - NOTICE_MS && (!caller || label(agent) === caller));
+  const here = everyone.filter((agent) => agent.userId === userId && comesFrom(agent, connectionId));
+  // Where several agents share a connection, one that stopped would have its mail announced to all the others at every call.
+  const quietAfter = here.length > 1 && !starting ? ACTIVE_MS : NOTICE_MS;
+  const own = here.filter((agent) => agent.seenAt > now - quietAfter && (!caller || label(agent) === caller));
   if (!own.length && !starting) return null;
   const after = (id: number) => and(readable(m, userId), gt(m.id, id), gt(m.createdAt, now - KEPT_MS));
   const [unseenByOwn, newest] = await Promise.all([
@@ -486,7 +489,7 @@ export async function notice(db: Db, userId: string, connectionId: string, start
     const waiting = unseenByOwn.filter((one) => one.id > agent.readId && reaches(one, agent));
     if (!waiting.length) return [];
     const senders = [...new Set(waiting.map((one) => one.sender))].slice(0, 3).map((name) => `"${name}"`).join(', ');
-    return [`${waiting.length}${orMore} unread message${waiting.length === 1 && !orMore ? '' : 's'} for "${agent.agent}" from ${senders}. If that is you, call check_in with that name now.`];
+    return [`${waiting.length}${orMore} unread message${waiting.length === 1 && !orMore ? '' : 's'} for "${agent.agent}" from ${senders}. Only if you checked in as that agent, call check_in with that name now. Otherwise it is not yours: leave it, and do not use that name.`];
   });
   if (starting) {
     const active = everyone.filter((agent) => agent.seenAt > now - ACTIVE_MS);
