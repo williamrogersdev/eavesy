@@ -29,12 +29,15 @@ import {
   waitForTask,
 } from '../../../web/src/server/agent-tasks';
 import { checkIn, COMPUTER_MAX, DOING_MAX, KEPT_MS, MESSAGE_MAX, sendMessage, touch } from '../../../web/src/server/agent-room';
+import type { TicketEventRow } from '../../../web/src/server/ticket-events';
 import { consumeRateLimit } from '../../../web/src/server/rate-limit-store';
 import { UserFacingError } from './errors';
 import type { ToolDef } from './index';
 
 /** Tasks one connection may create in an hour, so a looping agent can't bury the list. */
 const CREATES_PER_HOUR = 60;
+/** The same for tasks another system sends over, whose whole backlog may come at once. */
+const LINKED_CREATES_PER_HOUR = 1_000;
 /** Messages one connection may send in an hour: enough for a conversation, not for two agents in a loop. */
 const MESSAGES_PER_HOUR = 120;
 const KEPT_DAYS = KEPT_MS / 86_400_000;
@@ -71,6 +74,16 @@ const refs = {
   items: { type: 'string' },
   description: 'Ids of notes, recordings or captures in the library that the next agent should read. Put long material in a note with save_note and link it here.',
 };
+const link = (what: string) => ({
+  type: 'object',
+  description: what,
+  properties: {
+    system: { type: 'string', maxLength: 40, description: 'Its short name, always the same, such as "linear" or "github".' },
+    key: { type: 'string', maxLength: 200, description: 'The ticket\'s id there, such as "ENG-12" or "acme/api#40".' },
+    url: { type: 'string', maxLength: 2_000, description: 'Its https address.' },
+  },
+  required: ['system', 'key'],
+});
 const facts = (what: string) => ({ type: 'array', maxItems: FACTS_MAX, items: { type: 'string', minLength: 1, maxLength: FACT_MAX_CHARS }, description: what });
 const decisions = facts('What was decided and why, one line each. Say so when it was the user who decided.');
 const constraints = facts('Limits the work must stay within, one line each: what not to touch, what needs asking first.');
@@ -164,6 +177,8 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
         query: { type: 'string', maxLength: 200, description: 'Only tasks whose title or brief has all of these words.' },
         project: { type: 'string', description: 'Only tasks in this project (by name, see list_projects).' },
         for_agent: { type: 'string', maxLength: AGENT_MAX, description: 'Only tasks meant for this agent name, or for no one in particular.' },
+        link_system: { type: 'string', description: 'Only tasks linked to this other system, such as "linear".' },
+        link_key: { type: 'string', description: 'With link_system: the one linked to this ticket there.' },
         limit: { type: 'integer', minimum: 1, maximum: LIST_MAX, default: 20 },
       },
     },
@@ -213,6 +228,7 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
         parent_id: { type: 'string', description: 'Optional: the task this is a part of.' },
         refs,
         claim: { type: 'boolean', default: false, description: 'True to hold it yourself from the start.' },
+        link: link('Optional: the ticket this is in another system. If a task has that link already, you get that one (existing: true) and nothing is created.'),
         request_id,
       },
       required: ['agent', 'title', 'brief'],
@@ -249,10 +265,10 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
     name: 'update_shared_task',
     title: 'Log, hand off or finish a shared task',
     description:
-      'Add to a shared task\'s log and move it along. note: a comment or an answer, from anyone, no claim needed (next_steps and retire are the holder\'s). The rest need the claim_id you were given: ' +
+      'Add to a shared task\'s log and move it along. note: a comment or an answer, from anyone, no claim needed (next_steps and retire are the holder\'s). The rest need the claim_id you were given, but done and cancel don\'t when nobody holds the task: ' +
       'progress: what you did or found, which also keeps your claim. blocked: what you need, and from whom; you keep the claim. ' +
       'handoff: let go of it for another agent, saying what is done, what is left and what to watch for. done: the result, for whoever asked. ' +
-      'cancel: it is no longer wanted, and why (no claim needed if nobody holds it). reopen: a finished task needs more, and what (no claim needed). ' +
+      'cancel: it is no longer wanted, and why. reopen: a finished task needs more, and what (no claim needed). ' +
       'The answer has news when others logged something since your last entry: read it before you go on. If the claim has ended the call is refused: stop, and read the log. Entries cannot be edited.',
     inputSchema: {
       type: 'object',
@@ -267,6 +283,7 @@ export const SHARED_TASK_TOOLS: ToolDef[] = [
         retire: facts('Ids of decisions or constraints that no longer hold, as shown beside them ("4.d1"). Add the new one in the same call.'),
         claim_id: { type: 'string', description: 'From claim_shared_task, or from create_shared_task with claim true.' },
         for_agent: { type: 'string', maxLength: AGENT_MAX, description: 'With handoff or reopen: the agent it is meant for next. A hint only.' },
+        link: link('The ticket this now is in another system, if it had none.'),
         refs,
         request_id,
       },
@@ -291,6 +308,8 @@ interface Context {
   placeFolderId: (workspace: string) => Promise<string | undefined>;
   /** What the library knows about a topic, for when no task fits. */
   background: (topic: string) => Promise<unknown>;
+  /** Sends other systems the event a change wrote. */
+  notify: (event: TicketEventRow) => Promise<unknown>;
 }
 
 function whole(value: unknown, field: string, min: number): number | undefined {
@@ -321,7 +340,7 @@ export function withoutRecordings(found: unknown): Record<string, unknown> {
 async function run(context: Context, name: string, args: Record<string, unknown>) {
   const { db, userId, connection } = context;
   if (name === 'list_shared_tasks') {
-    return listTasks(db, userId, { status: args.status, query: args.query, forAgent: args.for_agent, limit: args.limit, folderId: await context.folderId() });
+    return listTasks(db, userId, { status: args.status, query: args.query, forAgent: args.for_agent, limit: args.limit, linkSystem: args.link_system, linkKey: args.link_key, folderId: await context.folderId() });
   }
   if (name === 'resume_work') {
     const found = await resumeWork(db, userId, { id: args.id, topic: args.topic, workspace: args.workspace, agent: args.agent, folderId: await context.folderId(), connectionId: connection.id });
@@ -368,23 +387,24 @@ async function run(context: Context, name: string, args: Record<string, unknown>
   // Working on a task is a sign of life too, so an agent that only uses tasks is seen, and can be written to.
   const actor = { kind: 'agent' as const, name: agentName(args.agent), connection: connection.name.slice(0, 80), connectionId: connection.id };
   if (args.request_id !== undefined && typeof args.request_id !== 'string') throw new AgentTaskError('request_id must be text');
-  const request = { id: args.request_id };
+  const request = { id: args.request_id, notify: context.notify };
   const kept = { decisions: args.decisions, constraints: args.constraints, nextSteps: args.next_steps };
   if (name === 'create_shared_task') {
     const claim = flag(args.claim, 'claim');
     const folderId = await context.folderId();
     const admit = async () => {
-      const limited = await consumeRateLimit(context.d1, { key: `mcp-task:${connection.id}`, limit: CREATES_PER_HOUR, windowSec: 3600, failMode: 'closed' });
+      const linked = args.link !== undefined && args.link !== null;
+      const limited = await consumeRateLimit(context.d1, { key: `mcp-task${linked ? '-linked' : ''}:${connection.id}`, limit: linked ? LINKED_CREATES_PER_HOUR : CREATES_PER_HOUR, windowSec: 3600, failMode: 'closed' });
       if (!limited.allowed) throw new AgentTaskError(`This connection has created too many shared tasks. Try again in ${Math.ceil(limited.retryAfterSec / 60)} minutes.`, 429);
     };
     await touch(db, userId, connection, actor.name, { ...here, ...(await place()) });
-    return createTask(db, userId, actor, { title: args.title, brief: args.brief, forAgent: args.for_agent, parentId: args.parent_id, refs: args.refs, workspace: args.workspace, ...kept, folderId, claim, admit }, request);
+    return createTask(db, userId, actor, { title: args.title, brief: args.brief, forAgent: args.for_agent, parentId: args.parent_id, refs: args.refs, workspace: args.workspace, link: args.link, ...kept, folderId, claim, admit }, request);
   }
   await touch(db, userId, connection, actor.name, { ...here, ...(name === 'claim_shared_task' ? await place() : {}) });
   if (name === 'claim_shared_task') {
     return claimTask(db, userId, actor, id, { takeOver: flag(args.take_over, 'take_over'), resume: flag(args.resume, 'resume'), workspace: args.workspace, reason: args.reason, claimExpiresAt: args.claim_expires_at, ...request });
   }
-  return updateTask(db, userId, actor, id, { action: args.action, text: args.text, claimId: args.claim_id, forAgent: args.for_agent, refs: args.refs, ...kept, retire: args.retire }, request);
+  return updateTask(db, userId, actor, id, { action: args.action, text: args.text, claimId: args.claim_id, forAgent: args.for_agent, refs: args.refs, link: args.link, ...kept, retire: args.retire }, request);
 }
 
 export async function callSharedTask(context: Context, name: string, args: Record<string, unknown>) {

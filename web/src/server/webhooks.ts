@@ -13,7 +13,7 @@ type Db = DrizzleD1Database<typeof schema>;
 type Endpoint = typeof webhookEndpoints.$inferSelect;
 
 /** What an endpoint can subscribe to. `webhook.test` is only ever sent by a test. */
-export const WEBHOOK_EVENTS = ['recording.completed', 'dictation.created', 'capture.created'] as const;
+export const WEBHOOK_EVENTS = ['recording.completed', 'dictation.created', 'capture.created', 'ticket.opened', 'ticket.commented', 'ticket.updated', 'ticket.closed'] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number];
 
 export const WEBHOOK_ENDPOINTS_MAX = 10;
@@ -37,6 +37,8 @@ export interface WebhookItem {
   title: string;
   created_at: string;
   url: string | null;
+  /** On a ticket's events: who made the change, and through which key (ticket-events.ts has the rest). */
+  by?: { agent: string; key: string | null; key_id: string | null };
 }
 
 export interface WebhookEvent {
@@ -330,7 +332,11 @@ export async function emitWebhookEvent(
       .leftJoin(mcpTokens, eq(mcpTokens.id, webhookEndpoints.createdByTokenId))
       .where(and(eq(webhookEndpoints.userId, userId), isNull(webhookEndpoints.disabledAt)));
     const targets = endpoints.filter(
-      (endpoint) => parseEvents(endpoint.eventsJson).includes(type) && addedByLiveKey(endpoint.token, endpoint.tokenId, now),
+      (endpoint) =>
+        parseEvents(endpoint.eventsJson).includes(type) &&
+        addedByLiveKey(endpoint.token, endpoint.tokenId, now) &&
+        // A system is not told what it just did itself, or two that copy each other would never stop.
+        !(endpoint.tokenId !== null && endpoint.tokenId === data.by?.key_id),
     );
     if (!targets.length) return true;
     const event: WebhookEvent = { id: opts.eventId ?? pid('evt', now), type, timestamp: new Date(now).toISOString(), data };

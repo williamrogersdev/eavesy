@@ -225,6 +225,7 @@ function TaskView({ id, visit, onOpen, onBack }: { id: string; visit: string | n
         <p className="text-sm text-ev-ink-2">
           From {task.created_by} · {when(task.created_at)}{task.project ? ` · ${task.project}` : ''}{task.workspace ? ` · in ${task.workspace}` : ''}
           {task.parent_id ? <> · <RouterLink to="/app/agents" hash={task.parent_id} className="underline">Part of a larger task</RouterLink></> : null}
+          {task.link ? <> · {task.link.url ? <a href={task.link.url} target="_blank" rel="noreferrer" className="underline">{task.link.key} in {task.link.system}</a> : `${task.link.key} in ${task.link.system}`}</> : null}
         </p>
       </header>
       {error ? <AppAlert>{error}</AppAlert> : null}

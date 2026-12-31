@@ -8,7 +8,6 @@ import { Invitations } from '@/components/team/invitations';
 import { TeamPeople } from '@/components/team/team-people';
 import { refreshWaitingInvites } from '@/components/team/waiting-invites';
 import { callTeam as call, type Change, type InTeam, teamSchema, type TeamState } from '@/lib/api/team';
-import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, AppSection, appButton, appInput } from '@/components/ui/app-page';
 
 export const Route = createFileRoute('/app/team')({ component: TeamPage });
@@ -64,7 +63,6 @@ function TeamPage() {
 
   return (
     <AppPage width="reading">
-      <SettingsTabs />
       <AppPageHeader title="Team" description={state?.team ? undefined : 'One account for your company or team.'} />
       {error ? <AppAlert>{error}</AppAlert> : null}
       {state ? <Invitations state={state} busy={busy} change={change} /> : null}
