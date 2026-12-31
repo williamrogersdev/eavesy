@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { SPEAKER_MODEL as NOVA_MODEL } from '@/lib/ai/workers-ai';
 import { SEGMENT_MS } from '@/lib/audio/session-upload';
 import { ElevenLabsSegmentTranscriber, SCRIBE_MODEL, scribeForm, scribeSender, scribeTranscription } from '@/lib/transcription/provider/elevenlabs';
 import { WorkersAiSegmentTranscriber } from '@/lib/transcription/provider/workers-ai';
@@ -12,15 +13,16 @@ import { isHallucination } from '@/lib/transcription/two-track';
 import { vocabularyFromText } from '@/lib/transcription/vocabulary';
 import { BENCH, RATE, readWav, writeWav, type TruthLine } from '../common';
 import { NEMOTRON_MODEL, deepinfraForm, deepinfraTurns, nemotronRequest, nemotronTurns } from './nemotron';
-import { cpErrors, parseReference, wordErrors, words, type Turn, type WordErrors } from './score';
+import { novaTranscriber } from './nova';
+import { cpErrors, parseReference, withoutFillers, wordErrors, words, type Turn, type WordErrors } from './score';
 
 const OUT = join(BENCH, 'out', 'engines');
 const NEMOTRON_MAX_MS = 60 * 60 * 1000;
-const WHISPER_TIMEOUT_MS = 2 * 60 * 1000;
+const CLOUDFLARE_TIMEOUT_MS = 2 * 60 * 1000;
 
 const { values: args } = parseArgs({
   options: {
-    engines: { type: 'string', default: 'whisper,scribe,scribe-whole,nemotron,nemotron-deepinfra' },
+    engines: { type: 'string', default: 'whisper,nova,scribe,scribe-whole,nemotron,nemotron-deepinfra' },
     cases: { type: 'string' },
     only: { type: 'string' },
     language: { type: 'string', default: 'en' },
@@ -33,6 +35,8 @@ interface Case {
   samples: Int16Array;
   reference: Turn[];
   terms: string[];
+  /** `--language`, unless the recording's folder names its own. */
+  language: string;
 }
 
 interface Saved {
@@ -79,6 +83,7 @@ function scriptedCases(): Case[] {
           samples: mix(mic, system),
           reference: [...truth.lines].sort((a, b) => a.startMs - b.startMs).map((line) => ({ speaker: line.speaker, text: line.text })),
           terms: [],
+          language: args.language,
         }];
       } catch (error) {
         console.warn(`skipping ${name}: ${error instanceof Error ? error.message : String(error)} (run bun bench/generate.ts again)`);
@@ -102,7 +107,7 @@ function toWav16k(input: string): Int16Array {
   }
 }
 
-/** One folder per recording: `audio.*`, `reference.txt`, and optionally `terms.txt`. */
+/** One folder per recording: `audio.*`, `reference.txt`, and optionally `terms.txt` and `language.txt`. */
 function folderCases(root: string): Case[] {
   return readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -115,7 +120,8 @@ function folderCases(root: string): Case[] {
       }
       try {
         const terms = existsSync(join(dir, 'terms.txt')) ? vocabularyFromText(readFileSync(join(dir, 'terms.txt'), 'utf8')) : [];
-        return [{ name: entry.name, samples: toWav16k(join(dir, audio)), reference: parseReference(readFileSync(join(dir, 'reference.txt'), 'utf8')), terms }];
+        const language = existsSync(join(dir, 'language.txt')) ? readFileSync(join(dir, 'language.txt'), 'utf8').trim() : args.language;
+        return [{ name: entry.name, samples: toWav16k(join(dir, audio)), reference: parseReference(readFileSync(join(dir, 'reference.txt'), 'utf8')), terms, language }];
       } catch (error) {
         console.warn(`skipping ${entry.name}: ${error instanceof Error ? error.message : String(error)}`);
         return [];
@@ -129,7 +135,7 @@ async function inPieces(transcriber: SegmentTranscriber, c: Case): Promise<Turn[
   const turns: Turn[] = [];
   for (let at = 0; at < c.samples.length; at += step) {
     const wav = writeWav(floats(c.samples.subarray(at, at + step)));
-    const result = await transcriber.transcribe({ audio: new Uint8Array(wav), language: args.language, vocabulary: c.terms });
+    const result = await transcriber.transcribe({ audio: new Uint8Array(wav), language: c.language, vocabulary: c.terms });
     for (const segment of result.segments) {
       if (!isHallucination(segment, { glossary: c.terms })) turns.push({ speaker: null, text: segment.text });
     }
@@ -137,27 +143,40 @@ async function inPieces(transcriber: SegmentTranscriber, c: Case): Promise<Turn[
   return turns;
 }
 
+const cloudflareReady = () =>
+  process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN ? null : 'run through ../scripts/cf for CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN';
+
+/** A Workers AI call over the REST API: the same models the Worker's binding runs. */
+async function workersAi(model: string, contentType: string, body: BodyInit): Promise<unknown> {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'content-type': contentType },
+    body,
+    signal: AbortSignal.timeout(CLOUDFLARE_TIMEOUT_MS),
+  });
+  const reply = (await response.json()) as { success?: boolean; result?: unknown; errors?: unknown };
+  if (!response.ok || !reply.success) throw new Error(`${model}: ${JSON.stringify(reply.errors ?? reply)}`);
+  return reply.result;
+}
+
 const whisper: Engine = {
   name: 'whisper',
   speakers: false,
-  ready: () => (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN ? null : 'run through ../scripts/cf for CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN'),
+  ready: cloudflareReady,
   async run(c, call) {
     const transcriber = new WorkersAiSegmentTranscriber({
-      run: (model, input) =>
-        call(async () => {
-          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
-            method: 'POST',
-            headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'content-type': 'application/json' },
-            body: JSON.stringify(input),
-            signal: AbortSignal.timeout(WHISPER_TIMEOUT_MS),
-          });
-          const body = (await response.json()) as { success?: boolean; result?: unknown; errors?: unknown };
-          if (!response.ok || !body.success) throw new Error(`${model}: ${JSON.stringify(body.errors ?? body)}`);
-          return body.result;
-        }),
+      run: (model, input) => call(() => workersAi(model, 'application/json', JSON.stringify(input))),
     });
     return inPieces(transcriber, c);
   },
+};
+
+const nova: Engine = {
+  name: 'nova',
+  speakers: false,
+  ready: cloudflareReady,
+  run: (c, call) =>
+    inPieces(novaTranscriber((audio, query) => call(() => workersAi(`${NOVA_MODEL}?${query}`, 'audio/wav', new Blob([new Uint8Array(audio)])))), c),
 };
 
 const scribeReady = () => (process.env.ELEVENLABS_API_KEY ? null : 'set ELEVENLABS_API_KEY');
@@ -176,7 +195,7 @@ const scribeWhole: Engine = {
   ready: scribeReady,
   async run(c, call) {
     const audio = new Uint8Array(writeWav(floats(c.samples)));
-    const form = scribeForm({ audio, language: args.language, vocabulary: c.terms, speakers: true });
+    const form = scribeForm({ audio, language: c.language, vocabulary: c.terms, speakers: true });
     const { segments } = scribeTranscription(await call(() => scribeSender(process.env.ELEVENLABS_API_KEY ?? '')(form)));
     return segments
       .filter((segment) => !isHallucination(segment, { glossary: c.terms }))
@@ -265,9 +284,11 @@ function inputIdentity(engine: Engine, c: Case): string {
   const hash = createHash('sha256').update(new Uint8Array(c.samples.buffer, c.samples.byteOffset, c.samples.byteLength));
   const settings =
     engine === whisper
-      ? { language: args.language, terms: c.terms, segmentMs: SEGMENT_MS }
+      ? { language: c.language, terms: c.terms, segmentMs: SEGMENT_MS }
+      : engine === nova
+        ? { model: NOVA_MODEL, language: c.language, segmentMs: SEGMENT_MS }
       : engine === scribe || engine === scribeWhole
-        ? { model: SCRIBE_MODEL, language: args.language, terms: c.terms, segmentMs: engine === scribe ? SEGMENT_MS : null }
+        ? { model: SCRIBE_MODEL, language: c.language, terms: c.terms, segmentMs: engine === scribe ? SEGMENT_MS : null }
       : engine === nemotronDeepinfra
         ? { model: NEMOTRON_MODEL, terms: c.terms }
         : { model: process.env.NEMOTRON_MODEL ?? NEMOTRON_MODEL, terms: c.terms };
@@ -307,8 +328,9 @@ async function measure(engine: Engine, c: Case): Promise<Row> {
       });
       renameSync(partial, file);
     }
-    const ref = c.reference.flatMap((turn) => words(turn.text));
-    const hyp = turns.flatMap((turn) => words(turn.text));
+    const scored = (list: Turn[]) => withoutFillers(list.flatMap((turn) => words(turn.text)), c.language);
+    const ref = scored(c.reference);
+    const hyp = scored(turns);
     const labelled = engine.speakers && c.reference.some((turn) => turn.speaker);
     return { ...base, ms: saved.ms, wer: wordErrors(ref, hyp), ...(labelled ? { cp: cpErrors(c.reference, turns) } : {}) };
   } catch (error) {
@@ -347,7 +369,7 @@ function report(rows: Row[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-const known = [whisper, scribe, scribeWhole, nemotron, nemotronDeepinfra];
+const known = [whisper, nova, scribe, scribeWhole, nemotron, nemotronDeepinfra];
 const asked = args.engines.split(',').map((name) => name.trim()).filter(Boolean);
 const unknown = asked.filter((name) => !known.some((engine) => engine.name === name));
 if (unknown.length) {
