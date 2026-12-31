@@ -176,6 +176,33 @@ describe('one agent on two connections, as the command line’s hook and the app
     expect(again.agents.map((one) => one.agent)).toEqual([other.you]);
   });
 
+  it('is not mixed up with the same agent on another computer', async () => {
+    const mini = await claude.checkIn('Claude Code · api', { computer: 'Mac mini', workspace: 'acme/api' });
+    const laptop = await codex.checkIn('Claude Code · api', { computer: 'Laptop', workspace: 'acme/api' });
+    expect(laptop.agents.map((one) => one.agent)).toEqual([mini.you]);
+    await claude.send(mini.you, 'Yours is the parser.', { to: laptop.you });
+    expect((await claude.checkIn(mini.you)).messages).toEqual([]);
+    expect((await codex.checkIn(laptop.you)).messages).toMatchObject([{ text: 'Yours is the parser.' }]);
+  });
+
+  it('keeps the project it named when the other connection knows only the workspace', async () => {
+    const now = Date.now();
+    await testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, created_at, updated_at) VALUES ('f1', ?, 'Billing', ?, ?)`).bind(USER, now, now).run();
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini', workspace: 'acme/api', project: 'Billing' });
+    await codex.checkIn(mini.you, { workspace: 'acme/api' });
+    expect((await claude.checkIn('Codex', { computer: 'Laptop' })).agents).toMatchObject([{ agent: mini.you, project: 'Billing' }]);
+  });
+
+  it('keeps messages unread until told how far they were passed on', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    const laptop = await codex.checkIn('Codex', { computer: 'Laptop' });
+    const first = await claude.send(mini.you, 'One.', { to: laptop.you });
+    await claude.send(mini.you, 'Two.', { to: laptop.you });
+    expect((await codex.checkIn(laptop.you, { read_to: 0 })).messages).toHaveLength(2);
+    expect((await codex.checkIn(laptop.you, { read_to: first.id })).messages).toHaveLength(2);
+    expect((await codex.checkIn(laptop.you)).messages).toMatchObject([{ text: 'Two.' }]);
+  });
+
   it('leaves two of one name apart when neither says its computer', async () => {
     await claude.checkIn('Reviewer', {});
     await codex.checkIn('Reviewer', {});
