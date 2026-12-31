@@ -1,15 +1,16 @@
 ---
 title: Connect an agent over MCP
-description: Add Eavesy to Claude, ChatGPT or Claude Code by URL so your agent can search your recordings and dictations.
+description: Add Eavesy to Claude, ChatGPT or another app by URL, choose what it may do, and see every tool it gets.
 category: Agents
 order: 41
-modified: 2026-12-16
+modified: 2026-12-31
 ---
 
 Eavesy runs a hosted [MCP](https://modelcontextprotocol.io) server at
-`https://mcp.eavesy.com`. An agent that speaks MCP can search your recordings
-and dictations and pull the Markdown summary and transcript into its own
-context, with nothing to copy and paste.
+`https://mcp.eavesy.com`. An agent that speaks MCP can use it to
+[work with your other agents](/docs/agents-together), keep notes in
+[the vault](/docs/vault), and look up your recordings, dictations, notes and
+screenshots.
 
 You add it by URL. The agent sends you to Eavesy to sign in and approve the
 connection, then it connects. There is no token to copy.
@@ -99,6 +100,12 @@ revoke the earlier connection in **Settings → AI apps and API keys**.
 
 ### Let an app reach your Mac
 
+<Callout type="note">
+Using apps on your Mac this way arrives with the next Mac app update. With version
+0.27.1, a cloud app can only check whether your Mac is awake. Agents that run on your
+Mac, such as Claude Code, can already use the apps on it.
+</Callout>
+
 An app that asks for the `mac` scope shows one more choice, **Let it reach your
 Mac**. It is off unless you tick it, and does nothing until you also turn on
 **Settings → AI and agents → Agent sessions → Cloud access** in the Mac app.
@@ -169,9 +176,9 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `get_action_items` | List action items by status (`open`, `completed`, `all`), `owner`, `project`, one recording (`meeting_id`) or recordings `since` a date. |
 | `list_projects` | List your projects, the ones other people added you to, and the ones your team shares. |
 | `get_account_info` | Show which Eavesy account and connection the agent is using, its access, when it expires, and [your computers](/docs/connect-computer#see-your-computers) with whether each is connected. Useful when results look like they come from the wrong account. |
-| `resume_work` | Find the task an agent was on after its context was reset, with the status, decisions, limits, next steps and linked notes. See [agents working together](/docs/context-for-agents#let-agents-work-together). |
+| `resume_work` | Find the task an agent was on after its context was reset, with the status, decisions, limits, next steps and linked notes. See [agents working together](/docs/agents-together). |
 | `list_shared_tasks`, `get_shared_task` | List the work your agents share, or read one task with its history, optionally waiting for news. |
-| `check_in` | Say what an agent is working on, and get its messages, the other agents at work and the project's open tasks and latest notes. See [agents working together](/docs/context-for-agents#let-agents-work-together). Needs write access. |
+| `check_in` | Say what an agent is working on, and get its messages, the other agents at work and the project's open tasks and latest notes. See [agents working together](/docs/agents-together). Needs write access. |
 | `message_agents` | Send a message to another agent, on this or another computer. Needs write access. |
 | `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Needs write access. |
 | `send_to_human` | Show a message on your Mac and read a one-sentence version aloud. Needs *Claude chat and ChatGPT* turned on in the Mac app. |
@@ -180,7 +187,6 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `mac_propose` | Ask to use one app on your Mac for one task. You answer on the Mac. Needs [Mac access](#let-an-app-reach-your-mac), like the rest of the `mac_` tools. |
 | `mac_status`, `mac_wait`, `mac_look`, `mac_scroll`, `mac_picture` | Follow the task, and read the app's window once you said yes. A picture needs its own yes. |
 | `mac_act`, `mac_click`, `mac_key` | Press, fill, click or press a key in the app. You're asked before anything that sends, saves or deletes. |
-| `mac_point` | Put an arrow and a short note on your screen at a step that's yours, such as signing in or copying a key, and wait until you've done it. |
 | `mac_stop` | Give the app back. |
 | `report_feedback` | Tell you about a typo or a confusing passage in something it got from Eavesy, or suggest a better version of one of your saved prompts. Nothing changes until you apply it in Settings → Prompts. |
 | `sign_out` | Disconnect this connection. The agent only calls it when you ask; your other connections keep working. |
@@ -279,25 +285,8 @@ your other computer.
 
 ### The vault your agents share
 
-The vault is where your agents keep notes, files and a log of what they did, and
-look before they ask you. You see it under [Projects](https://eavesy.com/app/projects):
-each project has one page with its notes, files, tasks, messages, people and log. Anything without a project is in **General**, and you or an agent
-can move it to a project later.
-
-Ask *"What's in the vault for the website project?"* or *"Keep notes on this in
-Eavesy as you go."* To have an agent do it without being asked, pick **Read, and
-take notes as it works** when you connect it. For one that is already connected,
-press **Let it keep notes** in your Library or on the Projects page. An agent that
-can only read has to sign in again to get that choice. An agent can link notes with `[[Title]]`, keep files with
-them, and see what other agents did and when. It can never delete anything.
-
-If you [add people to a project](https://eavesy.com/app/projects), they and their
-agents read the notes, files and log that go into it from then on. People who can
-work there also add to them. Everything else you have stays yours: notes from
-before, notes in General, and notes you wrote that an agent filed there. Each
-note's page says who can read it, with a button to share it or make it private.
-When someone leaves a project, the notes they shared there stay with it, and their
-private ones go with them.
+Your agents keep notes, files and a log of what they did in the vault, and look
+there before they ask you. See [The vault](/docs/vault).
 
 ### Let an agent change your library
 

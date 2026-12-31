@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
-import { Apple, AudioLines, Camera, Check, Clapperboard, Copy, FolderOpen, Users } from 'lucide-react';
+import { Apple, AudioLines, Camera, Clapperboard, FolderOpen, Users } from 'lucide-react';
 import { Bubble, Mascot } from '@/components/launcher/ui';
+import { CopyCommand } from '@/components/marketing/copy-command';
 import { LauncherPreview } from '@/components/marketing/launcher-preview';
 import { GithubMark } from '@/components/github-mark';
 import { siteConfig } from '@/lib/site';
@@ -31,7 +32,7 @@ export const Route = createFileRoute('/(marketing)/download/mac')({
   head: () =>
     seoHead({
       title: 'Download Eavesy for Mac',
-      description: 'Free and open source for Mac. Talk, record meetings and your screen, and keep it all as Markdown your AI can use.',
+      description: 'Free and open source for Mac. Dictate, record meetings and your screen, and let your AI agents find it all.',
       path: '/download/mac',
     }),
   component: DownloadMacPage,
@@ -97,7 +98,7 @@ function DownloadMacPage() {
             <p className="mt-4 max-w-lg text-lg leading-relaxed text-ev-ink-2">
               {started
                 ? 'Open Eavesy.dmg from your Downloads, then drag Eavesy into Applications.'
-                : 'Talk, record a meeting or your screen, grab a screenshot. Everything lands as Markdown on your Mac, ready to paste to your AI. Free and open source.'}
+                : 'Talk, record a meeting or your screen, grab a screenshot. It stays on your Mac as normal files, and your agents can find it once you sign in. Free and open source.'}
             </p>
 
             <div className="mt-8">
@@ -144,7 +145,7 @@ function DownloadMacPage() {
 
             <div className="mt-8 max-w-md">
               <p className="font-round text-[13px] font-bold text-ev-ink-2">Prefer Homebrew?</p>
-              <CopyCommand text={BREW} />
+              <CopyCommand text={BREW} label="Copy Homebrew command" />
               <p className="mt-3 text-sm leading-relaxed text-ev-ink-2">
                 Both install the same app in Applications. Already have Eavesy? Open it and choose Update instead of installing another copy.
               </p>
@@ -215,26 +216,3 @@ const MODES = [
   { icon: Clapperboard, title: 'Video', body: 'Your screen with its sound and your voice, for walkthroughs and bug reports.' },
   { icon: Camera, title: 'Screenshots and clipboard', body: 'Screenshots, pasted text and dropped files, all in one searchable history.' },
 ];
-
-function CopyCommand({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="mt-1.5 flex h-10 items-center gap-2 rounded-full bg-ev-well pl-4 pr-1 text-sm text-ev-ink">
-      <span className="min-w-0 flex-1 truncate">{text}</span>
-      <button
-        type="button"
-        onClick={() => {
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          });
-        }}
-        className="inline-flex h-8 items-center gap-1 rounded-full bg-ev-raised px-3 font-round text-xs font-bold text-ev-ink shadow-[var(--ev-e-2)] hover:bg-ev-paper"
-        aria-label="Copy Homebrew command"
-      >
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  );
-}

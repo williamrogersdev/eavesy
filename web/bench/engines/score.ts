@@ -36,6 +36,13 @@ export function words(text: string): string[] {
     .flatMap(spelled);
 }
 
+const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'uhm', 'erm', 'hm', 'hmm', 'mm', 'mmm', 'mhm', 'mmhmm']);
+
+/** English words without "um", "uh" and "mm-hmm": some engines write them, some tidy them away, and neither is a mistake. */
+export function withoutFillers(list: readonly string[], language: string): string[] {
+  return /^en([-_]|$)/i.test(language) ? list.filter((word) => !FILLERS.has(word)) : [...list];
+}
+
 /** Edit distance over words, two rows at a time so an hour-long recording needs kilobytes, not a full table. */
 export function wordErrors(ref: readonly string[], hyp: readonly string[]): WordErrors {
   const cols = hyp.length + 1;

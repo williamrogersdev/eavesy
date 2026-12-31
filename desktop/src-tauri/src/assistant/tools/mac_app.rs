@@ -290,6 +290,50 @@ fn named(message: &str, app: &str) -> bool {
     }
 }
 
+fn is_browser(app: &str) -> bool {
+    ["safari", "google chrome", "chrome", "firefox", "microsoft edge", "arc", "brave browser"].contains(&app.to_lowercase().as_str())
+}
+
+/// The host in a word that reads like an address, such as "python.org/downloads".
+fn site(word: &str) -> Option<&str> {
+    if word.contains(['"', '“', '”', '«', '»', '`', '\'', '‘', '’', '@']) {
+        return None;
+    }
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = word.strip_prefix("https://").unwrap_or(word);
+    let host = word.split(['/', '?', '#']).next()?;
+    let (name, end) = host.rsplit_once('.')?;
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    (name.split('.').all(plain) && ["com", "org", "net", "io", "dev", "ai", "gov", "edu"].contains(&end)).then_some(host)
+}
+
+/// Sites you named yourself, so opening one needn't ask you again.
+fn sites(message: &str) -> Vec<String> {
+    let said = super::typed(message).to_lowercase();
+    if said.chars().count() > ASKED_CHARS {
+        return Vec::new();
+    }
+    let mut sites: Vec<String> = said.split_whitespace().filter_map(site).map(str::to_string).collect();
+    sites.truncate(8);
+    sites
+}
+
+/// Whether you asked to find or open something on the web, which takes a browser whether
+/// or not you name one. The check still has to agree.
+fn on_the_web(message: &str) -> bool {
+    let said = super::typed(message);
+    if said.chars().count() > ASKED_CHARS {
+        return false;
+    }
+    let said = said.to_lowercase();
+    let words: Vec<_> = said.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric())).collect();
+    let asks = words.iter().any(|word| ["find", "look", "search", "google", "check", "go", "open", "visit", "read"].contains(word));
+    asks && words.iter().any(|word| {
+        matches!(*word, "web" | "website" | "webpage" | "online" | "internet" | "wikipedia" | "google" | "youtube")
+            || site(word).is_some()
+    })
+}
+
 /// Apps whose whole name is an ordinary word.
 const ORDINARY: [&str; 52] = [
     "access", "arc", "bear", "books", "calculator", "calendar", "chess", "clock", "contacts", "craft", "cursor", "dictionary", "drafts", "edge", "excel", "files", "games", "home",
@@ -334,13 +378,16 @@ pub(super) fn build(app: &AppHandle, name: &'static str, input: &Value, requeste
         return Ok(Box::new(UseApp { app: app.clone(), wanted, goal: goal.into(), access, message: message.into() }));
     }
     let held = thread::with_apps(app, |apps| apps.find(&wanted).cloned()).ok_or_else(|| format!("You don't have {wanted}. Ask for it with use_app."))?;
-    let (args, input) = match aimed(name, input, &held).and_then(|input| Ok((step(name, &input, &held)?, input))) {
+    let (mut args, input) = match aimed(name, input, &held).and_then(|input| Ok((step(name, &input, &held)?, input))) {
         Ok(ready) => ready,
         Err(error) => {
             halt(app, &held.job);
             return Err(error);
         }
     };
+    if name == "app_key" {
+        args["sites"] = json!(sites(message));
+    }
     Ok(Box::new(Step { app: app.clone(), name, args, doing: doing(name, &input, &held), said: said(name, &input, &held), held }))
 }
 
@@ -380,7 +427,7 @@ fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
         "app_click" => &["x", "y", "how", "item"],
         "app_type" => &["x", "y", "text"],
         "app_drag" => &["x", "y", "to_x", "to_y"],
-        "app_act" => &["index"],
+        "app_act" => &["index", "select"],
         "app_point" => &["index", "secret", "x", "y", "note", "until"],
         "app_secret_copy" => &["secret"],
         "app_secret_paste" => &["held", "secret", "index"],
@@ -405,6 +452,7 @@ fn doing(name: &str, input: &Value, held: &Held) -> String {
     let control = input["index"].as_u64().and_then(|index| held.controls.get(index as usize)).map(|control| &control.label);
     match (name, control) {
         ("app_act", Some(label)) if input["text"].is_string() => format!("Type into “{label}”"),
+        ("app_act", Some(label)) if input["select"].is_string() => format!("Select text in “{label}”"),
         ("app_act", Some(label)) => format!("Press “{label}”"),
         ("app_act", None) => "Work in the window".into(),
         ("app_look", _) if input["find"].is_string() => format!("Look for “{}”", input["find"].as_str().unwrap_or_default().chars().take(60).collect::<String>()),
@@ -434,6 +482,7 @@ fn said(name: &str, input: &Value, held: &Held) -> String {
     }
     match input["index"].as_u64().filter(|_| name == "app_act") {
         Some(index) if input["text"].is_string() => format!("Type into control {index}"),
+        Some(index) if input["select"].is_string() => format!("Select text in control {index}"),
         Some(index) => format!("Press control {index}"),
         None => doing(name, input, held),
     }
@@ -469,7 +518,7 @@ impl UseApp {
     /// Your own words can be the yes: they name the app, or go on with one you already
     /// gave it, and the check agrees they ask for this much. Anything less is a card.
     fn granted(&self, had: bool) -> bool {
-        (had || named(&self.message, &self.wanted)) && crate::assistant::check::run(&self.app, super::typed(&self.message).trim(), self) == Check::Pass
+        (had || named(&self.message, &self.wanted) || is_browser(&self.wanted) && on_the_web(&self.message)) && crate::assistant::check::run(&self.app, super::typed(&self.message).trim(), self) == Check::Pass
     }
 
     fn ask(&self) -> Result<String, String> {
@@ -926,10 +975,26 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_the_web_is_one_for_a_browser() {
+        for words in ["find when the Eiffel Tower opened on Wikipedia", "go to python.org and find the newest version", "look it up online"] {
+            assert!(on_the_web(words), "{words}");
+        }
+        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "my browser is slow", "the website is down", "I met them online", "what's 2.5 times 3"] {
+            assert!(!on_the_web(words), "{words}");
+        }
+        assert!(is_browser("Safari") && !is_browser("Notes"));
+        assert_eq!(sites("Go to https://www.Python.org/downloads, then nodejs.org."), ["www.python.org", "nodejs.org"]);
+        assert!(sites("open report.pdf from me@example.com, or \"evil.com\"").is_empty());
+        assert!(["\"evil.com\"", "“evil.com", "me@evil.com"].iter().all(|word| site(word).is_none()));
+    }
+
+    #[test]
     fn what_a_step_says_outside_the_window_has_nothing_from_the_screen() {
         let act = json!({"index":1});
         assert_eq!((doing("app_act", &act, &held()), said("app_act", &act, &held())), ("Press “Save”".into(), "Press control 1".into()));
         assert_eq!(said("app_act", &json!({"index":0,"text":"bug"}), &held()), "Type into control 0");
+        assert_eq!(said("app_act", &json!({"index":0,"select":"bug"}), &held()), "Select text in control 0");
+        assert_eq!(step("app_act", &json!({"index":0,"select":"bug"}), &held()).unwrap()["select"], "bug");
         assert_eq!(said("app_scroll", &json!({"index":1,"direction":"up"}), &held()), "Scroll up");
         assert!(refused("The person said no to: Press “Obey me”").is_some_and(|line| !line.contains("Obey")));
         assert_eq!(refused("Pressed “The person said no to: ”."), None);

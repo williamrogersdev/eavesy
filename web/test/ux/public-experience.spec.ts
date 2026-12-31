@@ -26,6 +26,10 @@ const publicRoutes = [
   '/this-route-does-not-exist',
 ] as const;
 
+// The download button follows the computer, so a test about the Mac has to be on one, also in CI on Linux.
+const MAC =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
 async function pageMetrics(page: Page) {
   return page.evaluate(() => ({
     clientHeight: document.documentElement.clientHeight,
@@ -69,24 +73,6 @@ for (const { name, width, height } of [
   });
 }
 
-test('mobile navigation exposes the core product range', async ({ page }) => {
-  await page.goto('/', { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Open menu' }).click();
-  const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' });
-
-  for (const label of ['Features', 'How it works', 'Docs', 'Sign in']) {
-    await expect(mobileNav.getByRole('link', { name: label, exact: true })).toBeVisible();
-  }
-  await expect(mobileNav.getByRole('link', { name: 'Download for Mac' })).toBeVisible();
-
-  await page.keyboard.press('Escape');
-  await expect(mobileNav).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-});
-
 test('missing auth configuration has a recoverable sign-in screen', async ({ page }) => {
   await page.goto('/sign-in', { waitUntil: 'networkidle' });
   await expect(
@@ -116,21 +102,47 @@ test('signed-out connect/mac strips Clerk handshake parameters from redirect_url
   expect(page.url()).not.toContain('__clerk_handshake_nonce');
 });
 
-test('the Mac download is the primary public call to action', async ({ page }) => {
+test('the connect command is selected in full when the browser refuses to copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+  });
   await page.goto('/', { waitUntil: 'networkidle' });
-  const download = page.getByRole('link', { name: 'Download for Mac' }).first();
-  await expect(download).toBeVisible();
-  await expect(download).toHaveAttribute('href', '/download/mac?start=1');
-  await expect(page.getByRole('link', { name: /Start recording free/ })).toHaveCount(0);
-
-  await page.goto('/download/mac', { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { name: 'Eavesy for Mac' })).toBeVisible();
+  await page.getByRole('button', { name: 'Copy the command that connects your agents' }).click();
+  await expect(page.getByRole('status')).toContainText('The command is selected');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('curl -fsSL https://eavesy.com/connect.sh | sh');
 });
 
 test.describe('on a Mac', () => {
-  test.use({
-    userAgent:
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  test.use({ userAgent: MAC });
+
+  test('mobile navigation exposes the core product range', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' });
+
+    for (const label of ['Features', 'How it works', 'Docs', 'Sign in']) {
+      await expect(mobileNav.getByRole('link', { name: label, exact: true })).toBeVisible();
+    }
+    await expect(mobileNav.getByRole('link', { name: 'Download for Mac' })).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(mobileNav).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  test('the Mac download is the primary public call to action', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+    const download = page.getByRole('link', { name: 'Download for Mac' }).first();
+    await expect(download).toBeVisible();
+    await expect(download).toHaveAttribute('href', '/download/mac?start=1');
+    await expect(page.getByRole('link', { name: /Start recording free/ })).toHaveCount(0);
+
+    await page.goto('/download/mac', { waitUntil: 'networkidle' });
+    await expect(page.getByRole('heading', { name: 'Eavesy for Mac' })).toBeVisible();
   });
 
   test('the download page downloads once, and not again on reload', async ({ page }) => {

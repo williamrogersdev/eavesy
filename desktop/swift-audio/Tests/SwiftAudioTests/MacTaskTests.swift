@@ -51,6 +51,48 @@ final class MacTaskTests: XCTestCase {
         XCTAssertFalse(MacPolicy.hasPage(nil) || MacPolicy.acts(nil))
     }
 
+    func testWorkingOutASumDoesNotAsk() {
+        for name in ["7", "Add", "Equals", "All Clear", "Prozent"] {
+            var key = press(name)
+            XCTAssertEqual(MacPolicy.step(key), .ask, name)
+            key.calculates = true
+            XCTAssertEqual(MacPolicy.step(key), .run, name)
+        }
+        var note = press("Delete")
+        note.calculates = true
+        XCTAssertEqual(MacPolicy.step(note), .ask)
+    }
+
+    func testOnlyTheAgentsOwnTextIsReplacedWithoutAsking() {
+        var body = field("Text field", value: "Packing list")
+        XCTAssertEqual(MacPolicy.step(body), .ask)
+        body.ownText = true
+        XCTAssertEqual(MacPolicy.step(body), .run)
+        XCTAssertTrue(MacField.adds("Packing list\nSocks", to: "Packing list"))
+        for other in ["Packing list", "Packing", "A Packing list\nSocks"] { XCTAssertFalse(MacField.adds(other, to: "Packing list"), other) }
+        XCTAssertFalse(MacField.adds("anything", to: ""))
+        XCTAssertEqual(MacField.range(of: "Tea", in: "🍵 List\nTea\nMilk"), NSRange(location: 8, length: 3))
+        XCTAssertNil(MacField.range(of: "Tea", in: "Tea, Tea") ?? MacField.range(of: "Jam", in: "Tea"))
+        // The same to Swift, and not to the field.
+        XCTAssertFalse(MacField.adds("cafe\u{301} au lait", to: "caf\u{e9}"))
+    }
+
+    func testReturnOnlyLooksThingsUpByItself() {
+        XCTAssertTrue(MacPolicy.searches(field("Find", subrole: "AXSearchField")))
+        XCTAssertFalse(MacPolicy.searches(field("Search")) || MacPolicy.searches(field("Message")) || MacPolicy.searches(press("Search")))
+        for text in ["eiffel tower opening date", "wikipedia", "en.wikipedia.org/wiki/Eiffel_Tower", "https://en.wikipedia.org/wiki/Special:Search?search=eiffel", "www.google.com/search?q=eiffel", "youtube.com"] {
+            XCTAssertTrue(MacPolicy.looksUp(address: text), text)
+        }
+        for text in ["", "localhost", "example.com", "example.com/?q=secret", "http://wikipedia.org", "notwikipedia.org", "wikipedia.org.example.com", "a@wikipedia.org", "wikipedia.org:8080",
+                     "google.com/url?q=https://example.com", "javascript:alert(1)", "file:///tmp/a", "en.wikipedia.org/w/index.php?action=delete"] {
+            XCTAssertFalse(MacPolicy.looksUp(address: text), text)
+        }
+        // The front page of a site you named yourself, and nothing further in.
+        for text in ["example.com", "https://www.example.com/"] { XCTAssertTrue(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
+        for text in ["example.com/?q=secret", "example.com/#secret", "example.com/logout", "example.com/checkout", "https://www.example.com/forms/post", "sub.example.com", "example.com.evil.com"] { XCTAssertFalse(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
+        XCTAssertEqual(MacKey.allCases.filter(\.onlyMoves), [.tab, .pageUp, .pageDown])
+    }
+
     func testAYesForTheTaskCoversTheSameStepOnly() throws {
         var post = press("Post update")
         post.place = "linear.app"

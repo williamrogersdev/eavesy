@@ -135,6 +135,12 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if !with.is_empty() {
                     message["with"] = json!(with);
                 }
+                // Only Eavesy's own conversation knows which sites you named.
+                if assistant {
+                    if let Some(sites) = args.get("sites") {
+                        message["sites"] = sites.clone();
+                    }
+                }
                 if let Some(index) = args.get("index") {
                     message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 }
@@ -144,6 +150,12 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 message["index"] = json!(args["index"].as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 if args.get("value").is_some() {
                     message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Invalid text.")?);
+                }
+                if let Some(select) = args.get("select") {
+                    if message.get("value").is_some() {
+                        return Err("Fill the field or select in it, not both at once.".into());
+                    }
+                    message["select"] = json!(select.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 500).ok_or("Say which text to select, in up to 500 characters.")?);
                 }
             }
             if name == "mac_point" || moves_secrets(name) {
@@ -230,6 +242,18 @@ pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> R
     dispatch(app, name, args, Uuid::new_v4(), true, None).await
 }
 
+/// The same, telling a request Do turned down, of which nothing has run, from one that
+/// may have reached it.
+pub(super) async fn conversation_or_refusal(app: &AppHandle, name: &str, args: &Value) -> Result<Result<Value, String>, String> {
+    let id = Uuid::new_v4();
+    let line = match request(name, args, id, true, None) {
+        Ok(line) => line,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let reply = answer(app, name, id, line).await?;
+    refused(&reply).map_or_else(|| result(reply).map(Ok), |refusal| Ok(Err(refusal)))
+}
+
 /// Asks for one of your apps for Eavesy itself.
 pub(super) async fn propose_own(app: &AppHandle, wanted: &str, goal: &str, grant: Option<&str>) -> Result<Value, String> {
     let id = Uuid::new_v4();
@@ -246,6 +270,23 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant
 }
 
 async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
+    result(answer(app, name, id, line).await?)
+}
+
+/// Why Do turned a proposal down, if it said that nothing was started.
+fn refused(reply: &Value) -> Option<String> {
+    (reply["started"] == json!(false)).then(|| reply["error"].as_str().map(str::to_owned)).flatten()
+}
+
+fn result(reply: Value) -> Result<Value, String> {
+    match reply["error"].as_str() {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(reply["result"].clone()),
+    }
+}
+
+/// What Do said, or that nobody knows.
+async fn answer(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -263,7 +304,7 @@ async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Val
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
-    let reply = result.map_err(|_| {
+    result.map_err(|_| {
         let status = if name.starts_with("virtual_mac_") {
             "virtual_mac_status"
         } else if name.starts_with("mac_") {
@@ -278,11 +319,7 @@ async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Val
         } else {
             format!("Do timed out. Check {status} before retrying.")
         }
-    })??;
-    if let Some(error) = reply["error"].as_str() {
-        return Err(error.to_owned());
-    }
-    Ok(reply["result"].clone())
+    })?
 }
 
 use tauri::AppHandle;
@@ -524,6 +561,9 @@ mod tests {
             assert!(request("mac_click", &bad, id, false, None).is_err());
         }
         assert!(request("mac_key", &json!({"job":id,"revision":id,"key":"return","index":2}), id, false, None).is_ok());
+        let named = json!({"job":id,"revision":id,"key":"return","index":2,"sites":["example.com"]});
+        assert!(request("mac_key", &named, id, true, None).unwrap().contains("example.com"));
+        assert!(!request("mac_key", &named, id, false, None).unwrap().contains("example.com"));
         for key in ["cmd+q", "a", ""] {
             assert!(request("mac_key", &json!({"job":id,"revision":id,"key":key}), id, false, None).is_err());
         }
@@ -598,6 +638,14 @@ mod tests {
         assert_eq!(shown["content"][1], json!({"type":"image","data":"QUJD","mimeType":"image/jpeg"}));
         assert_eq!(shown["structuredContent"], json!({"state":"ready","picture":{"width":4,"height":3}}));
         assert!(!shown["content"][0]["text"].as_str().unwrap().contains("QUJD"));
+    }
+
+    #[test]
+    fn only_do_can_say_that_nothing_was_started() {
+        assert_eq!(refused(&json!({"error":"Review existing requests in Do first.","started":false})).as_deref(), Some("Review existing requests in Do first."));
+        assert_eq!(refused(&json!({"error":"Something broke."})), None);
+        assert_eq!(refused(&json!({"error":"Something broke.","started":true})), None);
+        assert_eq!(refused(&json!({"result":{"state":"awaiting_user"}})), None);
     }
 
     #[test]

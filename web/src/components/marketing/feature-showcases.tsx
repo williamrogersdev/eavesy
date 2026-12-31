@@ -1,4 +1,5 @@
-import { Check, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Sparkles } from 'lucide-react';
+import { Link } from '@/components/ui/app-link';
 import { cn } from '@/lib/utils';
 import { SHOWCASES, type Showcase } from './content';
 import { SectionLabel } from './ui';
@@ -9,14 +10,14 @@ export function FeatureShowcases() {
     <section id="features" className="px-6 py-24">
       <div className="mx-auto max-w-2xl text-center">
         <SectionLabel>
-          <Sparkles className="h-3.5 w-3.5 text-ev-coat" /> Built for AI agents
+          <Sparkles className="h-3.5 w-3.5 text-ev-coat" /> Built for your agents
         </SectionLabel>
         <h2 className="mt-5 text-balance text-4xl font-extrabold tracking-tight sm:text-5xl">
-          The fastest way from <span className="text-ev-coat">anything</span> to context.
+          Tell one agent. <span className="text-ev-coat">The others know.</span>
         </h2>
         <p className="mx-auto mt-4 max-w-lg text-ev-ink-2">
-          A native Mac app that keeps what you save as plain Markdown, so your
-          agent gets the full story instead of a vague prompt.
+          Stop copying between chats and computers. What one agent learns is there
+          for the next one, and for you.
         </p>
       </div>
 
@@ -30,7 +31,7 @@ export function FeatureShowcases() {
 }
 
 function ShowcaseRow({ showcase }: { showcase: Showcase }) {
-  const { icon: Icon, eyebrow, title, body, points, flip, visual } = showcase;
+  const { icon: Icon, eyebrow, title, body, points, link, flip, visual } = showcase;
   return (
     <div className="grid items-center gap-10 md:grid-cols-2">
       <div className={cn(flip && 'md:order-2')}>
@@ -50,6 +51,9 @@ function ShowcaseRow({ showcase }: { showcase: Showcase }) {
             </li>
           ))}
         </ul>
+        <Link href={link.href} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-ev-coat underline-offset-4 hover:underline">
+          {link.label} <ArrowRight className="h-4 w-4" />
+        </Link>
       </div>
       <div className={cn(flip && 'md:order-1')}>
         <ShowcaseVisualFor kind={visual} />

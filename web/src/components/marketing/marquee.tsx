@@ -5,7 +5,7 @@ export function Marquee() {
   return (
     <section className="ev-shelf-band py-8">
       <p className="mb-6 text-center text-xs font-medium text-ev-ink-2">
-        Capture from the tools you use. Send context to the tools you choose.
+        Works with the AI apps you already use.
       </p>
       <div className="relative overflow-hidden [mask-image:linear-gradient(to_right,transparent,#000_12%,#000_88%,transparent)]">
         <div className="flex w-max animate-marquee gap-10 pr-10">

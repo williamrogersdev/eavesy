@@ -77,6 +77,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private(set) var lastAsked = Date()
     private var nodes: [AXUIElement] = []
     private var secretNodes: [AXUIElement] = []
+    /// The fields this agent typed in, with what it left there.
+    private var written: [(node: AXUIElement, text: String)] = []
     private let pointer = MacPointer()
     private var asksForACopy = false
     /// What you answered to the step it's showing you.
@@ -284,7 +286,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
         let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
         guard field.map({ $0.control.kind == .fill }) ?? true else { throw DoError("Pass the index of a field, or none.") }
-        try step { task in try await task.press(key, in: field) }
+        try step { task in try await task.press(key, in: field, sites: request.sites ?? []) }
     }
 
     /// Shows you one thing to do yourself. It does nothing in the app, so it
@@ -371,6 +373,18 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard state == .ready, let window else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
         guard access == .use else { throw DoError("The person only let you look at this app. Show them what to do with mac_point instead.") }
         guard steps < Self.maxSteps else { throw DoError("This task has used its \(Self.maxSteps) steps. Stop it and ask again if you need more.") }
+        if let text = request.select {
+            guard request.value == nil else { throw DoError("Fill the field or select in it, not both at once.") }
+            guard request.revision == window.revision, let index = request.index, window.controls.indices.contains(index) else {
+                throw DoError("That view is out of date. Read mac_status again.")
+            }
+            let field = window.controls[index]
+            let node = nodes[index]
+            guard field.kind == .fill, !text.isEmpty else { throw DoError("Text can only be selected in a field.") }
+            steps += 1
+            self.window = nil
+            return run { task in try await task.select(text, in: field, node) }
+        }
         let control = try window.control(revision: request.revision, index: request.index, value: request.value)
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         let node = nodes[request.index ?? 0]
@@ -610,6 +624,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 if !MacPolicy.isSecret(text), range.wants(text) { add { view.add(text: Self.shown(text, limit: 500)) } }
             } else if var control = Self.control(node, role: role), range.wants(control.label, control.value) {
                 control.place = outer
+                mark(&control, node)
                 if access == .look {
                     add {
                         view.add(text: control.value.isEmpty ? control.label : control.label + ": " + control.value)
@@ -735,16 +750,46 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab", "AXDisclosureTriangle", "AXCell",
     ]
 
+    /// Selects text in a field, so that a press after it, such as Bold, is for that text alone.
+    private func select(_ text: String, in field: MacControl, _ node: AXUIElement) async throws {
+        try await waitWhileYouWork()
+        guard let source, CFEqual(try currentWindow(), source), Self.site(of: node) == field.place else {
+            throw DoError("The window changed, so nothing was done. Look at the new view.")
+        }
+        guard !Self.isSecretField(node) else { throw Self.inSecret }
+        guard let range = MacField.range(of: text, in: Self.text(node)) else {
+            throw DoError("“\(field.name)” doesn't have that text exactly once, so nothing was selected.")
+        }
+        var wanted = CFRange(location: range.location, length: range.length)
+        guard let place = AXValueCreate(.cfRange, &wanted), AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, place) == .success else {
+            throw DoError("\(name) didn't let Eavesy select text there.")
+        }
+        wentWell = try await settles { string(node, "AXSelectedText") == text }
+        note = wentWell ? "Selected that text in “\(field.name)”. The next press is for it." : "Selected something in “\(field.name)”, but \(name) doesn't confirm it. Check it."
+        try await look(self.range)
+    }
+
+    /// Adds what only this task can tell about a control.
+    private func mark(_ control: inout MacControl, _ node: AXUIElement) {
+        control.calculates = bundle == MacPolicy.calculator
+        guard control.kind == .fill, !control.value.isEmpty, let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
+        control.ownText = Self.text(node) == mine.text
+    }
+
     private func perform(_ shown: MacControl, _ node: AXUIElement, value: String?) async throws {
         var control = shown
         // A yes belongs to the site it was given on, so this reads it again.
         control.place = Self.site(of: node)
-        if MacPolicy.step(control) == .ask, !MacStanding.covers(control, in: allowed) {
+        // Writing on after what's there loses none of it.
+        let adds = value.map { MacField.adds($0, to: Self.text(node)) } ?? false
+        var approved = false
+        if !adds, MacPolicy.step(control) == .ask, !MacStanding.covers(control, in: allowed) {
             let standing = MacStanding(control)
             let place = Self.on(control.place)
             let step = value.map { "Replace the text in “\(control.name)”\(place):\n\(Self.shortened(control.value))\n\nWith:\n\($0)" } ?? "Press “\(control.name)”\(place)"
             let every = standing.map { _ in "“\(control.name)”" + place }
             if try await approve(step, every: every) == .task, let standing { allowed.insert(standing) }
+            approved = true
         }
         try await waitWhileYouWork()
         if value == nil { try await readBefore() }
@@ -756,11 +801,19 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         now.place = control.place
         now.menu = control.menu
+        mark(&now, node)
         guard now == control else {
             throw DoError("The window changed, so nothing was done. Look at the new view.")
         }
         if let value {
+            // What's there is cut short in a view, so this looks at all of it again.
+            guard approved || MacPolicy.step(now) == .run || MacField.adds(value, to: Self.text(node)) else {
+                throw DoError("The field changed, so nothing was done. Look at the new view.")
+            }
             wentWell = try await type(value, into: node)
+            written.removeAll { CFEqual($0.node, node) }
+            // Only when all of it is the agent's. What you wrote stays yours.
+            if wentWell, !adds || shown.ownText { written.append((node, value)) }
             note = wentWell
                 ? "Typed into “\(control.name)”."
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
@@ -1367,7 +1420,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return nil
     }
 
-    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
+    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?, sites: [String]) async throws {
         let place = field.map { Self.site(of: $0.node) } ?? ""
         let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
         var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
@@ -1375,10 +1428,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         // Return with no field presses whatever button is ready, a different one each time.
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
-        let near = key == .enter ? try await nearPaying(in: front, "Return") : false
+        // The address bar is the browser's own, whatever the page under it sells.
+        let opens = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && MacPolicy.looksUp(address: Self.text($0.node), named: sites) } ?? false)
+        let near = key == .enter && !opens ? try await nearPaying(in: front, "Return") : false
+        let free = key.onlyMoves || opens || (key == .enter && !near && field.map { MacPolicy.searches($0.control) } ?? false)
         // Delete can take away whatever is selected.
         let standing = near || key == .delete || (key == .enter && field == nil) ? nil : MacStanding(control)
-        if !(standing.map(allowed.contains) ?? false) {
+        if !free, !(standing.map(allowed.contains) ?? false) {
             let step = "Press \(what)\(Self.on(place)). \(name) comes to the front for a moment."
             if try await approve(step, every: standing.map { _ in what + Self.on(place) }) == .task, let standing { allowed.insert(standing) }
             // The window may have changed while you decided.
@@ -1389,7 +1445,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         if let field {
             guard Self.site(of: field.node) == place, var now = Self.control(field.node, role: string(field.node, "AXRole")) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
             now.place = field.control.place
-            guard now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
+            mark(&now, field.node)
+            guard !opens || MacPolicy.looksUp(address: Self.text(field.node), named: sites), now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
         }
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
@@ -1476,6 +1533,17 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             return try await settles { Self.text(node).count == value.count }
         }
         let before = Self.text(node)
+        // Setting all of the text again would lose its formatting, such as a checklist in Notes.
+        if !Self.isInPage(node), MacField.adds(value, to: before) {
+            var end = CFRange(location: before.utf16.count, length: 0)
+            let rest = String(decoding: Array(value.utf16.dropFirst(before.utf16.count)), as: UTF16.self)
+            if let place = AXValueCreate(.cfRange, &end), AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, place) == .success,
+               AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, rest as CFString) == .success,
+               try await settles({ Self.text(node) != before }) {
+                return try await settles { Self.text(node) == value }
+            }
+            guard Self.text(node) == before else { return false }
+        }
         if Self.isInPage(node) {
             // Safari puts the text wherever the page's own cursor is and calls that
             // a success, so the cursor goes in this field first. Selecting does that
