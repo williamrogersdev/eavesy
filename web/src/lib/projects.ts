@@ -26,6 +26,9 @@ export interface TeamContext {
   vocabulary: string[];
 }
 
+/** Stands in an address for what has no project. */
+export const GENERAL = 'general';
+
 export const PROJECT_LIMITS = {
   name: 80,
   about: 600,

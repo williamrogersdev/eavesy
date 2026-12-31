@@ -44,6 +44,7 @@ const NOTES_SHOWN = 50;
 const HOME_NOTES = 15;
 const TASKS_SHOWN = 10;
 const LOG_SHOWN = 15;
+const FILES_SHOWN = 10;
 export const LOG_PAGE_MAX = 100;
 /** Entries read past a page, so that one moment's entries are never split over two. */
 const SAME_MOMENT = 50;
@@ -68,7 +69,7 @@ export interface Author {
 }
 
 /** The one rule for which notes someone reads here. */
-const readableNote = (userId: string): SQL => and(readableCaptures(userId), eq(c.kind, 'note'), eq(c.captureMode, 'note'))!;
+export const readableNote = (userId: string): SQL => and(readableCaptures(userId), eq(c.kind, 'note'), eq(c.captureMode, 'note'))!;
 /** Of a teammate's note, only what happened while it was shared. */
 const readableEntry = (userId: string): SQL => or(eq(c.userId, userId), eq(v.shared, true))!;
 
@@ -152,7 +153,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
   const matching = words.map((word) => sql`(instr(lower(${c.title}), ${word}) > 0 OR instr(lower(${c.transcript}), ${word}) > 0)`);
   const whole = folderId === undefined;
   const limit = whole && !words.length ? HOME_NOTES : NOTES_SHOWN;
-  const [projects, counts, rows, log, tasks] = await Promise.all([
+  const [projects, counts, rows, log, tasks, files] = await Promise.all([
     projectsRepo.listForUser(db, userId),
     db
       .select({ folderId: c.folderId, notes: sql<number>`count(*)`, changed: sql<number>`max(${c.updatedAt})` })
@@ -162,6 +163,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
     noteRows(db, and(readableNote(userId), whole ? undefined : inFolder(folderId), ...matching), limit + 1, SORTED),
     vaultLog(db, userId, { folderId, limit: LOG_SHOWN }),
     whole ? [] : unfinishedTasks(db, userId, now),
+    whole || words.length ? [] : filesIn(db, userId, folderId),
   ]);
   const names = new Map(projects.map((project) => [project.id, project.name]));
   const mates = await teammateNames(db, userId, rows.map((row) => row.userId));
@@ -210,6 +212,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
     notes,
     ...(rows.length > limit ? { more_notes: true } : {}),
     ...(open.length ? { tasks: open.slice(0, TASKS_SHOWN).map(({ task }) => ({ id: task.id, title: task.title, status: task.status, holder: task.holder })) } : {}),
+    ...(files.length ? { files } : {}),
     log: log.entries,
   };
 }
@@ -311,7 +314,7 @@ export async function vaultLog(db: Db, userId: string, filter: LogFilter = {}) {
       ms: row.at,
       entry: {
         at: iso(row.at),
-        who: row.connection === null ? (mates.get(row.authorId ?? row.ownerId) ?? row.agent) : row.agent,
+        who: row.connection === null ? (mates.get(row.authorId ?? row.ownerId) ?? 'the user') : row.agent,
         ...(row.connection ? { via: row.connection } : {}),
         ...teammate(row.authorId ?? row.ownerId),
         did: TASK_DID[row.kind] ?? row.kind,
@@ -423,6 +426,19 @@ export async function filesOf(db: Db, userId: string, noteId: string): Promise<N
   const files = await db.select().from(f).where(and(eq(f.captureId, noteId), arrived)).orderBy(f.createdAt);
   const mates = await teammateNames(db, userId, files.map((file) => file.authorId ?? file.userId));
   return files.map((file) => shownFile(file, mates));
+}
+
+/** The newest files of a project, or with null of General, each with its note. Only from notes `userId` can read. */
+async function filesIn(db: Db, userId: string, folderId: string | null) {
+  const rows = await db
+    .select({ file: f, note: { id: c.id, title: c.title } })
+    .from(f)
+    .innerJoin(c, eq(c.id, f.captureId))
+    .where(and(readableNote(userId), inFolder(folderId), arrived))
+    .orderBy(desc(f.uploadedAt), desc(f.id))
+    .limit(FILES_SHOWN);
+  const mates = await teammateNames(db, userId, rows.map(({ file }) => file.authorId ?? file.userId));
+  return rows.map(({ file, note }) => ({ ...shownFile(file, mates), note }));
 }
 
 /** A file someone may read, by the note it is kept with. */
