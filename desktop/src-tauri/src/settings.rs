@@ -134,6 +134,9 @@ pub struct Settings {
     pub local_mcp_token: String,
     #[serde(default)]
     pub workspace_stdio: bool,
+    /// Whether agents here may ask to move a password or key between fields. Unset is yes: each one asks.
+    #[serde(default)]
+    pub agent_secrets: Option<bool>,
     #[serde(default)]
     pub setup_completed: bool,
     #[serde(default)]
@@ -320,6 +323,10 @@ impl Settings {
         self.agent_messages.unwrap_or(false)
     }
 
+    pub fn agent_secrets(&self) -> bool {
+        self.agent_secrets.unwrap_or(true)
+    }
+
     pub fn cloud_access(&self) -> bool {
         self.cloud_access.unwrap_or(false)
     }
@@ -491,6 +498,7 @@ impl Default for Settings {
             device_id: new_device_id(),
             local_mcp_token: new_local_mcp_token(),
             workspace_stdio: false,
+            agent_secrets: None,
             setup_completed: false,
             recordings_root: None,
             launcher_position: LauncherPosition::default(),

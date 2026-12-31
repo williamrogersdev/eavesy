@@ -317,6 +317,7 @@ pub fn run() {
             spotlight::export_activity,
             local_mcp::get_local_mcp_info,
             local_mcp::set_workspace_stdio,
+            local_mcp::set_agent_secrets,
             screenshot_watcher::get_screenshot_folder,
             screenshot_watcher::set_auto_import_screenshots,
             fs_writer::write_meeting_folder,

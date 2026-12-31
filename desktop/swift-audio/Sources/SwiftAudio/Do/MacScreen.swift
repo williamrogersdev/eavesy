@@ -125,6 +125,30 @@ enum MacKey: String, CaseIterable {
         }
     }
 
+    /// How long since you touched the keyboard or the pointer.
+    static var idle: TimeInterval {
+        CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0
+    }
+
+    /// Brings a window forward for you, and leaves it there.
+    static func show(_ app: NSRunningApplication, _ window: AXUIElement) {
+        AXUIElementSetAttributeValue(window, "AXMinimized" as CFString, kCFBooleanFalse)
+        bringForward(app)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    }
+
+    /// Whether a window of this app is what you see at a point. Menus, alerts
+    /// and Eavesy's own cards float above windows and don't count.
+    static func isShowing(_ point: CGPoint, of pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let top = windows.first { window in
+            guard window[kCGWindowLayer as String] as? Int == 0, let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.contains(point) && (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }
+        return top?[kCGWindowOwnerPID as String] as? pid_t == pid
+    }
+
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.
@@ -156,6 +180,36 @@ enum MacKey: String, CaseIterable {
             }
         }
         return secret
+    }
+
+    /// Types into a password field with real keys: Safari never tells the page when
+    /// accessibility fills one, so the page would save it as empty. They go to
+    /// this app alone, and the cursor leaves the field afterwards.
+    static func type(_ text: String, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement, spare: AXUIElement?) async throws {
+        try await with(app, window) {
+            AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
+            usleep(80_000)
+            func ready() -> Bool {
+                var focused: CFTypeRef?
+                AXUIElementCopyAttributeValue(field, "AXFocused" as CFString, &focused)
+                return app.isActive && focused as? Bool == true
+            }
+            guard ready() else { throw DoError("The cursor didn't go into that field, so nothing was typed.") }
+            AXUIElementSetAttributeValue(field, "AXValue" as CFString, "" as CFString)
+            defer { leave(field, for: [spare]) }
+            for part in MacPolicy.keystrokes(text) {
+                guard ready() else { throw DoError("The cursor left that field while Eavesy typed, so it may hold only part of it. Ask the person to check.") }
+                for down in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw DoError("The keys couldn't be pressed.") }
+                    event.flags = []
+                    event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+                    event.postToPid(app.processIdentifier)
+                    usleep(8_000)
+                }
+            }
+            // The page has to take the last of it before the cursor goes.
+            usleep(150_000)
+        }
     }
 
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {

@@ -19,6 +19,19 @@ const UNCERTAIN: &str = "Submission uncertain";
 /// The keys `mac_key` takes, as MacKey in MacScreen.swift spells them.
 pub const KEYS: [&str; 9] = ["return", "escape", "tab", "up", "down", "left", "right", "page_up", "page_down"];
 
+/// How Do can tell that you did what `mac_point` shows, as MacUntil in MacPointer.swift spells them.
+pub const UNTIL: [&str; 4] = ["press", "filled", "copied", "done"];
+/// The longest note beside the arrow.
+pub const NOTE_CHARS: usize = 140;
+
+/// What an agent hears when you move passwords and keys yourself.
+const SECRETS_OFF: &str = "The user moves passwords and keys themselves. Show them where with mac_point: first what to copy, with until copied, then where it goes, with until filled.";
+
+/// Moves a password or key, which you can turn off.
+fn moves_secrets(name: &str) -> bool {
+    matches!(name, "mac_secret_copy" | "mac_secret_paste")
+}
+
 /// A tool's result for an MCP client. A picture goes in its own block, so the
 /// model sees it rather than reading its bytes as text.
 pub fn tool_result(mut result: Value) -> Value {
@@ -67,7 +80,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if agent.cloud { message["cloud"] = json!(true); }
             }
         }
-        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" => {
+        "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_key" | "mac_act" | "mac_stop" | "mac_point" | "mac_secret_copy" | "mac_secret_paste" => {
             let id = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
             message["job"] = json!(id("job").ok_or("Invalid job ID.")?);
             if name == "mac_look" {
@@ -107,6 +120,34 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if args.get("value").is_some() {
                     message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Invalid text.")?);
                 }
+            }
+            if name == "mac_point" || moves_secrets(name) {
+                message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
+                // Which one is where: a control, a secret, or a pixel in the picture.
+                for (key, limit) in [("index", 120), ("secret", 20), ("x", 10_000), ("y", 10_000)] {
+                    if let Some(value) = args.get(key).filter(|value| !value.is_null()) {
+                        message[key] = json!(value.as_u64().filter(|n| *n < limit).ok_or_else(|| format!("Invalid {key}."))?);
+                    }
+                }
+            }
+            let given = |key: &str| message.get(key).is_some();
+            if name == "mac_point" && (given("x") != given("y") || [given("index"), given("secret"), given("x")].iter().filter(|given| **given).count() != 1) {
+                return Err("Point at one thing: a control's index, a secret's, or x and y in the picture.".into());
+            }
+            if name == "mac_secret_copy" && !given("secret") {
+                return Err("Pass secret, its number in the view's secrets.".into());
+            }
+            if name == "mac_secret_paste" && given("index") == given("secret") {
+                return Err("Say which field it goes in: secret, its number in the view's secrets, or a fill control's index.".into());
+            }
+            if name == "mac_point" {
+                message["note"] = json!(args["note"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= NOTE_CHARS).ok_or("Say what to do there, in up to 140 characters.")?);
+                if let Some(until) = args.get("until").filter(|until| !until.is_null()) {
+                    message["until"] = json!(until.as_str().filter(|s| UNTIL.contains(s)).ok_or("until is press, filled, copied or done.")?);
+                }
+            }
+            if name == "mac_secret_paste" {
+                message["held"] = json!(id("held").ok_or("Pass held from mac_secret_copy.")?);
             }
             if name == "mac_wait" {
                 message["after"] = json!(args["after"].as_str().filter(|s| s.len() <= 128).ok_or("Invalid cursor.")?);
@@ -172,6 +213,9 @@ pub(super) async fn propose_own(app: &AppHandle, wanted: &str, goal: &str, grant
 }
 
 async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant: bool, agent: Option<Caller>) -> Result<Value, String> {
+    if moves_secrets(name) && !crate::settings::load(app).agent_secrets() {
+        return Err(SECRETS_OFF.into());
+    }
     let line = request(name, args, id, assistant, agent.as_ref())?;
     send(app, name, id, line).await
 }
@@ -272,6 +316,8 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
     }
     drop(panel);
     std::thread::spawn(move || {
+        // The tasks whose arrow asks you to copy something.
+        let mut asking: Vec<String> = Vec::new();
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
@@ -295,6 +341,14 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                             let _ = tx.send(reply);
                         }
                     }
+                } else if let Some(copying) = event.strip_prefix("copying.") {
+                    if let Some((task, what)) = copying.split_once('.') {
+                        asking.retain(|other| other != task);
+                        if what == "start" {
+                            asking.push(task.to_string());
+                        }
+                    }
+                    crate::clipboard::asked_to_copy(&app, copying);
                 } else if event == "access" {
                     crate::permissions::request_accessibility(app.clone());
                 } else if event == "typed" {
@@ -302,6 +356,22 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                         actor,
                         "desktop.type",
                         "Entered text in Eavesy Do",
+                        "accepted",
+                        None,
+                    );
+                } else if event == "secret" {
+                    super::log(
+                        actor,
+                        "desktop.secret",
+                        "Put a password or key in a field in Eavesy Do",
+                        "accepted",
+                        None,
+                    );
+                } else if event == "pointed" {
+                    super::log(
+                        actor,
+                        "desktop.point",
+                        "Showed you a step to do yourself",
                         "accepted",
                         None,
                     );
@@ -316,6 +386,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                 }
             }
         }
+        crate::clipboard::stopped_asking(&app, &asking);
         {
             let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
             if panel.as_ref().is_some_and(|p| p.generation == generation) {
@@ -432,6 +503,43 @@ mod tests {
             assert!(request("mac_key", &json!({"job":id,"revision":id,"key":key}), id, false, None).is_err());
         }
         assert!(!only_reads("mac_click") && !only_reads("mac_key"));
+    }
+
+    #[test]
+    fn pointing_says_where_and_what() {
+        let id = Uuid::new_v4();
+        let point = json!({"job":id,"revision":id,"index":3,"note":" Copy this key ","until":"copied","approved":true});
+        let message: Value = serde_json::from_str(&request("mac_point", &point, id, false, None).unwrap()).unwrap();
+        assert_eq!(message, json!({"request":id,"operation":"mac_point","job":id,"revision":id,"index":3,"note":"Copy this key","until":"copied"}));
+        assert!(request("mac_point", &json!({"job":id,"revision":id,"x":4,"y":9,"note":"Here"}), id, false, None).is_ok());
+        for bad in [
+            json!({"job":id,"index":3,"note":"Here"}),
+            json!({"job":id,"revision":id,"index":3}),
+            json!({"job":id,"revision":id,"index":3,"note":"x".repeat(141)}),
+            json!({"job":id,"revision":id,"index":3,"note":"Here","until":"later"}),
+            json!({"job":id,"revision":id,"secret":20,"note":"Here"}),
+            json!({"job":id,"revision":id,"note":"Here"}),
+            json!({"job":id,"revision":id,"x":4,"note":"Here"}),
+            json!({"job":id,"revision":id,"index":3,"x":4,"y":9,"note":"Here"}),
+        ] {
+            assert!(request("mac_point", &bad, id, false, None).is_err());
+        }
+    }
+
+    #[test]
+    fn secrets_go_by_number_and_never_by_value() {
+        let id = Uuid::new_v4();
+        let copy = request("mac_secret_copy", &json!({"job":id,"revision":id,"secret":0,"value":"hunter2"}), id, false, None).unwrap();
+        assert!(!copy.contains("hunter2"));
+        let paste = json!({"job":id,"revision":id,"held":id,"index":4,"value":"hunter2"});
+        assert!(!request("mac_secret_paste", &paste, id, false, None).unwrap().contains("hunter2"));
+        assert!(request("mac_secret_paste", &json!({"job":id,"revision":id,"index":4}), id, false, None).is_err());
+        for bad in [json!({"job":id,"revision":id,"held":id}), json!({"job":id,"revision":id,"held":id,"index":4,"secret":0})] {
+            assert!(request("mac_secret_paste", &bad, id, false, None).is_err());
+        }
+        assert!(request("mac_secret_copy", &json!({"job":id,"revision":id}), id, false, None).is_err());
+        assert!(moves_secrets("mac_secret_copy") && moves_secrets("mac_secret_paste") && !moves_secrets("mac_point"));
+        assert!(!only_reads("mac_secret_copy") && !only_reads("mac_secret_paste") && !only_reads("mac_point"));
     }
 
     #[test]

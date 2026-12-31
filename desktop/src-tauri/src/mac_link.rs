@@ -34,8 +34,8 @@ const ERROR_CHARS: usize = 1000;
 const JOBS_KEPT: usize = 64;
 /// The app tools a cloud agent can call here. Shells, secrets and the rest of
 /// what a local agent has aren't among them.
-const APP_TOOLS: [&str; 10] =
-    ["mac_propose", "mac_status", "mac_wait", "mac_look", "mac_scroll", "mac_act", "mac_picture", "mac_click", "mac_key", "mac_stop"];
+const APP_TOOLS: [&str; 11] =
+    ["mac_propose", "mac_status", "mac_wait", "mac_look", "mac_scroll", "mac_act", "mac_picture", "mac_click", "mac_key", "mac_point", "mac_stop"];
 
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 /// The server may think cloud access is on here: it asked, you just changed it,
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn what_only_a_local_agent_has_is_refused() {
         let job = Uuid::new_v4();
-        for operation in ["browser_propose", "virtual_mac_propose", "mac_approve", "later", ""] {
+        for operation in ["browser_propose", "virtual_mac_propose", "mac_approve", "mac_secret_copy", "mac_secret_paste", "later", ""] {
             assert!(refusal(&asked_for(operation, json!({ "job": job })), true, &[job]).is_some());
         }
     }
