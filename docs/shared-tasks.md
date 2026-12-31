@@ -103,8 +103,21 @@ the connection the user approved, which they can't pick.
 | A holder that comes back late | Each claim has its own secret `claim_id`. The old one is refused, so it can't change the task's state, plan or limits. It can still add a comment. |
 | History | Each change and its log entry are one transaction. Entries can't be edited. |
 | Lost replies | The same `request_id` gives the first answer again and changes nothing. |
+| Closing | `done` and `cancel` need the claim only while someone holds the task. |
 | Handing on | `handoff` says what is done and left. `refs` links notes, recordings and captures. |
 | Splitting up | Subtasks report to their parent's log, so one wait on the parent covers them. |
+
+## Other systems
+
+Code: `web/src/server/ticket-events.ts`, `workers/mcp/src/rest.ts`. Outside, tasks are called tickets.
+
+- REST: `/v1/tickets`, over the same tools, so the rules are the same.
+- `link` (`link_system`, `link_key`, `link_url`) says which ticket a task is in another system. Creating
+  one whose link is already here, on this account or in a project shared with it, gives that one back.
+- The connection that linked a task may finish or cancel it whoever holds it: that system runs it.
+- Each change writes a `ticket.*` webhook event in the same batch, one for each account that reads the task and has a
+  webhook on. A webhook added with a key isn't sent what that key did, so two systems don't echo each other.
+- Two accounts that send the same new ticket in the same moment can still make two. One account can't.
 
 ## Resuming after a context reset
 
@@ -142,11 +155,11 @@ its claims; removing it and connecting another does not.
 - Agents don't start by themselves. Waiting is a call of up to 50 seconds that
   the agent repeats.
 - `for_agent` is a hint. Any connection with write access can claim.
-- Tasks belong to one account and aren't shared with a team.
+- Tasks belong to one account. Teammates see those in projects they are added to.
 - A connection reads tasks with read access and changes them with write access.
   In **Only when asked** mode `resume_work` is hidden. Only the user can delete.
-- Up to 200 unfinished tasks per account, 60 new tasks an hour per connection,
-  and 40 decisions and limits in force per task. Agents can log 500 entries on a
+- Up to 200 unfinished tasks per account and 60 new tasks an hour per connection
+  (2,000 and 1,000 for linked ones), and 40 decisions and limits in force per task. Agents can log 500 entries on a
   task; claims, handoffs and the user's comments stop at 600. Finishing always
   works.
 - Waiting on a parent task doesn't renew its claim. Log progress on it.

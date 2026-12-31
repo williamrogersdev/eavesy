@@ -11,6 +11,7 @@ import {
   Mic,
   Search,
   Settings,
+  Users,
   X,
 } from 'lucide-react';
 import { useLocation } from '@tanstack/react-router';
@@ -39,6 +40,7 @@ const NAV_ITEMS = [
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app', label: 'Library', icon: LayoutGrid },
   { href: '/app/agents', label: 'Agents', icon: Bot },
+  { href: '/app/team', label: 'Team', icon: Users },
   { href: '/app/settings', label: 'Settings', icon: Settings },
 ] as const;
 
