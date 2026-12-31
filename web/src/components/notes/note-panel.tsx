@@ -14,9 +14,10 @@ import { NoteMarkdown } from './note-markdown';
  * one field that wraps and grows with the note, in the same type as the
  * reading view, so switching between the two doesn't move the words.
  */
-export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
+export function NotePanel({ id, text, updatedAt, readOnly = false, onSaved, onReload }: {
   id: string;
   text: string;
+  readOnly?: boolean;
   /** The change time this text was read at; an edit made elsewhere since is not overwritten. */
   updatedAt: number | null;
   onSaved: (text: string, updatedAt: number | null) => void;
@@ -119,9 +120,11 @@ export function NotePanel({ id, text, updatedAt, onSaved, onReload }: {
         {!editing && (
           <div className="flex items-center gap-1.5">
             <CopyButton getText={() => text} label="Copy" />
-            <button type="button" onClick={start} className={appButton('secondary', 'sm')}>
-              <Pencil className="h-3.5 w-3.5" /> Edit
-            </button>
+            {readOnly ? null : (
+              <button type="button" onClick={start} className={appButton('secondary', 'sm')}>
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </button>
+            )}
           </div>
         )}
       </header>

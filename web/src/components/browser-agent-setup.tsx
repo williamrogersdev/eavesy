@@ -83,7 +83,7 @@ function Setup() {
     </label>
     <p>{clients[client].steps}</p>
     <CopyText key={client} text={clients[client].setup} label={client === 'ChatGPT' ? 'Copy server URL' : 'Copy setup'} />
-    <p>Select <strong>Cloud workspace only</strong> when you sign in. Your library stays private. If this option is missing, cancel and check the <a href="/docs/connect-mcp" className="underline">connection guide</a>.</p>
+    <p>Select <strong>Only the cloud workspace</strong> when you sign in. Your library stays private. If this option is missing, cancel and check the <a href="/docs/connect-mcp" className="underline">connection guide</a>.</p>
     <label className="grid gap-1 font-medium">Try a task
       <select className={appInput} value={task} onChange={e => setTask(e.currentTarget.value as keyof typeof examples)}>
         {Object.keys(examples).map(name => <option key={name}>{name}</option>)}

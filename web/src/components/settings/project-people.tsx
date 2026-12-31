@@ -107,7 +107,7 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
           {state.manages ? (
             <>
               <p className="text-[13px] text-ev-ink-2">
-                <strong>Can view</strong> reads. <strong>Can work</strong> also takes tasks and writes messages. <strong>Can manage</strong> also changes who is here.
+                <strong>Can view</strong> reads the project’s notes, log, tasks and messages. <strong>Can work</strong> also adds to them. <strong>Can manage</strong> also changes who is here.
                 {state.people.length < 2 ? <> Nobody else is in your team yet. <Link href="/app/team" className="underline">Invite someone</Link>.</> : null}
               </p>
               {project.canEdit !== false ? (

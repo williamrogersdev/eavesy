@@ -32,6 +32,13 @@ export const readable = (row: { userId: AnyColumn; folderId: AnyColumn; shared: 
 export const circle = (userId: string): SQL =>
   sql`(SELECT ${userId} UNION SELECT mate.user_id FROM team_members me INNER JOIN team_members mate ON mate.team_id = me.team_id WHERE me.user_id = ${userId})`;
 
+/** Notes and captures `userId` may read. Only notes are ever shared; everything else is its owner's alone. */
+export const readableCaptures = (userId: string): SQL =>
+  sql`(${schema.captures.userId} IN ${circle(userId)} AND ${readable(schema.captures, userId)} AND ${schema.captures.deletedAt} IS NULL)`;
+
+/** What someone with `view` is told when they try to change something. */
+export const VIEW_ONLY = 'This user can only view this project, so nothing was changed. Someone who manages the project can let them work in it, on eavesy.com.';
+
 export interface ProjectAccess {
   role: ProjectRole;
   /** Whether what this person files here is read by others. */

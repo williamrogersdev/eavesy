@@ -76,14 +76,23 @@ const PRIMARY_BUTTON =
 const SECONDARY_BUTTON =
   'inline-flex h-11 items-center justify-center rounded-[var(--ev-r-pop)] border border-ev-line-strong px-4 text-sm font-semibold text-ev-ink hover:bg-[var(--ev-hover)] disabled:opacity-60';
 
+/** What a person can allow. Taking notes comes first: it is what lets one agent pick up where another left off. */
+const CHOICES = {
+  notes: { label: 'Read, and take notes as it works', about: 'Keeps notes and a log in your vault without asking each time, so your other agents can pick up from it. It can make other changes when you ask.' },
+  write: { label: 'Read, and make changes when I ask', about: 'Leaves no notes unless you ask for them.' },
+  read: { label: 'Only read', about: 'Finds things in your library and changes nothing.' },
+  workspace: { label: 'Only the cloud workspace', about: 'Browser jobs and documents, with no access to your library.' },
+} as const;
+type Choice = keyof typeof CHOICES;
+
 function ConnectMcpPage() {
   const params = Route.useSearch();
   const { authError } = Route.useRouteContext();
   const signOut = useSignOut();
   const [email, setEmail] = useState<string | null>(null);
   const [request, setRequest] = useState<ConsentRequest | null>(null);
-  const [mode, setMode] = useState('recall');
-  const [access, setAccess] = useState<'read' | 'write' | 'workspace'>('read');
+  const [choice, setChoice] = useState<Choice>('read');
+  const [manual, setManual] = useState(false);
   const [mac, setMac] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +139,10 @@ function ConnectMcpPage() {
         const kind = returnsTo.kind === 'local' || returnsTo.kind === 'app' ? returnsTo.kind : 'web';
         const scopes = Array.isArray(value.scopes) ? value.scopes : [];
         if (!scopes.includes('read') && !scopes.includes('workspace')) throw new Error('Unable to verify access.');
-        setMode('recall');
+        setManual(false);
         setMac(false);
-        setAccess(scopes.includes('read') ? 'read' : 'workspace');
+        // Agents that leave notes are the point, so that is picked wherever the app asked to write. The person sees and approves it.
+        setChoice(scopes.includes('read') ? (scopes.includes('write') ? 'notes' : 'read') : 'workspace');
         setRequest({
           clientName: optionalString(value.clientName) ?? 'An app',
           clientHost: optionalString(value.clientHost),
@@ -151,6 +161,13 @@ function ConnectMcpPage() {
     };
   }, [authError, query, redirectToSignIn]);
 
+  const choices: Choice[] = request ? [
+    ...(request.canRead && request.canWrite ? ['notes', 'write'] as const : []),
+    ...(request.canRead ? ['read'] as const : []),
+    ...(request.canWorkspace ? ['workspace'] as const : []),
+  ] : [];
+  const access = choice === 'notes' ? 'write' : choice;
+  const mode = choice === 'notes' ? 'remember' : manual ? 'manual' : 'recall';
   const granted = access === 'workspace' ? ['workspace'] : [...(access === 'write' ? ['read', 'write'] : ['read']), ...(mac ? ['mac'] : [])];
 
   const decide = async (decision: 'approve' | 'deny') => {
@@ -236,27 +253,25 @@ function ConnectMcpPage() {
 
               {request ? (
                 <>
-                  {request.canWorkspace && request.canRead ? (
-                    <label className="mt-6 grid gap-2 text-sm font-medium">
-                      Access for {request.clientName}
-                      <select className="w-full rounded-lg border border-ev-line bg-ev-raised p-3 text-sm"
-                        value={access} disabled={busy} onChange={event => { setAccess(event.target.value as typeof access); if (mode === 'remember') setMode('recall'); }}>
-                        <option value="read">Read library</option>
-                        <option value="workspace">Cloud workspace only</option>
-                        {request.canWrite && <option value="write">Read and change library plus cloud workspace</option>}
-                      </select>
-                    </label>
-                  ) : <p className="mt-6 text-sm font-medium">{access === 'workspace' ? 'Cloud workspace only' : 'Read library'}</p>}
-                  {access !== 'workspace' && <label className="mt-3 grid gap-1 text-sm font-medium">
-                    When to use Eavesy
-                    <select className="w-full rounded-lg border border-ev-line bg-ev-raised p-3 text-sm"
-                      value={mode} disabled={busy} onChange={event=>setMode(event.target.value)}>
-                      <option value="manual">Only when asked</option>
-                      <option value="recall">Recall relevant context automatically</option>
-                      {access === 'write' && <option value="remember">Recall and remember automatically</option>}
-                    </select>
-                    {mode === 'remember' && <span className="text-xs font-normal">Save confirmed decisions, preferences and handoffs as editable notes. Other agents with library access can read them.</span>}
-                  </label>}
+                  <fieldset className="mt-6 grid gap-2" disabled={busy}>
+                    <legend className="mb-2 text-sm font-semibold text-ev-ink">What may {request.clientName} do?</legend>
+                    {choices.map((one) => (
+                      <label key={one} className="flex cursor-pointer items-start gap-3 rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised p-3 text-sm has-[:checked]:border-ev-coat">
+                        <input type="radio" name="access" className="mt-0.5 h-4 w-4 shrink-0" checked={choice === one} onChange={() => setChoice(one)} />
+                        <span>
+                          <span className="block font-medium text-ev-ink">{CHOICES[one].label}</span>
+                          <span className="mt-0.5 block text-[13px] leading-snug text-ev-ink-2">{CHOICES[one].about}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  {choice === 'write' || choice === 'read' ? <label className="mt-3 flex items-start gap-3 text-sm font-medium">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={manual} disabled={busy} onChange={event => setManual(event.target.checked)} />
+                    <span>
+                      Only when I mention Eavesy
+                      <span className="mt-0.5 block text-[13px] font-normal leading-snug text-ev-ink-2">Otherwise it looks up what fits your work by itself.</span>
+                    </span>
+                  </label> : null}
                   {request.canMac && access !== 'workspace' && <label className="mt-3 flex items-start gap-3 text-sm font-medium">
                     <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mac} disabled={busy} onChange={event => setMac(event.target.checked)} />
                     <span>
@@ -264,7 +279,7 @@ function ConnectMcpPage() {
                       <span className="mt-0.5 block text-[13px] font-normal leading-snug text-ev-ink-2">Only while cloud access is on in Eavesy on that Mac.</span>
                     </span>
                   </label>}
-                  <ul className="mt-2 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
+                  <ul className="mt-3 divide-y divide-ev-line rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-raised">
                     {access === 'workspace' ? (
                       <Permission title="Your library stays private">
                         No access to recordings, notes, saved prompts or device messages.

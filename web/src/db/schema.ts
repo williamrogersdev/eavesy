@@ -446,6 +446,8 @@ export const captures = sqliteTable(
     userNote: text('user_note'),
     contextMd: text('context_md'),
     folderId: text('folder_id'),
+    /** A note the project's other people read. Set when it is filed, never on anything but a note (server/project-sharing.ts). */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     // Desktop uploads: the Mac's own id for the capture (so retries don't
     // duplicate it and other Macs file it under the same id) and the device it came from.
     clientCaptureId: text('client_capture_id'),
@@ -1466,6 +1468,69 @@ export const agentMail = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('agent_mail_user_idx').on(t.userId, t.id), index('agent_mail_created_idx').on(t.createdAt), index('agent_mail_folder_idx').on(t.folderId, t.id).where(sql`folder_id IS NOT NULL`), uniqueIndex('agent_mail_request_uq').on(t.userId, t.requestKey)],
+);
+
+/**
+ * What happened in the vault (server/vault.ts, docs/vault.md): each change to a note, and the lines agents
+ * write about their work. Entries are never edited. They go with their note when it is deleted for good.
+ */
+export const vaultLog = sqliteTable(
+  'vault_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The note that changed. Null on a line about work. */
+    captureId: text('capture_id').references(() => captures.id, { onDelete: 'cascade' }),
+    /** The project of a line about work. A note's entries follow the note, wherever it is filed now. */
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people. On a note's entry: it was shared when this happened, so what came before stays its owner's. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
+    /** Whose agent, or who, did it. `user_id` is the note's owner. Null on entries from before notes were shared. */
+    authorId: text('author_id'),
+    action: text('action', { enum: ['created', 'added', 'rewrote', 'renamed', 'moved', 'attached', 'logged'] }).notNull(),
+    /** What the agent called itself, and its connection's name then. A person has neither. */
+    agent: text('agent'),
+    connection: text('connection'),
+    text: text('text'),
+    /** The note's text before a rewrite, in R2. Null when nothing was lost, or once the version is let go. */
+    r2Key: text('r2_key'),
+    requestKey: text('request_key'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    index('vault_log_user_idx').on(t.userId, t.createdAt),
+    index('vault_log_capture_idx').on(t.captureId, t.id),
+    uniqueIndex('vault_log_request_uq').on(t.userId, t.requestKey),
+  ],
+);
+
+/** A file kept with a note. Its bytes come in a second request, and until then `uploadedAt` is null. */
+export const noteFiles = sqliteTable(
+  'note_files',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    captureId: text('capture_id')
+      .notNull()
+      .references(() => captures.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    contentType: text('content_type').notNull(),
+    bytes: integer('bytes').notNull().default(0),
+    r2Key: text('r2_key').notNull(),
+    /** Signs this file's short-lived links. Never leaves the server. */
+    secret: text('secret').notNull(),
+    /** Whose agent, or who, added it. `user_id` is the note's owner. */
+    authorId: text('author_id'),
+    agent: text('agent'),
+    connection: text('connection'),
+    uploadedAt: integer('uploaded_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('note_files_capture_idx').on(t.captureId), index('note_files_user_idx').on(t.userId), index('note_files_pending_idx').on(t.createdAt).where(sql`uploaded_at IS NULL`)],
 );
 
 export const memoryReviews = sqliteTable('memory_reviews', {

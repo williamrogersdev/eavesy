@@ -22,6 +22,10 @@ export interface NoteIo {
   requestId?: () => string;
   /** This computer's name. */
   hostname?: string;
+  /** The address of the git repository a folder is in, if it is in one. */
+  gitRemote?: (cwd: string | undefined) => Promise<string | undefined>;
+  /** How this command was started, for an agent to run it again. */
+  self?: string;
 }
 
 /** How many times a write is sent when the connection drops, always with the same request_id. */
@@ -48,14 +52,20 @@ interface Saved {
   project: string | null;
   url?: string;
   saved_by?: string;
+  /** Whose note it is, when a teammate shares it in a project. */
+  teammate?: string;
+  /** Who reads it, in a project with other people. */
+  read_by?: string;
   updated_at?: string;
   project_from_context?: boolean;
   project_matched_on?: string;
   project_candidates?: { project: string; matched_on: string }[];
   note?: string;
+  added_to_existing?: boolean;
 }
 
 interface Item extends Saved {
+  files?: { id: string; name: string; bytes: number }[];
   kind: string;
   created_at: string;
   text?: string | null;
@@ -153,7 +163,7 @@ function filing(saved: Saved): string {
   }
   if (saved.project_from_context) return `Filed under "${saved.project}", matched on "${saved.project_matched_on}".`;
   if (saved.project) return `Filed under "${saved.project}".`;
-  return 'Not filed under a project.';
+  return 'Not filed under a project: it is in General.';
 }
 
 /** The most notes the server lists at once. */
@@ -191,24 +201,30 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       // A project named by hand wins. Otherwise the folder's name is offered as context, which files the
       // note only when exactly one project matches it.
       const context = project || flags['no-context'] === true ? undefined : flag(flags, 'context') ?? folderContext(io.cwd);
+      const running = flags.running === true;
+      if (running && !flag(flags, 'title')) throw new NoteError('--running needs --title: it is how the note is found again.', 2);
+      const agent = flag(flags, 'as') ?? io.env.EAVESY_AGENT?.trim();
       const api = client(io);
       const saved = await api<Saved>('POST', '/notes', {
         text,
+        ...(running ? { add_to_existing: true } : {}),
+        ...(agent ? { agent } : {}),
         request_id: newRequestId(io),
         ...(flag(flags, 'title') ? { title: flag(flags, 'title') } : {}),
         ...(project ? { project } : {}),
         ...(context ? { context } : {}),
       });
-      const item = await verify(api, saved.id, (stored) => stored === text, 'The note was saved, so do not send it again: that would save a second copy.');
-      print({ ...saved, verified: true, updated_at: item.updated_at }, `Saved and read back: "${saved.title}" (${saved.id})\n${filing(saved)}\n${saved.url ?? ''}\n`);
+      const item = await verify(api, saved.id, (stored) => (saved.added_to_existing ? stored.includes(text.trim()) : stored === text), 'The note was saved, so do not send it again: that would save a second copy.');
+      print({ ...saved, verified: true, updated_at: item.updated_at }, `${saved.added_to_existing ? 'Added' : 'Saved'} and read back: "${saved.title}" (${saved.id})\n${filing(saved)}\n${saved.url ?? ''}\n`);
       return 0;
     }
     case 'add': {
       const [id, ...words] = rest;
-      if (!id) throw new NoteError('note add needs the id of a note this key saved, then the text.', 2);
+      if (!id) throw new NoteError('note add needs the id of a note, then the text.', 2);
       const text = await textFrom(words, io);
       const api = client(io);
-      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text, request_id: newRequestId(io) });
+      const agent = flag(flags, 'as') ?? io.env.EAVESY_AGENT?.trim();
+      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text, request_id: newRequestId(io), ...(agent ? { agent } : {}) });
       // Contains, not ends with: another writer may have added to the note right after this.
       const item = await verify(api, id, (stored) => stored.includes(text.trim()), 'The addition was accepted, so do not send it again: that would add it twice.');
       print({ ...updated, verified: true }, `Added and read back: "${updated.title}" (${id}), now ${item.text?.length ?? 0} characters\n${updated.url ?? ''}\n`);
@@ -221,7 +237,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       if (item.kind !== 'note') throw new NoteError(`${id} is not a note.`);
       print(
         item,
-        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : 'you'}\nupdated: ${item.updated_at ?? item.created_at}\n\n${(item.text ?? '').trimEnd()}\n`,
+        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : item.teammate ?? 'you'}${item.saved_by && item.teammate ? ` for ${item.teammate}` : ''}${item.read_by ? `\nread by: ${item.read_by}` : ''}\nupdated: ${item.updated_at ?? item.created_at}${item.files?.length ? `\nfiles:\n${item.files.map((file) => `  ${file.id}  ${file.name} (${file.bytes} bytes)`).join('\n')}` : ''}\n\n${(item.text ?? '').trimEnd()}\n`,
       );
       return 0;
     }
@@ -237,7 +253,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       else if (shown.length === 0) io.err('No notes.\n');
       else {
         for (const item of shown) {
-          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : 'you';
+          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : item.teammate ?? 'you';
           io.out(`${item.id}  ${item.created_at.slice(0, 16).replace('T', ' ')}  ${(item.project ?? '-').padEnd(14)}  ${who.padEnd(10)}  ${item.title}\n`);
         }
       }
