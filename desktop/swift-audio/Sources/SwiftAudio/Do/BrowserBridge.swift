@@ -106,7 +106,8 @@ extension DoWindow {
         do { reply["result"] = try handle(request) }
         catch { reply["error"] = error.localizedDescription }
         if let data = try? JSONSerialization.data(withJSONObject: reply) {
-            FileHandle.standardOutput.write(data + Data([10]))
+            // Eavesy may have quit. This is on the way to exit too, so it mustn't throw.
+            try? FileHandle.standardOutput.write(contentsOf: data + Data([10]))
         }
     }
 

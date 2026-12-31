@@ -25,9 +25,9 @@ const WHILE_IT_WORKS: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_millis(100);
 
 /// Words nobody ends a request on.
-const LEADS_ON: [&str; 38] = [
+const LEADS_ON: [&str; 37] = [
     "a", "an", "and", "the", "to", "of", "in", "on", "at", "for", "from", "with", "into", "or", "but", "so", "then", "if", "when", "because", "my", "your", "his", "her", "their", "our", "is",
-    "are", "called", "named", "saying", "says", "by", "about", "um", "uh", "please", "also",
+    "are", "called", "named", "saying", "says", "by", "about", "um", "uh", "also",
 ];
 
 struct Ear {
@@ -78,7 +78,20 @@ fn words(text: &str) -> Vec<String> {
 
 /// Whether more has to follow this.
 fn leads_on(text: &str) -> bool {
-    text.trim_end().ends_with([',', ':', '…', '-']) || words(text).last().is_some_and(|word| LEADS_ON.contains(&word.as_str()))
+    if text.trim_end().ends_with([',', ':', '…', '-']) {
+        return true;
+    }
+    let mut words = words(text);
+    // "Open Notes, please" is done. "Please" that starts a sentence isn't.
+    if words.last().is_some_and(|word| word == "please") {
+        words.pop();
+        let sentence = text.trim_end().trim_end_matches(|c: char| !c.is_alphanumeric());
+        let before = sentence.rsplit_once(char::is_whitespace).map_or("", |(before, _)| before.trim_end());
+        if before.is_empty() || before.ends_with(['.', '!', '?']) {
+            return true;
+        }
+    }
+    words.last().is_some_and(|word| LEADS_ON.contains(&word.as_str()))
 }
 
 impl Ear {
@@ -230,11 +243,21 @@ mod tests {
     #[test]
     fn waits_longer_when_the_words_stop_in_the_middle() {
         let start = Instant::now();
-        for text in ["open Linear and", "make a note called", "add milk,", "Um"] {
+        for text in ["open Linear and", "make a note called", "add milk,", "Um", "Please", "Open Notes. Please", "open Notes and please"] {
             let mut ear = Ear::new("s", start);
             ear.heard(&said(text, 0, false), start);
             assert!(!after(&ear, start, 2_900), "{text}");
             assert!(after(&ear, start, 3_000), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_please_at_the_end_is_the_end() {
+        let start = Instant::now();
+        for text in ["Open the calculator please", "Open Notes, please."] {
+            let mut ear = Ear::new("s", start);
+            ear.heard(&said(text, 0, false), start);
+            assert!(after(&ear, start, 1_200), "{text}");
         }
     }
 
