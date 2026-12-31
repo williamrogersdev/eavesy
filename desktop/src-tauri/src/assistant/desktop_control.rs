@@ -316,6 +316,8 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
     }
     drop(panel);
     std::thread::spawn(move || {
+        // The tasks whose arrow asks you to copy something.
+        let mut asking: Vec<String> = Vec::new();
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
                 // No app names, button contents or spoken instructions in Activity.
@@ -340,6 +342,12 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                         }
                     }
                 } else if let Some(copying) = event.strip_prefix("copying.") {
+                    if let Some((task, what)) = copying.split_once('.') {
+                        asking.retain(|other| other != task);
+                        if what == "start" {
+                            asking.push(task.to_string());
+                        }
+                    }
                     crate::clipboard::asked_to_copy(&app, copying);
                 } else if event == "access" {
                     crate::permissions::request_accessibility(app.clone());
@@ -378,11 +386,11 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                 }
             }
         }
+        crate::clipboard::stopped_asking(&app, &asking);
         {
             let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
             if panel.as_ref().is_some_and(|p| p.generation == generation) {
                 *panel = None;
-                crate::clipboard::asked_to_copy(&app, "over");
             }
         }
         let _ = child.wait();

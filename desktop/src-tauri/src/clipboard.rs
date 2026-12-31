@@ -388,7 +388,9 @@ fn watch(app: &AppHandle, enabled: bool) {
     {
         let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
         if asked.copy.is_none() {
-            asked.copy = left_out_file(&app).and_then(|file| std::fs::read_to_string(file).ok()).and_then(|count| count.trim().parse().ok());
+            asked.copy = left_out_file(&app).and_then(|file| std::fs::read_to_string(file).ok()).and_then(|count| count.trim().parse::<isize>().ok())
+                // The count starts again when the Mac does.
+                .filter(|copy| pasteboard::change_count() == Some(*copy));
         }
     }
     let spawned = std::thread::Builder::new().name("eavesy-clipboard".into()).spawn(move || {
@@ -430,8 +432,8 @@ struct Asked {
 }
 static ASKED: Mutex<Asked> = Mutex::new(Asked { waiting: Vec::new(), copy: None });
 
-/// What Do says about it: `<task>.start`, `<task>.<change count>` once that
-/// arrow is gone, or `over` when Do is.
+/// What Do says about it: `<task>.start`, then `<task>.<change count>` once that
+/// arrow is gone.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn asked_to_copy(app: &AppHandle, event: &str) {
     let copy = {
@@ -446,6 +448,16 @@ pub fn asked_to_copy(app: &AppHandle, event: &str) {
     }
 }
 
+/// Do is gone, and with it the arrows of these tasks. What's on the clipboard
+/// now can be what one asked for.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn stopped_asking(app: &AppHandle, tasks: &[String]) {
+    let count = pasteboard::change_count().unwrap_or(-1);
+    for task in tasks {
+        asked_to_copy(app, &format!("{task}.{count}"));
+    }
+}
+
 /// Holds the change count of the last copy left out: it can still be on the
 /// clipboard when Eavesy opens again.
 fn left_out_file(app: &AppHandle) -> Option<PathBuf> {
@@ -454,10 +466,7 @@ fn left_out_file(app: &AppHandle) -> Option<PathBuf> {
 
 impl Asked {
     fn hear(&mut self, event: &str) {
-        let Some((task, what)) = event.split_once('.') else {
-            self.waiting.clear();
-            return;
-        };
+        let Some((task, what)) = event.split_once('.') else { return };
         self.waiting.retain(|other| other != task);
         if what == "start" {
             self.waiting.push(task.to_string());
@@ -1348,9 +1357,10 @@ mod tests {
         assert!(asked.covers(Some(5)));
         assert!(!asked.covers(Some(6)));
         assert!(!asked.covers(None));
+        // An arrow that goes with nothing copied leaves nothing new out.
         asked.hear("a.start");
-        asked.hear("over");
-        assert!(!asked.covers(Some(6)));
+        asked.hear("a.6");
+        assert!(!asked.covers(Some(7)));
     }
 
     fn db() -> (Connection, PathBuf) {
