@@ -105,6 +105,9 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                     message["how"] = json!(how.as_str().filter(|s| ["double", "right"].contains(s)).ok_or("how is double or right.")?);
                 }
                 if let Some(item) = args.get("item") {
+                    if message["how"] != "right" {
+                        return Err("item goes with how set to right.".into());
+                    }
                     message["item"] = json!(item.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 100).ok_or("Give the item as the menu showed it.")?);
                 }
             }
@@ -472,8 +475,10 @@ mod tests {
         let mut right = click.clone();
         (right["how"], right["item"]) = (json!("right"), json!("Rename"));
         assert!(request("mac_click", &right, id, false, None).is_ok());
-        right["how"] = json!("triple");
-        assert!(request("mac_click", &right, id, false, None).is_err());
+        for how in ["triple", "double"] {
+            right["how"] = json!(how);
+            assert!(request("mac_click", &right, id, false, None).is_err());
+        }
         assert!(["mac_click", "mac_key", "mac_type", "mac_drag"].iter().all(|name| !only_reads(name)));
     }
 

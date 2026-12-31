@@ -174,6 +174,9 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(MacGesture.chunks(line).joined(), line)
         XCTAssertTrue(MacGesture.chunks(line).allSatisfy { $0.utf16.count <= 20 })
         XCTAssertEqual(MacGesture.chunks(""), [])
+        let stacked = "a" + String(repeating: "\u{301}", count: 50) + "b"
+        XCTAssertEqual(MacGesture.chunks(stacked).flatMap { Array($0.utf16) }, Array(stacked.utf16))
+        XCTAssertTrue(MacGesture.chunks(stacked).allSatisfy { $0.utf16.count <= 20 })
     }
 
     func testReadingFurther() throws {

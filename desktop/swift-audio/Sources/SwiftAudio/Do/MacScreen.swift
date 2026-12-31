@@ -143,16 +143,23 @@ enum MacKey: String, CaseIterable {
                 throw DoError(click == 1 ? "Something else is in front of that spot, so nothing was clicked." : "Something came up over that spot after the first click, so the second wasn't made.")
             }
             if click == 1 { try still() }
-            try mouse(.leftMouseDown, at: point, click: click)
-            try mouse(.leftMouseUp, at: point, click: click)
+            let press = [try event(.leftMouseDown, at: point, click: click), try event(.leftMouseUp, at: point, click: click)]
+            press.forEach(post)
         }
     }
 
-    private static func mouse(_ kind: CGEventType, at point: CGPoint, click: Int = 0) throws {
+    private static func mouse(_ kind: CGEventType, at point: CGPoint, click: Int = 0) throws { post(try event(kind, at: point, click: click)) }
+
+    /// Only making one can fail, so whatever lets go of a button is made before it goes down.
+    private static func event(_ kind: CGEventType, at point: CGPoint, click: Int = 0) throws -> CGEvent {
         let button: CGMouseButton = [.rightMouseDown, .rightMouseUp].contains(kind) ? .right : .left
         guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: button) else { throw DoError("The click couldn't be made.") }
         event.flags = []
         if click > 0 { event.setIntegerValueField(.mouseEventClickState, value: Int64(click)) }
+        return event
+    }
+
+    private static func post(_ event: CGEvent) {
         event.post(tap: .cghidEventTap)
         usleep(30_000)
     }
@@ -164,6 +171,8 @@ enum MacKey: String, CaseIterable {
             try mouse(.mouseMoved, at: start)
             guard owner(of: start) == app.processIdentifier, owner(of: end) == app.processIdentifier else { throw DoError("Something else is in front of one of those spots, so nothing was dragged.") }
             try still()
+            let letGo = try event(.leftMouseUp, at: end, click: 1)
+            let goBack = [try event(.leftMouseDragged, at: start, click: 1), try event(.leftMouseUp, at: start, click: 1)]
             try mouse(.leftMouseDown, at: start, click: 1)
             // From here the button is down, so nothing may leave before it's up again.
             // Stop makes each wait return at once.
@@ -177,11 +186,10 @@ enum MacKey: String, CaseIterable {
             // What takes a drop needs a moment to notice.
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, app.isActive, owner(of: end) == app.processIdentifier else {
-                try? mouse(.leftMouseDragged, at: start, click: 1)
-                try? mouse(.leftMouseUp, at: start, click: 1)
+                goBack.forEach(post)
                 throw DoError("Something came up over the spot to drop it on, so it was let go where it began. Check the view.")
             }
-            try mouse(.leftMouseUp, at: end, click: 1)
+            post(letGo)
         }
     }
 
@@ -192,8 +200,8 @@ enum MacKey: String, CaseIterable {
             try mouse(.mouseMoved, at: point)
             guard owner(of: point) == app.processIdentifier else { throw DoError("Something else is in front of that spot, so nothing was clicked.") }
             try still()
-            try mouse(.rightMouseDown, at: point, click: 1)
-            try mouse(.rightMouseUp, at: point, click: 1)
+            let press = [try event(.rightMouseDown, at: point, click: 1), try event(.rightMouseUp, at: point, click: 1)]
+            press.forEach(post)
             var menu: AXUIElement?
             for _ in 0..<10 where menu == nil {
                 try? await Task.sleep(for: .milliseconds(100))
