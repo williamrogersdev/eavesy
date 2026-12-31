@@ -751,6 +751,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Adds what only this task can tell about a control.
     private func mark(_ control: inout MacControl, _ node: AXUIElement) {
         control.calculates = bundle == MacPolicy.calculator
+        control.jotted = MacPolicy.jotters.contains(bundle.lowercased())
         guard control.kind == .fill, !control.value.isEmpty else { return }
         if opensPages, control.role == "AXTextField", !Self.isInPage(node) {
             control.showsAddress = MacPolicy.isAddress(Self.text(node), identifier: string(node, "AXIdentifier"), label: control.label)
@@ -1079,10 +1080,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func nearPaying(in front: AXUIElement, _ step: String) async throws -> Bool {
         var near = false
         try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) isn't possible here. Press a control by its index with mac_act instead, or ask the person to do this step.") { node in
-            guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
-            let pays = MacPolicy.namesPaying(control.label)
-            guard MacPolicy.step(control) != .never, !pays || !Self.isInPage(node) else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
-            if pays || MacStanding.leadsToPaying(control.label) { near = true }
+            guard var control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
+            control.jotted = MacPolicy.jotters.contains(bundle.lowercased())
+            guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
+            if MacPolicy.namesPaying(control.label) || MacStanding.leadsToPaying(control.label) { near = true }
             return true
         }
         return near
@@ -1193,6 +1194,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
         var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
         control.place = place
+        control.jotted = MacPolicy.jotters.contains(bundle.lowercased())
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         // Return with no field presses whatever button is ready, a different one each time.
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }

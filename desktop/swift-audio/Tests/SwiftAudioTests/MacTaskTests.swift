@@ -88,7 +88,7 @@ final class MacTaskTests: XCTestCase {
     func testAnAddressIsReplacedWithoutAskingAndYourWordsAreNot() {
         XCTAssertTrue(MacPolicy.isAddress("https://example.com/a", identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: ""))
         XCTAssertTrue(MacPolicy.isAddress("example.com", identifier: "", label: "Address and search bar"))
-        XCTAssertFalse(MacPolicy.isAddress("my half written question", identifier: "", label: "Address and search bar"))
+        for words in ["my half written question", "cats"] { XCTAssertFalse(MacPolicy.isAddress(words, identifier: "", label: "Address and search bar"), words) }
         XCTAssertFalse(MacPolicy.isAddress("https://example.com", identifier: "", label: "Bookmark address"))
         var bar = field("Address and search bar", value: "example.com")
         XCTAssertEqual(MacPolicy.step(bar), .ask)
@@ -98,11 +98,14 @@ final class MacTaskTests: XCTestCase {
 
     func testAThingToBuyOnAListIsNotAPayment() {
         var stamps = press("Buy stamps", role: "AXCheckBox")
+        XCTAssertEqual(MacPolicy.step(stamps), .never)
+        stamps.jotted = true
         XCTAssertEqual(MacPolicy.step(stamps), .ask)
         XCTAssertNil(MacStanding(stamps))
-        stamps.place = "example.com"
-        XCTAssertEqual(MacPolicy.step(stamps), .never)
-        XCTAssertEqual(MacPolicy.step(press("Buy stamps")), .never)
+        for role in ["AXCheckBox", "AXCell", "AXButton"] { XCTAssertEqual(MacPolicy.step(press("Pay now", role: role)), .never, role) }
+        var link = press("Buy now", role: "AXLink", to: "https://example.com/page")
+        link.jotted = true
+        XCTAssertEqual(MacPolicy.step(link), .never)
     }
 
     func testOnlyAChangeOfStyleNeedsItsAppInFront() {

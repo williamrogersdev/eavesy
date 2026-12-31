@@ -24,6 +24,8 @@ struct MacControl: Equatable {
     var ownText = false
     /// It's in the Mac's Calculator, where a button only works out a sum.
     var calculates = false
+    /// It's in Reminders or Notes, where a name such as "Buy stamps" is something you wrote.
+    var jotted = false
     /// The browser's own address bar, showing the address of the page. Nothing you wrote is there to lose.
     var showsAddress = false
 
@@ -75,8 +77,8 @@ enum MacPolicy {
     }
 
     static func step(_ control: MacControl) -> MacStep {
-        // "Buy stamps" in a list of yours is a thing to do. Ticking it pays for nothing.
-        if namesPaying(control.label) { return listed.contains(control.role) && control.place.isEmpty ? .ask : .never }
+        // Nothing in Reminders or Notes pays, except where a link may lead.
+        if namesPaying(control.label), !control.jotted || control.role == "AXLink" { return .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
             return control.value.isEmpty || control.ownText || control.showsAddress || control.subrole == "AXSearchField" ? .run : .ask
@@ -91,8 +93,7 @@ enum MacPolicy {
         }
     }
 
-    /// What an app's own lists are made of, named by what's written in them.
-    private static let listed: Set<String> = ["AXCheckBox", "AXCell"]
+    static let jotters: Set<String> = ["com.apple.reminders", "com.apple.notes"]
 
     static func namesPaying(_ label: String) -> Bool { matches(label, paying) || matches(label, payingElsewhere) }
 
@@ -105,7 +106,7 @@ enum MacPolicy {
     /// Whether a browser's own field, by its identifier or name, is the address bar, and
     /// holds an address and not words you typed.
     static func isAddress(_ held: String, identifier: String, label: String) -> Bool {
-        (identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar") && !held.contains(where: \.isWhitespace)
+        (identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar") && held.contains(".") && !held.contains(where: \.isWhitespace)
     }
 
     static let calculator = "com.apple.calculator"

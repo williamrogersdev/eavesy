@@ -77,7 +77,7 @@ Your choice covers that app and that task. It ends when the agent finishes or qu
 | Press Return in a search field, or in a browser's address bar for a search, a Wikipedia page or the front page of a site you named when you asked Eavesy; Tab, Page Up and Page Down | It goes ahead |
 | Any other button, a link that acts as one or goes to an address such as `/logout` or `/checkout`, or replacing text that's already there | You say yes to that one step |
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
-| A control that says pay, buy or check out | Never. You do it yourself. A tick box in an app's own list, such as “Buy stamps”, asks instead |
+| A control that says pay, buy or check out | Never. You do it yourself. In Reminders and Notes, where “Buy stamps” is something you wrote, it asks instead |
 
 When Eavesy asks about a step, **Yes** covers that step. **Yes, and don't ask again** also covers the same control on the same site, or in the same app, until the task ends, so a job you already agreed to doesn't stop at every save. The row says exactly what it covers. Eavesy doesn't offer it for replacing text that's already there, for deleting, giving access, sharing, merging and the like, for anything named after a payment, bill or order, or for buttons such as OK whose name doesn't say what they do.
 
