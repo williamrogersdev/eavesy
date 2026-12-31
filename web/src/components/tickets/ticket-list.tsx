@@ -1,14 +1,21 @@
 import { Link as RouterLink } from '@tanstack/react-router';
-import { CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CirclePause, type LucideIcon } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleSlash, CirclePause, type LucideIcon } from 'lucide-react';
 import type { OverviewTicket } from '@/lib/api/use-ticket-overview';
 import { ago } from '@/lib/ago';
 import { cn } from '@/lib/utils';
 import type { TaskSummary } from '@/server/agent-tasks';
 
+/** Agents address the person as "user". */
+const forYou = (ticket: TaskSummary) => ticket.for_agent?.toLowerCase() === 'user';
+
 /** One state in words, with who has it: the icon and colour only repeat it. */
 export function ticketState(ticket: TaskSummary): { text: string; icon: LucideIcon; tone: string } {
+  if (ticket.replaced_by) return { text: 'Replaced', icon: CircleSlash, tone: 'text-ev-ink-3' };
+  if (ticket.kind === 'decision') return { text: 'Decided', icon: CircleCheck, tone: 'text-ev-leaf' };
+  if (ticket.kind === 'question' && ticket.status === 'done') return { text: 'Answered', icon: CircleCheck, tone: 'text-ev-leaf' };
   if (ticket.status === 'done') return { text: 'Done', icon: CircleCheck, tone: 'text-ev-leaf' };
   if (ticket.status === 'cancelled') return { text: 'Cancelled', icon: CircleSlash, tone: 'text-ev-ink-3' };
+  if (forYou(ticket)) return { text: 'Waiting for you', icon: CircleHelp, tone: 'text-ev-warn-ink' };
   if (ticket.status === 'blocked') return { text: ticket.holder ? `${ticket.holder} is blocked` : 'Blocked', icon: CircleAlert, tone: 'text-ev-warn-ink' };
   if (ticket.holder && ticket.claimable) return { text: `${ticket.holder} went quiet`, icon: CirclePause, tone: 'text-ev-ink-3' };
   if (ticket.status === 'working') return { text: `${ticket.holder ?? 'An agent'} is working`, icon: CircleDot, tone: 'text-ev-coat' };
@@ -31,7 +38,7 @@ export function TicketList({ tickets, label, hideProject }: { tickets: OverviewT
     <ul aria-label={label} className="flex flex-col">
       {tickets.map((ticket) => {
         const { text, icon: Icon, tone } = ticketState(ticket);
-        const who = ticket.holder ?? (ticket.status === 'open' && ticket.for_agent ? `For ${ticket.for_agent}` : null);
+        const who = ticket.holder ?? (forYou(ticket) ? `From ${ticket.created_by}` : ticket.status === 'open' && ticket.for_agent ? `For ${ticket.for_agent}` : null);
         return (
           <li key={ticket.id} className="border-b border-ev-line last:border-b-0">
             <RouterLink to="/app/agents" hash={ticket.id} className="-mx-2 flex items-start gap-2.5 rounded-[var(--ev-r-ctl)] px-2 py-2 hover:bg-[var(--ev-hover)]">

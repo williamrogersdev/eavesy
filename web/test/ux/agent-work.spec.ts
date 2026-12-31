@@ -380,3 +380,17 @@ test('people are added to one project with a level each, and taken out again', a
   await panel.getByRole('button', { name: 'Done' }).click();
   await expect(panel).toHaveCount(0);
 });
+
+test('a person answers an agent’s question, and their words stand on it', async ({ page, context }) => {
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const title = `Ship on Friday? ${Date.now()}`;
+  const { id } = (await (await context.request.post('/api/agent-tasks', { headers, data: { action: 'create', kind: 'question', title, brief: 'It is ready.', forAgent: 'user' } })).json()) as { id: string };
+  await page.goto(`/app/agents#${id}`, { waitUntil: 'networkidle' });
+  await expect(page.getByText('Waiting for you')).toBeVisible();
+  await page.getByLabel('Your answer').fill('Yes, after QA.');
+  await page.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(page.getByText('Answered', { exact: true })).toBeVisible();
+  await expect(page.locator('blockquote', { hasText: 'Yes, after QA.' })).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await context.request.post('/api/agent-tasks', { headers, data: { action: 'delete', id } });
+});

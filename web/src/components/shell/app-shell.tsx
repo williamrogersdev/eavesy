@@ -202,7 +202,7 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-/** Each project opens its page, and says how many of its tickets are blocked. */
+/** Each project opens its page, and says how many of its tickets wait on someone. */
 function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   const { data: projects } = useProjects();
   const { data: overview } = ticketOverview.use();
@@ -221,11 +221,12 @@ function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
         {(projects ?? []).map((project) => {
           const href = `/app/projects/${encodeURIComponent(project.id)}`;
           const current = pathname === href;
-          const blocked = overview?.projects.find((one) => one.project_id === project.id)?.blocked ?? 0;
+          const counts = overview?.projects.find((one) => one.project_id === project.id);
+          const stuck = [counts?.needs_you ? `${counts.needs_you} waiting for you` : null, counts?.blocked ? `${counts.blocked} blocked` : null].filter(Boolean).join(', ');
           return (
             <Link key={project.id} href={href} onClick={onNavigate} title={project.name} aria-current={current ? 'page' : undefined} className={cn(navRow, navState(current))}>
               <span className="min-w-0 flex-1 truncate">{project.name}</span>
-              {blocked ? <span title={`${blocked} blocked`} className="shrink-0 text-xs font-medium tabular-nums text-ev-warn-ink">{blocked}<span className="sr-only"> blocked</span></span> : null}
+              {counts && stuck ? <span title={stuck} className="shrink-0 text-xs font-medium tabular-nums text-ev-warn-ink"><span aria-hidden>{counts.needs_you + counts.blocked}</span><span className="sr-only">{stuck}</span></span> : null}
             </Link>
           );
         })}

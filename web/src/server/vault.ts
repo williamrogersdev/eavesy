@@ -246,6 +246,7 @@ const TASK_DID: Record<string, string> = {
   done: 'finished',
   cancelled: 'cancelled',
   reopened: 'reopened',
+  answered: 'answered',
 };
 
 /** What happened, newest first: changes to notes, what agents logged, and what they did on shared tasks. */

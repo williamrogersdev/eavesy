@@ -29,6 +29,7 @@ const KIND_LABEL: Record<TaskEntry['kind'], string> = {
   cancelled: 'cancelled it',
   reopened: 'reopened it',
   subtask: 'updated a part of this',
+  answered: 'answered',
 };
 
 function AgentsPage() {
@@ -92,7 +93,7 @@ function TaskView({ id, visit, onDeleted }: { id: string; visit: string | null; 
     return () => clearInterval(timer);
   }, [refresh]);
 
-  async function act(action: 'note' | 'release' | 'cancel' | 'reopen' | 'delete', text?: string) {
+  async function act(action: 'note' | 'release' | 'cancel' | 'reopen' | 'delete' | 'answer', text?: string) {
     setBusy(true);
     try {
       await api('/api/agent-tasks', { action, id, ...(text ? { text } : {}), ...(action === 'release' && task?.holder ? { holder: task.holder } : {}) });
@@ -128,6 +129,7 @@ function TaskView({ id, visit, onDeleted }: { id: string; visit: string | null; 
   const log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
   const before = older ? older.before : task.earlier_before;
   const message = comment.trim();
+  const asks = task.kind === 'question' && !finished;
   return (
     <>
       {place}
@@ -145,6 +147,15 @@ function TaskView({ id, visit, onDeleted }: { id: string; visit: string | null; 
       </header>
       {error ? <AppAlert>{error}</AppAlert> : null}
       <section aria-label="Details" className="text-sm text-ev-ink"><NoteMarkdown text={task.brief} /></section>
+      {task.said ? (
+        <figure className="grid gap-1 text-sm">
+          <blockquote className="whitespace-pre-wrap break-words border-l-2 border-ev-line-strong pl-4 text-ev-ink">{task.said.words}</blockquote>
+          <figcaption className="pl-4 text-[13px] text-ev-ink-2">
+            {task.said.by} · {when(task.said.at)}{task.said.recorded_by ? ` · Written down by ${task.said.recorded_by}` : ''}
+            {task.replaced_by ? <> · <RouterLink to="/app/agents" hash={task.replaced_by} className="underline">Replaced</RouterLink></> : null}
+          </figcaption>
+        </figure>
+      ) : null}
       <Standing task={task} />
       {task.subtasks.length ? (
         <section className="grid gap-2">
@@ -173,12 +184,13 @@ function TaskView({ id, visit, onDeleted }: { id: string; visit: string | null; 
           ))}
         </ol>
       </section>
-      <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (message) void act('note', message); }}>
-        <Field label="Comment"><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={8_000} className={area} /></Field>
+      <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (message) void act(asks ? 'answer' : 'note', message); }}>
+        <Field label={asks ? 'Your answer' : 'Comment'}><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={asks ? 4_000 : 8_000} className={area} /></Field>
         <div className="flex flex-wrap gap-2">
-          <button type="submit" disabled={busy || !message} className={appButton('primary')}>Comment</button>
+          <button type="submit" disabled={busy || !message} className={appButton('primary')}>{asks ? 'Answer' : 'Comment'}</button>
+          {asks ? <button type="button" disabled={busy || !message} className={appButton('secondary')} onClick={() => void act('note', message)}>Comment</button> : null}
           {task.holder ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('release', message)}>Release from {task.holder}</button> : null}
-          {finished ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('reopen', message)}>Reopen</button> : null}
+          {finished && task.kind !== 'decision' ? <button type="button" disabled={busy} className={appButton('secondary')} onClick={() => void act('reopen', message)}>Reopen</button> : null}
           {confirming || (finished && 'created_by_teammate' in task) ? null : (
             <button type="button" disabled={busy} className={appButton('ghost')} onClick={() => setConfirming(finished ? 'delete' : 'cancel')}>{finished ? 'Delete ticket' : 'Cancel ticket'}</button>
           )}

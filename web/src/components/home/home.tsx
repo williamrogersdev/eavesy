@@ -23,6 +23,7 @@ const FEW = 6;
 
 /** What needs someone comes first, then what is moving, then what isn't. */
 const GROUPS = [
+  { key: 'needs_you', title: 'Waiting for you' },
   { key: 'blocked', title: 'Blocked' },
   { key: 'working', title: 'In progress' },
   { key: 'quiet', title: 'Gone quiet' },

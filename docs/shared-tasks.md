@@ -109,6 +109,25 @@ the connection the user approved, which they can't pick.
 | Handing on | `handoff` says what is done and left. `refs` links notes, recordings and captures. |
 | Splitting up | Subtasks report to their parent's log, so one wait on the parent covers them. |
 
+## Questions and decisions
+
+A ticket has a `kind`: `work`, `question` or `decision`.
+
+- **Question.** Anyone may settle it with `answer`, without a claim, and whoever
+  asked gets a message. `for_agent: "user"` marks what only a person can answer
+  or do. It is under `needs_you` in the overview and never `claimable`.
+- **Decision.** What a person settled, in `said`: their exact words, who, when and
+  where. It is closed from the start. A question answered with `said` counts as one.
+  `kind=decision` in the list finds both.
+- **Replacing.** A decision with `replaces` ends the older one. The unique index on
+  `replaces` lets one of two through. Agents on the project get a message, and
+  deleting the newer one brings the older back.
+- **Asked before.** Opening a question or claiming a ticket returns `already_said`: up
+  to five decisions in force that share two words with the title.
+- **Whose word it is.** `said.recorded_by` names the agent that wrote the words down.
+  Without it the person typed them in Eavesy. An agent can get a quote wrong, so a
+  recorded one is information and no approval.
+
 ## Other systems
 
 Code: `web/src/server/ticket-events.ts`, `workers/mcp/src/rest.ts`. Outside, tasks are called tickets.
