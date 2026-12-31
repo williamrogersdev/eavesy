@@ -10,12 +10,19 @@ on:
       - 'web/src/routes/app/agents*'
       - 'cli/src/**'
       - 'workers/mcp/src/**'
+      - 'desktop/src-tauri/src/agents/**'
+      - 'web/src/components/launcher/connections-settings.tsx'
       - 'scripts/connect-test/**'
       - '.github/workflows/connect-test.yml'
   # The agents change on their own: a new version of one can break this with no change here.
   schedule:
     - cron: '17 9 * * *'
   workflow_dispatch:
+    inputs:
+      live:
+        description: 'Try the live eavesy.com on a Mac instead. Someone must approve the link it uploads within 10 minutes, for a test account (docs/connect-computer.md)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +34,7 @@ concurrency:
 jobs:
   connect:
     name: Connect on ${{ matrix.os }}
+    if: ${{ !inputs.live }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +54,92 @@ jobs:
         run: bun scripts/connect-test/run.ts
         env:
           CONNECT_TEST_LOGS: ${{ runner.temp }}/connect-test
+      - name: Keep what it saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connect-test-${{ matrix.os }}
+          path: ${{ runner.temp }}/connect-test
       - name: What it saw
         if: failure()
         run: tail -n 60 "$RUNNER_TEMP"/connect-test/*.{log,err} || true
+
+  app:
+    name: Connect this Mac, from the app
+    if: ${{ !inputs.live }}
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop
+          workspaces: desktop/src-tauri
+          save-if: false
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd workers/processing && bun install --frozen-lockfile)
+          (cd workers/mcp && bun install --frozen-lockfile)
+          (cd cli && bun install --frozen-lockfile)
+          npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+      - name: Build the app
+        run: |
+          desktop/scripts/prebuild.sh
+          cd desktop/src-tauri
+          bunx @tauri-apps/cli build --debug --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          ditto target/debug/bundle/macos/Eavesy.app /Applications/Eavesy.app
+      - name: Press the button
+        run: bun scripts/connect-test/run.ts --app /Applications/Eavesy.app
+        env:
+          CONNECT_TEST_LOGS: ${{ runner.temp }}/connect-test
+      - name: Keep what it saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connect-test-app
+          path: ${{ runner.temp }}/connect-test
+
+  live:
+    name: Connect to the live site
+    if: ${{ inputs.live }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Install the agents
+        run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+      - name: Run the command
+        run: |
+          mkdir -p "$RUNNER_TEMP/link"
+          nohup sh -c 'curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "Test Mac"; echo "ended: $?"' > "$RUNNER_TEMP/out.txt" 2>&1 < /dev/null &
+          for _ in $(seq 30); do
+            grep -oE 'https://\S+/connect/computer\?code=\S+' "$RUNNER_TEMP/out.txt" > "$RUNNER_TEMP/link/link.txt" && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/out.txt"; exit 1
+      # Logs can't be read until a job ends; this can.
+      - name: The link to approve
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: link
+          path: ${{ runner.temp }}/link
+          retention-days: 1
+      - name: Wait for the approval
+        run: |
+          for _ in $(seq 300); do grep -q '^ended:' "$RUNNER_TEMP/out.txt" && break; sleep 2; done
+          cat "$RUNNER_TEMP/out.txt"
+          grep -q '^ended: 0' "$RUNNER_TEMP/out.txt"
+      - name: Try it
+        run: |
+          eavesy="$HOME/.local/bin/eavesy"
+          claude mcp get eavesy | tee /dev/stderr | grep -q Connected
+          codex mcp list | grep eavesy
+          hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"test\",\"cwd\":\"$HOME\"}" | "$eavesy" agents hook claude --computer 'Test Mac'; }
+          hook SessionStart
+          "$eavesy" agents send --as Tester --to 'Claude Code' 'The word is orchid'
+          hook UserPromptSubmit | tee /dev/stderr | grep -q orchid
+      - name: Take it off again
+        if: always()
+        run: curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove

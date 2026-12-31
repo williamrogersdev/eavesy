@@ -12,14 +12,24 @@ const event = (name: string, data: object) => `event: ${name}\ndata: ${JSON.stri
 const stream = (text: string) => new Response(text, { headers: { 'content-type': 'text/event-stream' } });
 const ARGS = (app: string) => JSON.stringify({ agent: app, doing: 'Trying the connection' });
 
+/** Claude Code may hold a connection's tools back until the model looks them up. */
+function claudeCall(body: { tools?: Block[]; messages?: unknown }): { name: string; input: object } | undefined {
+  const sent = JSON.stringify(body.messages);
+  const has = (name: string) => body.tools?.some((tool) => tool.name === name) === true;
+  const did = (name: string) => new RegExp(`"type":"tool_use"[^{}]*"name":"${name}"`).test(sent);
+  if (has('mcp__eavesy__check_in') && !did('mcp__eavesy__check_in')) return { name: 'mcp__eavesy__check_in', input: JSON.parse(ARGS('Claude Code')) as object };
+  if (has('ToolSearch') && sent.includes('mcp__eavesy__check_in') && !did('ToolSearch')) return { name: 'ToolSearch', input: { query: 'select:mcp__eavesy__check_in' } };
+  return undefined;
+}
+
 function claude(body: { tools?: Block[]; messages?: unknown; stream?: boolean; model?: string }): Response {
-  const tool = body.tools?.find((one) => one.name === 'mcp__eavesy__check_in');
-  const ask = tool && !JSON.stringify(body.messages).includes('"tool_result"');
-  const block = ask ? { type: 'tool_use', id: 'toolu_1', name: tool.name, input: {} } : { type: 'text', text: '' };
-  const delta = ask ? { type: 'input_json_delta', partial_json: ARGS('Claude Code') } : { type: 'text_delta', text: 'Done.' };
+  const call = claudeCall(body);
+  const id = `toolu_${call?.name}`;
+  const block = call ? { type: 'tool_use', id, name: call.name, input: {} } : { type: 'text', text: '' };
+  const delta = call ? { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } : { type: 'text_delta', text: 'Done.' };
   const message = { id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [] as object[], stop_reason: null as string | null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
-  const stop = ask ? 'tool_use' : 'end_turn';
-  if (!body.stream) return Response.json({ ...message, content: [ask ? { ...block, input: JSON.parse(ARGS('Claude Code')) as object } : { type: 'text', text: 'Done.' }], stop_reason: stop });
+  const stop = call ? 'tool_use' : 'end_turn';
+  if (!body.stream) return Response.json({ ...message, content: [call ? { ...block, input: call.input } : { type: 'text', text: 'Done.' }], stop_reason: stop });
   return stream([
     event('message_start', { message }),
     event('content_block_start', { index: 0, content_block: block }),

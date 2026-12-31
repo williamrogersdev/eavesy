@@ -3,9 +3,13 @@
 //
 //   bun scripts/connect-test/run.ts
 //
+// With --app and a debug Eavesy.app, it presses "Connect this Mac" in the app instead. That uses this
+// Mac's own home folder, Terminal and agents, so it runs only in CI.
+//
 // The site and the MCP server run here, on a database of their own test user. Every home folder is a
 // throwaway. The models are played by model.ts, so no account or key is needed. See docs/connect-computer.md.
-import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
+import { chromium } from '../../web/node_modules/@playwright/test';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +23,11 @@ const MCP = 'http://localhost:4181';
 // agent that runs this tries the rest here, and CI tries all of it.
 const withClaude = !process.env.CLAUDECODE;
 const AGENTS = [...(withClaude ? ['@anthropic-ai/claude-code'] : []), '@openai/codex', '@google/gemini-cli'];
+const appAt = process.argv.indexOf('--app');
+const app = appAt > 0 ? process.argv[appAt + 1] : undefined;
+if (app && !(process.env.CI && process.platform === 'darwin')) throw new Error('--app changes the home folder of the Mac it runs on, so it runs only in CI.');
 const model = startModel();
+const LINK = /https?:\/\/\S+\/connect\/computer\?code=\S+/;
 const running: Bun.Subprocess[] = [];
 const failures: string[] = [];
 
@@ -84,20 +92,23 @@ async function connect(on: Computer) {
   const decoder = new TextDecoder();
   for await (const chunk of child.stdout) {
     out += decoder.decode(chunk, { stream: true });
-    const url = /https?:\/\/\S+\/connect\/computer\?code=\S+/.exec(out)?.[0];
+    const url = LINK.exec(out)?.[0];
     if (url && !pressed) {
-      pressed = (async () => {
-        await page.goto(url, { waitUntil: 'networkidle' });
-        await page.getByLabel('Name').fill(on.name);
-        await page.getByRole('button', { name: 'Allow' }).click();
-        await page.getByRole('heading', { name: `${on.name} is connected` }).waitFor();
-      })();
+      pressed = allow(url, on.name);
       pressed.catch(() => {});
     }
   }
   const code = await child.exited;
   const page_ = await (pressed ?? Promise.reject(new Error('no page to press Allow on'))).then(() => '', (error: unknown) => String(error));
   return { code, page: page_, all: `${out}\n${await err}\n${page_}` };
+}
+
+/** Opens the page the script asked for and presses Allow. */
+async function allow(url: string, name: string) {
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.getByLabel('Name').fill(name);
+  await page.getByRole('button', { name: 'Allow' }).click();
+  await page.getByRole('heading', { name: `${name} is connected` }).waitFor();
 }
 
 async function listed(name: string) {
@@ -107,17 +118,11 @@ async function listed(name: string) {
 
 const since = (start: number, app: 'claude' | 'codex') => model.asked.slice(start).filter((one) => one.app === app).map((one) => one.body);
 
-try {
+async function throughCommand() {
   // The agents, as published today: a new version that breaks this is what the test is for.
   const agents = join(root, 'agents');
   const installed = await run(['npm', 'install', '--prefix', agents, '--no-audit', '--no-fund', ...AGENTS], { seconds: 300 });
   check('the agents install', installed.code === 0, installed.all);
-
-  const migrated = await run(['bunx', 'wrangler', 'd1', 'migrations', 'apply', 'eavesy', '--local', '--persist-to', join(root, 'state')], { cwd: join(repo, 'web'), env: { ...process.env, CI: '1' } as Record<string, string> });
-  check('the database is made', migrated.code === 0, migrated.all);
-  serve('site', ['bun', 'run', 'dev', '--port', '4180', '--strictPort'], join(repo, 'web'), { EAVESY_LOCAL_TEST: '1', EAVESY_LOCAL_STATE: join(root, 'state') });
-  serve('mcp', ['bunx', 'wrangler', 'dev', '--local', '--port', '4181', '--inspector-port', '0', '--persist-to', join(root, 'state')], join(repo, 'workers/mcp'), { CI: '1' });
-  await Promise.all([up('site', `${SITE}/connect.sh`), up('mcp', MCP)]);
 
   const bin = join(agents, 'node_modules/.bin');
   // Node alone: the folder it is in may hold agents of this machine's own.
@@ -167,7 +172,8 @@ try {
     check(`${name} gets the message with its next prompt`, bodies[0]?.includes(word) === true, `${ran.all}\n${bodies[0] ?? 'nothing was sent to the model'}`);
     check(`${name} can use Eavesy's tools`, bodies.some((body) => body.includes('mcp__eavesy')), ran.all);
     const last = bodies.at(-1) ?? '';
-    check(`${name}'s check_in answers`, /you[\\"]+:[\\"]+[^"\\]*Test Mini/.test(last), `${ran.all}\n${last.slice(-3000)}`);
+    const turns = JSON.stringify((JSON.parse(last || '{}') as { messages?: unknown[]; input?: unknown[] })[app === 'claude' ? 'messages' : 'input']?.slice(-3) ?? null, null, 1);
+    check(`${name}'s check_in answers`, /you[\\"]+:[\\"]+[^"\\]*Test Mini/.test(last), `${ran.all}\n${turns}`);
   }
   const seen = await laptop.sh(`${eavesy} agents check-in --as Tester`);
   check('the laptop sees the agents on the first computer', (!withClaude || /Claude Code.*Test Mini/.test(seen.out)) && /Codex.*Test Mini/.test(seen.out), seen.all);
@@ -178,6 +184,66 @@ try {
   const left = ['.claude.json', '.claude/settings.json', '.claude/CLAUDE.md', '.codex/config.toml', '.codex/hooks.json', '.codex/AGENTS.md', '.gemini/settings.json', '.gemini/GEMINI.md', '.cursor/mcp.json'].filter((path) => /nt_|agents hook|Eavesy connect/.test(mini.file(path)));
   check('removing it leaves nothing behind', gone.code === 0 && !left.length, `${gone.all}\n${left.join('\n')}`);
   check('the page then says not connected', /Not connected/.test(await listed('Test Mini')));
+}
+
+/** Presses the button in the real app, which opens the real Terminal. */
+async function throughApp(path: string) {
+  const env = process.env as Record<string, string>;
+  const sh = (script: string, seconds?: number) => run(['sh', '-c', script], { cwd: root, env, seconds });
+  // Signed in as the test user, the way the app is after its own sign-in.
+  const token = randomBytes(32).toString('base64url');
+  const now = Date.now();
+  await page.goto(`${SITE}/app/agents`, { waitUntil: 'networkidle' });
+  const signedIn = await run(['bunx', 'wrangler', 'd1', 'execute', 'eavesy', '--local', '--persist-to', join(root, 'state'), '--command',
+    `insert into devices (id,user_id,name,platform,root_folder_path,last_seen_at,created_at) values ('dev_app','user_local_test','Test Mac','macos','/tmp',${now},${now});`
+    + `insert into device_tokens (id,user_id,device_id,token_hash,name,created_at) values ('dtok_app','user_local_test','dev_app','${createHash('sha256').update(token).digest('hex')}','Test Mac',${now});`], { cwd: join(repo, 'web') });
+  check('the app is signed in', signedIn.code === 0, signedIn.all);
+  const press = join(root, 'press');
+  const built = await run(['swiftc', '-O', join(import.meta.dir, 'press.swift'), '-o', press], { seconds: 180 });
+  check('the button presser builds', built.code === 0, built.all);
+
+  // Terminal takes its settings from here, so the script it runs talks to this test's site.
+  await sh(`launchctl setenv EAVESY_SITE_URL ${SITE}; launchctl setenv EAVESY_MCP_URL ${MCP}; launchctl setenv EAVESY_API_URL ${MCP}/v1`);
+  const opened = await sh(`open --env EAVESY_API_BASE=${SITE} --env EAVESY_DEVICE_TOKEN=${token} --env EAVESY_NO_TELEMETRY=1 -a '${path}'`);
+  await Bun.sleep(8000);
+  const pid = (await sh(`pgrep -f '${path}/Contents/MacOS/' | head -1`)).out.trim();
+  check('the app opens', opened.code === 0 && pid !== '', opened.all);
+  for (const label of ['Settings…', 'Connections', 'Connect this Mac']) {
+    const pressed = await run([press, pid, label, '45'], { seconds: 90 });
+    check(`"${label}" can be pressed`, pressed.code === 0, pressed.all);
+  }
+
+  const terminal = async () => (await sh(`osascript -e 'tell application "Terminal" to get history of selected tab of front window'`, 20)).all;
+  const shows = async (what: RegExp, seconds: number) => {
+    let text = '';
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(1000)) {
+      text = await terminal();
+      if (what.test(text)) return { ok: true, text };
+    }
+    return { ok: false, text };
+  };
+  const link = await shows(/code=\S+/, 60);
+  check('Terminal opens and shows the page to approve on', link.ok, link.text);
+  // Terminal may break the link over two lines.
+  await allow(LINK.exec(link.text.replace(/(\S)\n(?=\S)/g, '$1'))?.[0] ?? LINK.exec(link.text)![0], 'Test Mac');
+  const ended = await shows(/You can close this window/, 90);
+  check('Terminal says it is done', ended.ok, ended.text);
+  for (const name of ['Claude Code', 'Codex', 'Gemini CLI', 'The eavesy command']) check(`${name} is set up from the app`, ended.text.includes(`✓ ${name}`), ended.text);
+  const get = await sh('claude mcp get eavesy');
+  check('Claude Code on this Mac says it is connected', /Connected/.test(get.all), get.all);
+  const again = await run([press, pid, 'Connect again', '30'], { seconds: 60 });
+  check('the app shows that it is connected', again.code === 0, again.all);
+  check('the page lists this Mac as connected', !/Not connected/.test(await listed('Test Mac')));
+}
+
+try {
+  const migrated = await run(['bunx', 'wrangler', 'd1', 'migrations', 'apply', 'eavesy', '--local', '--persist-to', join(root, 'state')], { cwd: join(repo, 'web'), env: { ...process.env, CI: '1' } as Record<string, string> });
+  check('the database is made', migrated.code === 0, migrated.all);
+  serve('site', ['bun', 'run', 'dev', '--port', '4180', '--strictPort'], join(repo, 'web'), { EAVESY_LOCAL_TEST: '1', EAVESY_LOCAL_STATE: join(root, 'state') });
+  serve('mcp', ['bunx', 'wrangler', 'dev', '--local', '--port', '4181', '--inspector-port', '0', '--persist-to', join(root, 'state')], join(repo, 'workers/mcp'), { CI: '1' });
+  await Promise.all([up('site', `${SITE}/connect.sh`), up('mcp', MCP)]);
+
+  await (app ? throughApp(app) : throughCommand());
 } catch (error) {
   check('the test ran to its end', false, error instanceof Error ? error.stack : String(error));
 } finally {
@@ -185,6 +251,7 @@ try {
     mkdirSync(process.env.CONNECT_TEST_LOGS, { recursive: true });
     await page.screenshot({ path: join(process.env.CONNECT_TEST_LOGS, 'page.png') }).catch(() => {});
     for (const log of ['site.log', 'site.err', 'mcp.log', 'mcp.err']) writeFileSync(join(process.env.CONNECT_TEST_LOGS, log), await Bun.file(join(root, log)).text().catch(() => ''));
+    if (app) await run(['screencapture', '-x', join(process.env.CONNECT_TEST_LOGS, 'screen.png')]);
     writeFileSync(join(process.env.CONNECT_TEST_LOGS, 'model.json'), JSON.stringify(model.asked, null, 1));
   }
   await browser.close();
