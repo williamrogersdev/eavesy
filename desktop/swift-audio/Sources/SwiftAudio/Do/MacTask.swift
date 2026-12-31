@@ -494,8 +494,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         // The view from before only compares with one of the same stretch.
         var settling = MacSettling(before: range == .first ? lastView : nil, limit: limit)
         let start = ContinuousClock.now
+        // A window that takes long to read is read less often.
+        var pause = settling.before == nil ? limit : Duration.milliseconds(80)
         while true {
-            try await Task.sleep(for: settling.before == nil ? limit : .milliseconds(80))
+            try await Task.sleep(for: pause)
             let elapsed = ContinuousClock.now - start
             // Between one window closing and the next one opening there can be none.
             let front: AXUIElement
@@ -504,8 +506,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 throw error
             }
             let (view, found, page) = try await scan(front, .first)
-            if page == .loading, elapsed < limit { continue }
-            guard settling.isOver(view, inPage: page != .none, after: elapsed) else { continue }
+            if settling.before != nil { pause = max(.milliseconds(80), ContinuousClock.now - start - elapsed) }
+            guard settling.isOver(view, after: elapsed) else { continue }
+            if elapsed < limit, page == .loading || found.busy { continue }
             // Still loading, or hardly there yet: that has a wait of its own.
             if page == .loading || view.controls.count < 5 { return try await look() }
             try Task.checkCancellation()
@@ -517,6 +520,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private struct Found {
         var controls: [AXUIElement] = []
         var secrets: [AXUIElement] = []
+        /// A page in it is still on its way, though some of it shows.
+        var busy = false
     }
 
     private func show(_ view: MacWindow, _ found: Found, of front: AXUIElement, _ range: MacRange) {
@@ -585,6 +590,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // Long lists hold every row they have; only the ones on screen count.
             let children = ["AXVisibleRows", "AXChildren"].lazy.compactMap { attribute(node, $0) as? [AXUIElement] }.first { !$0.isEmpty } ?? []
             if role == "AXWebArea", page != .shown { page = children.isEmpty ? .loading : .shown }
+            // Not every browser says so. One that doesn't counts as loaded.
+            if role == "AXWebArea", attribute(node, "AXLoaded") as? Bool == false { found.busy = true }
             let place = role == "AXWebArea" ? Self.site(attribute(node, "AXURL") as? URL) : outer
             stack.append(contentsOf: children.reversed().map { (node: $0, place: place) })
         }

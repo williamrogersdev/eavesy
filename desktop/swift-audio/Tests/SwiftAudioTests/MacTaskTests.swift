@@ -258,14 +258,16 @@ final class MacTaskTests: XCTestCase {
             lines.forEach { window.add(text: $0) }
             return window
         }
-        func readings(_ windows: [MacWindow], before: MacWindow?, inPage: Bool = false) -> Int? {
+        // One reading every 100 ms.
+        func readings(_ windows: [MacWindow], before: MacWindow?) -> Int? {
             var settling = MacSettling(before: before, limit: .milliseconds(700))
-            return windows.indices.first { settling.isOver(windows[$0], inPage: inPage, after: .milliseconds(100 * ($0 + 1))) }
+            return windows.indices.first { settling.isOver(windows[$0], after: .milliseconds(100 * ($0 + 1))) }
         }
         let old = window("one"), half = window("one", "tw"), new = window("one", "two")
-        XCTAssertEqual(readings([new, new, new], before: old), 1)
-        XCTAssertEqual(readings([old, half, new, new], before: old), 3)
-        XCTAssertEqual(readings([half, new, new, new, new], before: old, inPage: true), 4)
+        XCTAssertEqual(readings(Array(repeating: new, count: 9), before: old), 4)
+        XCTAssertEqual(readings([old] + Array(repeating: new, count: 9), before: old), 5)
+        // The rest comes 300 ms after the first piece.
+        XCTAssertEqual(readings([half, half, half] + Array(repeating: new, count: 9), before: old), 6)
         // Nothing shows, or nothing tells what was there before: the whole time.
         XCTAssertEqual(readings(Array(repeating: old, count: 9), before: old), 6)
         XCTAssertEqual(readings(Array(repeating: new, count: 9), before: nil), 6)
