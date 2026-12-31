@@ -56,6 +56,8 @@ export interface McpToken {
   mode?: 'manual' | 'recall' | 'remember';
   activity?: {tool:string; at:number; ok:boolean; checkIn?:string}[];
   usesLegacyUrl: boolean;
+  /** The computer it was made on by connect.sh. */
+  computer?: string;
 }
 
 function nullableNumber(value: unknown): number | null {
@@ -87,6 +89,7 @@ export function parseMcpTokens(value: unknown): McpToken[] {
       ...(Array.isArray(item.scopes) && item.scopes.includes('mac') ? { canReachMac: true } : {}),
       canWrite: Array.isArray(item.scopes) && item.scopes.includes('write'),
       usesLegacyUrl: item.usesLegacyUrl === true,
+      ...(typeof item.computer === 'string' ? { computer: item.computer } : {}),
     }];
   });
 }
