@@ -158,6 +158,8 @@ export const BURST_LIMITS = {
   'session-finalize': { limit: 30, windowSec: 60, failMode: 'open' },
   'device-pair': { limit: 10, windowSec: 60, failMode: 'closed' },
   'device-pair-check': { limit: 30, windowSec: 60, failMode: 'closed' },
+  // The approval page looks every two seconds while the computer finishes.
+  'computer-link': { limit: 60, windowSec: 60, failMode: 'closed' },
   'meeting-export': { limit: 10, windowSec: 60, failMode: 'closed' },
   'meeting-bot': { limit: 10, windowSec: 60, failMode: 'closed' },
   // "Send to everyone": each send emails people outside the account.

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: 'eavesy_local_test', value: '1', url: baseURL! }]);
@@ -88,8 +88,12 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
   await context.request.post('/api/agent-tasks', { headers, data: { action: 'delete', id } });
 });
 
-/** A place in the list, under the agents and messages, where the seventh task is on screen: pressing one that is not would scroll. */
-const LIST_PLACE = 650;
+/** A place in the list, under the computers, agents and messages, where this task is on screen: pressing one that is not would scroll. */
+const placeShowing = (page: Page, title: string) =>
+  page.getByRole('button', { name: title }).evaluate((button) => {
+    const content = document.querySelector('#app-content')!;
+    return Math.round(content.scrollTop + button.getBoundingClientRect().top - content.getBoundingClientRect().top - 150);
+  });
 
 test('a page followed to opens at its top, and Back returns to where it was', async ({ page, context }) => {
   await page.setViewportSize({ width: 1024, height: 400 });
@@ -112,7 +116,8 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   const task = page.getByRole('heading', { name: `Scroll ${stamp} 6.` });
 
   await page.goto('/app/agents', { waitUntil: 'networkidle' });
-  await scrollTo(LIST_PLACE);
+  const listPlace = await placeShowing(page, `Scroll ${stamp} 6.`);
+  await scrollTo(listPlace);
   await page.getByRole('button', { name: `Scroll ${stamp} 6.` }).click();
   await expect(task).toBeInViewport();
   await expect.poll(top).toBe(0);
@@ -129,7 +134,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   // The task's own way back, which is at its top, returns to the place in the list.
   await page.getByRole('button', { name: 'All agent work' }).click();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(LIST_PLACE);
+  await expect.poll(top).toBe(listPlace);
   await page.goBack();
   await expect(task).toBeInViewport();
   await scrollTo(700);
@@ -143,7 +148,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await expect.poll(top).toBe(700);
   await page.goBack();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(LIST_PLACE);
+  await expect.poll(top).toBe(listPlace);
 
   // A reload keeps the place on the page, and the ones behind it.
   await page.goForward();
@@ -154,7 +159,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await expect.poll(top).toBe(700);
   await page.goBack();
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(LIST_PLACE);
+  await expect.poll(top).toBe(listPlace);
 
   for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
 });
@@ -266,7 +271,8 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   slowList = false;
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
-  await scrollTo(LIST_PLACE);
+  const listPlace = await placeShowing(page, `Slow ${stamp} 6.`);
+  await scrollTo(listPlace);
   await page.getByRole('button', { name: `Slow ${stamp} 6.` }).click();
   await expect(task).toBeAttached();
   await expect.poll(top).toBe(0);
@@ -286,7 +292,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   await expect.poll(top).toBe(700);
   await page.goBack({ waitUntil: 'commit' });
   await expect(list).toBeAttached();
-  await expect.poll(top).toBe(LIST_PLACE);
+  await expect.poll(top).toBe(listPlace);
   await page.waitForTimeout(1_500);
   await page.goForward();
   await expect(task).toBeAttached();
@@ -299,7 +305,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
 
   // From one visit of the list straight to another, past the task between them.
   await page.evaluate(() => history.go(-2));
-  await expect.poll(top).toBe(LIST_PLACE);
+  await expect.poll(top).toBe(listPlace);
   await page.waitForTimeout(1_500);
   await page.goForward();
   await expect(task).toBeAttached();

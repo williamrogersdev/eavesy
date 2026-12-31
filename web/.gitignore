@@ -36,3 +36,6 @@ yarn-error.log*
 
 /.playwright-cli/
 /output/playwright/
+
+# Built from cli/ by vite.config.ts.
+/public/cli/
