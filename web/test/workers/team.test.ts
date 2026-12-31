@@ -80,6 +80,14 @@ describe('teams', () => {
     expect((team.body.members as unknown[]).length).toBe(2);
   });
 
+  it('shows an invitation to someone already in a team, with who sent it', async () => {
+    const id = await teamWithInvite();
+    await as(BO, TeamRoute, 'POST', '/api/team', { name: 'Bo Inc' });
+    const team = await as(BO, TeamRoute, 'GET', '/api/team');
+    expect(team.body).toMatchObject({ team: { name: 'Bo Inc' }, invitations: [{ id, teamName: 'Acme', inviterEmail: 'ada@example.com' }], emailsInvites: false });
+    expect((await as(CY, TeamRoute, 'GET', '/api/team')).body.invitations).toEqual([]);
+  });
+
   it('does not let another address see or accept the invitation', async () => {
     const id = await teamWithInvite();
     expect((await as(CY, TeamRoute, 'GET', '/api/team')).body).toMatchObject({ team: null, invitations: [] });
