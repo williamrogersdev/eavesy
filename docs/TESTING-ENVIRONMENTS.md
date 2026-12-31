@@ -136,10 +136,11 @@ desktop/scripts/vm-test.sh exec open --env EAVESY_API_BASE=http://127.0.0.1:8787
 
 ### What a VM can't cover
 
-- **On-device speech.** The VM reports the speech model as unsupported, so
-  live words and instant dictation paste fall back or stay off. Use
-  `desktop/bench/check-caption-paste.sh` on the host for that path. It's
-  silent too.
+- **Apple's newer on-device speech model.** The VM reports it as unsupported.
+  Turn on Dictation inside the VM (System Settings → Keyboard) and live words
+  come from the older recognizer instead, so Talk to Eavesy can be tested by
+  speaking to it. For the newer one, use `desktop/bench/check-caption-paste.sh`
+  on the host. It's silent too.
 - **Your real hardware.** It doesn't cover Bluetooth headsets, the Fn key on a
   real keyboard, multiple displays, or sleep/wake on a laptop lid.
 - **Pairing with a local server.** The debug build accepts plain `http` only

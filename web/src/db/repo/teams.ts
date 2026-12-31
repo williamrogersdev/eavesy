@@ -2,7 +2,8 @@ import { and, asc, eq, gt, lte, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { cleanList, parseStringList, PROJECT_LIMITS, type TeamContext } from '@/lib/projects';
 import { pid } from '../ids';
-import { captures, folders, meetingBots, meetings, teamInvites, teamMembers, teams, users } from '../schema';
+import { handOverNotes, leaveQueries } from './project-people';
+import { captures, folders, meetingBots, meetings, projectMembers, teamInvites, teamMembers, teams, users } from '../schema';
 
 export type TeamRole = (typeof teamMembers.$inferSelect)['role'];
 export type InviteRole = (typeof teamInvites.$inferSelect)['role'];
@@ -38,11 +39,18 @@ export interface Membership {
   teamId: string;
   name: string;
   role: TeamRole;
+  /** Whether they let the team's owners and admins see recordings they make. */
+  sharesRecordings: boolean;
+}
+
+/** A member's own choice about their recordings. */
+export async function setSharesRecordings(db: AppDb, args: { teamId: string; userId: string; sharesRecordings: boolean }) {
+  await db.update(teamMembers).set({ sharesRecordings: args.sharesRecordings }).where(and(eq(teamMembers.teamId, args.teamId), eq(teamMembers.userId, args.userId)));
 }
 
 export async function membershipOf(db: AppDb, userId: string): Promise<Membership | null> {
   const rows = await db
-    .select({ teamId: teams.id, name: teams.name, role: teamMembers.role })
+    .select({ teamId: teams.id, name: teams.name, role: teamMembers.role, sharesRecordings: teamMembers.sharesRecordings })
     .from(teamMembers)
     .innerJoin(teams, eq(teams.id, teamMembers.teamId))
     .where(eq(teamMembers.userId, userId))
@@ -226,13 +234,16 @@ export async function removeMember(db: AppDb, args: { teamId: string; actorRole:
     .returning({ userId: teamMembers.userId });
   if (removed[0]) {
     // The team keeps its projects, so they leave the removed member's recordings, captures and bots.
-    await db.batch(
-      unfile(
+    // If this fails they still have no access: that needs the place in the team they just lost.
+    await db.batch([
+      ...handOverNotes(db, args.userId),
+      ...unfile(
         db,
         (table) => sql`${table.userId} = ${args.userId} AND ${table.folderId} IN (SELECT f.id FROM folders f WHERE f.team_id = ${args.teamId})
           AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = ${args.teamId} AND m.user_id = ${args.userId})`,
       ),
-    );
+      ...leaveQueries(db, args.userId),
+    ]);
     return;
   }
   // Nothing went: they left, their role changed under us, or they are the last owner.
@@ -257,6 +268,7 @@ export function departQueries(db: AppDb, userId: string) {
   const orphanedProjects = sql`(SELECT f.id FROM folders f WHERE f.team_id IS NOT NULL AND f.team_id ${noMembersLeft})`;
   return [
     ...unfile(db, (table) => sql`${table.userId} = ${userId} AND ${table.folderId} IN ${lostProjects}`),
+    ...leaveQueries(db, userId),
     db.update(teamMembers).set({ role: 'owner' }).where(sql`rowid = (
       SELECT next.rowid FROM team_members next
       WHERE next.team_id = (SELECT team_id FROM team_members WHERE user_id = ${userId} AND role = 'owner')
@@ -288,9 +300,9 @@ function unfile(db: AppDb, where: (table: Filed) => SQL) {
   ] as const;
 }
 
-/** Leaves the team (see `departQueries`), as one transaction. */
+/** Leaves the team (see `departQueries`), as one transaction. What they shared stays, unlike when an account is deleted. */
 export async function depart(db: AppDb, userId: string) {
-  await db.batch(departQueries(db, userId));
+  await db.batch([...handOverNotes(db, userId), ...departQueries(db, userId)]);
 }
 
 /** Deletes the team for everyone. Only an owner does this. */
@@ -301,6 +313,8 @@ export async function removeTeam(db: AppDb, args: { teamId: string; actorRole: T
     // Shared projects go back to whoever made them, out of everyone else's recordings and scheduled bots.
     ...unfile(db, (table) => sql`${table.folderId} IN ${teamProjects} AND ${table.userId} <> (SELECT f.user_id FROM folders f WHERE f.id = ${table.folderId})`),
     db.update(folders).set({ teamId: null }).where(eq(folders.teamId, args.teamId)),
+    ...unfile(db, (table) => sql`${table.folderId} IN (SELECT pm.folder_id FROM project_members pm WHERE pm.team_id = ${args.teamId}) AND ${table.userId} <> (SELECT f.user_id FROM folders f WHERE f.id = ${table.folderId})`),
+    db.delete(projectMembers).where(eq(projectMembers.teamId, args.teamId)),
     db.delete(teamInvites).where(eq(teamInvites.teamId, args.teamId)),
     db.delete(teamMembers).where(eq(teamMembers.teamId, args.teamId)),
     db.delete(teams).where(eq(teams.id, args.teamId)),

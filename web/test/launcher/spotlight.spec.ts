@@ -127,7 +127,7 @@ test('a question is answered under the bar, and a follow-up goes on from it', as
   await emit(page, 'assistant:thread', { busy: false, turns: [turn(0, 'you', 'what did Sam say about pricing'), turn(1, 'eavesy', 'Sam wants it under $20.')] });
   await expect(page.getByText('Sam wants it under $20.')).toBeVisible();
   await page.keyboard.press('Enter');
-  expect(await sent(page)).toEqual(['what did Sam say about pricing', 'and Ann?']);
+  await expect.poll(() => sent(page)).toEqual(['what did Sam say about pricing', 'and Ann?']);
   // Nothing sent you to another window.
   expect(await called(page, 'spotlight_hide')).toBe(0);
 });

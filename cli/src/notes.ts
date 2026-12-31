@@ -20,6 +20,12 @@ export interface NoteIo {
   sleep?: (ms: number) => Promise<void>;
   /** Makes the id a write is sent with; tests pass a fixed one. */
   requestId?: () => string;
+  /** This computer's name. */
+  hostname?: string;
+  /** The address of the git repository a folder is in, if it is in one. */
+  gitRemote?: (cwd: string | undefined) => Promise<string | undefined>;
+  /** How this command was started, for an agent to run it again. */
+  self?: string;
 }
 
 /** How many times a write is sent when the connection drops, always with the same request_id. */
@@ -36,7 +42,7 @@ export class NoteError extends Error {
   }
 }
 
-interface Flags {
+export interface Flags {
   [name: string]: string | true | undefined;
 }
 
@@ -46,14 +52,20 @@ interface Saved {
   project: string | null;
   url?: string;
   saved_by?: string;
+  /** Whose note it is, when a teammate shares it in a project. */
+  teammate?: string;
+  /** Who reads it, in a project with other people. */
+  read_by?: string;
   updated_at?: string;
   project_from_context?: boolean;
   project_matched_on?: string;
   project_candidates?: { project: string; matched_on: string }[];
   note?: string;
+  added_to_existing?: boolean;
 }
 
 interface Item extends Saved {
+  files?: { id: string; name: string; bytes: number }[];
   kind: string;
   created_at: string;
   text?: string | null;
@@ -77,11 +89,11 @@ export function apiUrl(env: NoteIo['env']): string {
   return raw;
 }
 
-function client(io: NoteIo) {
+export function client(io: NoteIo, purpose = 'Saving a note', lookup?: string) {
   const key = io.env.EAVESY_API_KEY?.trim();
   if (!key) {
     throw new NoteError(
-      'Saving a note needs an API key with write access. Make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.',
+      `${purpose} needs this computer to be connected: run \`eavesy connect\`. Or use an API key with write access: make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.`,
       2,
     );
   }
@@ -101,7 +113,7 @@ function client(io: NoteIo) {
         });
       } catch (error) {
         if (attempt >= tries) {
-          const check = method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`';
+          const check = lookup ?? (method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`');
           const sent = tries > 1 ? ` It was tried ${tries} times with the same request id, so it was written at most once: check with ${check} before sending it again.` : '';
           throw new NoteError(`Could not reach Eavesy at ${base}: ${error instanceof Error ? error.message : String(error)}.${sent}`);
         }
@@ -113,12 +125,12 @@ function client(io: NoteIo) {
       const message = parsed?.error?.message ?? `the request failed (${response.status})`;
       const hint =
         response.status === 401
-          ? ' Check EAVESY_API_KEY.'
+          ? '. Run `eavesy connect` to connect this computer again, or check EAVESY_API_KEY.'
           : response.status === 403 && /read-only|write access/i.test(message)
             ? ' The key needs write access.'
             : // A write sent again after a dropped connection: the first one may have landed.
               response.status === 409 && tries > 1 && /has not reported yet|never reported whether it wrote/.test(message)
-              ? ` The first attempt may already have landed: check with ${method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`'} before running this again, as running it again sends it as a new change.`
+              ? ` The first attempt may already have landed: check with ${lookup ?? (method === 'PATCH' ? `\`eavesy note show ${decodeURIComponent(path.split('/').pop() ?? '')}\`` : '`eavesy note list --mine`')} before running this again, as running it again sends it as a new change.`
               : '';
       throw new NoteError(`${message}${hint}`);
     }
@@ -126,21 +138,21 @@ function client(io: NoteIo) {
   };
 }
 
-const newRequestId = (io: NoteIo) => (io.requestId ?? (() => crypto.randomUUID()))();
+export const newRequestId = (io: NoteIo) => (io.requestId ?? (() => crypto.randomUUID()))();
 
-const flag = (flags: Flags, name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
+export const flag = (flags: Flags, name: string) => (typeof flags[name] === 'string' ? (flags[name] as string) : undefined);
 
 /** The note's text: the words after the command, or what was piped in when there are none (or a lone "-"). */
-async function textFrom(words: string[], io: NoteIo): Promise<string> {
+export async function textFrom(words: string[], io: NoteIo, what = 'note'): Promise<string> {
   const typed = words.join(' ');
   if (typed.trim() && typed.trim() !== '-') return typed;
   const piped = await io.readStdin?.();
   if (piped?.trim()) return piped;
-  throw new NoteError('Give the note as words after the command, or pipe it in.', 2);
+  throw new NoteError(`Give the ${what} as words after the command, or pipe it in.`, 2);
 }
 
 /** The folder's own name, as the context a project may be set to match. */
-function folderContext(cwd: string | undefined): string | undefined {
+export function folderContext(cwd: string | undefined): string | undefined {
   const name = cwd?.split(/[\\/]/).filter(Boolean).pop();
   return name ? name.slice(0, 300) : undefined;
 }
@@ -151,7 +163,7 @@ function filing(saved: Saved): string {
   }
   if (saved.project_from_context) return `Filed under "${saved.project}", matched on "${saved.project_matched_on}".`;
   if (saved.project) return `Filed under "${saved.project}".`;
-  return 'Not filed under a project.';
+  return 'Not filed under a project: it is in General.';
 }
 
 /** The most notes the server lists at once. */
@@ -189,24 +201,30 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       // A project named by hand wins. Otherwise the folder's name is offered as context, which files the
       // note only when exactly one project matches it.
       const context = project || flags['no-context'] === true ? undefined : flag(flags, 'context') ?? folderContext(io.cwd);
+      const running = flags.running === true;
+      if (running && !flag(flags, 'title')) throw new NoteError('--running needs --title: it is how the note is found again.', 2);
+      const agent = flag(flags, 'as') ?? io.env.EAVESY_AGENT?.trim();
       const api = client(io);
       const saved = await api<Saved>('POST', '/notes', {
         text,
+        ...(running ? { add_to_existing: true } : {}),
+        ...(agent ? { agent } : {}),
         request_id: newRequestId(io),
         ...(flag(flags, 'title') ? { title: flag(flags, 'title') } : {}),
         ...(project ? { project } : {}),
         ...(context ? { context } : {}),
       });
-      const item = await verify(api, saved.id, (stored) => stored === text, 'The note was saved, so do not send it again: that would save a second copy.');
-      print({ ...saved, verified: true, updated_at: item.updated_at }, `Saved and read back: "${saved.title}" (${saved.id})\n${filing(saved)}\n${saved.url ?? ''}\n`);
+      const item = await verify(api, saved.id, (stored) => (saved.added_to_existing ? stored.includes(text.trim()) : stored === text), 'The note was saved, so do not send it again: that would save a second copy.');
+      print({ ...saved, verified: true, updated_at: item.updated_at }, `${saved.added_to_existing ? 'Added' : 'Saved'} and read back: "${saved.title}" (${saved.id})\n${filing(saved)}\n${saved.url ?? ''}\n`);
       return 0;
     }
     case 'add': {
       const [id, ...words] = rest;
-      if (!id) throw new NoteError('note add needs the id of a note this key saved, then the text.', 2);
+      if (!id) throw new NoteError('note add needs the id of a note, then the text.', 2);
       const text = await textFrom(words, io);
       const api = client(io);
-      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text, request_id: newRequestId(io) });
+      const agent = flag(flags, 'as') ?? io.env.EAVESY_AGENT?.trim();
+      const updated = await api<Saved>('PATCH', `/notes/${encodeURIComponent(id)}`, { text, request_id: newRequestId(io), ...(agent ? { agent } : {}) });
       // Contains, not ends with: another writer may have added to the note right after this.
       const item = await verify(api, id, (stored) => stored.includes(text.trim()), 'The addition was accepted, so do not send it again: that would add it twice.');
       print({ ...updated, verified: true }, `Added and read back: "${updated.title}" (${id}), now ${item.text?.length ?? 0} characters\n${updated.url ?? ''}\n`);
@@ -219,7 +237,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       if (item.kind !== 'note') throw new NoteError(`${id} is not a note.`);
       print(
         item,
-        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : 'you'}\nupdated: ${item.updated_at ?? item.created_at}\n\n${(item.text ?? '').trimEnd()}\n`,
+        `# ${item.title}\n\nid: ${item.id}\nproject: ${item.project ?? '(none)'}\nsaved by: ${item.saved_by ? `${item.saved_by}${item.saved_by_this_connection ? ' (this key)' : ''}` : item.author_recorded === false ? 'not recorded (you or an assistant)' : item.teammate ?? 'you'}${item.saved_by && item.teammate ? ` for ${item.teammate}` : ''}${item.read_by ? `\nread by: ${item.read_by}` : ''}\nupdated: ${item.updated_at ?? item.created_at}${item.files?.length ? `\nfiles:\n${item.files.map((file) => `  ${file.id}  ${file.name} (${file.bytes} bytes)`).join('\n')}` : ''}\n\n${(item.text ?? '').trimEnd()}\n`,
       );
       return 0;
     }
@@ -235,7 +253,7 @@ export async function runNote(args: string[], flags: Flags, io: NoteIo): Promise
       else if (shown.length === 0) io.err('No notes.\n');
       else {
         for (const item of shown) {
-          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : 'you';
+          const who = item.saved_by ? (item.saved_by_this_connection ? 'this key' : item.saved_by) : item.author_recorded === false ? 'unrecorded' : item.teammate ?? 'you';
           io.out(`${item.id}  ${item.created_at.slice(0, 16).replace('T', ' ')}  ${(item.project ?? '-').padEnd(14)}  ${who.padEnd(10)}  ${item.title}\n`);
         }
       }

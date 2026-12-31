@@ -446,6 +446,8 @@ export const captures = sqliteTable(
     userNote: text('user_note'),
     contextMd: text('context_md'),
     folderId: text('folder_id'),
+    /** A note the project's other people read. Set when it is filed, never on anything but a note (server/project-sharing.ts). */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     // Desktop uploads: the Mac's own id for the capture (so retries don't
     // duplicate it and other Macs file it under the same id) and the device it came from.
     clientCaptureId: text('client_capture_id'),
@@ -658,6 +660,12 @@ export const mcpTokens = sqliteTable(
     clientId: text('client_id'),
     refreshHash: text('refresh_hash'),
     refreshExpiresAt: integer('refresh_expires_at'),
+    /** Set when connecting a computer made it (server/computers.ts): which computer, its name, and which agent there. */
+    computerId: text('computer_id'),
+    computer: text('computer'),
+    /** What that computer calls itself, when the person gave it another name. */
+    computerHost: text('computer_host'),
+    app: text('app'),
   },
   (t) => [
     index('mcp_tokens_user_idx').on(t.userId),
@@ -964,6 +972,33 @@ export const devicePairingCodes = sqliteTable(
   (t) => [index('device_pairing_codes_expires_idx').on(t.expiresAt)],
 );
 
+/**
+ * A computer asking to connect its agents (server/computers.ts). It shows the code and waits with the
+ * secret; only the person, signed in on the web, can allow it. Neither is kept, only their hashes.
+ */
+export const computerLinks = sqliteTable(
+  'computer_links',
+  {
+    codeHash: text('code_hash').primaryKey(),
+    secretHash: text('secret_hash').notNull(),
+    computerId: text('computer_id').notNull(),
+    name: text('name').notNull(),
+    /** What the person called it when they allowed it. */
+    givenName: text('given_name'),
+    platform: text('platform', { enum: ['macos', 'linux'] }).notNull(),
+    /** The agents found there, as ids. */
+    appsJson: text('apps_json').notNull(),
+    status: text('status', { enum: ['waiting', 'allowed', 'denied', 'done'] }).notNull().default('waiting'),
+    /** Who answered, and what they allowed. */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    scopesJson: text('scopes_json'),
+    agentMode: text('agent_mode'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('computer_links_secret_uq').on(t.secretHash), index('computer_links_expires_idx').on(t.expiresAt)],
+);
+
 export const contactMessages = sqliteTable(
   'contact_messages',
   {
@@ -1259,6 +1294,8 @@ export const teamMembers = sqliteTable(
       .references(() => users.id),
     /** `owner` can do everything, `admin` manages people, `member` belongs. A team always has an owner. */
     role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
+    /** The member's own choice: whether the team's owners and admins see recordings they make. */
+    sharesRecordings: integer('shares_recordings', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
   },
   (t) => [
@@ -1266,6 +1303,30 @@ export const teamMembers = sqliteTable(
     // One team per person, for now.
     uniqueIndex('team_members_user_uq').on(t.userId),
   ],
+);
+
+/**
+ * Who works together in a project, and what each may do there (server/project-sharing.ts). Empty for a project
+ * that is one person's alone; once others are added, its owner has a row too.
+ */
+export const projectMembers = sqliteTable(
+  'project_members',
+  {
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => folders.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The team they were added from. Leaving it ends their access. */
+    teamId: text('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    /** `view` reads, `work` also files and logs, `manage` also adds people. */
+    role: text('role', { enum: ['view', 'work', 'manage'] }).notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index('project_members_user_idx').on(t.userId)],
 );
 
 /** An invitation to an email address. Whoever signs in with that address can accept it. */
@@ -1317,6 +1378,8 @@ export const agentTasks = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people. Set when it is filed, if there are any (server/project-sharing.ts). */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
     /** The task this one is a part of. Its log hears when this one finishes, blocks or changes hands. */
     parentId: text('parent_id'),
     title: text('title').notNull(),
@@ -1356,6 +1419,8 @@ export const agentTaskEntries = sqliteTable(
     kind: text('kind', {
       enum: ['created', 'claimed', 'note', 'progress', 'blocked', 'handoff', 'released', 'done', 'cancelled', 'reopened', 'subtask'],
     }).notNull(),
+    /** Whose agent, or who, wrote it, when the task is shared. `user_id` is the task's owner. */
+    authorId: text('author_id'),
     /** What the writer called itself, and its connection's name then. A person has no connection. */
     agent: text('agent').notNull(),
     connection: text('connection'),
@@ -1374,3 +1439,157 @@ export const agentTaskEntries = sqliteTable(
     uniqueIndex('agent_task_entries_request_uq').on(t.userId, t.connectionId, t.requestId),
   ],
 );
+
+/**
+ * An agent that said it is here: what it calls itself, where it is working and on what, and how far it has
+ * read its messages (server/agent-room.ts, docs/shared-tasks.md). One row per name on a connection.
+ */
+export const agentPresence = sqliteTable(
+  'agent_presence',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').notNull(),
+    /** The name in lower case, which is what tells two agents on one connection apart. */
+    agentKey: text('agent_key').notNull(),
+    agent: text('agent').notNull(),
+    connection: text('connection').notNull(),
+    /** What the user calls the computer it runs on, as the agent gave it. */
+    computer: text('computer'),
+    doing: text('doing'),
+    workspace: text('workspace'),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Seen by the project's other people, as with a task. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
+    /** The newest message it was given, or that was passed over because it was not for it. */
+    readId: integer('read_id').notNull().default(0),
+    seenAt: integer('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.connectionId, t.agentKey] }), index('agent_presence_seen_idx').on(t.seenAt), index('agent_presence_folder_idx').on(t.folderId).where(sql`folder_id IS NOT NULL`)],
+);
+
+/** Messages between the user's agents, and from the user to them. Kept for a week: what should last goes in a note. */
+export const agentMail = sqliteTable(
+  'agent_mail',
+  {
+    /** Counts up, so "read as far as" is one number. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sender: text('sender').notNull(),
+    /** Null for the person, who has no connection. */
+    connection: text('connection'),
+    connectionId: text('connection_id'),
+    /** Who it is for, in the sender's words. Null: whoever works in the same place. */
+    recipient: text('recipient'),
+    /** Set when those words are exactly one agent's name: then it is for that name only. */
+    recipientKey: text('recipient_key'),
+    /** Whose agent that is: teammates can have agents of the same name. */
+    recipientUserId: text('recipient_user_id'),
+    workspace: text('workspace'),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people, as with a task. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
+    text: text('text').notNull(),
+    refsJson: text('refs_json').notNull().default('[]'),
+    taskId: text('task_id'),
+    replyTo: integer('reply_to'),
+    /** The connection and its request_id, so a retry is answered and not sent twice. */
+    requestKey: text('request_key'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('agent_mail_user_idx').on(t.userId, t.id), index('agent_mail_created_idx').on(t.createdAt), index('agent_mail_folder_idx').on(t.folderId, t.id).where(sql`folder_id IS NOT NULL`), uniqueIndex('agent_mail_request_uq').on(t.userId, t.requestKey)],
+);
+
+/**
+ * What happened in the vault (server/vault.ts, docs/vault.md): each change to a note, and the lines agents
+ * write about their work. Entries are never edited. They go with their note when it is deleted for good.
+ */
+export const vaultLog = sqliteTable(
+  'vault_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The note that changed. Null on a line about work. */
+    captureId: text('capture_id').references(() => captures.id, { onDelete: 'cascade' }),
+    /** The project of a line about work. A note's entries follow the note, wherever it is filed now. */
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
+    /** Read by the project's other people. On a note's entry: it was shared when this happened, so what came before stays its owner's. */
+    shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
+    /** Whose agent, or who, did it. `user_id` is the note's owner. Null on entries from before notes were shared. */
+    authorId: text('author_id'),
+    action: text('action', { enum: ['created', 'added', 'rewrote', 'renamed', 'moved', 'attached', 'logged'] }).notNull(),
+    /** What the agent called itself, and its connection's name then. A person has neither. */
+    agent: text('agent'),
+    connection: text('connection'),
+    text: text('text'),
+    /** The note's text before a rewrite, in R2. Null when nothing was lost, or once the version is let go. */
+    r2Key: text('r2_key'),
+    requestKey: text('request_key'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    index('vault_log_user_idx').on(t.userId, t.createdAt),
+    index('vault_log_capture_idx').on(t.captureId, t.id),
+    uniqueIndex('vault_log_request_uq').on(t.userId, t.requestKey),
+  ],
+);
+
+/** A file kept with a note. Its bytes come in a second request, and until then `uploadedAt` is null. */
+export const noteFiles = sqliteTable(
+  'note_files',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    captureId: text('capture_id')
+      .notNull()
+      .references(() => captures.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    contentType: text('content_type').notNull(),
+    bytes: integer('bytes').notNull().default(0),
+    r2Key: text('r2_key').notNull(),
+    /** Signs this file's short-lived links. Never leaves the server. */
+    secret: text('secret').notNull(),
+    /** Whose agent, or who, added it. `user_id` is the note's owner. */
+    authorId: text('author_id'),
+    agent: text('agent'),
+    connection: text('connection'),
+    uploadedAt: integer('uploaded_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('note_files_capture_idx').on(t.captureId), index('note_files_user_idx').on(t.userId), index('note_files_pending_idx').on(t.createdAt).where(sql`uploaded_at IS NULL`)],
+);
+
+export const memoryReviews = sqliteTable('memory_reviews', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  enabled: integer('enabled').notNull(),
+  cursor: integer('cursor').notNull(),
+  afterId: text('after_id').notNull(),
+  due: integer('due').notNull(),
+  reviewed: integer('reviewed'),
+}, t => [index('memory_due').on(t.enabled, t.due)]);
+
+// Separate from searchable captures so private drafts can never leak through library search or sync.
+export const memoryCards = sqliteTable('memory_cards', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  fingerprint: text('fingerprint').notNull(),
+  topic: text('topic').notNull(),
+  section: text('section').notNull(),
+  body: text('body').notNull(),
+  state: text('state').notNull(),
+  source: text('source').notNull(),
+  capture: text('capture').references(() => captures.id, { onDelete: 'cascade' }),
+  meeting: text('meeting').references(() => meetings.id, { onDelete: 'cascade' }),
+  created: integer('created').notNull(),
+  updated: integer('updated').notNull(),
+}, t => [
+  uniqueIndex('memory_unique').on(t.userId,t.fingerprint),
+  index('memory_recent').on(t.userId,t.state,t.updated),
+]);

@@ -1074,6 +1074,13 @@
 .ev-turn-thinking i { width: 6px; height: 6px; border-radius: 3px; background: var(--ev-ink-3); animation: ev-thinking 1.2s var(--ev-ease-out) infinite; }
 .ev-turn-thinking i:nth-child(2) { animation-delay: 0.15s; }
 .ev-turn-thinking i:nth-child(3) { animation-delay: 0.3s; }
+/* What it's doing now, with Stop always in the same place. */
+.ev-turn-now { display: flex; align-items: center; gap: 8px; }
+.ev-turn-doing { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ev-t-small); color: var(--ev-ink-2); }
+.ev-turn-now > .ev-turn-thinking:nth-last-child(2) { flex: 1; }
+/* The steps in one of your apps, one line until you open it. */
+.ev-work > summary { width: fit-content; cursor: pointer; font: var(--ev-t-small); color: var(--ev-ink-3); }
+.ev-work > ol { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 2px; padding: 0 0 0 12px; border-left: 1px solid var(--ev-line); list-style: none; overflow-wrap: anywhere; }
 @keyframes ev-thinking { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ev-turn-thinking i { animation: none; opacity: 0.6; } }
 

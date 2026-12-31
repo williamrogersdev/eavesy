@@ -1,6 +1,8 @@
 import { memo, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { AudioLines, ArrowDown, ArrowUp, Camera, Check, ChevronDown, Clapperboard, ClipboardList, Copy, EyeOff, FolderDown, History, House, ImagePlus, Images, Languages, Maximize2, Mic, MicOff, Highlighter, Minus, Pause, PencilLine, Play, Plus, Search, ShieldCheck, Sparkles, Square, Users, Volume2, X } from 'lucide-react';
 import { useLiveLines } from '@/components/launcher/use-live-lines';
+import type { AssistantThread } from '@/lib/desktop/bridge';
+import { workingLine } from '@/components/launcher/eavesy-model';
 import type { LiveRow } from '@/lib/desktop/live-captions';
 import { clock } from '@/components/launcher/history-model';
 import { DISCARD_ASKS_AFTER_SEC, DISCARD_CONFIRM_MS } from '@/components/launcher/discard';
@@ -749,6 +751,17 @@ function Hud() {
       .then((off) => { if (disposed) off?.(); else unlisten = off; });
     return () => { disposed = true; unlisten?.(); };
   }, []);
+
+  // While Eavesy answers, the pill says what it's doing in your apps and can stop it.
+  const [answeringNow, setAnsweringNow] = useState<{ line: string | null; hearing: string | null } | null>(() => {
+    // Browser preview: ?hud=transcribing&eavesy&doing=<line>.
+    const doing = tauri() ? null : new URLSearchParams(window.location.search).get('doing');
+    return doing === null ? null : { line: doing || null, hearing: 'preview' };
+  });
+  useEvent('assistant:thread', (payload) => {
+    const thread = payload as Pick<AssistantThread, 'busy' | 'apps' | 'hearing'>;
+    setAnsweringNow(thread.busy ? { line: workingLine(thread.apps), hearing: thread.hearing ?? null } : null);
+  });
 
   useEvent('recording:captions_status', (payload) => {
     const status = payload as { sessionId: string; live: boolean };
@@ -1678,6 +1691,14 @@ function Hud() {
     setCaptureMenu(false);
     if (tauri()) void invoke('hud_capture_menu', { open: false }).catch(() => {});
   };
+  // Talk to Eavesy, next to dictation on every shape of the bar: the mic types what you say, this does it.
+  const doIt = (className: string, iconOnly = false) => (
+    <button type="button" disabled={busy} className={className} aria-label="Do it: tell Eavesy what you want done"
+      title={`Say what you want done and Eavesy does it${talkShortcut ? ` (${talkShortcut})` : ''}`}
+      onClick={() => { closeCaptureMenu(); void act('assistant_talk'); }}>
+      <Sparkles className="h-3.5 w-3.5" />{!iconOnly && 'Do it'}
+    </button>
+  );
   // The command bar's fixed places: the same buttons in the same spots whether
   // it is resting, recording or showing a result, so your screenshots and
   // everything you copied are one click away without stopping anything.
@@ -1721,6 +1742,11 @@ function Hud() {
     // A dictation (not a screen recording, not talking to Eavesy): how it is
     // written and whether it is typed live are always in reach.
     const dictating = !video && !eavesy && !replying && state.mode === 'audio';
+    const noLiveWords = !!state.sessionId && captionsOff === state.sessionId;
+    // Working on what you're saying, not on something you asked before it.
+    const onThis = answeringNow?.hearing && answeringNow.hearing === state.sessionId ? answeringNow : null;
+    // Without live words it can't tell when you're done, so Stop still sends.
+    const working = eavesy && !opening && !!onThis && !noLiveWords;
     // Both sides of a call: nothing is pasted, it is saved as a meeting.
     const meeting = state.mode === 'meeting';
     const toggleTypeLive = async () => {
@@ -1778,7 +1804,9 @@ function Hud() {
           </>
         )}
         {video && !opening && !errorSay && !paused && <Marking state={marking} act={act} />}
-        {eavesy && <Stamp tone="manila" fit title="Talk to Eavesy: what you say is a question for Eavesy. Nothing is typed into your app.">Asking Eavesy</Stamp>}
+        {eavesy && (onThis
+          ? <span className="ctl-say" role="status" title="Eavesy has started on what you’ve said so far. Keep talking to add to it or change it.">{onThis.line ?? 'On it'}</span>
+          : <Stamp tone="manila" fit title="Talk to Eavesy: what you say is for Eavesy to do. Nothing is typed into your app.">Asking Eavesy</Stamp>)}
         {replying && !opening && <Stamp tone="agent" fit title={`Eavesy just read out a question from ${replying.name || 'a Claude Code session'}, so this Talk is your answer to it. Nothing is typed into your app.`}>Replying to Claude</Stamp>}
         {meeting && !opening && <span className="ctl-say ctl-quiet" role="status" aria-label="Recording meeting">Meeting</span>}
         <span className="ctl-fill" />
@@ -1793,7 +1821,9 @@ function Hud() {
         {video && !opening && (paused
           ? <button type="button" disabled={cancelDisabled} onClick={() => void act('set_screen_recording_paused', { sessionId: state.sessionId, paused: false })} title="Carry on recording from here" className="ctl-btn ctl-resume"><Play className="h-3 w-3" fill="currentColor" />Resume</button>
           : <button type="button" disabled={cancelDisabled} onClick={() => void act('set_screen_recording_paused', { sessionId: state.sessionId, paused: true })} aria-label="Pause recording" title="Pause: nothing is recorded until you resume" className="ctl-btn ctl-icon"><Pause className="h-3.5 w-3.5" fill="currentColor" /></button>)}
-        {discarding === state.sessionId
+        {/* Eavesy is already at work on what you've said: one button for that, one for all of it. */}
+        {working ? <button type="button" disabled={cancelDisabled} onClick={() => { void act('assistant_stop'); cancelRecording(state.sessionId, 0); }} aria-label="End" title="End: stops listening, and stops what Eavesy is doing" className="ctl-btn">End</button>
+          : discarding === state.sessionId
           ? <button type="button" disabled={cancelDisabled} onClick={() => cancelRecording(state.sessionId, elapsedSec)} aria-label="Discard this recording" title="Click again to throw this recording away" className="ctl-btn ctl-discard">Discard</button>
           : <button type="button" disabled={cancelDisabled} onClick={() => cancelRecording(state.sessionId, elapsedSec)} aria-label="Cancel recording" title="Cancel: throw this recording away without saving" className="ctl-btn ctl-icon"><X className="h-3.5 w-3.5" /></button>}
         {meeting && !opening && (
@@ -1801,11 +1831,11 @@ function Hud() {
             <ChevronDown className="h-3.5 w-3.5" style={meetingOpen ? { transform: 'rotate(180deg)' } : undefined} />
           </button>
         )}
-        <button type="button" disabled={opening || !state.sessionId || stopping === state.sessionId} onClick={() => stopRecording(state.sessionId)} aria-label={`Stop${kbd}`} title={`Stop${video ? ' and save recording' : meeting ? ' and save the meeting' : eavesy ? ' and send to Eavesy' : replying ? ' and send your reply' : ' and paste'}${kbd}`} className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>
+        {working ? <button type="button" onClick={() => act('assistant_stop')} aria-label="Stop Eavesy" title="Stop what Eavesy is doing. It keeps listening, so you can say what you want instead. What it already did stays done." className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>
+          : <button type="button" disabled={opening || !state.sessionId || stopping === state.sessionId} onClick={() => stopRecording(state.sessionId)} aria-label={`Stop${kbd}`} title={`Stop${video ? ' and save recording' : meeting ? ' and save the meeting' : eavesy ? ' and send to Eavesy' : replying ? ' and send your reply' : ' and paste'}${kbd}`} className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>}
       </>
     );
-    const noLiveWords = !!state.sessionId && captionsOff === state.sessionId;
-    const doneHint = eavesy ? (talkShortcut ? `tap ${talkShortcut} to send` : 'press Stop to send')
+    const doneHint = eavesy ? (noLiveWords ? (talkShortcut ? `tap ${talkShortcut} to send` : 'press Stop to send') : 'it starts as you talk')
       : replying ? (shortcut ? `tap ${shortcut} to send your reply` : 'press Stop to send your reply')
       : shortcut ? `tap ${shortcut} to paste` : 'press Stop to paste';
     if (meeting && !meetingOpen) below = null;
@@ -1825,10 +1855,11 @@ function Hud() {
         </button>
       </div>
     );
-    else if (!video && look.lines) below = transcriptEditor(opening ? 'Opening the mic…' : noLiveWords ? `Live words are off on this Mac. Talk, then ${doneHint}` : elapsedSec >= 2 ? `Recording. Waiting for live words… ${doneHint}` : `${eavesy ? 'Ask Eavesy anything' : replying ? `Answering ${replying.name || 'Claude'}` : 'Listening'}… ${doneHint}`);
+    else if (!video && look.lines) below = transcriptEditor(opening ? 'Opening the mic…' : noLiveWords ? `Live words are off on this Mac. Talk, then ${doneHint}` : elapsedSec >= 2 ? `Recording. Waiting for live words… ${doneHint}` : `${eavesy ? 'Say what to do' : replying ? `Answering ${replying.name || 'Claude'}` : 'Listening'}… ${doneHint}`);
   } else if (state.phase === 'transcribing') {
-    top = <>{errorSay ?? <span className="ctl-say">{video ? 'Saving' : state.mode === 'meeting' ? 'Saving the meeting' : eavesy ? 'Eavesy’s thinking' : 'Writing it down'}<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>}<span className="ctl-fill" /></>;
-    if (!video && look.lines) below = transcriptEditor(eavesy ? 'Sending what you said…' : 'Turning your words into text…');
+    top = <>{errorSay ?? <span className="ctl-say">{video ? 'Saving' : state.mode === 'meeting' ? 'Saving the meeting' : eavesy ? answeringNow?.line ?? 'Eavesy’s thinking' : 'Writing it down'}<span className="ctl-dots" aria-hidden><i /><i /><i /></span></span>}<span className="ctl-fill" />
+      {eavesy && answeringNow && <button type="button" onClick={() => act('assistant_stop')} aria-label="Stop Eavesy" title="Stop: Eavesy gives your apps back. What it already did stays done." className="ctl-btn ctl-stop"><Square className="h-2.5 w-2.5" fill="currentColor" />Stop</button>}</>;
+    if (!video && look.lines) below = transcriptEditor(eavesy ? (answeringNow ? 'Working on it…' : 'Sending what you said…') : 'Turning your words into text…');
   } else if (state.phase === 'done' && eavesy) {
     // Eavesy's answer: in full here, a sentence or two out loud (assistant.md B4).
     top = (
@@ -1971,6 +2002,7 @@ function Hud() {
         <button type="button" disabled={busy} onClick={() => void startRecording()} aria-label={`Talk${kbd}`} title={`Talk, then paste where your cursor is${kbd}`} className="ctl-btn ctl-talk">
           <AudioLines className="h-3.5 w-3.5" />Talk{shortcut && <kbd className="ctl-kbd">{shortcut}</kbd>}
         </button>
+        {doIt('ctl-btn ctl-icon ctl-do', true)}
         <button type="button" disabled={busy} onClick={() => void startRecording('meeting')} aria-label="Record a meeting" title="Record a meeting: both sides of the call" className="ctl-btn ctl-icon"><Users className="h-3.5 w-3.5" /></button>
         <button type="button" disabled={busy} onClick={() => void startRecording('image')} aria-label="Take screenshot" title="Take screenshot" className="ctl-btn ctl-icon"><Camera className="h-3.5 w-3.5" /></button>
         <button type="button" disabled={busy} onClick={() => void startRecording('video')} aria-label="Record screen video" title="Record your screen and mic" className="ctl-btn ctl-icon"><Clapperboard className="h-3.5 w-3.5" /></button>
@@ -2089,19 +2121,17 @@ function Hud() {
                   type="button"
                   disabled={busy}
                   aria-label="Talk to dictate"
-                  title={`Talk & paste (${shortcut || 'fn'}) · Shift+click to ask Eavesy by voice`}
+                  title={`Dictate: types what you say (${shortcut || 'fn'})`}
                   className="ctl-omni-mic"
-                  onClick={(e) => {
-                    closeCaptureMenu();
-                    if (e.shiftKey) void act('assistant_talk');
-                    else void startRecording();
-                  }}
+                  onClick={() => { closeCaptureMenu(); void startRecording(); }}
                 >
                   <Mic className="h-3.5 w-3.5" />
                 </button>
             </>
           )}
         </div>
+
+        {doIt('ctl-btn ctl-do')}
 
         <button type="button" className="ctl-btn" title={noteShortcut ? `Quick note (${noteShortcut})` : 'Quick note'}
           onClick={quickNote}>
@@ -2146,8 +2176,8 @@ function Hud() {
           </button>
           <button type="button" role="menuitem" className="ctl-cap-item" onClick={() => runCapture('assistant')}>
             <Sparkles className="h-3.5 w-3.5" />
-            <span className="ctl-cap-name">Ask Eavesy</span>
-            <span className="ctl-cap-hint">Voice assistant</span>
+            <span className="ctl-cap-name">Do it</span>
+            <span className="ctl-cap-hint">Say it, Eavesy does it</span>
             {talkShortcut && <kbd className="ctl-kbd">{talkShortcut}</kbd>}
           </button>
         </div>
@@ -2289,6 +2319,7 @@ function Hud() {
             : pillText
               ? <button type="button" className="ctl-mini-go" disabled={pillBusy} onClick={() => submitPill(false)}>{waiting ? 'Send' : 'Save'}</button>
               : <button type="button" className="ctl-mini-btn" disabled={busy} aria-label="Talk" title={`Talk (${shortcut || 'fn'})`} onClick={() => void startRecording()}><Mic className="h-3.5 w-3.5" /></button>}
+          {!waiting && !pillText && doIt('ctl-mini-do')}
           {!waiting && !pillText && <button type="button" className="ctl-mini-lib" aria-label="Open Library" title={libraryTitle} onClick={() => void act('show_launcher')}>Library</button>}
           <button type="button" className="ctl-mini-more" aria-label="Open the Eavesy bar" onClick={() => openBar()}><i /><i /><i /></button>
         </div>

@@ -295,6 +295,23 @@ pub fn toggle_talk(app: &AppHandle) {
     pressed(app, false, Purpose::Eavesy);
 }
 
+/// You've finished telling Eavesy something: ends the recording, as Stop does. False
+/// while the key is still held, since letting go of it is how that ends.
+pub fn finish_talk(app: &AppHandle, session_id: &str) -> bool {
+    {
+        let mut state = press();
+        if state.started_by.is_some() {
+            return false;
+        }
+        *state = Press::default();
+    }
+    if is_dictating(app, session_id) {
+        crate::hud::show_stopping(app, session_id);
+        stop(app, session_id.to_string());
+    }
+    true
+}
+
 /// Where the cursor is right now: the paste goes back there. Looking it up
 /// can take a while in some apps, so it never holds up the mic or the stop;
 /// whoever needs the target looks it up afresh if this hasn't finished.
@@ -349,6 +366,7 @@ fn start(app: &AppHandle, pressed_at: Instant, purpose: Purpose, can_hold: bool)
         Ok(session) => {
             if for_eavesy {
                 crate::assistant::voice::bind(&session.session_id);
+                crate::assistant::listening::start(app, &session.session_id);
                 // Once the mic is open, so a failure stays on the pill, over the app you're in.
                 crate::spotlight::open_to_talk(app);
             }

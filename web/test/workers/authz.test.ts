@@ -258,6 +258,15 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
   '/api/connections/openrouter/callback': {
     GET: { unauthenticated: { status: 302 }, scopedToCaller: 'stores the key on the caller' },
   },
+  '/api/computers/': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the caller’s computers' },
+    DELETE: { unauthenticated: SIGNED_IN, scopedToCaller: 'Disconnects only the caller’s computer, or the one whose own key is presented; computers tests cover another user’s' },
+  },
+  '/api/computers/link': {
+    POST: { public: 'Called by a computer that is not connected yet; issues a short-lived code, then keys to the holder of its secret once a signed-in person allows it. Rate limited per IP' },
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Shows a request the caller holds the code of; once answered, only to the person who answered (computers tests)' },
+    PATCH: { unauthenticated: SIGNED_IN, scopedToCaller: 'Connects a computer to the caller; an answered request can’t be answered again (computers tests)' },
+  },
   '/api/contact': { POST: { public: 'Public contact form, rate limited per IP' } },
   '/api/devices/captures/': {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/devices/captures' }, excludes: [CAPTURE] } },
@@ -346,9 +355,31 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists and reads only the signed-in account’s shared tasks. Isolation is exercised in shared-tasks.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; every change is limited to the signed-in account’s tasks. Exercised in shared-tasks.test.ts.' },
   },
+  '/api/agent-room': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the signed-in account’s agents and messages. Isolation is exercised in agent-room.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; sends and deletes only in the signed-in account. Exercised in agent-room.test.ts.' },
+  },
+  '/api/vault/': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Reads only the signed-in account’s notes and projects. Isolation is exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/log': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Reads only the signed-in account’s log. Isolation is exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/notes/$id': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'The note is looked up under the signed-in account. Isolation is exercised in vault-web.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; the note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+  },
+  '/api/vault/files/$id': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'The file’s note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+    DELETE: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; the file’s note is looked up under the signed-in account. Exercised in vault-web.test.ts.' },
+  },
   '/api/browser-jobs': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only jobs belonging to the signed-in account. MCP isolation is exercised in mcp.test.ts.' },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin owner review and connection isolation are checked in browser job tests.' },
+  },
+  '/api/memory': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Only the signed-in owner can list cards, memory notes and preferences.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Review and updates use the authenticated owner. MCP tests cover cross-account writes and reads.' },
   },
   '/api/mcp-tokens': {
     PATCH: {
@@ -553,6 +584,9 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/projects' }, excludes: [PROJECT] } },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'creates a project owned by the caller' },
   },
+  '/api/projects/overview': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'counts only what the caller can read; project-page.test.ts has each level and someone outside' },
+  },
   '/api/projects/$id/': {
     PATCH: {
       unauthenticated: SIGNED_IN,
@@ -566,6 +600,20 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: {
         call: { path: `/api/projects/${PROJECT}`, params: { id: PROJECT } },
         unchanged: () => row('SELECT id FROM folders WHERE id = ?', PROJECT),
+      },
+    },
+  },
+  '/api/projects/$id/people': {
+    GET: {
+      unauthenticated: SIGNED_IN,
+      crossUser: { call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT } }, status: 404 },
+    },
+    PUT: {
+      unauthenticated: SIGNED_IN,
+      crossUser: {
+        call: { path: `/api/projects/${PROJECT}/people`, params: { id: PROJECT }, body: json({ userId: TEAMMATE, role: 'manage' }), headers: { origin: 'https://eavesy.test' } },
+        status: 404,
+        unchanged: () => row('SELECT count(*) AS n FROM project_members WHERE folder_id = ?', PROJECT),
       },
     },
   },

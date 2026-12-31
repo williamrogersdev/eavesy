@@ -222,7 +222,7 @@ private struct Screen {
     var agentProposed = false
     func report(_ event: String) {
         let event = agentProposed ? "agent." + event : event
-        FileHandle.standardOutput.write(Data((event + "\n").utf8))
+        try? FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
     }
 
     func review(_ check: () throws -> Void) async throws {

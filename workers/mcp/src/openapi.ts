@@ -67,7 +67,9 @@ export function openApiDocument(origin: string) {
     security: [{ apiKey: [] }],
     tags: [
       { name: 'Library', description: 'Everything you recorded, dictated, wrote or captured.' },
+      { name: 'Vault', description: 'Each project’s notes, files and log, shared by all your agents.' },
       { name: 'Action items', description: 'Tasks from your recordings’ summaries.' },
+      { name: 'Agents', description: 'Who is working on what, and messages between your agents.' },
       { name: 'Webhooks', description: 'Signed POSTs to your URL when something new arrives.' },
       { name: 'Account' },
     ],
@@ -88,6 +90,25 @@ export function openApiDocument(origin: string) {
           responses: {
             '200': json({ type: 'object', properties: { projects: { type: 'array', items: ref('Project') } }, required: ['projects'] }),
             ...COMMON_ERRORS,
+          },
+        },
+        post: {
+          tags: ['Vault'],
+          operationId: 'createProject',
+          summary: 'Make a project',
+          description: 'If you already have a project with the name, that one is returned with `created` false.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              name: { type: 'string', maxLength: 80 },
+              about: { type: 'string', maxLength: 600 },
+              match: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 12, description: 'Words that show something belongs here, such as a repository’s name.' },
+            },
+            required: ['name'],
+          }),
+          responses: {
+            '201': json({ type: 'object', properties: { name: { type: 'string' }, about: { type: ['string', 'null'] }, match: { type: 'array', items: { type: 'string' } }, created: { type: 'boolean' } }, required: ['name', 'created'] }),
+            ...WRITE_ERRORS,
           },
         },
       },
@@ -189,7 +210,7 @@ export function openApiDocument(origin: string) {
                 type: 'boolean',
                 default: false,
                 description:
-                  'Add the text to the end of the note this key already keeps under `title` (in `project`, if given), or start that note. Needs `title`. `added_to_existing` in the answer says which happened.',
+                  'Add the text to the end of the note this key already keeps under `title` (in `project`, if given, also one another of your agents keeps there), or start that note. Needs `title`. `added_to_existing` in the answer says which happened.',
               },
               project: { type: 'string', description: 'A project name to file it under.' },
               context: {
@@ -197,6 +218,7 @@ export function openApiDocument(origin: string) {
                 maxLength: 300,
                 description: 'Used only without `project`: a few words on where the note comes from. Filed under a project only when exactly one matches a word in it; otherwise saved unfiled, and the answer says which.',
               },
+              agent: { type: 'string', maxLength: 60, description: 'The name of the agent writing, for the log.' },
               request_id: {
                 type: 'string',
                 pattern: '^[A-Za-z0-9._:-]{8,128}$',
@@ -238,12 +260,12 @@ export function openApiDocument(origin: string) {
         patch: {
           tags: ['Library'],
           operationId: 'updateNote',
-          summary: 'Add to or rewrite a note this key saved',
+          summary: 'Add to or rewrite an agent’s note',
           description:
-            'Only for a note saved with this same key (`saved_by_this_connection` is true on it): a note you wrote yourself, or one another ' +
-            'key saved, is refused with 403. `append` adds the text as a new paragraph at the end. `replace` swaps the whole text and needs ' +
+            'For a note any of your keys or agents saved (`can_update` is true on it): a note you wrote yourself ' +
+            'is refused with 403. `append` adds the text as a new paragraph at the end. `replace` swaps the whole text and needs ' +
             '`if_updated_at`, the `updated_at` you read from `GET /items/{id}`; if the note changed since, it is refused with 409. ' +
-            'The earlier text is not kept after a replace. Counts against the daily capture limit (300).',
+            'The text before a replace is kept: `GET /vault/log?note_id=` lists it as `earlier_version`. Counts against the daily capture limit (300).',
           parameters: [pathParam('id', 'The note’s id.')],
           requestBody: body({
             type: 'object',
@@ -251,6 +273,7 @@ export function openApiDocument(origin: string) {
               text: { type: 'string', description: 'Markdown to add, or the whole new note.' },
               mode: { type: 'string', enum: ['append', 'replace'], default: 'append' },
               if_updated_at: { type: 'string', format: 'date-time', description: 'Needed for `replace`.' },
+              agent: { type: 'string', maxLength: 60, description: 'The name of the agent writing, for the log.' },
               request_id: {
                 type: 'string',
                 pattern: '^[A-Za-z0-9._:-]{8,128}$',
@@ -280,8 +303,96 @@ export function openApiDocument(origin: string) {
             '404': error('No item of yours has that id.'),
             '409': error('The note changed since it was read, or the `request_id` was used for another request or is still being answered.'),
             ...WRITE_ERRORS,
-            '403': error('The key is read-only, or the note was not saved with this key.'),
+            '403': error('The key is read-only, or you wrote the note yourself.'),
           },
+        },
+      },
+      '/notes/{id}/files': {
+        post: {
+          tags: ['Vault'],
+          operationId: 'attachFile',
+          summary: 'Keep a file with a note',
+          description:
+            'Send a small file as `text` or `base64`. Leave both out for a larger one, up to 25 MB: the answer has an `upload_url` to `PUT` the bytes to, once, within 15 minutes and without a key.',
+          parameters: [pathParam('id', 'The note’s id.')],
+          requestBody: body({
+            type: 'object',
+            properties: {
+              name: { type: 'string', maxLength: 200, description: 'The file’s name with its ending.' },
+              content_type: { type: 'string', description: 'Goes by the name when left out.' },
+              text: { type: 'string' },
+              base64: { type: 'string' },
+              agent: { type: 'string', maxLength: 60, description: 'The name of the agent writing, for the log.' },
+            },
+            required: ['name'],
+          }),
+          responses: {
+            '201': json({
+              type: 'object',
+              properties: { id: { type: 'string' }, name: { type: 'string' }, note_id: { type: 'string' }, attached: { type: 'boolean' }, upload_url: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' } },
+              required: ['id', 'name', 'note_id', 'attached'],
+            }),
+            '404': error('No note of yours has that id.'),
+            '413': error('The file is over 25 MB.'),
+            ...WRITE_ERRORS,
+          },
+        },
+      },
+      '/files/{id}': {
+        get: {
+          tags: ['Vault'],
+          operationId: 'getFile',
+          summary: 'Download a file kept with a note',
+          parameters: [pathParam('id', 'The file’s id, from the note’s `files`.')],
+          responses: { '200': { description: 'The file.', content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } }, '404': error('No file of yours has that id.'), ...COMMON_ERRORS },
+        },
+      },
+      '/vault': {
+        get: {
+          tags: ['Vault'],
+          operationId: 'openVault',
+          summary: 'Open the vault, or one project of it',
+          description: 'Without `project`: every project with its number of notes, the latest notes and the latest log. With it: that project’s notes, open tasks and log.',
+          parameters: [
+            { name: 'project', in: 'query', description: 'A project by name, or `General` for what has none.', schema: { type: 'string' } },
+            { name: 'q', in: 'query', description: 'Only notes with all of these words.', schema: { type: 'string', maxLength: 200 } },
+          ],
+          responses: { '200': json({ type: 'object', properties: { projects: { type: 'array', items: { type: 'object' } }, project: { type: 'string' }, notes: { type: 'array', items: { type: 'object' } }, log: { type: 'array', items: ref('LogEntry') } }, required: ['notes', 'log'] }), ...COMMON_ERRORS },
+        },
+      },
+      '/vault/log': {
+        get: {
+          tags: ['Vault'],
+          operationId: 'readLog',
+          summary: 'Read the log',
+          description: 'Changes to notes, lines agents logged and steps on shared tasks, newest first. With `note_id` and `version` the answer is that earlier text of the note instead.',
+          parameters: [
+            { name: 'project', in: 'query', description: 'A project by name, or `General`.', schema: { type: 'string' } },
+            { name: 'note_id', in: 'query', schema: { type: 'string' } },
+            { name: 'version', in: 'query', description: 'An `earlier_version` from the note’s history.', schema: { type: 'integer' } },
+            { name: 'agent', in: 'query', description: 'Words of an agent’s or key’s name.', schema: { type: 'string' } },
+            { name: 'since', in: 'query', schema: { type: 'string', format: 'date-time' } },
+            { name: 'before', in: 'query', description: 'The `next_before` of the last page.', schema: { type: 'string', format: 'date-time' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 30 } },
+          ],
+          responses: { '200': json({ type: 'object', properties: { entries: { type: 'array', items: ref('LogEntry') }, next_before: { type: 'string', format: 'date-time' } } }), '404': error('No such note or version.'), ...COMMON_ERRORS },
+        },
+        post: {
+          tags: ['Vault'],
+          operationId: 'logWork',
+          summary: 'Add a line to a project’s log',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: { type: 'string', maxLength: 60, description: 'Who did it, such as "Deploy script".' },
+              text: { type: 'string', maxLength: 2000 },
+              project: { type: 'string' },
+              context: { type: 'string', maxLength: 300, description: 'Used only without `project`: filed when exactly one project matches a word in it.' },
+              request_id: { type: 'string', description: 'Sending the same one again never logs it twice.' },
+            },
+            required: ['agent', 'text'],
+          }),
+          responses: { '201': json({ type: 'object', properties: { logged: { const: true }, at: { type: 'string', format: 'date-time' }, project: { type: 'string' } }, required: ['logged', 'at', 'project'] }), '409': error('That `request_id` was used for a different line.'), ...WRITE_ERRORS },
         },
       },
       '/action-items': {
@@ -331,6 +442,53 @@ export function openApiDocument(origin: string) {
             '409': error('The list changed since it was read. Read it again.'),
             ...WRITE_ERRORS,
           },
+        },
+      },
+      '/agents/check-in': {
+        post: {
+          tags: ['Agents'],
+          operationId: 'checkIn',
+          summary: 'Say what an agent is doing and catch up',
+          description:
+            'Returns the messages waiting for that agent, which then count as read, the other agents at work, and the project’s open tasks and latest notes. ' +
+            'Use the name in `you` from then on. With `wait_sec` the call is held until a message comes.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: { type: 'string', maxLength: 60, description: 'The agent’s name, such as "Build script".' },
+              computer: { type: 'string', maxLength: 30, description: 'The computer it runs on, such as "Linux laptop".' },
+              doing: { type: 'string', maxLength: 200 },
+              workspace: { type: 'string', maxLength: 200, description: 'The repository or folder it is in.' },
+              project: { type: 'string', description: 'A project, by name.' },
+              wait_sec: { type: 'integer', minimum: 0, maximum: 50 },
+              include_read: { type: 'boolean', description: 'Also return `earlier_messages`, already read.' },
+              read_to: { type: 'integer', minimum: 0, description: 'Count messages as read only up to this id. Send 0 to leave them unread, then the last id you passed on.' },
+            },
+            required: ['agent'],
+          }),
+          responses: { '200': json({ type: 'object', properties: { you: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } }, agents: { type: 'array', items: { type: 'object' } } }, required: ['you', 'messages'] }), ...WRITE_ERRORS },
+        },
+      },
+      '/agents/messages': {
+        post: {
+          tags: ['Agents'],
+          operationId: 'messageAgents',
+          summary: 'Send a message to your agents',
+          description: '`reaches` lists the agents it goes to. When it is empty, `note` says why. Messages are kept for 7 days.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: { type: 'string', maxLength: 60, description: 'The sender’s name.' },
+              text: { type: 'string', maxLength: 4000 },
+              to: { type: 'string', maxLength: 60, description: 'An agent or computer, or `everyone`. Leave out for agents on the same project or repository.' },
+              reply_to: { type: 'integer', description: 'The id of the message this answers.' },
+              task_id: { type: 'string' },
+              refs: { type: 'array', items: { type: 'string' }, maxItems: 10, description: 'Ids of library items to link.' },
+              request_id: { type: 'string', description: 'Sending the same one again never sends the message twice.' },
+            },
+            required: ['agent', 'text'],
+          }),
+          responses: { '201': json({ type: 'object', properties: { id: { type: 'integer' }, reaches: { type: 'array', items: { type: 'object' } }, note: { type: 'string' } }, required: ['id', 'reaches', 'note'] }), '409': error('That `request_id` was used for a different message.'), ...WRITE_ERRORS },
         },
       },
       '/webhooks': {
@@ -458,6 +616,21 @@ export function openApiDocument(origin: string) {
         apiKey: { type: 'http', scheme: 'bearer', description: 'An Eavesy API key (`nt_…`) or an MCP OAuth access token.' },
       },
       schemas: {
+      LogEntry: {
+        type: 'object',
+        properties: {
+          at: { type: 'string', format: 'date-time' },
+          who: { type: 'string' },
+          via: { type: 'string', description: 'The key or connection it came through.' },
+          did: { type: 'string' },
+          note: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' } } },
+          task: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' } } },
+          project: { type: 'string' },
+          text: { type: 'string' },
+          earlier_version: { type: 'integer', description: 'The text before this change is kept under this number.' },
+        },
+        required: ['at', 'who', 'did', 'project'],
+      },
         Error: {
           type: 'object',
           properties: {

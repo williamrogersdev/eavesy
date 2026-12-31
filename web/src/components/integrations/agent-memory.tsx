@@ -31,9 +31,10 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
     blurb="Let assistants pick up previous work from your library."
     action={<button type="button" disabled={busy} className={appButton('secondary','sm')} onClick={()=>void load()}>Refresh</button>}>
     <div className="grid gap-3 text-sm">
-      <p>Recall uses relevant notes, meetings, saved captures and tasks. Remember also lets this agent save confirmed decisions, preferences and handoffs as editable notes. Everyone with access to your library through your account can read them.</p>
+      <p>Recall uses relevant notes, meetings, saved captures and tasks. Remember also lets this agent keep notes and a log in your vault as it works, and save decisions, preferences and handoffs, without asking each time. Everyone with access to your library through your account can read them.</p>
       <div className="flex flex-wrap items-center gap-3">
-        <a href="/app/search?q=Memory&type=note" className="underline">Find memory notes to edit or delete</a>
+        <a href="/app/projects" className="underline">Open the vault</a>
+        <a href="/app/memory" className="underline">Review memories and assistant activity</a>
         {instructions}
       </div>
       {connections.map(c=>{
@@ -55,7 +56,7 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
       })}
       {!connections.length && !busy && !error && <p>Connect an assistant above to choose what it remembers.</p>}
       {error && <p role="alert">{error}</p>}
-      <p className="text-xs text-ev-ink-2">Restart the agent session after changing modes. These preferences guide automatic behavior. Existing library permissions still apply. Revoke the connection to block access. The last 30 calls show tool names and outcomes only.</p>
+      <p className="text-xs text-ev-ink-2">Restart the agent session after changing modes. These preferences guide automatic behavior. Existing library permissions still apply. Revoke the connection to block access. The last 30 calls show tool names, times, outcomes and random check-in IDs.</p>
     </div>
   </IntegrationCard>;
 }

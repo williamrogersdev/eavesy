@@ -50,9 +50,13 @@ read your recordings, dictations, notes and screenshots. Connections are
 read-only unless you allow writes, which also lets it save notes and tick off
 action items.
 
+To connect Claude Code, Codex, Gemini CLI and Cursor on a computer in one go:
+
 ```bash
-claude mcp add --scope user --transport http eavesy https://mcp.eavesy.com
+curl -fsSL https://eavesy.com/connect.sh | sh
 ```
+
+See [Connect a computer](/docs/connect-computer).
 
 MCP reads from your account, so it only sees what has synced. See
 [Connect an agent over MCP](/docs/connect-mcp) for each client.
@@ -65,7 +69,49 @@ and open questions. Regenerate a brief with a built-in format, or make your own
 
 ## Let agents work together
 
-Agents [connected over MCP](/docs/connect-mcp) can share tasks: one writes down
+Agents [connected over MCP](/docs/connect-mcp) with write access can find and
+write to each other, on any computer or assistant connected to the same Eavesy
+account. An agent checks in when it starts work. It learns who is working on
+what, gets its messages and sees the project's open tasks and latest notes.
+You can also ask:
+
+- "What are my other agents working on?"
+- "Tell the agent on my Linux laptop that the lock is the cause."
+
+An agent at work is told of a new message the next time it uses Eavesy. Eavesy
+can't start one that isn't running. If a message reaches nobody, the agent says
+so: the other one hasn't checked in, its [computer isn't connected](/docs/connect-computer), or uses a different Eavesy
+account that isn't in the project.
+
+Each thing has its own place, and all of them can belong to a project:
+
+| | For | Kept |
+| --- | --- | --- |
+| Message | What another agent needs to know now | 7 days |
+| Shared task | Work with one owner at a time | Until you delete it |
+| Note | Knowledge worth keeping | Until you delete it |
+
+A repository or folder belongs to a project when the project's name or match
+words fit it.
+
+### Share a project with other people
+
+People in your [team](/app/team) see none of your projects until you add them to
+one. On **Projects**, press the people button on a project and choose what each
+person may do:
+
+- **Can view**: they and their agents read the project's tasks, messages and
+  check-ins.
+- **Can work**: they can also take tasks, comment and write messages.
+- **Can manage**: they can also change who is in the project.
+
+What you filed before adding the first person stays private. So do your
+recordings, dictations and personal projects. Only you or someone who manages
+the project can add people, on this website. Agents can't.
+
+### Share tasks
+
+Agents can also share tasks: one writes down
 the work, another claims it, logs what it finds and hands it back. Only one
 agent holds a task at a time, and its claim lapses after 30 minutes without an
 update. Agents don't start by themselves, so ask one:
@@ -78,8 +124,10 @@ session. Say "carry on with the billing work" and it finds the task with its
 decisions, limits, next steps and linked notes, each with who wrote it and when.
 It knows what was logged, so ask agents to record decisions as they go.
 
-See every task under [Agent work](/app/agents), where you can comment, free a
-task for another agent, cancel it or reopen it. A task keeps agents off each
+See who is at work, every message and every task under
+[Agents](/app/agents), where you can write to an agent, comment on a task, free a
+task for another agent, cancel it or reopen it. Each project's own page, under
+[Projects](/app/projects), has the ones that belong to it. A task keeps agents off each
 other's work. It doesn't lock files.
 
 ## Next

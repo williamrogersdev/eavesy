@@ -8,6 +8,7 @@ import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import { drizzle } from 'drizzle-orm/d1';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
+import { withoutRecordings } from '../../../workers/mcp/src/shared-tasks';
 import * as schema from '../../src/db/schema';
 import * as mcpRepo from '../../src/db/repo/mcp';
 import { claimTask, ENTRIES_HARD_MAX, ENTRIES_MAX, LEASE_MS, OPEN_TASKS_MAX, updateTask, waitForTask } from '../../src/server/agent-tasks';
@@ -407,7 +408,7 @@ describe('limits on what a connection can do', () => {
       expect(bytes((await planner.rpc('initialize')).instructions), mode).toBeLessThanOrEqual(2048);
     }
     const tools = (await planner.rpc('tools/list')).tools as { name: string; description: string }[];
-    for (const tool of tools.filter(({ name }) => name === 'resume_work' || name.includes('shared_task'))) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
+    for (const tool of tools.filter(({ name }) => ['resume_work', 'check_in', 'message_agents'].includes(name) || name.includes('shared_task'))) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
   });
 
   it('show a read-only connection the work but never let it change any', async () => {
@@ -626,8 +627,16 @@ describe('an agent whose context was reset', () => {
     expect(none.match).toBe('none');
     expect(none.task).toBeUndefined();
     expect(JSON.stringify(none.background)).toContain('Payroll export');
+    expect(none.background).toMatchObject({ recordings: expect.stringContaining('search') });
     expect(await resume(reset(planner), { workspace: 'acme/website' })).toMatchObject({ match: 'none' });
     expect(await resume(await Client.connect('Cursor'))).toMatchObject({ match: 'none' });
+  });
+
+  it('is not handed recordings, only where to find them', () => {
+    const note = { id: 'c', kind: 'note', title: 'Shipping' };
+    const found = { memories: [{ id: 'm' }], items: [{ id: 'a', kind: 'meeting', title: 'Dinner' }, { id: 'b', kind: 'dictation', title: 'To mum' }, note], actions: [{ meeting_id: 'a', text: 'Call home' }], note: 'Kept.' };
+    expect(withoutRecordings(found)).toEqual({ memories: found.memories, items: [note], note: 'Kept.', recordings: expect.stringContaining('search') });
+    expect(withoutRecordings(undefined)).toMatchObject({ items: [] });
   });
 
   it('can see how stale things are: a log that moved past the plan, a note edited since', async () => {

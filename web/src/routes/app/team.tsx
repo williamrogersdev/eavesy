@@ -4,6 +4,7 @@ import { Link } from '@/components/ui/app-link';
 import { formatDuration } from '@/lib/utils';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
+import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, AppSection, appButton, appInput } from '@/components/ui/app-page';
 
 export const Route = createFileRoute('/app/team')({ component: TeamPage });
@@ -25,6 +26,7 @@ const teamSchema = z.union([
       role: roleSchema,
       about: z.string().nullable().optional(),
       vocabulary: z.array(z.string()).optional(),
+      sharesRecordings: z.boolean().default(false),
     }),
     me: z.string(),
     members: z.array(z.object({ userId: z.string(), name: z.string().nullable(), email: z.string().nullable(), role: roleSchema })),
@@ -36,8 +38,8 @@ type InTeam = Extract<TeamState, { me: string }>;
 
 const ROLE: Record<Role, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
 
-/** Said to everyone before they join and while they're in: what the team's owners and admins can see. */
-const RECORDINGS_NOTICE = 'The team’s owners and admins can see the recordings you make after you join. Recordings from before stay private.';
+/** Said to everyone before they join. */
+const JOINING_NOTICE = 'Joining shows the team none of your recordings, notes or projects. You choose what to share.';
 
 const recordingsSchema = z.object({
   nextBefore: z.number().nullable(),
@@ -104,6 +106,7 @@ function TeamPage() {
 
   return (
     <AppPage width="reading">
+      <SettingsTabs />
       <AppPageHeader title="Team" description={state?.team ? undefined : 'One account for your company or team.'} />
       {error ? <AppAlert>{error}</AppAlert> : null}
       {!state ? (
@@ -136,7 +139,7 @@ function NoTeam({ email, invitations, busy, change }: { email: string | null; in
                   <p className="truncate text-sm text-ev-ink">
                     Join <span className="font-round font-bold">{invitation.teamName}</span> as {invitation.role === 'admin' ? 'an admin' : 'a member'}
                   </p>
-                  <p className="text-[13px] text-ev-ink-2">{RECORDINGS_NOTICE}</p>
+                  <p className="text-[13px] text-ev-ink-2">{JOINING_NOTICE}</p>
                 </div>
                 <span className="flex shrink-0 gap-2">
                   <button type="button" disabled={busy} onClick={() => void change(() => call('POST', '/api/team/invites/answer', { id: invitation.id, accept: false }))} className={appButton('ghost', 'sm')}>
@@ -272,10 +275,18 @@ function Team({ state, busy, change }: { state: InTeam; busy: boolean; change: C
         </ul>
       </AppSection>
 
-      {manages ? <TeamRecordings /> : <p className="text-[13px] text-ev-ink-2">{RECORDINGS_NOTICE}</p>}
+      <AppSection title="Your recordings">
+        <label className="flex items-start gap-2 text-sm text-ev-ink">
+          <input type="checkbox" className="mt-1" checked={team.sharesRecordings} disabled={busy} onChange={(event) => { const sharesRecordings = event.target.checked; void change(() => call('PATCH', '/api/team', { sharesRecordings })); }} />
+          <span>Let the team’s owners and admins see recordings I made since I joined. Off unless you turn it on.</span>
+        </label>
+        <p className="text-[13px] text-ev-ink-2">To work on something together, open <Link href="/app/projects" className="underline">Projects</Link> and add people to one.</p>
+      </AppSection>
+
+      {manages ? <TeamRecordings /> : null}
 
       {manages ? (
-        <AppSection title="Invite someone" description="We email them an invitation. They join by signing in to Eavesy with this address. Once in, owners and admins can see the recordings they make.">
+        <AppSection title="Invite someone" description="We email them an invitation. They join by signing in to Eavesy with this address. Joining gives them nothing of yours: add them to each project they should be in.">
           <form onSubmit={invite} className="flex flex-col gap-2 sm:flex-row">
             <input
               type="email"
@@ -391,13 +402,13 @@ function TeamRecordings() {
   };
 
   return (
-    <AppSection title="Team recordings" description="What your teammates recorded since they joined. You can read and play them; only the person who recorded one can change or delete it.">
+    <AppSection title="Team recordings" description="What teammates who chose to share recorded since they joined. You can read and play them; only the person who recorded one can change or delete it.">
       {failed ? (
         <p className="text-sm text-ev-ink-2">Couldn’t load the team’s recordings. Refresh to retry.</p>
       ) : !items ? (
         <p role="status" className="text-sm text-ev-ink-2">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-ev-ink-2">Nothing yet. Recordings your teammates make from now on show up here.</p>
+        <p className="text-sm text-ev-ink-2">Nothing here. Recordings show up once a teammate chooses to share theirs, on this page.</p>
       ) : (
         <ul className="divide-y divide-ev-line rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
           {items.map((item) => (

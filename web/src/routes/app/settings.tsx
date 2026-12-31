@@ -1,11 +1,11 @@
 import { DictionarySettings } from '@/components/dictionary/dictionary-settings';
 import { SnippetsSettings } from '@/components/snippets/snippets-settings';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { isRecord, optionalString } from '@/lib/json';
-import { cn } from '@/lib/utils';
-import { AppAlert, AppPage, AppPageHeader, AppRow as Row, AppSection, appButton, appInput as input } from '@/components/ui/app-page';
+import { AppAlert, AppPage, AppRow as Row, AppSection, appButton, appInput as input } from '@/components/ui/app-page';
 import { AccountData } from '@/components/settings/account-data';
+import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { refreshMe } from '@/lib/api/use-me';
 import { NOTES_LANGUAGES } from '@/lib/transcription/language';
@@ -19,8 +19,8 @@ import {
   DEFAULT_NOTES_MODEL,
   hasProviderKeyForModel,
   isAssistantEffort,
-  isAssistantModelId,
-  isModelChoice,
+  storedAssistantModel,
+  storedNotesModel,
   modelNote,
   modelOptions,
   rawProviderModel,
@@ -71,20 +71,8 @@ interface Me {
   openRouterConnectedAt?: number | null;
 }
 
-const TABS = [
-  { id: 'general', label: 'General' },
-  { id: 'transcription', label: 'Transcription' },
-  { id: 'notes', label: 'Notes and email' },
-  { id: 'data', label: 'Your data' },
-] as const;
-type Tab = (typeof TABS)[number]['id'];
-
-/** The tab a URL hash opens; `#email` is linked from notes emails. */
-function tabForHash(hash: string): Tab {
-  const id = hash.replace(/^#/, '');
-  if (id === 'email') return 'notes';
-  return TABS.find((tab) => tab.id === id)?.id ?? 'general';
-}
+const TABS = ['general', 'transcription', 'notes', 'data'] as const;
+type Tab = (typeof TABS)[number];
 
 export const Route = createFileRoute('/app/settings')({
   component: SettingsPage,
@@ -99,6 +87,7 @@ function SettingsPage() {
   const vocabularySave = useRef(0);
   const savedVocabulary = useRef<{ attempt: number; words: string[] }>({ attempt: 0, words: [] });
   const navigate = useNavigate();
+  const hash = useLocation({ select: (location) => location.hash });
   const toast = useSaveToast();
   const [error, setError] = useState<string | null>(null);
 
@@ -119,16 +108,13 @@ function SettingsPage() {
       window.location.replace(`/app/integrations?${params.toString()}`);
       return;
     }
-    const followHash = () => setTab(tabForHash(window.location.hash));
-    followHash();
-    window.addEventListener('hashchange', followHash);
-    return () => window.removeEventListener('hashchange', followHash);
-  }, [navigate]);
-
-  const openTab = (next: Tab) => {
-    setTab(next);
-    window.history.replaceState({}, '', next === 'general' ? '/app/settings' : `/app/settings#${next}`);
-  };
+    // Linked from notes emails.
+    if (hash === 'email') {
+      void navigate({ to: '/app/settings', hash: 'notes', replace: true });
+      return;
+    }
+    setTab(TABS.find((one) => one === hash) ?? 'general');
+  }, [navigate, hash]);
 
   useEffect(() => {
     void fetch('/api/me')
@@ -235,31 +221,12 @@ function SettingsPage() {
 
   return (
     <AppPage width="reading">
-      <AppPageHeader title="Settings" />
-
-      <div role="tablist" aria-label="Settings" className="flex gap-1 overflow-x-auto border-b border-ev-line">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`settings-tab-${item.id}`}
-            aria-selected={tab === item.id}
-            aria-controls="settings-panel"
-            onClick={() => openTab(item.id)}
-            className={cn(
-              '-mb-px shrink-0 border-b-2 px-3 pb-2.5 pt-1 font-round text-[13.5px] font-bold transition',
-              tab === item.id ? 'border-ev-coat text-ev-coat' : 'border-transparent text-ev-ink-2 hover:text-ev-ink',
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <SettingsTabs />
+      <h1 className="sr-only">Settings</h1>
 
       {error ? <AppAlert>{error}</AppAlert> : null}
 
-      <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} className="flex max-w-2xl flex-col gap-5">
+      <div className="flex max-w-2xl flex-col gap-5">
         {tab === 'general' ? (
           <>
             <AppSection title="Account">
@@ -285,11 +252,6 @@ function SettingsPage() {
                     </button>
                   ) : null}
                 </div>
-              </Row>
-            </AppSection>
-            <AppSection title="Connections">
-              <Row label="Calendar, AI apps and API keys" hint="Everything Eavesy connects to.">
-                <Link href="/app/integrations" className={appButton('secondary', 'sm')}>Open Integrations</Link>
               </Row>
             </AppSection>
           </>
@@ -594,8 +556,8 @@ function parseMe(value: unknown): Me | null {
     defaultTranscriptionEngine: 'whisper',
     defaultLanguage: value.defaultLanguage,
     notesLanguage: typeof value.notesLanguage === 'string' ? value.notesLanguage : null,
-    notesModel: isModelChoice(value.notesModel) ? value.notesModel : null,
-    assistantModel: isAssistantModelId(value.assistantModel) ? value.assistantModel : null,
+    notesModel: storedNotesModel(value.notesModel),
+    assistantModel: storedAssistantModel(value.assistantModel),
     assistantEffort: isAssistantEffort(value.assistantEffort) ? value.assistantEffort : null,
     spokenLanguages: Array.isArray(value.spokenLanguages)
       ? value.spokenLanguages.filter((code): code is string => typeof code === 'string')

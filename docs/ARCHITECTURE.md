@@ -292,6 +292,8 @@ Device-token routes for the Mac and iPhone libraries (`/api/devices/*`):
   `(updated_at, id)` position per table. `meeting` is true for a recording a
   device started as a meeting (`meetings.kind`), one linked to a calendar
   event, or one the meeting bot took.
+- Notes, their files, earlier versions and the log agents keep are the
+  [vault](vault.md).
 - `GET/POST/PUT /api/devices/captures` list, upload and edit captures. A note
   `PUT` with `x-if-updated-at` answers 409 when the note changed since.
 - `GET` or `DELETE /api/devices/captures/:id`; `?thumb=1` returns the small
@@ -321,16 +323,26 @@ or feature switch: a purpose is limited only by the quotas in
 |---|---|---|---|
 | Speech to text: recordings from the Mac, browser and phone, uploads at `/app/import`, dictations | `@cf/openai/whisper-large-v3-turbo` | `AI` binding | `segment`, `transcribe`, `process` daily quotas; per-IP and server-wide `transcribe`/`process` budgets |
 | Speaker labels on one-track recordings that have a single audio file (imports, browser recordings) | `@cf/deepgram/nova-3` with `diarize` | `AI` binding | no quota of its own: one call per recording, from the final summary job or, for a browser recording, from its transcription job, each already behind the quotas above; a failure leaves the transcript unlabelled |
-| Transcript repair (spelling from the personal dictionary) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | runs inside transcription; a failure keeps the words as spoken |
+| Transcript repair (spelling from the personal dictionary) | `@cf/google/gemma-4-26b-a4b-it`, thinking off | `AI` binding | runs inside transcription; a failure keeps the words as spoken |
 | Rolling notes, final summary, cleaned transcript for agents | Claude (rolling: Haiku; final: the user's summary model) | Anthropic | one per recording; `regenerate` quota for re-runs |
 | Search and library vectors | `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions) | `AI` binding | `search` quota for queries; `library-reindex` for backfills |
-| Answers across recordings: `/app/memory`, `POST /api/library/ask`, MCP `ask_library` | draft `@cf/qwen/qwen3.8-27b` (thinking off), audit `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `AI` binding | `chat` quota, given back when no answer is written |
+| Answers across recordings: `/app/memory`, `POST /api/library/ask`, MCP `ask_library` | draft `@cf/qwen/qwen3.8-27b` (thinking off), audit `@cf/deepseek-ai/deepseek-v4.1-flash-1214` (reasoning off), or `@cf/google/gemma-4-26b-a4b-it` when that call fails | `AI` binding | `chat` quota, given back when no answer is written |
 | Translation | `@cf/qwen/qwen3.8-27b`, thinking off | `AI` binding | `translate` quota; per-IP and server-wide `translation` budget |
 | Assistant chat, briefs, dictation polish, reply and prompt suggestions, screenshots | Claude, or the provider the user picked | Anthropic / the user's provider | `chat`, `regenerate` and the spend budgets |
 
 The text model's reasoning is switched off for both answer drafts and translation. Measured on
 the production account on 2026-12-06: a twelve-excerpt draft took over 55 s with it on and 17 s
 with it off; a translation about 1 s with it off.
+
+The audit and repair models replaced Llama 3.3 70B on 2026-12-31, after trying the current
+Workers AI models on made-up excerpts and transcripts. Auditing 48 excerpts took DeepSeek V4.1
+Flash under 2 s (Llama 5 to 6 s) for slightly less money, and it kept conditions and "said they
+would" that Llama dropped. Repairing 8,800 characters took Gemma 4 between 1 and 2 s (Llama about
+2 s) at a third of the price, and it fixed errors Llama missed. DeepSeek needs the Workers Paid
+plan and allows 20 calls a minute per account, so repair, which runs on every piece of a
+recording, doesn't use it, and a refused audit goes to Gemma. EmbeddingGemma 2 found no more than
+the current embedding model, so the index stayed as it is. Cloudflare has no newer speech model
+at Whisper's price: Nova-3 costs ten times as much per minute.
 
 An upload at `/app/import` is processed like any other recording: the browser
 cuts it into four-minute mono WAV segments, each is transcribed by the same

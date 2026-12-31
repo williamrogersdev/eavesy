@@ -3,6 +3,7 @@ import { Bot, CalendarDays } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 import { Link } from '@/components/ui/app-link';
+import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, AppSection, appButton } from '@/components/ui/app-page';
 import { getMeetingCapture, getUpcomingMeetings, setCaptureMode, type UpcomingMeeting } from '@/lib/api/calendar';
 import { notetakerToggle, wantsNotetaker, type CaptureDefault } from '@/lib/meetings/capture-plan';
@@ -181,7 +182,8 @@ function NotetakerPage() {
   }
 
   return (
-    <AppPage width="compact">
+    <AppPage width="reading">
+      <SettingsTabs />
       <AppPageHeader
         title="Notetaker"
         description="A bot that joins a Google Meet or Teams call for you and takes the notes."

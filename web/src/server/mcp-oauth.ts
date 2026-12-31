@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
@@ -30,6 +30,8 @@ export const OAUTH_REFRESH_TOKEN_TTL_MS = MCP_TOKEN_TTL_MS;
 const REFRESH_RETRY_MS = 60 * 1_000;
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 100;
+/** An app known by its document keeps this many computers signed in for one user; the one used longest ago makes room. */
+export const DOCUMENT_CLIENT_CONNECTIONS_MAX = 10;
 
 export interface OAuthError {
   error: string;
@@ -512,52 +514,98 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
     refreshHash: await refreshTokenHash(tokens.refreshToken),
     refreshExpiresAt: tokens.refreshExpiresAt,
   });
-  // Re-authorizing the same client replaces its earlier connection rather than piling up rows.
-  const earlier = and(
+  // Re-authorizing the same client replaces its earlier connection rather than piling up rows. A client
+  // that registered itself is one install. One known by its document has the same id on every computer
+  // and in every account of the app, so signing in on a second one must not sign the first one out: only
+  // its connections that have ended are replaced, and the least used ones past the limit.
+  const others = and(
     eq(schema.mcpTokens.userId, row.userId),
     eq(schema.mcpTokens.clientId, clientId),
     ne(schema.mcpTokens.id, id),
     isNull(schema.mcpTokens.revokedAt),
   );
+  let earlier: SQL | undefined = others;
+  if (isClientDocumentUrl(clientId)) {
+    // Named one by one, so a sign-in on another computer at this moment is not among them.
+    const rows = await db
+      .select({ id: schema.mcpTokens.id, refreshExpiresAt: schema.mcpTokens.refreshExpiresAt })
+      .from(schema.mcpTokens)
+      .where(others)
+      .orderBy(sql`coalesce(${schema.mcpTokens.lastUsedAt}, ${schema.mcpTokens.createdAt}) desc`);
+    const live = rows.filter((one) => (one.refreshExpiresAt ?? 0) > now).slice(0, DOCUMENT_CLIENT_CONNECTIONS_MAX - 1);
+    earlier = and(others, inArray(schema.mcpTokens.id, rows.filter((one) => !live.includes(one)).map((one) => one.id)));
+  }
+  await replaceConnections(db, row.userId, id, earlier, now);
+  return tokenResponse(tokens, scopes);
+}
+
+/**
+ * Ends the user's connections that `earlier` picks and hands what they held to connection `id`.
+ */
+export async function replaceConnections(db: Db, userId: string, id: string, earlier: SQL | undefined, now = Date.now()): Promise<void> {
   // The notes that connection saved stay its own: the same client, reconnected by the same user, can
   // still change them. Matched by connection id only, never by name, so no other client gains any.
   // The same goes for the shared tasks it holds and what it logged on them, or an agent whose context
   // was reset could not pick its own work up after a reconnect.
+  // Those can belong to a teammate, in a project they share, so they go by connection alone:
+  // `replaced` holds only this user's own connections.
   // One batch, so a connection is never revoked with its work left behind.
   const replaced = db.select({ id: schema.mcpTokens.id }).from(schema.mcpTokens).where(earlier);
   const entry = schema.agentTaskEntries;
   const newer = alias(entry, 'newer');
+  const presence = schema.agentPresence;
+  const fresher = alias(presence, 'fresher');
   await db.batch([
     db
       .update(schema.captures)
       .set({ savedByConnectionId: id })
       .where(
         and(
-          eq(schema.captures.userId, row.userId),
+          eq(schema.captures.userId, userId),
           inArray(schema.captures.savedByConnectionId, replaced),
         ),
       ),
     db
       .update(schema.agentTasks)
       .set({ holderConnectionId: id })
-      .where(and(eq(schema.agentTasks.userId, row.userId), inArray(schema.agentTasks.holderConnectionId, replaced))),
+      .where(inArray(schema.agentTasks.holderConnectionId, replaced)),
     // A request id is unique in a connection. Should two replaced ones share one, the newest entry keeps it.
     db
       .update(entry)
       .set({ requestId: null })
       .where(
         and(
-          eq(entry.userId, row.userId),
           inArray(entry.connectionId, replaced),
           exists(
-            db.select({ id: newer.id }).from(newer).where(and(eq(newer.userId, row.userId), eq(newer.requestId, entry.requestId), inArray(newer.connectionId, replaced), gt(newer.id, entry.id))),
+            db.select({ id: newer.id }).from(newer).where(and(eq(newer.requestId, entry.requestId), inArray(newer.connectionId, replaced), gt(newer.id, entry.id))),
           ),
         ),
       ),
-    db.update(entry).set({ connectionId: id }).where(and(eq(entry.userId, row.userId), inArray(entry.connectionId, replaced))),
+    db.update(entry).set({ connectionId: id }).where(inArray(entry.connectionId, replaced)),
+    // Who is here, and how far each has read. Should two replaced ones share a name, the last one seen keeps it.
+    db.delete(presence).where(
+      and(
+        eq(presence.userId, userId),
+        inArray(presence.connectionId, replaced),
+        exists(
+          db
+            .select({ key: fresher.agentKey })
+            .from(fresher)
+            .where(
+              and(
+                eq(fresher.userId, userId),
+                eq(fresher.agentKey, presence.agentKey),
+                inArray(fresher.connectionId, replaced),
+                or(gt(fresher.seenAt, presence.seenAt), and(eq(fresher.seenAt, presence.seenAt), gt(fresher.connectionId, presence.connectionId))),
+              ),
+            ),
+        ),
+      ),
+    ),
+    db.update(presence).set({ connectionId: id }).where(and(eq(presence.userId, userId), inArray(presence.connectionId, replaced))),
+    db.update(schema.agentMail).set({ connectionId: id }).where(and(eq(schema.agentMail.userId, userId), inArray(schema.agentMail.connectionId, replaced))),
     db.update(schema.mcpTokens).set({ revokedAt: now }).where(earlier),
   ]);
-  return tokenResponse(tokens, scopes);
 }
 
 async function refresh(db: Db, form: URLSearchParams, now: number): Promise<TokenResponse | OAuthError> {

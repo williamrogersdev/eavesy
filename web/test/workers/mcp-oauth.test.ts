@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import { Route as AuthorizeRoute } from '../../src/routes/api/oauth/authorize';
 import { Route as McpTokensRoute } from '../../src/routes/api/mcp-tokens';
-import { forgetFailedClientDocuments, pkceChallenge, sha256Hex } from '../../src/server/mcp-oauth';
+import { DOCUMENT_CLIENT_CONNECTIONS_MAX, forgetFailedClientDocuments, pkceChallenge, sha256Hex } from '../../src/server/mcp-oauth';
 
 interface TestEnv {
   DB: D1Database;
@@ -319,6 +319,29 @@ describe('MCP OAuth client metadata documents', () => {
     expect((await toolsList((await tokens(CLIENT)).access_token)).status).toBe(200);
   });
 
+  it('keeps every computer connected: the app has one id on all of them', async () => {
+    serve(doc());
+    const first = await tokens(CLIENT);
+    const second = await tokens(CLIENT);
+    expect((await toolsList(first.access_token)).status).toBe(200);
+    expect((await toolsList(second.access_token)).status).toBe(200);
+    expect((await token({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: CLIENT })).status).toBe(200);
+    // Signing in again and again doesn't pile up: past the limit, the one used longest ago ends.
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET last_used_at = 1 WHERE refresh_hash IS NOT NULL AND client_id = ? AND created_at = (SELECT MIN(created_at) FROM mcp_tokens WHERE client_id = ? AND revoked_at IS NULL)').bind(CLIENT, CLIENT).run();
+    const count = async () => (await testEnv.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL').bind(CLIENT, actor.userId).first<{ n: number }>())?.n;
+    let latest = second;
+    for (let i = await count() ?? 0; i <= DOCUMENT_CLIENT_CONNECTIONS_MAX; i++) latest = await tokens(CLIENT);
+    expect(await count()).toBe(DOCUMENT_CLIENT_CONNECTIONS_MAX);
+    expect((await toolsList(latest.access_token)).status).toBe(200);
+    expect((await token({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: CLIENT })).status).toBe(400);
+    // One whose sign-in ran out is replaced.
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET refresh_expires_at = ? WHERE client_id = ?').bind(Date.now() - 1, CLIENT).run();
+    const third = await tokens(CLIENT);
+    const live = await testEnv.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL').bind(CLIENT, actor.userId).first<{ n: number }>();
+    expect(live?.n).toBe(1);
+    expect((await toolsList(third.access_token)).status).toBe(200);
+  });
+
   it('refuses a document that names another client, wants a secret, or lists a redirect it may not use', async () => {
     for (const bad of [
       doc({ client_id: 'https://claude.ai/other.json' }),
@@ -446,7 +469,7 @@ describe('MCP OAuth tokens', () => {
     expect(issued.refresh_token).toMatch(/^rt_/);
     const response = await toolsList(issued.access_token);
     expect(response.status).toBe(200);
-    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(17);
+    expect(((await response.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(19);
 
     const listed = await (await handler(McpTokensRoute, 'GET')({ request: new Request('https://eavesy.com/api/mcp-tokens'), params: {} })).json();
     expect(listed).toEqual([

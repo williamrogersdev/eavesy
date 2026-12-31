@@ -22,13 +22,14 @@ What the user asked for: $ARGUMENTS
    - To keep and find again later: `save_note` on the `eavesy` MCP server,
      with a `title` like `Handoff: <task> (<date>)` and a `project` when the
      work belongs to one of theirs (`list_projects`).
-     If the user wants it added to a note you saved earlier (`search` or
-     `recent` with `kinds: ["note"]`; yours have `saved_by_this_connection`
-     true), use `update_note` on that note. For a running handoff log, use
+     If it belongs in a note an agent already keeps (`open_vault` lists them),
+     use `update_note` on that note. Keep files it needs with `attach_file`. For a running handoff log, use
      `save_note` with the same `title` and `add_to_existing: true` each time.
      Otherwise save a new one.
    - To pick up on another computer now: `send_to_my_devices` with the same
      text and `title`. Drops are kept for 7 days.
+   - For an agent at work now, on this or another computer: `message_agents`,
+     with `to` set to its name or computer. Link a longer handoff with `refs`.
    - For another agent, or a later session, to carry on the work: a shared task
      (`create_shared_task`, or `update_shared_task` with `handoff` on the one
      you hold), with `decisions`, `constraints` and `next_steps` filled in.

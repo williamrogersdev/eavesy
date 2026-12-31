@@ -9,6 +9,12 @@ Don't test by driving the owner's own desktop (computer use). Run
 to drive the real Mac app inside a throwaway VM
 (`docs/TESTING-ENVIRONMENTS.md`).
 
+## Available tools
+
+- **Eavesy connector** (MCP), when connected: the owner's recordings, meeting
+  summaries, dictations and notes. `search` and `recent` find items, `get` reads
+  one. It's private and this repo is public, so don't copy its content here.
+
 ## Definition of done: the PR is merged
 
 A task that changes code is **not finished when the PR is opened**. It is

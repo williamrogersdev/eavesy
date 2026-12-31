@@ -11,7 +11,7 @@ use tauri::WebviewWindow;
 
 const RULES: &str = include_str!("defaults.md");
 /// What earlier versions installed, so those can still be updated or removed.
-const EARLIER_RULES: [&str; 2] = [include_str!("defaults-1.md"), include_str!("defaults-2.md")];
+const EARLIER_RULES: [&str; 4] = [include_str!("defaults-1.md"), include_str!("defaults-2.md"), include_str!("defaults-3.md"), include_str!("defaults-4.md")];
 const URL: &str = "https://mcp.eavesy.com";
 const LOCAL: &str = "eavesy-background";
 const CLOUD: &str = "eavesy-library";
@@ -219,6 +219,37 @@ fn marker(rules: &str, skill: bool, local: bool, cloud: bool) -> String {
     format!("{header}<!-- Eavesy defaults v1 local={local} cloud={cloud} -->\n{rules}<!-- End Eavesy defaults -->\n")
 }
 
+/// The block `eavesy.com/connect.sh` adds to the same file (BEGIN and END there).
+/// It says the same as `RULES`, so the app's copy takes its place.
+const SCRIPT_BEGIN: &str = "<!-- Eavesy connect: added by eavesy.com/connect.sh -->\n";
+const SCRIPT_END: &str = "<!-- End Eavesy connect -->\n";
+fn without_script_block(guide: &str) -> String {
+    let Some((before, rest)) = guide.split_once(SCRIPT_BEGIN) else { return guide.to_owned() };
+    let Some((_, after)) = rest.split_once(SCRIPT_END) else { return guide.to_owned() };
+    let before = before.strip_suffix("\n\n").map_or(before.to_owned(), |text| format!("{text}\n"));
+    before + after
+}
+
+/// When the app's copy goes but the script's own connection stays, the agent still
+/// needs to know when to use it. `connect.sh --remove` takes this out again.
+fn with_script_block(client: &Client, servers: &serde_json::Map<String, Value>, guide: String) -> String {
+    let connected = servers.get("eavesy").is_some_and(|entry| {
+        let entry = entry.to_string();
+        entry.contains(URL) && entry.contains("Bearer nt_")
+    });
+    if !connected || !matches!(client.id, "codex" | "claude" | "gemini") || guide.contains(SCRIPT_BEGIN) {
+        return guide;
+    }
+    format!("{guide}\n{SCRIPT_BEGIN}{RULES}{SCRIPT_END}")
+}
+
+/// Whether the guide holds today's instructions, whichever servers it says are Eavesy's own.
+/// `connect.sh` puts its own entry in place of the app's library entry, which needs no repair.
+fn has_current_rules(client: &Client, guide: &str) -> bool {
+    let skill = client.guide.ends_with("SKILL.md");
+    [false, true].into_iter().any(|local| [false, true].into_iter().any(|cloud| guide.contains(&marker(RULES, skill, local, cloud))))
+}
+
 fn entries(client: &Client, exe: &str) -> [Value; 2] {
     let local = json!({"command":exe,"args":["--workspace-mcp"]});
     let cloud = match client.id {
@@ -364,6 +395,7 @@ fn edit(
             }
         }
     }
+    let base = if enable { without_script_block(&base) } else { with_script_block(client, servers, base) };
     if changed && !toml {
         rendered = serde_json::to_string_pretty(&doc).map_err(|_| UNSUPPORTED)? + "\n";
     }
@@ -479,7 +511,7 @@ fn update(home: &Path, client: &Client, exe: &str, action: &str) -> Result<(bool
     let rules = read(&guide)?;
     let (next, text, configured) = edit(client, exe, &old, &rules, action != "remove")?;
     if action == "status" {
-        return Ok((configured, configured && next == old && text == rules));
+        return Ok((configured, configured && next == old && (text == rules || has_current_rules(client, &rules))));
     }
     replace(&config, &old, &next)?;
     if let Err(e) = replace(&guide, &rules, &text) {
@@ -617,6 +649,43 @@ mod tests {
         assert_eq!(update(&root, &CLAUDE_APP, "/B/eavesy", "status").unwrap(), (true, false));
         update(&root, &CLAUDE_APP, "/B/eavesy", "remove").unwrap();
         assert_eq!(update(&root, &CLAUDE_APP, "/B/eavesy", "status").unwrap(), (false, false));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_connect_script_and_the_app_share_a_file() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let c = &CLIENTS[1];
+        update(&root, c, "/A/eavesy", "enable").unwrap();
+        // connect.sh takes the library entry out and puts its own in.
+        let config = root.join(c.config);
+        let mut doc: Value = serde_json::from_str(&read(&config).unwrap()).unwrap();
+        let servers = doc["mcpServers"].as_object_mut().unwrap();
+        servers.remove(CLOUD).unwrap();
+        servers.insert("eavesy".into(), json!({"type":"http","url":URL,"headers":{"Authorization":"Bearer nt_x"}}));
+        fs::write(&config, doc.to_string()).unwrap();
+        assert_eq!(update(&root, c, "/A/eavesy", "status").unwrap(), (true, true));
+        update(&root, c, "/A/eavesy", "remove").unwrap();
+        let left = read(&config).unwrap();
+        assert!(left.contains("nt_x") && !left.contains(LOCAL));
+
+        // The script came first: its copy of the instructions makes way for the app's.
+        let guide = root.join(c.guide);
+        let script = "Mine\n\n<!-- Eavesy connect: added by eavesy.com/connect.sh -->\nUse Eavesy\n<!-- End Eavesy connect -->\n";
+        fs::write(&guide, script).unwrap();
+        update(&root, c, "/A/eavesy", "enable").unwrap();
+        let text = read(&guide).unwrap();
+        assert!(text.starts_with("Mine\n") && !text.contains("Eavesy connect") && text.contains("<!-- Eavesy defaults"));
+        assert!(!read(&config).unwrap().contains(CLOUD));
+        assert_eq!(update(&root, c, "/A/eavesy", "status").unwrap(), (true, true));
+        // Taking the app's out leaves the script's connection with its instructions, and once.
+        update(&root, c, "/A/eavesy", "remove").unwrap();
+        let text = read(&guide).unwrap();
+        assert!(text.starts_with("Mine\n") && !text.contains("<!-- Eavesy defaults"));
+        assert_eq!((text.matches(SCRIPT_BEGIN).count(), text.matches(SCRIPT_END).count()), (1, 1));
+        assert_eq!(without_script_block(&text).trim(), "Mine");
+        // One that was cut short is left alone.
+        assert_eq!(without_script_block("a\n<!-- Eavesy connect: added by eavesy.com/connect.sh -->\nb"), "a\n<!-- Eavesy connect: added by eavesy.com/connect.sh -->\nb");
         fs::remove_dir_all(root).unwrap();
     }
 

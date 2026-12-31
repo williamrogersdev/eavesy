@@ -519,6 +519,11 @@ export async function signInClaudeCode(): Promise<void> {
   await invoke('sign_in_claude_code');
 }
 
+/** Opens Terminal running eavesy.com/connect.sh, which connects every agent on this Mac after one Allow in the browser. */
+export async function connectThisComputer(): Promise<void> {
+  await invoke('connect_computer');
+}
+
 export async function getAssistantState(): Promise<AssistantState> {
   return invoke<AssistantState>('assistant_state');
 }
@@ -748,6 +753,13 @@ export interface AssistantThread {
   busy: boolean;
   /** Off the record: no notes are sent or kept until it's cleared. Missing from older builds. */
   off_record?: boolean;
+  /** The recording you're still talking in, once Eavesy has started on its words. */
+  hearing?: string | null;
+  /**
+   * Your apps Eavesy is working in right now. `asking`: a card asks for the app; `waiting`: a card asks about one step;
+   * `ready`: it's deciding what's next. Missing from older builds.
+   */
+  apps?: { name: string; state: 'asking' | 'opening' | 'working' | 'waiting' | 'ready'; doing: string }[];
   turns: {
     id: number;
     who: 'you' | 'eavesy';
@@ -758,7 +770,7 @@ export interface AssistantThread {
     text: string;
     /** Tools Eavesy used for this turn: `line` is the first line of the result, null while running. */
     /** `remembered`: the note a `remember` step kept, for Undo, and `book` the file it went to. */
-    steps: { tool: string; line: string | null; ok: boolean; cloudJob?: string; remembered?: string; book?: AssistantBook }[];
+    steps: { tool: string; line: string | null; ok: boolean; cloudJob?: string; /** The app of yours this step was in. */ app?: string; remembered?: string; book?: AssistantBook }[];
   }[];
 }
 
@@ -769,6 +781,11 @@ export async function getAssistantThread(): Promise<AssistantThread> {
 /** Resolves once Eavesy has answered; the thread updates as it goes through `onAssistantThread`. */
 export async function sendToAssistant(text: string, spoken = false): Promise<void> {
   await invoke('assistant_send', { text, spoken });
+}
+
+/** Ends the answer Eavesy is working on and gives your apps back. What it already did stays done. */
+export async function stopAssistant(): Promise<void> {
+  await invoke('assistant_stop');
 }
 
 /**

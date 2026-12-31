@@ -160,7 +160,7 @@ fn write_once(app: &AppHandle, snapshot: &Snapshot) -> Wrote {
     }
     // Refused when an exchange it read was marked "Don't remember this" meanwhile
     // (thread.rs), or when you forgot this conversation or took it off the record (saved.rs).
-    let stored = thread::store_brief(app, snapshot, |conn| saved::put_brief(conn, CONVERSATION, &snapshot.conversation, &brief, snapshot.covers, snapshot.updated_ms, super::now_ms()));
+    let stored = thread::store_brief(app, snapshot, |conn| saved::put_brief(conn, CONVERSATION, &snapshot.conversation, &brief, saved::UpTo { covers: snapshot.covers, updated_ms: snapshot.updated_ms, saw_app: snapshot.saw_app }, super::now_ms()));
     match stored {
         Ok(true) => {
             changed(app);

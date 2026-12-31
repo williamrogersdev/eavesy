@@ -6,8 +6,10 @@ import { meetingAttachments, meetings, teamMembers, users } from '../schema';
 /**
  * What a team's owners and admins may see of their teammates' work.
  *
- * Owners and admins can read every recording a teammate made while in the
- * team: from the moment they joined (`team_members.created_at`) on. Earlier
+ * Nothing, until the teammate lets them (`team_members.shares_recordings`).
+ *
+ * Then owners and admins can read every recording that teammate made while in
+ * the team: from the moment they joined (`team_members.created_at`) on. Earlier
  * recordings stay private, judged by when the device says recording began
  * (`recorded_at`), so one made offline before joining and uploaded after stays
  * private too. Imports are left out: an imported file can be of any age.
@@ -29,6 +31,7 @@ function teamReadable(viewerId: string) {
   return and(
     eq(viewer.userId, viewerId),
     inArray(viewer.role, ['owner', 'admin']),
+    eq(author.sharesRecordings, true),
     ne(meetings.userId, viewerId),
     isNull(meetings.deletedAt),
     ne(meetings.source, 'import'),
@@ -44,6 +47,7 @@ export function teamReadableExists(viewerId: string) {
     WHERE author.user_id = ${meetings.userId}
       AND viewer.user_id = ${viewerId}
       AND viewer.role IN ('owner', 'admin')
+      AND author.shares_recordings = 1
       AND ${meetings.userId} <> ${viewerId}
       AND ${meetings.deletedAt} IS NULL
       AND ${meetings.source} <> 'import'

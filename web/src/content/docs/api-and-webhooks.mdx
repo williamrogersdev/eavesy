@@ -44,7 +44,15 @@ All paths are under `https://mcp.eavesy.com/v1`.
 | `GET /items/{id}/file` | A capture's original file (image, video, audio or note). | read |
 | `PATCH /items/{id}` | Rename an item (`title`) or file it under a project (`project`, or `null` to take it out). If it fails partway, send it again. | write |
 | `POST /notes` | Save Markdown as a note (`text`, optional `title`, and `project` or `context`). | write |
-| `PATCH /notes/{id}` | Add `text` to the end of a note this key saved, or rewrite it with `mode: "replace"` and the `if_updated_at` you read. Notes you wrote, or another key saved, are refused. | write |
+| `POST /agents/check-in` | Say what an agent or script is doing, and get its messages and who else is at work (`agent`, optional `computer`, `doing`, `workspace`, `wait_sec`). | write |
+| `POST /agents/messages` | Message your agents (`agent`, `text`, optional `to`, `reply_to`). | write |
+| `PATCH /notes/{id}` | Add `text` to the end of a note one of your agents or keys saved, or rewrite it with `mode: "replace"` and the `if_updated_at` you read. The earlier text is kept. Notes you wrote are refused. | write |
+| `POST /notes/{id}/files?name=` | Keep a file with a note, sent as the body, up to 25 MB. | write |
+| `GET /files/{id}` | Download a note's file. | read |
+| `GET /vault` | Your vault, or one `project` (`General` for what has none): notes and the latest log. Search with `q`. | read |
+| `GET /vault/log` | What happened, by `project`, `note_id`, `agent`, `since` and `before`. | read |
+| `POST /vault/log` | Add what was done (`text`, optional `project`) to the log. | write |
+| `POST /projects` | Make a project (`name`, optional `about`). | write |
 | `GET /action-items` | Action items from your recordings (`status`: `open`, `completed` or `all`; `owner`, `project`, `meeting_id`, `since`, `limit`). | read |
 | `PATCH /meetings/{id}/action-items/{index}` | Mark one done or open (`completed`, and `text` to guard against a list that changed). | write |
 | `GET /projects` | Your projects. | read |

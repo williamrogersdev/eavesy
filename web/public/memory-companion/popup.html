@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>Eavesy Memory</title>
+  <style>
+    body {
+      width: 270px;
+      font: 14px/1.45 system-ui;
+      padding: 14px;
+      color: #203b36;
+    }
+    h1 {
+      font-size: 18px;
+    }
+    p {
+      margin: 8px 0;
+    }
+    button,
+    a {
+      color: #215856;
+    }
+    button {
+      margin-left: 20px;
+    }
+  </style>
+  <h1>Web chats · last 7 days</h1>
+  <div id="counts"></div>
+  <p>
+    Distinct chat addresses seen in this browser. Visits do not verify MCP calls. Counts stay on this device.
+  </p>
+  <p>Select a takeaway and right-click “Review selection in Eavesy”. Review it before saving.</p>
+  <a href="https://eavesy.com/app/memory" target="_blank">Open Memory</a
+  ><button id="clear">Clear visits</button>
+  <script src="popup.js"></script>
+</html>

@@ -1,5 +1,6 @@
+import { MemoryDashboard } from '@/components/memory-dashboard';
 import { createFileRoute } from '@tanstack/react-router';
-import { Loader2, Sparkles } from 'lucide-react';
+import { ArrowLeft, Loader2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPage, AppPageHeader, AppSection, appButton } from '@/components/ui/app-page';
@@ -95,8 +96,11 @@ function Memory() {
 
   return (
     <AppPage width="reading">
+      <Link href="/app/projects" className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"><ArrowLeft className="h-3.5 w-3.5" /> Projects</Link>
       <AppPageHeader
-        title="Ask your library"
+        title="Memory" description="Review what your assistants know and carry work between conversations." />
+      <MemoryDashboard />
+      <AppPageHeader title="Ask your library"
         description="Find decisions, commitments and open questions across completed recordings. Answers quote their sources and link to the recording."
       />
 
