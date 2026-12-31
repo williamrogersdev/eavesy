@@ -8,7 +8,7 @@ import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import { drizzle } from 'drizzle-orm/d1';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
-import { aboutTopic } from '../../../workers/mcp/src/shared-tasks';
+import { withoutRecordings } from '../../../workers/mcp/src/shared-tasks';
 import * as schema from '../../src/db/schema';
 import * as mcpRepo from '../../src/db/repo/mcp';
 import { claimTask, ENTRIES_HARD_MAX, ENTRIES_MAX, LEASE_MS, OPEN_TASKS_MAX, updateTask, waitForTask } from '../../src/server/agent-tasks';
@@ -627,32 +627,16 @@ describe('an agent whose context was reset', () => {
     expect(none.match).toBe('none');
     expect(none.task).toBeUndefined();
     expect(JSON.stringify(none.background)).toContain('Payroll export');
+    expect(none.background).toMatchObject({ recordings: expect.stringContaining('search') });
     expect(await resume(reset(planner), { workspace: 'acme/website' })).toMatchObject({ match: 'none' });
     expect(await resume(await Client.connect('Cursor'))).toMatchObject({ match: 'none' });
   });
 
-  it('is not handed recordings that do not name the topic', () => {
-    const talk = (id: string, title: string, excerpt: string) => ({ id, kind: 'meeting', title, excerpt });
-    const found = {
-      items: [talk('a', 'Dinner with family', 'We talked about the weekend.'), talk('b', 'Planning', 'The Mac app needs a release.'), { id: 'c', kind: 'note', title: 'Shipping', excerpt: '' }],
-      actions: [{ meeting_id: 'a', text: 'Call home' }, { meeting_id: 'b', text: 'Ship it' }],
-      note: 'Kept.',
-    };
-    expect(aboutTopic('Mac app release', found)).toEqual({ items: found.items.slice(1), actions: [found.actions[1]], note: 'Kept.' });
-    expect(aboutTopic('payroll', found)).toMatchObject({ items: [{ id: 'c' }], actions: [] });
-    // Half of the words will do, one of four will not, and a dictation is held to the same.
-    const kept = (topic: string, excerpt: string, kind = 'meeting') => (aboutTopic(topic, { items: [{ ...talk('x', '', excerpt), kind }] }) as { items: unknown[] }).items.length === 1;
-    expect(kept('signing Mac app builds', 'The app is for Mac.')).toBe(true);
-    expect(kept('signing Mac app builds', 'He bought a Mac.')).toBe(false);
-    expect(kept('signing Mac app builds', 'He bought a Mac.', 'dictation')).toBe(false);
-    // A short topic, one in a script without spaces, and another form of the word.
-    expect(kept('AI', 'We compared AI models.')).toBe(true);
-    expect(kept('AI', 'They said we aim for the airport.')).toBe(false);
-    expect(kept('car', 'We take care.')).toBe(false);
-    // Of a shape it does not know, nothing goes through.
-    expect(aboutTopic('AI', { results: found.items })).toEqual({});
-    expect(kept('発売', '来週に発売します')).toBe(true);
-    expect(kept('release', 'It was released on Friday.')).toBe(true);
+  it('is not handed recordings, only where to find them', () => {
+    const note = { id: 'c', kind: 'note', title: 'Shipping' };
+    const found = { memories: [{ id: 'm' }], items: [{ id: 'a', kind: 'meeting', title: 'Dinner' }, { id: 'b', kind: 'dictation', title: 'To mum' }, note], actions: [{ meeting_id: 'a', text: 'Call home' }], note: 'Kept.' };
+    expect(withoutRecordings(found)).toEqual({ memories: found.memories, items: [note], note: 'Kept.', recordings: expect.stringContaining('search') });
+    expect(withoutRecordings(undefined)).toMatchObject({ items: [] });
   });
 
   it('can see how stale things are: a log that moved past the plan, a note edited since', async () => {
