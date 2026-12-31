@@ -72,7 +72,7 @@ import { callMacApp, isMacAppTool, MAC_APP_TOOLS } from './mac-apps';
 import { CONNECT_COMMAND } from '../../../web/src/lib/computers';
 import { listComputers } from '../../../web/src/server/computers';
 import { notice } from '../../../web/src/server/agent-room';
-import { callSharedTask, CHECK_IN_INSTRUCTIONS, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS } from './shared-tasks';
+import { callSharedTask, CHECK_IN_INSTRUCTIONS, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS, withoutRecordings } from './shared-tasks';
 import { agentArg, authorOf, callVault, getFile, isGeneral, isVaultTool, serveFile, VAULT_INSTRUCTIONS, VAULT_TOOLS, vaultWriteInstructions } from './vault';
 import { filesOf, GENERAL, linksOf, mayChange, noteEntry, noteFiled, readersOf } from '../../../web/src/server/vault';
 import { circle, projectAccess, readableCaptures, teammateNames, VIEW_ONLY } from '../../../web/src/server/project-sharing';
@@ -1861,7 +1861,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       connection: token,
       folderId: async () => (await projectArg(db, userId, args.project)).project?.id,
       placeFolderId,
-      background: (topic) => callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token),
+      background: async (topic) => withoutRecordings(await callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token)),
     }, name, args);
   }
   if (isMacAppTool(name)) {
