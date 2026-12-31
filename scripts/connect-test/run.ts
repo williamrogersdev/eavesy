@@ -208,7 +208,7 @@ async function throughApp(path: string) {
   await Bun.sleep(8000);
   const pid = (await sh(`pgrep -f '${path}/Contents/MacOS/' | head -1`)).out.trim();
   check('the app opens', opened.code === 0 && pid !== '', opened.all);
-  for (const label of ['Settings…', 'Connections', 'Connect this Mac']) {
+  for (const label of ['Settings…', 'AI and agents', 'Connect this Mac']) {
     const pressed = await run([press, pid, label, '45'], { seconds: 90 });
     check(`"${label}" can be pressed`, pressed.code === 0, pressed.all);
   }
