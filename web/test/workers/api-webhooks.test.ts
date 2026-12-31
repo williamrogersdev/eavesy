@@ -13,6 +13,7 @@ import { verifySvixWebhook } from '../../src/server/svix';
 import {
   type WebhookDelivery,
   WEBHOOK_DISABLE_AFTER,
+  WEBHOOK_EVENTS,
   WEBHOOK_RETRY_DELAYS_SEC,
   deliverWebhook,
   emitWebhookEvent,
@@ -258,7 +259,7 @@ describe('Webhooks', () => {
       body: expect.objectContaining({
         id: expect.stringMatching(/^whk_/),
         url: 'https://hooks.example.com/a',
-        events: ['recording.completed', 'dictation.created', 'capture.created'],
+        events: [...WEBHOOK_EVENTS],
         enabled: true,
         secret: expect.stringMatching(/^whsec_/),
       }),

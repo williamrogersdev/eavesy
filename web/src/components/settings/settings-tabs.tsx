@@ -7,7 +7,6 @@ const TABS = [
   { to: '/app/settings', hash: 'notes', label: 'Notes and email' },
   { to: '/app/integrations', label: 'Integrations' },
   { to: '/app/notetaker', label: 'Notetaker' },
-  { to: '/app/team', label: 'Team' },
   { to: '/app/settings', hash: 'data', label: 'Your data' },
 ] as const;
 

@@ -4,16 +4,16 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: 'eavesy_local_test', value: '1', url: baseURL! }]);
 });
 
-test('the sidebar has four places, and Settings leads to everything it took in', async ({ page }) => {
+test('the sidebar has five places, and Settings leads to everything it took in', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/app', { waitUntil: 'networkidle' });
   const workspace = page.getByRole('navigation', { name: 'Workspace' });
-  await expect(workspace.getByRole('link')).toHaveText(['Projects', 'Library', 'Agents', 'Settings']);
+  await expect(workspace.getByRole('link')).toHaveText(['Projects', 'Library', 'Agents', 'Team', 'Settings']);
 
   await workspace.getByRole('link', { name: 'Settings' }).click();
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.locator('[aria-current]')).toHaveText('General');
-  for (const name of ['Integrations', 'Notetaker', 'Team']) {
+  for (const name of ['Integrations', 'Notetaker']) {
     await tabs.getByRole('link', { name }).click();
     await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(tabs.locator('[aria-current]')).toHaveText(name);
@@ -32,7 +32,12 @@ test('the sidebar has four places, and Settings leads to everything it took in',
   await page.goto('/app/settings#email', { waitUntil: 'networkidle' });
   await expect(tabs.locator('[aria-current]')).toHaveText('Notes and email');
 
+  await workspace.getByRole('link', { name: 'Team' }).click();
+  await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
+  await expect(workspace.locator('[aria-current]')).toHaveText('Team');
+
+  // On a phone the row of tabs scrolls to the open one.
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto('/app/team', { waitUntil: 'networkidle' });
-  await expect(tabs.getByRole('link', { name: 'Team' })).toBeInViewport({ ratio: 0.9 });
+  await page.goto('/app/notetaker', { waitUntil: 'networkidle' });
+  await expect(tabs.getByRole('link', { name: 'Notetaker' })).toBeInViewport({ ratio: 0.9 });
 });

@@ -1401,8 +1401,14 @@ export const agentTasks = sqliteTable(
     lastEntryId: text('last_entry_id').notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    /** The same ticket in another system: which one, its key there and its address. One task for each key. */
+    linkSystem: text('link_system'),
+    linkKey: text('link_key'),
+    linkUrl: text('link_url'),
+    /** The connection that linked it. That system runs the ticket, so it may finish or cancel it whoever holds it. */
+    linkConnectionId: text('link_connection_id'),
   },
-  (t) => [index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
+  (t) => [uniqueIndex('agent_tasks_link_uq').on(t.userId, t.linkSystem, t.linkKey), index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
 );
 
 /** A shared task's log, oldest first by `seq`. Entries are never edited. */

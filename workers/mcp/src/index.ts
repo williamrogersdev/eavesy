@@ -1863,6 +1863,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       connection: token,
       folderId: async () => (await projectArg(db, userId, args.project)).project?.id,
       placeFolderId,
+      notify: (event) => flushOutboxEvent(env, event),
       background: async (topic) => withoutRecordings(await callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token)),
     }, name, args);
   }
