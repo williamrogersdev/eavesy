@@ -390,13 +390,18 @@ impl Action for Workspace {
                 tauri::async_runtime::block_on(cloud::request(&self.app, self.name, &self.input)),
             );
         }
-        match tauri::async_runtime::block_on(crate::assistant::desktop_control::conversation(
+        match tauri::async_runtime::block_on(crate::assistant::desktop_control::conversation_or_refusal(
             &self.app,
             self.name,
             &self.input,
         )) {
-            Ok(reply) => report(reply),
-            Err(error) => Ran {
+            Ok(Ok(reply)) => report(reply),
+            // Do said that it didn't queue this one, or it never got there.
+            Ok(Err(refusal)) if self.name.ends_with("_propose") => Ran {
+                summary: "Nothing was started. Correct the request, then try again.".into(),
+                detail: json!({"error":refusal}),
+            },
+            Ok(Err(error)) | Err(error) => Ran {
                 summary: "Workspace request unconfirmed. Check Do before retrying.".into(),
                 detail: json!({"error":error}),
             },

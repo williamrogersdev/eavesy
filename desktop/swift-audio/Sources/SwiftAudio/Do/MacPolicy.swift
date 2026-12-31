@@ -20,6 +20,10 @@ struct MacControl: Equatable {
     var place = ""
     /// The menu it's in, for one from the menu bar.
     var menu = ""
+    /// A field that holds exactly what this agent typed in it, so nothing of yours is there to lose.
+    var ownText = false
+    /// It's in the Mac's Calculator, where a button only works out a sum.
+    var calculates = false
 
     var name: String { menu.isEmpty ? label : menu + " → " + label }
 }
@@ -72,15 +76,39 @@ enum MacPolicy {
         if matches(control.label, paying) || matches(control.label, payingElsewhere) { return .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
-            return control.value.isEmpty || control.subrole == "AXSearchField" ? .run : .ask
+            return control.value.isEmpty || control.ownText || control.subrole == "AXSearchField" ? .run : .ask
         }
         if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
+        if control.calculates, control.role == "AXButton" { return .run }
         switch (control.role, control.subrole) {
         case ("AXLink", _) where acts(control.address): return .ask
         case ("AXLink", _): return hasPage(control.address) || navigating.contains(control.label.lowercased()) ? .run : .ask
         case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
-        default: return navigating.contains(control.label.lowercased()) ? .run : .ask
+        default: return navigating.contains(control.label.lowercased()) || starting.contains(control.label.lowercased()) ? .run : .ask
         }
+    }
+
+    static let calculator = "com.apple.calculator"
+
+    /// Whether Return in this field only looks something up. What a field is called doesn't say so.
+    static func searches(_ field: MacControl) -> Bool {
+        field.kind == .fill && field.subrole == "AXSearchField"
+    }
+
+    /// Whether what's in a browser's address bar can be opened without asking: words to
+    /// search for, or a page to look things up on. Any other address could carry
+    /// something the agent read out to whoever is there, unless it's the front page of a site you named yourself.
+    static func looksUp(address text: String, named: [String] = []) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !text.isEmpty else { return false }
+        if !text.contains(where: { "./:\\@".contains($0) }) { return text != "localhost" }
+        guard !text.contains(where: \.isWhitespace), !text.contains("\\"),
+              let url = URL(string: text.contains("://") ? text : "https://" + text), url.scheme == "https",
+              url.user == nil, url.port == nil, let host = url.host, !acts(url) else { return false }
+        if host == "wikipedia.org" || host.hasSuffix(".wikipedia.org") { return ["", "/"].contains(url.path) || url.path.hasPrefix("/wiki/") }
+        let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if named.contains(where: { ($0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0) == site }) { return ["", "/"].contains(url.path) && url.query == nil && url.fragment == nil }
+        return ["google.com", "bing.com", "duckduckgo.com", "youtube.com"].contains(site) && ["", "/", "/search", "/results"].contains(url.path)
     }
 
     /// Fields and values an agent never sees.
@@ -135,6 +163,11 @@ enum MacPolicy {
         "expand", "collapse", "expand all", "collapse all", "search", "find", "filter", "sort", "zoom in", "zoom out", "details", "menu",
     ]
 
+    /// Starts something empty, or changes how text looks. Nothing leaves the app and nothing is lost.
+    private static let starting: Set<String> = [
+        "new note", "new tab", "new window", "checklist", "bulleted list", "dashed list", "numbered list", "bold", "italic", "underline", "heading", "subheading",
+    ]
+
     /// Whether a link has a page to open. One that doesn't runs whatever the
     /// page wired to it, like a button.
     static func hasPage(_ url: URL?) -> Bool {
@@ -163,6 +196,23 @@ enum MacPolicy {
             return hidden ? " " : Character(scalar)
         }
         return String(String(kept).split(separator: " ").joined(separator: " ").prefix(limit))
+    }
+}
+
+enum MacField {
+    /// Whether this text is what a field holds with more after it.
+    static func adds(_ value: String, to held: String) -> Bool {
+        // Unit by unit: Swift calls some texts equal that a field doesn't.
+        !held.isEmpty && value.utf16.count > held.utf16.count && value.utf16.starts(with: held.utf16)
+    }
+
+    /// Where this text is in a field, as accessibility counts. Nil when it's not there, or
+    /// more than once, since then it isn't clear which one was meant.
+    static func range(of text: String, in held: String) -> NSRange? {
+        let held = held as NSString
+        let first = held.range(of: text, options: .literal)
+        guard first.location != NSNotFound, held.range(of: text, options: [.literal, .backwards]) == first else { return nil }
+        return first
     }
 }
 
