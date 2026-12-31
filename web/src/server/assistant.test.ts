@@ -149,10 +149,17 @@ describe('runTurn', () => {
     expect(names(['computer', 'mac_apps', 'mac_point', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
     expect(names(['computer', 'mac_apps', 'saw_app'])).not.toContain('run_mac_command');
     // Everything a Mac can send at once (thread.rs FEATURES, and the two it adds).
-    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_point', 'saw_app', 'listening'];
+    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_point', 'mac_select', 'saw_app', 'listening'];
     expect(turnInput.safeParse({ features: all, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] }).success).toBe(true);
     // An older Mac app can't show a step or move a key.
     expect(names(['computer', 'mac_apps']).filter((name) => apps.includes(name))).toEqual(apps.filter((name) => !/^app_(point|secret_)/.test(name)));
+    // Nor select text: it would press the field.
+    const act = (features: string[]) => Object.keys(toolsFor(features).find((tool) => tool.name === 'app_act')?.input_schema.properties ?? {});
+    expect(act(['computer', 'mac_apps'])).not.toContain('select');
+    expect(act(['computer', 'mac_apps', 'mac_select'])).toContain('select');
+    // Without the user's own browser, a website goes to the private one.
+    expect(systemPrompt(undefined, undefined, ['workspaces'])).toContain('prefer browser_propose');
+    expect(systemPrompt(undefined, undefined, ['workspaces', 'mac_apps'])).not.toContain('prefer browser_propose');
     expect(systemPrompt(undefined, undefined, ['mac_apps', 'mac_point'])).toContain('app_point');
     expect(systemPrompt(undefined, undefined, ['mac_apps'])).not.toContain('app_point');
     const ready = systemPrompt(undefined, undefined, ['computer', 'mac_apps']);

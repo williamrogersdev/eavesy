@@ -43,6 +43,8 @@ struct BridgeRequest: Decodable {
     var revision: UUID?
     var index: Int?
     var value: String?
+    /// Text to select in a field, instead of filling it.
+    var select: String?
     var after: String?
     var app: String?
     var goal: String?

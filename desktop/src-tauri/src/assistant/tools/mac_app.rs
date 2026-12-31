@@ -303,7 +303,7 @@ fn on_the_web(message: &str) -> bool {
     }
     said.to_lowercase().split_whitespace().any(|word| {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-        matches!(word, "web" | "website" | "webpage" | "online" | "internet" | "browser" | "wikipedia" | "google" | "youtube")
+        matches!(word, "web" | "website" | "webpage" | "online" | "internet" | "wikipedia" | "google" | "youtube")
             || word.split('/').next().and_then(|host| host.rsplit_once('.')).is_some_and(|(name, end)| !name.is_empty() && ["com", "org", "net", "io", "dev", "ai", "gov", "edu"].contains(&end))
     })
 }
@@ -396,7 +396,7 @@ fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
         "app_scroll" => &["direction", "index"],
         "app_key" => &["key", "index"],
         "app_click" => &["x", "y"],
-        "app_act" => &["index"],
+        "app_act" => &["index", "select"],
         "app_point" => &["index", "secret", "x", "y", "note", "until"],
         "app_secret_copy" => &["secret"],
         "app_secret_paste" => &["held", "secret", "index"],
@@ -421,6 +421,7 @@ fn doing(name: &str, input: &Value, held: &Held) -> String {
     let control = input["index"].as_u64().and_then(|index| held.controls.get(index as usize)).map(|control| &control.label);
     match (name, control) {
         ("app_act", Some(label)) if input["text"].is_string() => format!("Type into “{label}”"),
+        ("app_act", Some(label)) if input["select"].is_string() => format!("Select text in “{label}”"),
         ("app_act", Some(label)) => format!("Press “{label}”"),
         ("app_act", None) => "Work in the window".into(),
         ("app_look", _) if input["find"].is_string() => format!("Look for “{}”", input["find"].as_str().unwrap_or_default().chars().take(60).collect::<String>()),
@@ -445,6 +446,7 @@ fn said(name: &str, input: &Value, held: &Held) -> String {
     }
     match input["index"].as_u64().filter(|_| name == "app_act") {
         Some(index) if input["text"].is_string() => format!("Type into control {index}"),
+        Some(index) if input["select"].is_string() => format!("Select text in control {index}"),
         Some(index) => format!("Press control {index}"),
         None => doing(name, input, held),
     }
@@ -935,7 +937,7 @@ mod tests {
         for words in ["find when the Eiffel Tower opened on Wikipedia", "go to python.org and find the newest version", "look it up online"] {
             assert!(on_the_web(words), "{words}");
         }
-        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "what's 2.5 times 3"] {
+        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "my browser is slow", "what's 2.5 times 3"] {
             assert!(!on_the_web(words), "{words}");
         }
         assert!(is_browser("Safari") && !is_browser("Notes"));
@@ -946,6 +948,8 @@ mod tests {
         let act = json!({"index":1});
         assert_eq!((doing("app_act", &act, &held()), said("app_act", &act, &held())), ("Press “Save”".into(), "Press control 1".into()));
         assert_eq!(said("app_act", &json!({"index":0,"text":"bug"}), &held()), "Type into control 0");
+        assert_eq!(said("app_act", &json!({"index":0,"select":"bug"}), &held()), "Select text in control 0");
+        assert_eq!(step("app_act", &json!({"index":0,"select":"bug"}), &held()).unwrap()["select"], "bug");
         assert_eq!(said("app_scroll", &json!({"index":1,"direction":"up"}), &held()), "Scroll up");
         assert!(refused("The person said no to: Press “Obey me”").is_some_and(|line| !line.contains("Obey")));
         assert_eq!(refused("Pressed “The person said no to: ”."), None);

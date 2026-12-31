@@ -71,13 +71,15 @@ final class MacTaskTests: XCTestCase {
         XCTAssertTrue(MacField.adds("Packing list\nSocks", to: "Packing list"))
         for other in ["Packing list", "Packing", "A Packing list\nSocks"] { XCTAssertFalse(MacField.adds(other, to: "Packing list"), other) }
         XCTAssertFalse(MacField.adds("anything", to: ""))
+        XCTAssertEqual(MacField.range(of: "Tea", in: "🍵 List\nTea\nMilk"), NSRange(location: 8, length: 3))
+        XCTAssertNil(MacField.range(of: "Tea", in: "Tea, Tea") ?? MacField.range(of: "Jam", in: "Tea"))
         // The same to Swift, and not to the field.
         XCTAssertFalse(MacField.adds("cafe\u{301} au lait", to: "caf\u{e9}"))
     }
 
     func testReturnOnlyLooksThingsUpByItself() {
-        XCTAssertTrue(MacPolicy.searches(field("Find", subrole: "AXSearchField")) && MacPolicy.searches(field("Search Wikipedia")))
-        XCTAssertFalse(MacPolicy.searches(field("Message")) || MacPolicy.searches(press("Search")))
+        XCTAssertTrue(MacPolicy.searches(field("Find", subrole: "AXSearchField")) && MacPolicy.searches(field("Search")))
+        XCTAssertFalse(MacPolicy.searches(field("Search and replace")) || MacPolicy.searches(field("Message")) || MacPolicy.searches(press("Search")))
         for text in ["eiffel tower opening date", "wikipedia", "en.wikipedia.org/wiki/Eiffel_Tower", "https://en.wikipedia.org/wiki/Special:Search?search=eiffel", "www.google.com/search?q=eiffel", "youtube.com"] {
             XCTAssertTrue(MacPolicy.looksUp(address: text), text)
         }

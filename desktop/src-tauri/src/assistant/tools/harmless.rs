@@ -5,12 +5,11 @@
 /// Everything the shell would read as more than plain words is out, but for `|` between
 /// commands and `*` in a name. So are quotes that hold anything else.
 fn stages(command: &str) -> Option<Vec<Vec<String>>> {
-    // Leaves out complaints about folders it can't open.
-    let command = command.split(' ').filter(|word| *word != "2>/dev/null").collect::<Vec<_>>().join(" ");
     let plain = |c: char| c.is_alphanumeric() || "_./~:,+@%-".contains(c);
     let mut stages = vec![Vec::new()];
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
+    const HUSH: &str = ">/dev/null";
     let mut rest = command.chars().peekable();
     while let Some(c) = rest.next() {
         match (quote, c) {
@@ -21,6 +20,10 @@ fn stages(command: &str) -> Option<Vec<Vec<String>>> {
                 word.get_or_insert_default();
             }
             (None, ' ') => stages.last_mut()?.extend(word.take()),
+            // Leaves out complaints about folders it can't open.
+            (None, '2') if word.is_none() && rest.clone().take(HUSH.len()).eq(HUSH.chars()) && rest.clone().nth(HUSH.len()).is_none_or(|next| matches!(next, ' ' | '|')) => {
+                rest.nth(HUSH.len() - 1);
+            }
             // Where `find -exec` puts a name, and what ends it.
             (None, '{') if word.is_none() && rest.next_if_eq(&'}').is_some() => word = Some("{}".into()),
             (None, '\\') if word.is_none() && rest.next_if_eq(&';').is_some() => word = Some(";".into()),
@@ -67,10 +70,9 @@ fn lists(program: &str, args: &[String]) -> bool {
                     "-print" | "-print0" | "-ls" | "-empty" | "-not" | "-o" | "-prune" => {}
                     // Sizes and dates of what it found.
                     "-exec" => {
-                        let run = args.by_ref().take_while(|arg| !matches!(arg.as_str(), ";" | "+")).cloned().collect::<Vec<_>>();
-                        match run.split_last() {
-                            Some((name, run)) if name == "{}" && sizes(run) => {}
-                            _ => return false,
+                        let run = args.by_ref().take_while(|arg| *arg != "{}").cloned().collect::<Vec<_>>();
+                        if !sizes(&run) || !args.next().is_some_and(|end| matches!(end.as_str(), ";" | "+")) {
+                            return false;
                         }
                     }
                     path if path.starts_with('-') => return false,
@@ -82,7 +84,22 @@ fn lists(program: &str, args: &[String]) -> bool {
         // Ports only: `-i`, with what to look for right after it or as the next word.
         "lsof" => {
             let port = |arg: &str| arg.starts_with(':') || arg.to_ascii_lowercase().starts_with("tcp") || arg.to_ascii_lowercase().starts_with("udp");
-            args.iter().any(|arg| arg.starts_with("-i"))
+            // Or the files one process has open, by its number.
+            let mut one = args.iter();
+            let mut process = false;
+            while let Some(arg) = one.next() {
+                match arg.as_str() {
+                    "-p" => process = one.next().is_some_and(|id| number(id)),
+                    "-d" if one.next().is_some_and(|which| which.chars().all(|c| c.is_ascii_alphanumeric() || c == ',')) => {}
+                    "-Fn" => {}
+                    arg if letters(arg, "anPt") => {}
+                    _ => {
+                        process = false;
+                        break;
+                    }
+                }
+            }
+            process || args.iter().any(|arg| arg.starts_with("-i"))
                 && args.iter().enumerate().all(|(at, arg)| arg.starts_with("-i") || arg.starts_with("-sTCP:") || letters(arg, "nPt") || (at > 0 && args[at - 1] == "-i" && port(arg)))
         }
         "date" => args.iter().all(|arg| arg.starts_with('+')),
@@ -148,6 +165,8 @@ mod tests {
             "find ~/Downloads -type f -print0 | xargs -0 du -h 2>/dev/null | sort -rh | head -5",
             "lsof -nP -iTCP:3000 -sTCP:LISTEN",
             "lsof -i :3000 -n | grep LISTEN",
+            "lsof -a -p 4312 -d cwd",
+            "lsof -a -p 4312 -d cwd -Fn | tail -1",
             "date +%Y-%m-%d",
             "df -h",
             "sw_vers",
@@ -203,7 +222,11 @@ mod tests {
             "ls | xargs -0 rm",
             "ls | xargs",
             "ls | xargs -I x du",
+            "find . -exec du {}",
             "ls 2>x",
+            "ls 2>/dev/null/x",
+            "ls 'a 2>/dev/null b'",
+            "ls 2>/dev/null; rm x",
             "ls {}",
             "ls>/dev/null",
             "find . -name",
@@ -213,6 +236,9 @@ mod tests {
             "lsof",
             "lsof -nP",
             "lsof -i /tmp/x",
+            "lsof -p 4312 /tmp/x",
+            "lsof -p x",
+            "lsof -d cwd",
             "git status",
             "ps aux",
             "osascript -e beep",

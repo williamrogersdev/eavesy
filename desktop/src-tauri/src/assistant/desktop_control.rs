@@ -120,6 +120,12 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if args.get("value").is_some() {
                     message["value"] = json!(args["value"].as_str().filter(|s| !s.is_empty() && s.chars().count() <= 2000).ok_or("Invalid text.")?);
                 }
+                if let Some(select) = args.get("select") {
+                    if message.get("value").is_some() {
+                        return Err("Fill the field or select in it, not both at once.".into());
+                    }
+                    message["select"] = json!(select.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 500).ok_or("Say which text to select, in up to 500 characters.")?);
+                }
             }
             if name == "mac_point" || moves_secrets(name) {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
@@ -205,6 +211,18 @@ pub(super) async fn conversation(app: &AppHandle, name: &str, args: &Value) -> R
     dispatch(app, name, args, Uuid::new_v4(), true, None).await
 }
 
+/// The same, telling a request Do turned down, of which nothing has run, from one that
+/// may have reached it.
+pub(super) async fn conversation_or_refusal(app: &AppHandle, name: &str, args: &Value) -> Result<Result<Value, String>, String> {
+    let id = Uuid::new_v4();
+    let line = match request(name, args, id, true, None) {
+        Ok(line) => line,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let reply = answer(app, name, id, line).await?;
+    Ok(result(reply))
+}
+
 /// Asks for one of your apps for Eavesy itself.
 pub(super) async fn propose_own(app: &AppHandle, wanted: &str, goal: &str, grant: Option<&str>) -> Result<Value, String> {
     let id = Uuid::new_v4();
@@ -221,6 +239,18 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant
 }
 
 async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
+    result(answer(app, name, id, line).await?)
+}
+
+fn result(reply: Value) -> Result<Value, String> {
+    match reply["error"].as_str() {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(reply["result"].clone()),
+    }
+}
+
+/// What Do said, or that nobody knows.
+async fn answer(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
     let app = app.clone();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async move {
@@ -238,7 +268,7 @@ async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Val
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
-    let reply = result.map_err(|_| {
+    result.map_err(|_| {
         let status = if name.starts_with("virtual_mac_") {
             "virtual_mac_status"
         } else if name.starts_with("mac_") {
@@ -253,11 +283,7 @@ async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Val
         } else {
             format!("Do timed out. Check {status} before retrying.")
         }
-    })??;
-    if let Some(error) = reply["error"].as_str() {
-        return Err(error.to_owned());
-    }
-    Ok(reply["result"].clone())
+    })?
 }
 
 use tauri::AppHandle;

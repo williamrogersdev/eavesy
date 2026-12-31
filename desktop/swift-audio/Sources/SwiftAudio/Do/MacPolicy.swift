@@ -92,8 +92,7 @@ enum MacPolicy {
 
     /// Whether Return in this field only looks something up, as pressing "Search" next to it would.
     static func searches(_ field: MacControl) -> Bool {
-        let label = field.label.lowercased()
-        return field.kind == .fill && (field.subrole == "AXSearchField" || label == "search" || label.hasPrefix("search "))
+        field.kind == .fill && (field.subrole == "AXSearchField" || field.label.lowercased() == "search")
     }
 
     /// Whether what's in a browser's address bar can be opened without asking: words to
@@ -106,7 +105,7 @@ enum MacPolicy {
         guard !text.contains(where: \.isWhitespace), !text.contains("\\"),
               let url = URL(string: text.contains("://") ? text : "https://" + text), url.scheme == "https",
               url.user == nil, url.port == nil, let host = url.host, !acts(url) else { return false }
-        if host == "wikipedia.org" || host.hasSuffix(".wikipedia.org") { return true }
+        if host == "wikipedia.org" || host.hasSuffix(".wikipedia.org") { return ["", "/"].contains(url.path) || url.path.hasPrefix("/wiki/") }
         let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         return ["google.com", "bing.com", "duckduckgo.com", "youtube.com"].contains(site) && ["", "/", "/search", "/results"].contains(url.path)
     }
@@ -204,6 +203,15 @@ enum MacField {
     static func adds(_ value: String, to held: String) -> Bool {
         // Unit by unit: Swift calls some texts equal that a field doesn't.
         !held.isEmpty && value.utf16.count > held.utf16.count && value.utf16.starts(with: held.utf16)
+    }
+
+    /// Where this text is in a field, as accessibility counts. Nil when it's not there, or
+    /// more than once, since then it isn't clear which one was meant.
+    static func range(of text: String, in held: String) -> NSRange? {
+        let held = held as NSString
+        let first = held.range(of: text, options: .literal)
+        guard first.location != NSNotFound, held.range(of: text, options: [.literal, .backwards]) == first else { return nil }
+        return first
     }
 }
 

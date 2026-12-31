@@ -352,6 +352,18 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard state == .ready, let window else { throw DoError("Wait for the task to be ready. Use mac_wait.") }
         guard access == .use else { throw DoError("The person only let you look at this app. Show them what to do with mac_point instead.") }
         guard steps < Self.maxSteps else { throw DoError("This task has used its \(Self.maxSteps) steps. Stop it and ask again if you need more.") }
+        if let text = request.select {
+            guard request.value == nil else { throw DoError("Fill the field or select in it, not both at once.") }
+            guard request.revision == window.revision, let index = request.index, window.controls.indices.contains(index) else {
+                throw DoError("That view is out of date. Read mac_status again.")
+            }
+            let field = window.controls[index]
+            let node = nodes[index]
+            guard field.kind == .fill, !text.isEmpty else { throw DoError("Text can only be selected in a field.") }
+            steps += 1
+            self.window = nil
+            return run { task in try await task.select(text, in: field, node) }
+        }
         let control = try window.control(revision: request.revision, index: request.index, value: request.value)
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         let node = nodes[request.index ?? 0]
@@ -716,6 +728,25 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private static let pressable: Set<String> = [
         "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab", "AXDisclosureTriangle", "AXCell",
     ]
+
+    /// Selects text in a field, so that a press after it, such as Bold, is for that text alone.
+    private func select(_ text: String, in field: MacControl, _ node: AXUIElement) async throws {
+        try await waitWhileYouWork()
+        guard let source, CFEqual(try currentWindow(), source), Self.site(of: node) == field.place else {
+            throw DoError("The window changed, so nothing was done. Look at the new view.")
+        }
+        guard !Self.isSecretField(node) else { throw Self.inSecret }
+        guard let range = MacField.range(of: text, in: Self.text(node)) else {
+            throw DoError("“\(field.name)” doesn't have that text exactly once, so nothing was selected.")
+        }
+        var wanted = CFRange(location: range.location, length: range.length)
+        guard let place = AXValueCreate(.cfRange, &wanted), AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, place) == .success else {
+            throw DoError("\(name) didn't let Eavesy select text there.")
+        }
+        wentWell = try await settles { string(node, "AXSelectedText") == text }
+        note = wentWell ? "Selected that text in “\(field.name)”. The next press is for it." : "Selected something in “\(field.name)”, but \(name) doesn't confirm it. Check it."
+        try await look(self.range)
+    }
 
     /// Adds what only this task can tell about a control.
     private func mark(_ control: inout MacControl, _ node: AXUIElement) {
