@@ -128,7 +128,7 @@ async function noteRows(db: Db, where: SQL | undefined, limit: number, excerpt: 
       updatedAt: c.updatedAt,
       savedBy: sql<string | null>`CASE WHEN ${c.source} = 'web' THEN ${c.appName} END`,
       excerpt: sql<string | null>`substr(${c.transcript}, 1, ${sql.raw(String(excerpt))})`,
-      latest: sql<string | null>`CASE WHEN length(${c.transcript}) > ${sql.raw(String(excerpt))} THEN substr(${c.transcript}, -${sql.raw(String(EXCERPT))}) END`,
+      latest: sql<string | null>`CASE WHEN length(${c.transcript}) > ${sql.raw(String(EXCERPT))} THEN substr(${c.transcript}, -${sql.raw(String(EXCERPT))}) END`,
       files: sql<number>`(SELECT count(*) FROM note_files nf WHERE nf.capture_id = "captures"."id" AND nf.uploaded_at IS NOT NULL)`,
     })
     .from(c)
@@ -180,8 +180,8 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
       title: row.title,
       project: names.get(row.folderId ?? '') ?? GENERAL,
       excerpt: short(row.excerpt),
-      // Agents add at the end, so that is where a long note's current state is. Cut at a word.
-      ...(row.latest ? { latest: `…${row.latest.slice(row.latest.search(/\s/) + 1).replace(/\s+/g, ' ').trim()}` } : {}),
+      // Agents add at the end, so that is where a long note's current state is. Starts at a whole word.
+      ...(row.latest ? { latest: `…${row.latest.replace(/\s+/g, ' ').trim().replace(/^\S* /, '')}` } : {}),
       updated_at: iso(row.updatedAt),
       saved_by: row.savedBy ?? mates.get(row.userId) ?? 'the user',
       ...(mates.has(row.userId) ? { teammate: mates.get(row.userId) } : {}),
