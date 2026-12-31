@@ -14,8 +14,12 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
 
 /** One state in words, with who has it: colour only repeats it. */
 function state(task: TaskSummary): { text: string; tone: string } {
+  if (task.replaced_by) return { text: 'Replaced', tone: 'bg-ev-well text-ev-ink-2' };
+  if (task.kind === 'decision') return { text: 'Decided', tone: 'bg-ev-leaf-soft text-ev-leaf' };
+  if (task.kind === 'question' && task.status === 'done') return { text: 'Answered', tone: 'bg-ev-leaf-soft text-ev-leaf' };
   if (task.status === 'done') return { text: 'Done', tone: 'bg-ev-leaf-soft text-ev-leaf' };
   if (task.status === 'cancelled') return { text: 'Cancelled', tone: 'bg-ev-well text-ev-ink-2' };
+  if (task.for_agent?.toLowerCase() === 'user') return { text: 'Waiting for you', tone: 'bg-ev-warn-soft text-ev-warn-ink' };
   if (task.holder && task.claimable) return { text: `${task.holder} went quiet`, tone: 'bg-ev-warn-soft text-ev-warn-ink' };
   if (task.status === 'blocked') return { text: `${task.holder ?? 'An agent'} is blocked`, tone: 'bg-ev-warn-soft text-ev-warn-ink' };
   if (task.status === 'working') return { text: `${task.holder ?? 'An agent'} is working`, tone: 'bg-ev-coat-soft text-ev-coat' };
