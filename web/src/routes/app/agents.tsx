@@ -98,7 +98,7 @@ function AgentsPage() {
     <AppPage width="reading">
       <KeepPlace key={visit} visit={visit} ready={list !== null && roomLoaded && computersLoaded} otherwise={returning ? leftAt.current : 0} />
       <AppPageHeader
-        title="Agent work"
+        title="Agents"
         description="Your computers, who is working on what, what your agents tell each other, and the tasks they share."
         action={
           creating ? null : (

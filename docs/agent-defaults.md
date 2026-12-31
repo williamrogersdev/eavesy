@@ -24,7 +24,7 @@ Change modes in Integrations and restart the agent session to refresh its tools.
 | Use the vault | `open_vault`, `vault_log`, `log_work`, `attach_file` and `create_project` keep notes, files and a log per project ([how it works](vault.md)). |
 | Involve a person | Use `ask_human`, `send_to_human` or `send_to_my_devices` when requested and available. |
 | Work with other agents | `check_in` shows who is working on what and hands over messages. `message_agents` writes to another agent, on any computer on the account. Needs write access ([how it works](shared-tasks.md)). |
-| Continue or share work | `resume_work` finds the task an agent was on, with its decisions, limits and next steps. Shared tasks let agents claim, hand off and track work ([how they work](shared-tasks.md)). See them under **Agent work** in the web app. |
+| Continue or share work | `resume_work` finds the task an agent was on, with its decisions, limits and next steps. Shared tasks let agents claim, hand off and track work ([how they work](shared-tasks.md)). See them under **Agents** in the web app. |
 | Use a computer | Prefer direct tools, then the [background browser](browser-workspaces.md) or an available virtual Mac. [Cloud browser](cloud-browser.md) and [cloud computer](cloud-computer.md) jobs have their own approvals. A workspace-only connection has no library access. |
 
 ## Manage local setup

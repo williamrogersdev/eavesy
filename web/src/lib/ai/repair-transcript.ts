@@ -1,5 +1,5 @@
 /** Contextual ASR repair. Keep raw speech separately; never learn from model guesses. */
-import { aiRunner, REPAIR_MODEL, type WorkersAiEnv } from './workers-ai';
+import { aiRunner, NO_THINKING, REPAIR_MODEL, replyContent, replyCutShort, type WorkersAiEnv } from './workers-ai';
 import type { LearnedCorrection } from '@/lib/dictionary/learning';
 import type { WorkersAiRunner } from './embed';
 import { BUILT_IN_CONTEXT } from '@/lib/transcription/vocabulary';
@@ -90,14 +90,12 @@ async function complete(text: string, clean: boolean, dictionary: LearnedCorrect
   if (ai) {
     const result = await ai.run(REPAIR_MODEL, {
       messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify({ transcript: text }) }],
-      max_tokens: 4096, temperature: 0, response_format: { type: 'json_object' },
-    }) as { response?: unknown; choices?: { finish_reason?: string; message?: { content?: string } }[] };
-    const choice = result.choices?.[0];
-    if (choice?.finish_reason && choice.finish_reason !== 'stop') throw new RepairFailure('Incomplete repair response');
-    if (typeof result.response === 'string') return result.response;
-    if (result.response && typeof result.response === 'object') return JSON.stringify(result.response);
-    if (typeof choice?.message?.content === 'string') return choice.message.content;
-    throw new RepairFailure('Invalid repair response');
+      max_tokens: 4096, temperature: 0, response_format: { type: 'json_object' }, ...NO_THINKING,
+    });
+    if (replyCutShort(result)) throw new RepairFailure('Incomplete repair response');
+    const reply = replyContent(result);
+    if (reply === undefined) throw new RepairFailure('Invalid repair response');
+    return typeof reply === 'string' ? reply : JSON.stringify(reply);
   }
   const response = await anthropic().messages.create({
     model: MODELS.transcriptCleanup,
