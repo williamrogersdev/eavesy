@@ -50,6 +50,10 @@ export async function transcribeAudioFile(opts: {
   }
 
   const bytes = opts.audio instanceof Uint8Array ? opts.audio : new Uint8Array(opts.audio);
+  // The Mac sends a clip it heard no words in only when it had sound, so it is
+  // suspect, not measured quiet: stock phrases are judged on Whisper's score.
+  const suspect = opts.heardOnDevice === false;
+  const lenient = opts.voiceNote && !suspect;
   if (opts.primary) {
     const request = { audio: bytes, language: opts.language ?? undefined, vocabulary: opts.vocabulary };
     let heard = await tryTranscribe(opts.primary, request);
@@ -64,7 +68,9 @@ export async function transcribeAudioFile(opts: {
       const again = await tryTranscribe(opts.primary, { ...request, language: surer });
       if (again && again.segments.length > 0) heard = again;
     }
-    if (heard) return keepHeard({ ...heard, timestampSource: 'segments' }, { lenient: opts.voiceNote, glossary: opts.vocabulary });
+    const kept = heard && keepHeard({ ...heard, timestampSource: 'segments' }, { lenient, suspect, glossary: opts.vocabulary });
+    // Nothing heard gets Whisper's second opinion before the recording is called empty.
+    if (kept && kept.segments.length > 0) return kept;
   }
   let language = whisperLanguage(opts.language);
   const prompt = whisperPrompt({ contextBlurb: opts.contextBlurb, vocabulary: opts.vocabulary });
@@ -96,10 +102,6 @@ export async function transcribeAudioFile(opts: {
     if (again.segments.length > 0) first = again;
     else language = fixed;
   }
-  // The Mac sends a clip it heard no words in only when it had sound, so it is
-  // suspect, not measured quiet: stock phrases are judged on Whisper's score.
-  const suspect = opts.heardOnDevice === false;
-  const lenient = opts.voiceNote && !suspect;
   const heard = keepHeard(first, { lenient, suspect, glossary: opts.vocabulary });
   if (heard.segments.length > 0 || !opts.voiceNote) return heard;
   return keepHeard(await run(false), { lenient: false, suspect, glossary: opts.vocabulary });

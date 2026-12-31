@@ -105,7 +105,8 @@ The owner chose to try Scribe on 2026-12-31: compare both, and switch only if
 it is better. The code is in place and switched off:
 
 - `web/src/lib/transcription/provider/elevenlabs.ts` calls Scribe behind the
-  same interface as Whisper. When a call fails, Whisper transcribes that audio.
+  same interface as Whisper. When a call fails, Whisper transcribes that audio; a
+  one-file recording Scribe hears nothing in gets Whisper's opinion too.
 - `eavesy-processing` uses it for recordings only when `TRANSCRIPTION_ENGINE`
   is `elevenlabs` **and** `ELEVENLABS_API_KEY` is set. A key alone changes
   nothing. Dictations, translation and notes spoken over a screenshot stay on
@@ -114,14 +115,15 @@ it is better. The code is in place and switched off:
 
 What to know about the vendor (their pages, read 2026-12-31):
 
-- $0.20 per hour of audio, plus $0.05 when key terms are sent. Eavesy always
+- [$0.20 per hour of audio](https://elevenlabs.io/pricing/api), plus $0.05 when key terms are sent. Eavesy always
   sends them (names, the user's words), so count on $0.25.
 - The free plan includes 5 hours, enough for the comparison. Starter is $6 a
   month and includes 30 hours.
-- They may train on what is sent unless the account turns that off, under
+- They [may train on what is sent](https://help.elevenlabs.io/hc/en-us/articles/29952728805393-Is-my-data-used-to-improve-ElevenLabs-AI-models) unless the account turns that off, under
   Terms and privacy > Data use. It is not retroactive, so do it first.
 - They keep requests and transcripts by default. Zero retention
-  (`enable_logging=false`) is for enterprise customers only.
+  (`enable_logging=false`) is for
+  [enterprise customers only](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
 
 To switch it on, in this order:
 
