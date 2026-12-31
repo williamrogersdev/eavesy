@@ -107,12 +107,15 @@ fn added<'a>(before: &str, now: &'a str) -> Option<&'a str> {
 }
 
 /// What Eavesy, which has `before`, still has to hear of `now`: the rest of it, or all of
-/// it when a word it already has turned out to be another.
-fn news(before: &str, stopped: bool, now: &str) -> Option<String> {
+/// it when a word it already has turned out to be another. `cut` is what you'd said by the
+/// time you pressed Stop, which isn't repeated.
+fn news(before: &str, stopped: bool, cut: Option<&str>, now: &str) -> Option<String> {
+    let since = cut.filter(|_| stopped).and_then(|cut| added(cut, now));
     match added(before, now) {
         Some(more) => (!more.is_empty()).then(|| more.to_string()),
         // Only the settled part of the same words, while you talk on.
         None if added(now, before).is_some() => None,
+        None if since.is_some() => since.filter(|since| !since.is_empty()).map(|since| format!("To be exact, I said: {since}")),
         // The words you stopped, heard a little differently.
         None if stopped && now.split_whitespace().count() <= before.split_whitespace().count() => None,
         None if stopped => Some(format!("I pressed Stop partway through this. Do only what I ask for after that, if anything: {now}")),
@@ -138,16 +141,17 @@ pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
     if prompt_request(so_far) {
         return;
     }
+    let cut = super::listening::before_stop(session_id);
     let more = {
         let mut talk = talk();
         if let Some(talk) = talk.as_mut().filter(|talk| talk.session_id == session_id && talk.quiet_since) {
             // The recognizer may still be settling what you said before the stop.
-            if let Some(before) = super::listening::before_stop(session_id) {
-                talk.sent = before;
+            if let Some(before) = &cut {
+                talk.sent = before.clone();
             }
         }
         let (before, stopped) = talk.as_ref().filter(|talk| talk.session_id == session_id).map_or(("", false), |talk| (talk.sent.as_str(), talk.stopped));
-        let Some(more) = news(before, stopped, so_far) else { return };
+        let Some(more) = news(before, stopped, cut.as_deref(), so_far) else { return };
         *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, quiet_since: false, over: None });
         more
     };
@@ -277,7 +281,7 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
         None => text.to_string(),
         Some(_) if text.trim().is_empty() => String::new(),
         // The words settled differently from what it started on.
-        Some((sent, stopped)) => news(sent, *stopped, text).unwrap_or_default(),
+        Some((sent, stopped)) => news(sent, *stopped, super::listening::before_stop(session_id).as_deref(), text).unwrap_or_default(),
     };
     // Added before the talk is closed, so an answer being held for you doesn't go out without it.
     let sent = rest.is_empty() || super::thread::add(app, &rest);
@@ -534,20 +538,26 @@ mod tests {
     #[test]
     fn a_word_heard_wrong_is_put_right_once() {
         let right = "Ask Dina about the deck.";
-        assert_eq!(news("Ask Dana", false, right).as_deref(), Some("To be exact, I said: Ask Dina about the deck."));
+        assert_eq!(news("Ask Dana", false, None, right).as_deref(), Some("To be exact, I said: Ask Dina about the deck."));
         // That's what it has now, so it isn't told again.
-        assert_eq!(news(right, false, right), None);
-        assert_eq!(news(right, false, "Ask Dina about the deck. And Sam").as_deref(), Some("And Sam"));
+        assert_eq!(news(right, false, None, right), None);
+        assert_eq!(news(right, false, None, "Ask Dina about the deck. And Sam").as_deref(), Some("And Sam"));
         // You talk on, and only the first sentence is settled so far.
-        assert_eq!(news("Open Linear. File a bug", false, "Open Linear."), None);
+        assert_eq!(news("Open Linear. File a bug", false, None, "Open Linear."), None);
     }
 
     #[test]
     fn what_you_stopped_does_not_start_again() {
-        assert_eq!(news("open linear and file a bug", true, "Open Linear and file a bug."), None);
-        assert_eq!(news("open linear and vial a bug", true, "Open Linear and file a bug."), None);
-        assert_eq!(news("open linear", true, "Open Linear. No, open Notes.").as_deref(), Some("No, open Notes."));
-        assert!(news("open linnea", true, "Open Linear. No, open Notes.").unwrap().starts_with("I pressed Stop"));
+        assert_eq!(news("open linear and file a bug", true, None, "Open Linear and file a bug."), None);
+        assert_eq!(news("open linear and vial a bug", true, None, "Open Linear and file a bug."), None);
+        assert_eq!(news("open linear", true, None, "Open Linear. No, open Notes.").as_deref(), Some("No, open Notes."));
+        assert!(news("open linnea", true, None, "Open Linear. No, open Notes.").unwrap().starts_with("I pressed Stop"));
+        // Put right after the stop: only what came after it goes again, however short.
+        let cut = Some("Open Notes");
+        let first = "Open Notes The calculator, please";
+        assert_eq!(news(first, true, cut, "Open Notes Open the calculator, please").as_deref(), Some("To be exact, I said: Open the calculator, please"));
+        assert_eq!(news(first, true, cut, "Open Notes. Calculator").as_deref(), Some("To be exact, I said: Calculator"));
+        assert_eq!(news("Open Notes the", true, cut, "Open Notes."), None);
     }
 
     #[test]
