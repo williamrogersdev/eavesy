@@ -110,6 +110,12 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
             if name == "mac_key" {
                 message["revision"] = json!(id("revision").ok_or("Missing window revision.")?);
                 message["key"] = json!(args["key"].as_str().filter(|s| KEYS.contains(s)).ok_or("Unknown key.")?);
+                // Only Eavesy's own conversation knows which sites you named.
+                if assistant {
+                    if let Some(sites) = args.get("sites") {
+                        message["sites"] = sites.clone();
+                    }
+                }
                 if let Some(index) = args.get("index") {
                     message["index"] = json!(index.as_u64().filter(|n| *n < 120).ok_or("Invalid control index.")?);
                 }
@@ -525,6 +531,9 @@ mod tests {
             assert!(request("mac_click", &bad, id, false, None).is_err());
         }
         assert!(request("mac_key", &json!({"job":id,"revision":id,"key":"return","index":2}), id, false, None).is_ok());
+        let named = json!({"job":id,"revision":id,"key":"return","index":2,"sites":["example.com"]});
+        assert!(request("mac_key", &named, id, true, None).unwrap().contains("example.com"));
+        assert!(!request("mac_key", &named, id, false, None).unwrap().contains("example.com"));
         for key in ["cmd+q", "a", ""] {
             assert!(request("mac_key", &json!({"job":id,"revision":id,"key":key}), id, false, None).is_err());
         }

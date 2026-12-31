@@ -78,8 +78,8 @@ final class MacTaskTests: XCTestCase {
     }
 
     func testReturnOnlyLooksThingsUpByItself() {
-        XCTAssertTrue(MacPolicy.searches(field("Find", subrole: "AXSearchField")) && MacPolicy.searches(field("Search")))
-        XCTAssertFalse(MacPolicy.searches(field("Search and replace")) || MacPolicy.searches(field("Message")) || MacPolicy.searches(press("Search")))
+        XCTAssertTrue(MacPolicy.searches(field("Find", subrole: "AXSearchField")))
+        XCTAssertFalse(MacPolicy.searches(field("Search")) || MacPolicy.searches(field("Message")) || MacPolicy.searches(press("Search")))
         for text in ["eiffel tower opening date", "wikipedia", "en.wikipedia.org/wiki/Eiffel_Tower", "https://en.wikipedia.org/wiki/Special:Search?search=eiffel", "www.google.com/search?q=eiffel", "youtube.com"] {
             XCTAssertTrue(MacPolicy.looksUp(address: text), text)
         }
@@ -87,6 +87,9 @@ final class MacTaskTests: XCTestCase {
                      "google.com/url?q=https://example.com", "javascript:alert(1)", "file:///tmp/a", "en.wikipedia.org/w/index.php?action=delete"] {
             XCTAssertFalse(MacPolicy.looksUp(address: text), text)
         }
+        // A site you named yourself, but not with something added to its address.
+        for text in ["example.com", "https://www.example.com/forms/post"] { XCTAssertTrue(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
+        for text in ["example.com/?q=secret", "example.com/logout", "sub.example.com", "example.com.evil.com"] { XCTAssertFalse(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
         XCTAssertEqual(MacKey.allCases.filter(\.onlyMoves), [.tab, .pageUp, .pageDown])
     }
 

@@ -265,7 +265,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let key = request.key.flatMap(MacKey.init) else { throw DoError("Keys are " + MacKey.allCases.map(\.rawValue).joined(separator: ", ") + ".") }
         let field = request.index.map { (control: window.controls[$0], node: nodes[$0]) }
         guard field.map({ $0.control.kind == .fill }) ?? true else { throw DoError("Pass the index of a field, or none.") }
-        try step { task in try await task.press(key, in: field) }
+        try step { task in try await task.press(key, in: field, sites: request.sites ?? []) }
     }
 
     /// Shows you one thing to do yourself. It does nothing in the app, so it
@@ -1180,7 +1180,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     static let unnamed = "A local agent"
     static let unnamedCloud = "A cloud agent"
 
-    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?) async throws {
+    private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?, sites: [String]) async throws {
         let place = field.map { Self.site(of: $0.node) } ?? ""
         let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
         var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
@@ -1189,7 +1189,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         // Return with no field presses whatever button is ready, a different one each time.
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         // The address bar is the browser's own, whatever the page under it sells.
-        let opens = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && MacPolicy.looksUp(address: Self.text($0.node)) } ?? false)
+        let opens = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && MacPolicy.looksUp(address: Self.text($0.node), named: sites) } ?? false)
         let near = key == .enter && !opens ? try await nearPaying(in: front, "Return") : false
         let free = key.onlyMoves || opens || (key == .enter && !near && field.map { MacPolicy.searches($0.control) } ?? false)
         let standing = near || (key == .enter && field == nil) ? nil : MacStanding(control)
@@ -1205,7 +1205,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             guard Self.site(of: field.node) == place, var now = Self.control(field.node, role: string(field.node, "AXRole")) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
             now.place = field.control.place
             mark(&now, field.node)
-            guard !opens || MacPolicy.looksUp(address: Self.text(field.node)), now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
+            guard !opens || MacPolicy.looksUp(address: Self.text(field.node), named: sites), now == field.control else { throw DoError("The field changed, so nothing was done. Look at the new view.") }
         }
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }

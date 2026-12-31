@@ -157,6 +157,8 @@ describe('runTurn', () => {
     const act = (features: string[]) => Object.keys(toolsFor(features).find((tool) => tool.name === 'app_act')?.input_schema.properties ?? {});
     expect(act(['computer', 'mac_apps'])).not.toContain('select');
     expect(act(['computer', 'mac_apps', 'mac_select'])).toContain('select');
+    expect(systemPrompt(undefined, undefined, ['mac_apps', 'mac_select'])).toContain('select it with app_act');
+    expect(systemPrompt(undefined, undefined, ['mac_apps'])).not.toContain('select it with app_act');
     // Without the user's own browser, a website goes to the private one.
     expect(systemPrompt(undefined, undefined, ['workspaces'])).toContain('prefer browser_propose');
     expect(systemPrompt(undefined, undefined, ['workspaces', 'mac_apps'])).not.toContain('prefer browser_propose');

@@ -396,11 +396,12 @@ impl Action for Workspace {
             &self.input,
         )) {
             Ok(Ok(reply)) => report(reply),
-            Ok(Err(refusal)) => Ran {
+            // Do turns a proposal down before it queues it.
+            Ok(Err(refusal)) if self.name.ends_with("_propose") => Ran {
                 summary: "Nothing was started. Correct the request, then try again.".into(),
                 detail: json!({"error":refusal}),
             },
-            Err(error) => Ran {
+            Ok(Err(error)) | Err(error) => Ran {
                 summary: "Workspace request unconfirmed. Check Do before retrying.".into(),
                 detail: json!({"error":error}),
             },

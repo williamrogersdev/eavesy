@@ -294,17 +294,40 @@ fn is_browser(app: &str) -> bool {
     ["safari", "google chrome", "chrome", "firefox", "microsoft edge", "arc", "brave browser"].contains(&app.to_lowercase().as_str())
 }
 
-/// Whether you asked for something on the web, which a browser is for whether or not you
-/// name one. The check still has to agree.
+/// The host in a word that reads like an address, such as "python.org/downloads".
+fn site(word: &str) -> Option<&str> {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = word.strip_prefix("https://").unwrap_or(word);
+    let host = word.split(['/', '?', '#']).next()?;
+    let (name, end) = host.rsplit_once('.')?;
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    (name.split('.').all(plain) && ["com", "org", "net", "io", "dev", "ai", "gov", "edu"].contains(&end)).then_some(host)
+}
+
+/// Sites you named yourself, so opening one needn't ask you again.
+fn sites(message: &str) -> Vec<String> {
+    let said = super::typed(message).to_lowercase();
+    if said.chars().count() > ASKED_CHARS {
+        return Vec::new();
+    }
+    let mut sites: Vec<String> = said.split_whitespace().filter_map(site).map(str::to_string).collect();
+    sites.truncate(8);
+    sites
+}
+
+/// Whether you asked to find or open something on the web, which takes a browser whether
+/// or not you name one. The check still has to agree.
 fn on_the_web(message: &str) -> bool {
     let said = super::typed(message);
     if said.chars().count() > ASKED_CHARS {
         return false;
     }
-    said.to_lowercase().split_whitespace().any(|word| {
-        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-        matches!(word, "web" | "website" | "webpage" | "online" | "internet" | "wikipedia" | "google" | "youtube")
-            || word.split('/').next().and_then(|host| host.rsplit_once('.')).is_some_and(|(name, end)| !name.is_empty() && ["com", "org", "net", "io", "dev", "ai", "gov", "edu"].contains(&end))
+    let said = said.to_lowercase();
+    let words: Vec<_> = said.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric())).collect();
+    let asks = words.iter().any(|word| ["find", "look", "search", "google", "check", "go", "open", "visit", "read"].contains(word));
+    asks && words.iter().any(|word| {
+        matches!(*word, "web" | "website" | "webpage" | "online" | "internet" | "wikipedia" | "google" | "youtube")
+            || site(word).is_some()
     })
 }
 
@@ -352,13 +375,16 @@ pub(super) fn build(app: &AppHandle, name: &'static str, input: &Value, requeste
         return Ok(Box::new(UseApp { app: app.clone(), wanted, goal: goal.into(), access, message: message.into() }));
     }
     let held = thread::with_apps(app, |apps| apps.find(&wanted).cloned()).ok_or_else(|| format!("You don't have {wanted}. Ask for it with use_app."))?;
-    let (args, input) = match aimed(name, input, &held).and_then(|input| Ok((step(name, &input, &held)?, input))) {
+    let (mut args, input) = match aimed(name, input, &held).and_then(|input| Ok((step(name, &input, &held)?, input))) {
         Ok(ready) => ready,
         Err(error) => {
             halt(app, &held.job);
             return Err(error);
         }
     };
+    if name == "app_key" {
+        args["sites"] = json!(sites(message));
+    }
     Ok(Box::new(Step { app: app.clone(), name, args, doing: doing(name, &input, &held), said: said(name, &input, &held), held }))
 }
 
@@ -937,10 +963,12 @@ mod tests {
         for words in ["find when the Eiffel Tower opened on Wikipedia", "go to python.org and find the newest version", "look it up online"] {
             assert!(on_the_web(words), "{words}");
         }
-        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "my browser is slow", "what's 2.5 times 3"] {
+        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "my browser is slow", "the website is down", "I met them online", "what's 2.5 times 3"] {
             assert!(!on_the_web(words), "{words}");
         }
         assert!(is_browser("Safari") && !is_browser("Notes"));
+        assert_eq!(sites("Go to https://www.Python.org/downloads, then nodejs.org."), ["www.python.org", "nodejs.org"]);
+        assert!(sites("open report.pdf from me@example.com, or \"evil.com\"").is_empty());
     }
 
     #[test]

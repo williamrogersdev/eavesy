@@ -61,6 +61,8 @@ struct BridgeRequest: Decodable {
     var x: Int?
     var y: Int?
     var key: String?
+    /// Set by Eavesy: sites you named yourself. Nothing an agent sends reaches it.
+    var sites: [String]?
     /// What to tell you, beside what an agent points at.
     var note: String?
     /// How it can tell that you did it.
