@@ -519,6 +519,11 @@ export async function signInClaudeCode(): Promise<void> {
   await invoke('sign_in_claude_code');
 }
 
+/** Opens Terminal running eavesy.com/connect.sh, which connects every agent on this Mac after one Allow in the browser. */
+export async function connectThisComputer(): Promise<void> {
+  await invoke('connect_computer');
+}
+
 export async function getAssistantState(): Promise<AssistantState> {
   return invoke<AssistantState>('assistant_state');
 }

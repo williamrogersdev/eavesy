@@ -887,7 +887,7 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Read one item',
     description:
       'Read one item by the id search or recent returned. A recording comes with its summary (TL;DR, decisions, action items), ' +
-      'the user\'s own notes and its transcript; a dictation with its text; a note with its Markdown, its files, the notes it links to and those that link to it (linked_from); a file kept with a note with its text or image and a download_url; a screenshot with the text ' +
+      'the user\'s own notes and its transcript; a dictation with its text; a note with its Markdown, its files, the notes it links to and those that link to it (linked_from), and project null when it is in General; a file kept with a note with its text or image and a download_url; a screenshot with the text ' +
       'read from it, the app and window it came from, and the image itself; a video or audio capture with its transcript. ' +
       `Long text comes ${TEXT_PAGE_DEFAULT_CHARS.toLocaleString('en-US')} characters at a time: when next_offset is set, call again with that offset for the rest. ` +
       'The summary is often enough: pass include_transcript false to skip the transcript.',
@@ -2994,6 +2994,18 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
   const kept = isNote && firstPage ? await Promise.all([filesOf(db, userId, c.id), linksOf(db, userId, { ...c, transcript: text }), readersOf(db, userId, c), mayChange(db, userId, c), teammateNames(db, userId, [c.userId])]) : null;
   const { excerpt: _excerpt, ...listing } = captureItem(c, [], null);
   const body = textPage(text, args);
+  // What a capture of the screen has. A note says only what it does have, not nulls to read past.
+  const screen = {
+    width: c.width,
+    height: c.height,
+    bundle_id: c.bundleId,
+    window_title: c.windowTitle,
+    page_url: c.pageUrl,
+    user_note: c.userNote,
+    selected_text: c.selectedText,
+    ax_text: sideText(c.axText, args),
+    context_md: sideText(c.contextMd, args),
+  };
   const value = {
     ...listing,
     project: await folderName(db, userId, c.folderId),
@@ -3006,21 +3018,12 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     source: c.source,
     content_type: c.contentType,
     bytes: c.bytes,
-    width: c.width,
-    height: c.height,
     /** A note's Markdown, text read from a screenshot or image, or a video or audio transcript. */
     text: body.text,
     ...pageFields('text', body),
     text_status: c.transcriptStatus,
     app_name: c.appName,
-    bundle_id: c.bundleId,
-    window_title: c.windowTitle,
-    page_url: c.pageUrl,
-    user_note: c.userNote,
-    selected_text: c.selectedText,
-    ax_text: sideText(c.axText, args),
-    context_md: sideText(c.contextMd, args),
-    image_attached: image !== null,
+    ...(isNote ? Object.fromEntries(Object.entries(screen).filter(([, field]) => field !== null)) : { ...screen, image_attached: image !== null }),
   };
   if (!image) return value;
   return new ToolOutput(value, [{ type: 'image', data: base64(new Uint8Array(await image.arrayBuffer())), mimeType: c.contentType }]);
