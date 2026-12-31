@@ -98,6 +98,20 @@ describe('finding the way around', () => {
     await expect(codex.open({ project: 'Nope' })).rejects.toThrow('No project is named "Nope"');
   });
 
+  it('shows how a long note ends, and leaves screen fields out of a note', async () => {
+    const long = await claude.save({ title: 'Long', text: `Start. ${'middle '.repeat(100)}` });
+    await claude.call('update_note', { id: long.id, text: 'Shipped on Tuesday.' });
+    await claude.save({ title: 'Medium', text: `Start. ${'middle '.repeat(30)}The end.` });
+    await claude.save({ title: 'Short', text: 'All of it.' });
+    const { notes } = await codex.open();
+    const byTitle = Object.fromEntries(notes.map((note) => [note.title, note]));
+    expect(byTitle.Long).toMatchObject({ excerpt: expect.stringMatching(/^Start\./), latest: expect.stringMatching(/^…middle .*Shipped on Tuesday\.$/) });
+    expect(byTitle.Medium).toMatchObject({ latest: expect.stringMatching(/^…middle .*The end\.$/) });
+    expect(byTitle.Short).not.toHaveProperty('latest');
+    const read = await claude.read(long.id);
+    for (const field of ['width', 'bundle_id', 'ax_text', 'image_attached']) expect(read).not.toHaveProperty(field);
+  });
+
   it('moves a note out of General and back, and its history goes with it', async () => {
     await claude.call('create_project', { name: 'Acme' });
     const note = await claude.save({ title: 'Idea', text: 'x' });
