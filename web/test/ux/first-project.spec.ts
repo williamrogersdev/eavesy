@@ -45,6 +45,13 @@ test('a project an agent makes shows up when you come back to the page', async (
   const made = await page.request.post('/api/projects', { headers: { origin: baseURL! }, data: { name } });
   expect(made.ok(), await made.text()).toBe(true);
   none = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  // Not while a name is being typed.
+  await page.getByLabel('Name it yourself').fill('Half a na');
+  await back();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByLabel('Name it yourself')).toHaveValue('Half a na');
+  await page.getByLabel('Name it yourself').fill('');
+  await back();
   await expect(page.getByRole('main').getByRole('link', { name: new RegExp(name) })).toBeVisible();
 });

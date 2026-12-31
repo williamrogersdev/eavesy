@@ -18,19 +18,23 @@ export function FirstProject({ onMade, onFound }: { onMade: (project: ProjectSum
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // An agent may have made one while this page was out of sight.
+  // An agent may have made one while this page was out of sight. A name being typed is left alone.
+  const idle = !busy && !name.trim();
   useEffect(() => {
+    if (!idle) return;
+    let current = true;
     const look = () => {
-      if (document.visibilityState !== 'visible' || busy) return;
-      void listProjects().then((projects) => { if (projects.length) onFound(projects); }).catch(() => undefined);
+      if (document.visibilityState !== 'visible') return;
+      void listProjects().then((projects) => { if (current && projects.length) onFound(projects); }).catch(() => undefined);
     };
     window.addEventListener('focus', look);
     document.addEventListener('visibilitychange', look);
     return () => {
+      current = false;
       window.removeEventListener('focus', look);
       document.removeEventListener('visibilitychange', look);
     };
-  }, [busy, onFound]);
+  }, [idle, onFound]);
 
   const create = async () => {
     if (!name.trim() || busy) return;
