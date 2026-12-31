@@ -160,7 +160,10 @@ final class SFSpeechEngine: SpeechEngine {
             _ text: String, openedMs: Int64, heardMs: Int64, timedMs: (start: Int64, end: Int64)?
         ) -> (ended: Line?, line: Line) {
             var ended: Line?
-            if let before = settled, (timedMs?.start ?? .max) >= before.endMs, !Self.goesOn(before.text, text) {
+            // By its times when it has them, or else by its words.
+            if let before = settled,
+                timedMs.map({ $0.start >= before.endMs }) ?? !Self.goesOn(before.text, text)
+            {
                 ended = before
                 startMs = max(timedMs?.start ?? soundMs?.first ?? before.endMs, before.endMs)
             }
@@ -174,7 +177,8 @@ final class SFSpeechEngine: SpeechEngine {
         }
 
         /// Whether `after` is `before` with more to it, not the text starting over. A word or
-        /// two of it may have turned out to be another.
+        /// two of it may have turned out to be another. Text that starts over does it with a
+        /// word or two at first, so it's shorter.
         private static func goesOn(_ before: String, _ after: String) -> Bool {
             let words = [before, after].map { $0.lowercased().split { !$0.isLetter && !$0.isNumber } }
             let same = zip(words[0], words[1]).filter { $0 == $1 }.count
