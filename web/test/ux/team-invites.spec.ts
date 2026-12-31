@@ -24,7 +24,8 @@ test('inviting someone gives a link to pass on when no email went out', async ({
     await page.goto(link, { waitUntil: 'networkidle' });
     await expect(page.getByText('This link is for bo@example.com.')).toBeVisible();
     await page.getByRole('button', { name: 'Cancel the invitation for bo@example.com' }).click();
-    await expect(page.getByText('hasn’t joined yet')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Cancel the invitation for bo@example.com' })).toHaveCount(0);
+    await expect(page.getByLabel('Email address to invite')).toBeVisible();
 
     // An account in no team, opening a link that isn't for it.
     await page.request.delete('/api/team', { headers });
@@ -41,6 +42,7 @@ test('an invited person sees the invitation on any page and can join from there'
   let answered: unknown = null;
   // Inviting is by address and this mode has one account, so the invitation is made up here; team.test.ts covers who may join.
   await page.route('**/api/team', (route) => route.fulfill({ json: { team: null, email: 'test@eavesy.local', invitations: waiting } }));
+  await page.route('**/api/team?waiting=1', (route) => route.fulfill({ json: { invitations: waiting } }));
   await page.route('**/api/team/invites/answer', (route) => {
     answered = route.request().postDataJSON();
     waiting = [];

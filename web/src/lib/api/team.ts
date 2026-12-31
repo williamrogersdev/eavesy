@@ -13,6 +13,8 @@ const waiting = {
   invitations: z.array(invitationSchema).default([]),
 };
 
+export const waitingSchema = z.object({ invitations: waiting.invitations });
+
 export const teamSchema = z.union([
   z.object({ team: z.null(), ...waiting }),
   z.object({

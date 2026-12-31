@@ -6,6 +6,7 @@ import { callTeam, type Change, type InTeam, type Role, roleSchema } from '@/lib
 import { teamInvitePath } from '@/lib/team-invite';
 
 const ROLE: Record<Role, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
+type EmailOutcome = 'sent' | 'failed' | 'unknown' | 'off';
 const inviteResultSchema = z.object({ id: z.string(), email: z.enum(['sent', 'failed', 'unknown', 'off']) });
 
 /** Everyone in the team and everyone invited, with the form that adds more. */
@@ -14,7 +15,7 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
   const manages = team.role !== 'member';
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'member' | 'admin'>('member');
-  const [sent, setSent] = useState<{ to: string; id: string | null; emailed: boolean } | null>(null);
+  const [sent, setSent] = useState<{ to: string; id: string | null; email: EmailOutcome } | null>(null);
 
   const invite = (event: FormEvent) => {
     event.preventDefault();
@@ -22,7 +23,7 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
     setSent(null);
     void change(async () => {
       const result = inviteResultSchema.safeParse(await callTeam('POST', '/api/team/invites', { email: to, role }));
-      setSent({ to, id: result.success ? result.data.id : null, emailed: result.success && result.data.email === 'sent' });
+      setSent({ to, id: result.success ? result.data.id : null, email: result.success ? result.data.email : 'unknown' });
     }).then((done) => {
       if (done) setEmail('');
     });
@@ -54,12 +55,12 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
             <button type="submit" disabled={busy || !email.trim()} className={appButton('primary')}>Invite</button>
           </form>
           {sent ? (
-            <AppAlert tone={sent.emailed ? 'success' : 'info'}>
+            <AppAlert tone={sent.email === 'sent' ? 'success' : 'info'}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="min-w-0 flex-1 basis-64 break-words">
-                  {sent.emailed ? `Emailed ${sent.to}.` : `${sent.to} is invited, but no email went out. Send them the link.`}
+                  {sent.id ? inviteNotice(sent.to, sent.email) : `${sent.to} is invited. Copy their link from the list below.`}
                 </p>
-                {sent.id && !sent.emailed ? <CopyLink id={sent.id} to={sent.to} /> : null}
+                {sent.id && sent.email !== 'sent' ? <CopyLink id={sent.id} to={sent.to} /> : null}
               </div>
             </AppAlert>
           ) : !emailsInvites ? (
@@ -130,10 +131,24 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
   );
 }
 
+function inviteNotice(to: string, email: EmailOutcome): string {
+  if (email === 'sent') return `Emailed ${to}.`;
+  if (email === 'unknown') return `${to} is invited, but the email may not have gone out. Send them the link to be sure.`;
+  return `${to} is invited, but no email went out. Send them the link.`;
+}
+
 function CopyLink({ id, to }: { id: string; to: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const link = () => `${window.location.origin}${teamInvitePath(id)}`;
-  // Where the browser refuses the clipboard, the link itself can still be selected.
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link());
+      setState('copied');
+    } catch {
+      setState('failed');
+    }
+  };
+  // Where the browser has no clipboard or refuses it, the link itself can still be selected.
   if (state === 'failed') {
     return <input readOnly aria-label={`Invitation link for ${to}`} value={link()} onFocus={(event) => event.target.select()} className={`${appInput} h-8 w-56`} />;
   }
@@ -141,7 +156,7 @@ function CopyLink({ id, to }: { id: string; to: string }) {
     <button
       type="button"
       aria-label={state === 'copied' ? `Copied the link for ${to}` : `Copy the link for ${to}`}
-      onClick={() => void navigator.clipboard.writeText(link()).then(() => setState('copied'), () => setState('failed'))}
+      onClick={() => void copy()}
       className={appButton('secondary', 'sm')}
     >
       {state === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
