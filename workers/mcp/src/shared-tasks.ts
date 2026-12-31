@@ -305,7 +305,7 @@ function flag(value: unknown, field: string): boolean {
 
 /**
  * What the library found on a topic, without the recordings that are only near it in meaning. The agent did not ask for
- * those, and they can be anyone's private talk. A recording stays when it has the topic as written, or at least half of its
+ * those, and they can be anyone's private talk. A recording stays when it has at least half of the topic's
  * words ("release" also finds "released").
  */
 export function aboutTopic(topic: string, found: unknown): unknown {
@@ -315,7 +315,8 @@ export function aboutTopic(topic: string, found: unknown): unknown {
   const items = (found.items as { id: string; kind: string; title?: string | null; excerpt?: string | null }[]).filter((item) => {
     if (item.kind !== 'meeting' && item.kind !== 'dictation') return true;
     const text = `${item.title ?? ''} ${item.excerpt ?? ''}`;
-    if (text.toLowerCase().includes(topic.toLowerCase())) return true;
+    // Some scripts have no spaces between words. In one that has, "AI" would be found in "said".
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(topic) && text.toLowerCase().includes(topic.toLowerCase())) return true;
     const said = wordsIn(text);
     return words.length > 0 && words.filter((word) => said.some((one) => one.startsWith(word))).length >= (words.length <= 2 ? words.length : Math.ceil(words.length / 2));
   });
