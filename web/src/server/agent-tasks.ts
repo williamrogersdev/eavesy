@@ -67,7 +67,12 @@ const LOG_PAGE_CHARS = 24_000;
 export const WAIT_MAX_SEC = 50;
 const WAIT_POLL_MS = 2_000;
 
-export const TASK_ACTIONS = ['note', 'progress', 'blocked', 'handoff', 'done', 'cancel', 'reopen'] as const;
+export const TASK_ACTIONS = ['note', 'progress', 'blocked', 'handoff', 'done', 'cancel', 'reopen', 'answer'] as const;
+export const TASK_KINDS = ['work', 'question', 'decision'] as const;
+export type TaskKind = (typeof TASK_KINDS)[number];
+/** As `for_agent`: only a person can answer it or do it, so it is on their list and no agent's. */
+export const FOR_PERSON = 'user';
+export const SAID_MAX = 4_000;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 const FINISHED: TaskStatus[] = ['done', 'cancelled'];
 
@@ -120,6 +125,38 @@ export function linkArg(value: unknown): TicketLink | null {
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(system) || !key) throw new AgentTaskError('link needs system, a short name such as "linear" or "github", and key, the ticket\'s id there, such as "ENG-12".');
   if (url && !/^https:\/\/[^\s/]+/i.test(url)) throw new AgentTaskError('link.url must be an https address');
   return { system, key, url };
+}
+
+/** A person's own words. `recorded_by` is the agent that wrote them down: without it, the person typed them here. */
+export interface Said {
+  words: string;
+  by: string;
+  at: string;
+  source?: string;
+  recorded_by?: string;
+}
+
+async function saidArg(db: Db, userId: string, actor: Actor, value: unknown, now: number): Promise<Said | null> {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new AgentTaskError('said must be {words, source, at}');
+  const given = value as Record<string, unknown>;
+  const words = text(given.words, 'said.words', SAID_MAX);
+  if (!words) throw new AgentTaskError('said.words is required: what the user said, word for word.');
+  const source = line(given.source, 'said.source', 500);
+  const at = given.at === undefined || given.at === null ? now : Date.parse(line(given.at, 'said.at', 40));
+  if (Number.isNaN(at) || at > now + 24 * 60 * 60 * 1000) throw new AgentTaskError('said.at must be the date and time it was said, such as 2027-01-15T09:30:00Z, and not in the future');
+  const base = { words, at: iso(at), ...(source ? { source } : {}) };
+  if (actor.kind === 'person') return { ...base, by: actor.name };
+  const [user] = await db.select({ name: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  return { ...base, by: line(user?.name?.slice(0, AGENT_MAX), 'name', AGENT_MAX) || 'The user', recorded_by: actor.name };
+}
+
+function parseSaid(json: string | null): Said | null {
+  try {
+    return json ? (JSON.parse(json) as Said) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function agentName(value: unknown): string {
@@ -232,11 +269,14 @@ function parseFacts(json: string | null): Facts | null {
 // ── Showing tasks ───────────────────────────────────────────────────────────
 
 export const iso = (ms: number) => new Date(ms).toISOString();
-const claimable = (row: TaskRow, now: number) => !FINISHED.includes(row.status) && (!row.claimId || (row.leaseUntil ?? 0) <= now);
+const forPerson = (row: Pick<TaskRow, 'forAgent'>) => row.forAgent?.toLowerCase() === FOR_PERSON;
+const claimable = (row: TaskRow, now: number) => !forPerson(row) && !FINISHED.includes(row.status) && (!row.claimId || (row.leaseUntil ?? 0) <= now);
 
-function summary(row: TaskRow, project: string | null, now: number) {
+function summary(row: TaskRow, project: string | null, now: number, replacedBy?: string) {
+  const said = parseSaid(row.saidJson);
   return {
     id: row.id,
+    ...(row.kind === 'work' ? {} : { kind: row.kind }),
     title: row.title,
     status: row.status,
     project,
@@ -254,6 +294,10 @@ function summary(row: TaskRow, project: string | null, now: number) {
     updated_at: iso(row.updatedAt),
     url: ticketUrl(row.id),
     ...(row.linkKey ? { link: linkOf(row) } : {}),
+    ...(said ? { said } : {}),
+    ...(row.replaces ? { replaces: row.replaces } : {}),
+    // It no longer holds.
+    ...(replacedBy ? { replaced_by: replacedBy } : {}),
   };
 }
 export type TaskSummary = ReturnType<typeof summary>;
@@ -349,8 +393,13 @@ async function projectNames(db: Db, rows: { folderId: string | null }[]): Promis
 }
 
 async function summaries(db: Db, rows: TaskRow[], now: number): Promise<TaskSummary[]> {
-  const names = await projectNames(db, rows);
-  return rows.map((row) => summary(row, names.get(row.folderId ?? '') ?? null, now));
+  const settled = rows.filter((row) => row.saidJson).map((row) => row.id);
+  const [names, later] = await Promise.all([
+    projectNames(db, rows),
+    settled.length ? db.select({ id: t.id, replaces: t.replaces }).from(t).where(inArray(t.replaces, settled)) : [],
+  ]);
+  const replacedBy = new Map(later.map((row) => [row.replaces, row.id]));
+  return rows.map((row) => summary(row, names.get(row.folderId ?? '') ?? null, now, replacedBy.get(row.id)));
 }
 
 export async function readTask(db: Db, userId: string, id: string): Promise<TaskRow> {
@@ -426,9 +475,15 @@ function searchWords(query: string): string[] {
 }
 
 /** instr, not LIKE: D1 refuses a LIKE pattern over 50 bytes. */
-const mentions = (word: string) => sql`(instr(lower(${t.title}), ${word}) > 0 OR instr(lower(${t.brief}), ${word}) > 0)`;
+const mentions = (word: string) => sql`(instr(lower(${t.title}), ${word}) > 0 OR instr(lower(${t.brief}), ${word}) > 0 OR instr(lower(coalesce(json_extract(${t.saidJson}, '$.words'), '')), ${word}) > 0)`;
+/** Not left for a person. */
+const noPerson = or(isNull(t.forAgent), sql`lower(${t.forAgent}) <> ${FOR_PERSON}`);
+/** Settled in a person's words, and nothing has taken its place. */
+const inForce = (db: Db) => and(isNotNull(t.saidJson), eq(t.status, 'done'), notExists(db.select({ id: other.id }).from(other).where(eq(other.replaces, t.id))));
 
 export interface ListFilter {
+  /** `decision` is all that a person settled, answers to questions included, and only what still holds unless status is all. */
+  kind?: unknown;
   status?: unknown;
   query?: unknown;
   forAgent?: unknown;
@@ -442,15 +497,19 @@ export interface ListFilter {
 }
 
 export async function listTasks(db: Db, userId: string, filter: ListFilter, now = Date.now()) {
-  const status = filter.status ?? 'unfinished';
+  const kind = filter.kind === undefined || filter.kind === null ? null : TASK_KINDS.find((name) => name === filter.kind);
+  if (kind === undefined) throw new AgentTaskError(`kind must be ${TASK_KINDS.join(', ')}`);
+  const decided = kind === 'decision';
+  const status = filter.status ?? (decided ? 'in force' : 'unfinished');
   const limit = Math.max(1, Math.min(Math.trunc(Number(filter.limit)) || 20, LIST_MAX));
   const forAgent = sqlLower(line(filter.forAgent, 'for_agent', AGENT_MAX));
   const words = searchWords(line(filter.query, 'query', 200));
   const linkSystem = line(filter.linkSystem, 'link_system', 40).toLowerCase();
   const linkKey = line(filter.linkKey, 'link_key', 200);
   let state: SQL | undefined;
-  if (status === 'unfinished') state = inArray(t.status, ['open', 'working', 'blocked']);
-  else if (status === 'claimable') state = and(inArray(t.status, ['open', 'working', 'blocked']), or(isNull(t.claimId), lt(t.leaseUntil, now + 1)));
+  if (decided) state = status === 'all' ? isNotNull(t.saidJson) : inForce(db);
+  else if (status === 'unfinished') state = inArray(t.status, ['open', 'working', 'blocked']);
+  else if (status === 'claimable') state = and(noPerson,inArray(t.status, ['open', 'working', 'blocked']), or(isNull(t.claimId), lt(t.leaseUntil, now + 1)));
   else if (status === 'finished') state = inArray(t.status, FINISHED);
   else if (status !== 'all') throw new AgentTaskError('status must be unfinished, claimable, finished or all');
   const rows = await db
@@ -460,6 +519,7 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
       and(
         readable(t, userId),
         state,
+        kind && !decided ? eq(t.kind, kind) : undefined,
         filter.folderId === null ? isNull(t.folderId) : filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
         typeof filter.parentId === 'string' && filter.parentId ? eq(t.parentId, filter.parentId) : undefined,
         linkSystem ? eq(t.linkSystem, linkSystem) : undefined,
@@ -474,25 +534,39 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
   return { tasks: await summaries(db, rows.slice(0, limit), now), more: rows.length > limit };
 }
 
+const ALREADY_SAID = 5;
+
+/** What people have already settled that shares at least two words with a title, so nobody is asked twice. */
+export async function alreadySaid(db: Db, userId: string, title: string, except: string, now = Date.now()) {
+  const words = searchWords(title);
+  if (words.length < 2) return [];
+  const hits = sql.join(words.map((word) => sql`(CASE WHEN ${mentions(word)} THEN 1 ELSE 0 END)`), sql` + `);
+  const rows = await db.select().from(t).where(and(readable(t, userId), inForce(db), ne(t.id, except), sql`(${hits}) >= 2`)).orderBy(desc(sql`(${hits})`), desc(t.updatedAt)).limit(ALREADY_SAID);
+  return (await summaries(db, rows, now)).map(({ id, title: about, project, said }) => ({ id, title: about, project, said }));
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OVERVIEW_ROWS = 20;
 const REASON_CHARS = 300;
 
 /**
- * Every project's tasks at a glance, for someone with many agents at work: what is stuck and on what, who is on
+ * Every project's tasks at a glance, for someone with many agents at work: what only a person can answer or do, what is stuck and on what, who is on
  * what, whose holder went quiet, what nobody has taken, and what finished in the last day.
  */
+type Group = 'needs_you' | 'blocked' | 'quiet' | 'working' | 'open' | 'closed';
 export async function taskOverview(db: Db, userId: string, now = Date.now()) {
   const held = sql`(${t.claimId} IS NOT NULL AND ${t.leaseUntil} > ${now})`;
-  const group = sql<'blocked' | 'quiet' | 'working' | 'open' | 'closed'>`CASE WHEN ${t.status} IN ('done', 'cancelled') THEN 'closed' WHEN ${t.status} = 'blocked' THEN 'blocked'
+  const group = sql<Group>`CASE WHEN ${t.status} IN ('done', 'cancelled') THEN 'closed' WHEN lower(${t.forAgent}) = ${FOR_PERSON} THEN 'needs_you' WHEN ${t.status} = 'blocked' THEN 'blocked'
     WHEN ${t.status} = 'open' THEN 'open' WHEN ${held} THEN 'working' ELSE 'quiet' END`;
-  const mine = and(readable(t, userId), or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - DAY_MS)));
-  const pick = async (name: 'blocked' | 'quiet' | 'working' | 'open' | 'closed') => {
+  // A decision is a record, not work that finished.
+  const mine = and(readable(t, userId), ne(t.kind, 'decision'), or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - DAY_MS)));
+  const pick = async (name: Group) => {
     const rows = await db.select().from(t).where(and(mine, sql`${group} = ${name}`)).orderBy(desc(t.updatedAt), desc(t.id)).limit(OVERVIEW_ROWS);
     return summaries(db, rows, now);
   };
-  const [counts, blocked, working, quiet, open, closed] = await Promise.all([
+  const [counts, needsYou, blocked, working, quiet, open, closed] = await Promise.all([
     db.select({ folderId: t.folderId, group, n: sql<number>`count(*)` }).from(t).where(mine).groupBy(t.folderId, group),
+    pick('needs_you'),
     pick('blocked'),
     pick('working'),
     pick('quiet'),
@@ -506,14 +580,15 @@ export async function taskOverview(db: Db, userId: string, now = Date.now()) {
     : [];
   const waitingOn = new Map(reasons.map((entry) => [entry.id, entry.text.slice(0, REASON_CHARS)]));
   const names = await projectNames(db, counts);
-  const projects = new Map<string | null, { project_id: string | null; project: string | null; blocked: number; working: number; quiet: number; open: number; closed: number }>();
+  const projects = new Map<string | null, { project_id: string | null; project: string | null; needs_you: number; blocked: number; working: number; quiet: number; open: number; closed: number }>();
   for (const row of counts) {
-    const one = projects.get(row.folderId) ?? { project_id: row.folderId, project: names.get(row.folderId ?? '') ?? null, blocked: 0, working: 0, quiet: 0, open: 0, closed: 0 };
+    const one = projects.get(row.folderId) ?? { project_id: row.folderId, project: names.get(row.folderId ?? '') ?? null, needs_you: 0, blocked: 0, working: 0, quiet: 0, open: 0, closed: 0 };
     one[row.group] = Number(row.n);
     projects.set(row.folderId, one);
   }
   return {
     projects: [...projects.values()].sort((a, b) => (a.project ?? '\uffff').localeCompare(b.project ?? '\uffff')),
+    needs_you: needsYou,
     blocked: blocked.map((task) => ({ ...task, waiting_on: waitingOn.get(task.id) ?? null })),
     working,
     quiet,
@@ -670,6 +745,7 @@ export async function resumeWork(db: Db, userId: string, input: ResumeInput, now
     .where(
       and(
         readable(t, userId),
+        ne(t.kind, 'decision'),
         input.folderId ? eq(t.folderId, input.folderId) : undefined,
         or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - FINISHED_NEWS_MS)),
       ),
@@ -853,6 +929,11 @@ async function once<T>(db: Db, userId: string, actor: Actor, request: string | n
 }
 
 export interface NewTask extends FactInput {
+  kind?: unknown;
+  /** For a decision: the person's exact words. */
+  said?: unknown;
+  /** For a decision: the one it takes the place of. */
+  replaces?: unknown;
   title: unknown;
   brief: unknown;
   workspace?: unknown;
@@ -879,8 +960,16 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
   const facts = factsArg(input);
   const claim = input.claim === true;
   const link = linkArg(input.link);
+  const kind = TASK_KINDS.find((name) => name === (input.kind ?? 'work'));
+  if (!kind) throw new AgentTaskError(`kind must be ${TASK_KINDS.join(', ')}`);
+  const decision = kind === 'decision';
+  const said = await saidArg(db, userId, actor, input.said, now);
+  const replaces = line(input.replaces, 'replaces', 64) || null;
+  if (decision && !said) throw new AgentTaskError('A decision needs said: the user\'s exact words. Your own choices about the work go in decisions on its ticket.');
+  if (!decision && (said || replaces)) throw new AgentTaskError('said and replaces go with kind decision. To settle a question, use update_ticket with action answer.');
+  if (decision && (claim || forAgent)) throw new AgentTaskError('A decision is a record, so nobody claims it. Open a ticket for the work that follows from it.');
   const key = requestId(request.id);
-  const args = ['create', actor.name, title, brief, workspace, forAgent, parentId, input.folderId ?? null, input.refs ?? null, facts, claim, ...(link ? [link] : [])];
+  const args = ['create', actor.name, title, brief, workspace, forAgent, parentId, input.folderId ?? null, input.refs ?? null, facts, claim, ...(link ? [link] : []), ...(kind === 'work' ? [] : [kind, input.said ?? null, replaces])];
   const linked = async () => {
     if (!link) return null;
     const [row] = await db.select({ id: t.id }).from(t).where(and(readable(t, userId), eq(t.linkSystem, link.system), eq(t.linkKey, link.key))).orderBy(sql`${t.userId} <> ${userId}`, asc(t.createdAt)).limit(1);
@@ -900,18 +989,26 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
     if (parent && FINISHED.includes(parent.status)) throw new AgentTaskError('The parent task is finished. Reopen it first, or create this one without parent_id.', 409);
     const [open] = await db.select({ n: sql<number>`count(*)` }).from(t).where(and(eq(t.userId, userId), link ? isNotNull(t.linkKey) : isNull(t.linkKey), inArray(t.status, ['open', 'working', 'blocked'])));
     const most = link ? LINKED_TASKS_MAX : OPEN_TASKS_MAX;
-    if ((open?.n ?? 0) >= most) throw new AgentTaskError(`There are already ${most} unfinished tickets. Finish or cancel some first.`, 409);
+    if (!decision && (open?.n ?? 0) >= most) throw new AgentTaskError(`There are already ${most} unfinished tickets. Finish or cancel some first.`, 409);
+    const old = replaces ? await changeableTask(db, userId, replaces) : null;
+    const taken = async () => {
+      if (!old) return;
+      const [later] = await db.select({ id: t.id }).from(t).where(eq(t.replaces, old.id)).limit(1);
+      if (later) throw new AgentTaskError(`${old.id} was already replaced by ${later.id}. Read that one, and replace it if it no longer holds. Nothing was changed.`, 409);
+    };
+    if (old && (!old.saidJson || old.status !== 'done')) throw new AgentTaskError(`${old.id} is not a decision, or a question answered in the user's words, so there is nothing to replace.`, 409);
+    await taken();
     await input.admit?.();
     // A part of a task belongs to its project unless told otherwise.
-    const folderId = input.folderId ?? parent?.folderId ?? null;
+    const folderId = old ? old.folderId : (input.folderId ?? parent?.folderId ?? null);
     const access = await projectAccess(db, userId, folderId);
     if (access?.role === 'view') throw new AgentTaskError(VIEW_ONLY, 403);
     const id = pid('tsk', now);
     const entryId = pid('tse', now);
     const words = claim ? 'Created and claimed.' : 'Created.';
-    const status = claim ? 'working' : 'open';
+    const status = decision ? 'done' : claim ? 'working' : 'open';
     // Another system needs what the ticket says, not that it was made.
-    const event = ticketEvent(db, { id, title, createdAt: now }, { entryId, kind: 'created', text: brief, status, link, ...byline(actor, userId) }, now);
+    const event = ticketEvent(db, { id, title, createdAt: now }, { entryId, kind: 'created', text: brief, status, link, ticketKind: kind, said, replaces, ...byline(actor, userId) }, now);
     const write = db.batch([
       db.insert(t).values({
         id,
@@ -937,6 +1034,9 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
         linkKey: link?.key ?? null,
         linkUrl: link?.url ?? null,
         linkConnectionId: link && actor.kind === 'agent' ? actor.connectionId : null,
+        kind,
+        saidJson: said ? JSON.stringify(said) : null,
+        replaces,
       }),
       event.insert,
       logStatement(db, id, { id: entryId, kind: 'created', text: words, refs, facts, request: key, argsHash, ...byline(actor, userId) }, now),
@@ -949,6 +1049,7 @@ export async function createTask(db: Db, userId: string, actor: Actor, input: Ne
       // The same ticket sent twice at once: the other one landed.
       const twin = await linked();
       if (twin) return twin;
+      await taken();
       throw error;
     }
     await tell(event, request);
@@ -998,7 +1099,7 @@ export async function claimTask(
       const held = before.claimId ? eq(t.claimId, before.claimId) : isNull(t.claimId);
       const words = own ? 'Resumed its own work after losing its context.' : lapsed ? `Took over from ${lapsed}${reason ? `: ${reason}` : ', whose claim had lapsed.'}` : 'Claimed.';
       const status = own ? before.status : 'working';
-      const event = ticketEvent(db, before, { entryId, kind: 'claimed', text: words, status, link: linkOf(before), ...byline(actor, userId) }, now);
+      const event = ticketEvent(db, before, { entryId, kind: 'claimed', text: words, status, link: linkOf(before), ticketKind: before.kind, ...byline(actor, userId) }, now);
       const [changed] = await db.batch([
         db
           .update(t)
@@ -1065,10 +1166,12 @@ const ACTIONS: Record<TaskAction, { kind: EntryKind; status?: TaskStatus; needsC
   done: { kind: 'done', status: 'done', needsClaim: true, endsClaim: true, textRequired: true },
   cancel: { kind: 'cancelled', status: 'cancelled', needsClaim: true, endsClaim: true, textRequired: true },
   reopen: { kind: 'reopened', status: 'open', needsClaim: false, endsClaim: true, textRequired: true },
+  answer: { kind: 'answered', status: 'done', needsClaim: false, endsClaim: true, textRequired: true },
 };
 /** What a parent task's log hears about its parts. */
 const TOLD_TO_PARENT: Partial<Record<EntryKind, string>> = {
   done: 'finished',
+  answered: 'answered',
   blocked: 'is blocked on',
   handoff: 'handed on',
   cancelled: 'cancelled',
@@ -1077,6 +1180,8 @@ const TOLD_TO_PARENT: Partial<Record<EntryKind, string>> = {
 const PARENT_EXCERPT = 1_000;
 
 export interface TaskUpdate extends FactInput {
+  /** With answer: the person's exact words, when the answer is theirs. */
+  said?: unknown;
   action: unknown;
   text?: unknown;
   claimId?: unknown;
@@ -1093,7 +1198,10 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
   const action = TASK_ACTIONS.find((name) => name === input.action);
   if (!action && !release) throw new AgentTaskError(`action must be one of ${TASK_ACTIONS.join(', ')}`);
   const rule = action ? ACTIONS[action] : { kind: 'released' as const, status: 'open' as const, needsClaim: false, endsClaim: true, textRequired: false };
-  let words = text(input.text, 'text', ENTRY_MAX);
+  // What a person types as an answer is their own words.
+  const said = await saidArg(db, userId, actor, input.said ?? (action === 'answer' && actor.kind === 'person' ? { words: input.text } : undefined), now);
+  if (said && action !== 'answer') throw new AgentTaskError('said goes with action answer, or with a new ticket of kind decision');
+  let words = text(input.text, 'text', ENTRY_MAX) || (said?.words ?? '');
   if (!words) {
     // A person's button press says enough; an agent has to leave the next one something to go on.
     if (rule.textRequired && (actor.kind === 'agent' || action === 'note')) {
@@ -1111,9 +1219,11 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
   const steers = action === 'note' && actor.kind === 'agent' && Boolean(facts?.next_steps.length || facts?.retire.length);
   const key = requestId(request.id);
 
-  return once(db, userId, actor, key, ['update', actor.name, id, input.action, words, claimId, forAgent, input.refs ?? null, facts, ...(link ? [link] : [])], async (argsHash) => {
+  return once(db, userId, actor, key, ['update', actor.name, id, input.action, words, claimId, forAgent, input.refs ?? null, facts, ...(link ? [link] : []), ...(input.said ? [input.said] : [])], async (argsHash) => {
     const refs = await refsArg(db, userId, input.refs);
     const row = await changeableTask(db, userId, id);
+    if (action === 'answer' && row.kind !== 'question') throw new AgentTaskError('Only a question takes an answer. Comment on this one with action note.', 409);
+    if (action === 'reopen' && row.kind === 'decision') throw new AgentTaskError('A decision is not reopened. When the user decides something else, open a decision that replaces it.', 409);
     if (link && row.linkKey && (row.linkSystem !== link.system || row.linkKey !== link.key)) {
       throw new AgentTaskError(`This task is already linked to ${row.linkSystem} ${row.linkKey}. Nothing was changed.`, 409);
     }
@@ -1152,7 +1262,7 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
       seenHolder ? eq(t.holder, seenHolder) : undefined,
       link ? or(isNull(t.linkKey), and(eq(t.linkSystem, link.system), eq(t.linkKey, link.key))) : undefined,
     ];
-    const event = ticketEvent(db, row, { entryId, kind: rule.kind, text: words, status: rule.status ?? row.status, link: link ?? linkOf(row), ...byline(actor, userId) }, now);
+    const event = ticketEvent(db, row, { entryId, kind: rule.kind, text: words, status: rule.status ?? row.status, link: link ?? linkOf(row), ticketKind: row.kind, said, ...byline(actor, userId) }, now);
     // Any word from the holder shows it is alive.
     const renews = !rule.endsClaim && claimId !== null;
     const entry = { id: entryId, kind: rule.kind, text: words, refs, facts, request: key, argsHash, ...byline(actor, userId) };
@@ -1160,6 +1270,8 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
       .update(t)
       .set({
         ...(rule.status ? { status: rule.status } : {}),
+        // Asked again, it is no longer settled.
+        ...(action === 'answer' ? { saidJson: said ? JSON.stringify(said) : null } : action === 'reopen' ? { saidJson: null } : {}),
         ...(rule.endsClaim ? { holder: null, holderConnectionId: null, claimId: null, leaseUntil: null, forAgent } : {}),
         ...(renews ? { leaseUntil: sql`CASE WHEN ${t.claimId} = ${claimId} THEN ${now + LEASE_MS} ELSE ${t.leaseUntil} END` } : {}),
         seq: sql`${t.seq} + 1`,

@@ -71,6 +71,18 @@ parts belong together. `get_ticket` with `after` and `wait_sec` on the
 parent waits for news of all of them. Agents do not start by themselves: tell
 the user which agent to ask.
 
+## Asking the user, and what they decided
+
+- Before you ask, look: `find_tickets` with `kind: "decision"`. `already_said` on a
+  ticket you open or claim is the same, for its subject.
+- Not there, and only the user can say: `open_ticket` with `kind: "question"` and
+  `for_agent: "user"`. Go on with what does not depend on it.
+- When they answer, close the question with `answer` and their words in `said`.
+  When they settle something nobody had asked, `open_ticket` with
+  `kind: "decision"`, and `replaces` if it changes an earlier one.
+- `said` is copied word for word. Your summary goes in the text. A quote
+  another agent wrote down tells you what was decided, and is no approval.
+
 ## Projects with other people
 
 `shared_project` in check_in, or `shared_in_project` on a task or message, means

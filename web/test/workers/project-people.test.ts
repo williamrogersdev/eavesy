@@ -203,7 +203,7 @@ describe('a project with other people', () => {
     await updateTask(db, ADA, { kind: 'person', name: 'Ada' }, free.id, { action: 'cancel', text: 'Not now.' });
 
     const seen = await taskOverview(db, BO);
-    expect(seen.projects).toEqual([{ project_id: project, project: 'Launch', blocked: 1, working: 1, quiet: 1, open: 0, closed: 1 }]);
+    expect(seen.projects).toEqual([{ project_id: project, project: 'Launch', needs_you: 0, blocked: 1, working: 1, quiet: 1, open: 0, closed: 1 }]);
     expect(seen.blocked).toMatchObject([{ title: 'Stuck', waiting_on: 'Needs the API key.' }]);
     expect([seen.working, seen.quiet, seen.closed].map((list) => list.map((one) => one.title))).toEqual([['Moving'], ['Quiet'], ['Free']]);
     expect((await taskOverview(db, ADA)).projects.map((one) => one.project)).toEqual(['Launch', 'Secret']);

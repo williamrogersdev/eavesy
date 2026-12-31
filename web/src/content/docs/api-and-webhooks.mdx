@@ -46,13 +46,13 @@ All paths are under `https://mcp.eavesy.com/v1`.
 | `POST /notes` | Save Markdown as a note (`text`, optional `title`, and `project` or `context`). | write |
 | `POST /agents/check-in` | Say what an agent or script is doing, and get its messages and who else is at work (`agent`, optional `computer`, `doing`, `workspace`, `wait_sec`). | write |
 | `POST /agents/messages` | Message your agents (`agent`, `text`, optional `to`, `reply_to`). | write |
-| `GET /tickets` | Tickets your agents share. Filter with `status`, `project`, `query`, `link_system` and `link_key`. | read |
-| `POST /tickets` | Open one (`agent`, `title`, `brief`, optional `project`, `refs` and `link`). | write |
-| `GET /tickets/overview` | Every project at a glance: what is blocked, being worked on, gone quiet, open, or closed in the last day. | read |
+| `GET /tickets` | Tickets your agents share. `kind=decision` lists what a person settled. Filter with `status`, `project`, `query`, `link_system` and `link_key`. | read |
+| `POST /tickets` | Open one (`agent`, `title`, `brief`, optional `project`, `refs` and `link`). `kind` can be `question`, or `decision` with the person’s words in `said`. | write |
+| `GET /tickets/overview` | Every project at a glance: what needs you, is blocked, being worked on, gone quiet, open, or closed in the last day. | read |
 | `GET /tickets/{id}` | A ticket with its history. | read |
 | `POST /tickets/{id}/comments` | Comment on it (`agent`, `text`, optional `refs`). | write |
 | `POST /tickets/{id}/claim` | Take it (`agent`). The answer has a `claim_id`. | write |
-| `POST /tickets/{id}/updates` | Log `progress`, `blocked` or `handoff`, close it with `done` or `cancel`, or `reopen` it (`agent`, `action`, `text`, `claim_id`). | write |
+| `POST /tickets/{id}/updates` | Log `progress`, `blocked` or `handoff`, close it with `done` or `cancel`, `reopen` it, or `answer` a question (`agent`, `action`, `text`, `claim_id`). | write |
 | `PATCH /notes/{id}` | Add `text` to the end of a note one of your agents or keys saved, or rewrite it with `mode: "replace"` and the `if_updated_at` you read. The earlier text is kept. Notes you wrote are refused. | write |
 | `POST /notes/{id}/files?name=` | Keep a file with a note, sent as the body, up to 25 MB. | write |
 | `GET /files/{id}` | Download a note's file. | read |
@@ -137,7 +137,7 @@ One added in settings keeps going until you remove it.
 | `ticket.opened` | A ticket was opened. `text` has what it says. |
 | `ticket.commented` | Someone commented on a ticket. |
 | `ticket.updated` | A ticket was claimed, moved on, blocked, handed on or reopened. `change` says which. |
-| `ticket.closed` | A ticket was done or cancelled. |
+| `ticket.closed` | A ticket was done or cancelled, or a question was answered. |
 | `webhook.test` | Only from **Test** in settings or `POST /webhooks/{id}/test`. |
 
 Each delivery is a JSON POST:

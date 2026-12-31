@@ -31,7 +31,7 @@ export const ticketUrl = (id: string) => `https://eavesy.com/app/agents#${id}`;
 function eventType(kind: EntryKind) {
   if (kind === 'created') return 'ticket.opened';
   if (kind === 'note') return 'ticket.commented';
-  return kind === 'done' || kind === 'cancelled' ? 'ticket.closed' : 'ticket.updated';
+  return kind === 'done' || kind === 'cancelled' || kind === 'answered' ? 'ticket.closed' : 'ticket.updated';
 }
 
 export interface TicketChange {
@@ -41,6 +41,10 @@ export interface TicketChange {
   text: string;
   status: TaskRow['status'];
   link: TicketLink | null;
+  ticketKind: TaskRow['kind'];
+  /** The person's words this change recorded. */
+  said?: object | null;
+  replaces?: string | null;
   agent: string;
   /** The key or connection that made it; null for a person in Eavesy. */
   connection: string | null;
@@ -63,6 +67,9 @@ export function ticketEvent(db: Db, task: Pick<TaskRow, 'id' | 'title' | 'create
     change: change.kind,
     text: change.text,
     link: change.link,
+    ticket_kind: change.ticketKind,
+    ...(change.said ? { said: change.said } : {}),
+    ...(change.replaces ? { replaces: change.replaces } : {}),
     by: { agent: change.agent, key: change.connection, key_id: change.connectionId },
   });
   const lit = <T,>(value: T, name: string) => sql<T>`${value}`.as(name);
