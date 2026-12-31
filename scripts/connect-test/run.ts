@@ -224,6 +224,10 @@ async function throughApp(path: string) {
   const press = join(root, 'press');
   const built = await run(['swiftc', '-O', join(import.meta.dir, 'press.swift'), '-o', press], { seconds: 180 });
   check('the button presser builds', built.code === 0, built.all);
+  // GitHub's Macs allow this. Elsewhere it is System Settings, Privacy & Security, Accessibility.
+  const allowed = await run([press, String(process.pid), '--text']);
+  check('this Mac lets the test press buttons (Accessibility)', allowed.code === 0, allowed.all);
+  if (allowed.code !== 0) return;
 
   // Terminal takes its settings from here, so the script it runs talks to this test's site.
   await sh(`launchctl setenv EAVESY_SITE_URL ${SITE}; launchctl setenv EAVESY_MCP_URL ${MCP}; launchctl setenv EAVESY_API_URL ${MCP}/v1`);
