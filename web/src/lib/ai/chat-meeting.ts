@@ -39,7 +39,8 @@ export async function chatWithMeeting(input: ChatMeetingInput): Promise<string> 
     const text = await openRouterChat({
       apiKey: input.openRouter.apiKey,
       model: OPENROUTER_MODELS.summary,
-      maxTokens: 1024,
+      maxTokens: 8_000,
+      effort: 'low',
       messages: [{ role: 'system', content: system }, ...history],
     });
     return text.trim();

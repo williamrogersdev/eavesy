@@ -11,6 +11,9 @@ import { anthropic, anthropicForUser } from '@/lib/ai/client';
 import { readServerEnv } from '@/lib/env';
 import { isRecord } from '@/lib/json';
 import type { AssistantClient } from '@/server/assistant';
+import { createOpenAiAssistantClient } from './openai-responses';
+import { parseToolArgs, providerError, systemText } from './provider-wire';
+import { currentTurnStart, loadReplyStates, saveReplyState, type ReplyStateStore } from './reply-state';
 
 export interface ProviderEnv {
   CF_AI_GATEWAY_BASE_URL?: string;
@@ -49,8 +52,30 @@ interface ChatMessageOut {
     id: string;
     type: 'function';
     function: { name: string; arguments: string };
+    /** Gemini's thought signature, sent back with the call it came with. */
+    extra_content?: unknown;
   }[];
+  /** OpenRouter's reasoning, sent back with the calls it led to. */
+  reasoning_details?: unknown[];
 }
+
+/** What a Chat Completions reply with tool calls needs sent back (`reply-state.ts`). */
+interface ChatReplyState {
+  extraContent: Record<string, unknown>;
+  reasoningDetails?: unknown[];
+}
+
+function chatReplyState(value: unknown): ChatReplyState | undefined {
+  if (!isRecord(value) || !isRecord(value.extraContent)) return undefined;
+  return { extraContent: value.extraContent, ...(Array.isArray(value.reasoningDetails) ? { reasoningDetails: value.reasoningDetails } : {}) };
+}
+
+/**
+ * Google's stand-in for a signature that was lost: without one, Gemini refuses
+ * a call made in the current turn. A last resort, since it reasons worse.
+ * https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking/thought-signatures
+ */
+const LOST_SIGNATURE = { google: { thought_signature: 'skip_thought_signature_validator' } };
 
 function gatewayBase(env?: ProviderEnv): string | undefined {
   const raw = env?.CF_AI_GATEWAY_BASE_URL ?? readServerEnv('CF_AI_GATEWAY_BASE_URL');
@@ -68,7 +93,7 @@ export function providerEndpoint(provider: Exclude<AiProvider, 'anthropic'>, env
   if (gw) {
     switch (provider) {
       case 'openai':
-        return `${gw}/openai/chat/completions`;
+        return `${gw}/openai/responses`;
       case 'gemini':
         return `${gw}/google-ai-studio/v1beta/openai/chat/completions`;
       case 'openrouter':
@@ -77,7 +102,7 @@ export function providerEndpoint(provider: Exclude<AiProvider, 'anthropic'>, env
   }
   switch (provider) {
     case 'openai':
-      return 'https://api.openai.com/v1/chat/completions';
+      return 'https://api.openai.com/v1/responses';
     case 'gemini':
       return 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
     case 'openrouter':
@@ -85,23 +110,19 @@ export function providerEndpoint(provider: Exclude<AiProvider, 'anthropic'>, env
   }
 }
 
-function systemText(system: Anthropic.MessageCreateParamsNonStreaming['system']): string {
-  if (!system) return '';
-  if (typeof system === 'string') return system;
-  return system
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .filter(Boolean)
-    .join('\n\n');
-}
-
-function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): ChatMessageOut[] {
+function toChatMessages(
+  params: Anthropic.MessageCreateParamsNonStreaming,
+  provider: ChatProvider,
+  states: ReadonlyMap<number, unknown>,
+): ChatMessageOut[] {
+  const turnStart = currentTurnStart(params.messages);
   const out: ChatMessageOut[] = [];
   const sys = systemText(params.system);
   if (sys) {
     out.push({ role: 'system', content: sys });
   }
 
-  for (const msg of params.messages) {
+  for (const [index, msg] of params.messages.entries()) {
     if (typeof msg.content === 'string') {
       out.push({ role: msg.role, content: msg.content });
       continue;
@@ -157,6 +178,7 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
     // Assistant message: collect text and tool_use blocks.
     const textParts: string[] = [];
     const toolCalls: NonNullable<ChatMessageOut['tool_calls']> = [];
+    const state = chatReplyState(states.get(index));
     for (const block of msg.content) {
       if (block.type === 'text' && block.text) {
         textParts.push(block.text);
@@ -168,13 +190,20 @@ function toChatMessages(params: Anthropic.MessageCreateParamsNonStreaming): Chat
             name: block.name,
             arguments: JSON.stringify(block.input ?? {}),
           },
+          ...(state?.extraContent[block.id] ? { extra_content: state.extraContent[block.id] } : {}),
         });
       }
+    }
+    // Gemini signs only the first of several calls made together.
+    if (provider === 'gemini' && index >= turnStart && toolCalls.length && !toolCalls.some((call) => call.extra_content)) {
+      console.warn(JSON.stringify({ message: 'gemini thought signature missing' }));
+      toolCalls[0].extra_content = LOST_SIGNATURE;
     }
     out.push({
       role: 'assistant',
       content: textParts.length ? textParts.join('\n') : toolCalls.length ? null : '',
       ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      ...(toolCalls.length && state?.reasoningDetails ? { reasoning_details: state.reasoningDetails } : {}),
     });
   }
 
@@ -195,23 +224,16 @@ function toChatTools(tools: Anthropic.MessageCreateParamsNonStreaming['tools']) 
     }));
 }
 
-function parseToolArgs(raw: unknown): Record<string, unknown> {
-  if (isRecord(raw)) return raw;
-  if (typeof raw !== 'string' || !raw.trim()) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+/** Providers spoken to in the Chat Completions format. OpenAI itself is not one: see `openai-responses.ts`. */
+type ChatProvider = 'gemini' | 'openrouter';
 
 export function createOpenAiCompatAssistantClient(opts: {
-  provider: Exclude<AiProvider, 'anthropic'>;
+  provider: ChatProvider;
   apiKey: string;
   baseUrl?: string;
   supportsThinking?: boolean;
   env?: ProviderEnv;
+  replyStates?: ReplyStateStore;
   fetchImpl?: typeof fetch;
 }): AssistantClient {
   const usingGateway = !opts.baseUrl && Boolean(gatewayBase(opts.env));
@@ -225,17 +247,16 @@ export function createOpenAiCompatAssistantClient(opts: {
   return {
     messages: {
       create: async (params, reqOpts) => {
-        const effort = (params.output_config as { effort?: string } | undefined)?.effort;
-        const isReasoningOpenAi = opts.provider === 'openai' && (/^(gpt-5|o\d)/i.test(params.model));
-        const sendThinking = Boolean(effort && (opts.supportsThinking ?? isReasoningOpenAi));
+        const effort = params.output_config?.effort;
+        const states = await loadReplyStates(opts.replyStates, params.model, params.messages);
         const body: Record<string, unknown> = {
           model: params.model,
-          messages: toChatMessages(params),
-          ...(isReasoningOpenAi ? { max_completion_tokens: params.max_tokens } : { max_tokens: params.max_tokens }),
+          messages: toChatMessages(params, opts.provider, states),
+          max_tokens: params.max_tokens,
         };
         const tools = toChatTools(params.tools);
         if (tools) body.tools = tools;
-        if (sendThinking) {
+        if (effort && opts.supportsThinking) {
           if (opts.provider === 'openrouter') {
             body.reasoning = { effort };
           } else {
@@ -254,26 +275,7 @@ export function createOpenAiCompatAssistantClient(opts: {
           signal: reqOpts?.signal,
         });
 
-        if (!res.ok) {
-          const rawErr = (await res.text().catch(() => '')).slice(0, 4_000);
-          let detail = rawErr.trim();
-          try {
-            const parsedErr: unknown = JSON.parse(rawErr);
-            if (isRecord(parsedErr) && isRecord(parsedErr.error) && typeof parsedErr.error.message === 'string') {
-              detail = parsedErr.error.message.trim();
-            }
-          } catch {
-            // Fall back to trimmed raw text when error body is not JSON.
-          }
-          if (opts.apiKey) {
-            detail = detail.split(opts.apiKey).join('[redacted]');
-          }
-          detail = detail
-            .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g, '[redacted]')
-            .replace(/\s+/g, ' ')
-            .slice(0, 200);
-          throw new Error(`${opts.provider} chat failed (${res.status})${detail ? `: ${detail}` : ''}`);
-        }
+        if (!res.ok) throw await providerError(opts.provider, res, opts.apiKey);
 
         const json: unknown = await res.json();
         const choices = isRecord(json) && Array.isArray(json.choices) ? json.choices : [];
@@ -293,6 +295,7 @@ export function createOpenAiCompatAssistantClient(opts: {
         }
 
         let pushedToolCalls = 0;
+        const extraContent: Record<string, unknown> = {};
         const rawToolCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls : [];
         for (const call of rawToolCalls) {
           if (!isRecord(call)) continue;
@@ -301,6 +304,7 @@ export function createOpenAiCompatAssistantClient(opts: {
           if (!name) continue;
           const id = typeof call.id === 'string' && call.id ? call.id : `call_${crypto.randomUUID()}`;
           pushedToolCalls += 1;
+          if (call.extra_content) extraContent[id] = call.extra_content;
           content.push({
             type: 'tool_use',
             id,
@@ -309,11 +313,19 @@ export function createOpenAiCompatAssistantClient(opts: {
           } as unknown as Anthropic.ContentBlock);
         }
 
-        const stopReason: Anthropic.Message['stop_reason'] = pushedToolCalls > 0
-          ? 'tool_use'
-          : finishReason === 'length'
-            ? 'max_tokens'
+        // A cut-off reply can end in half a tool call, so that comes first.
+        const stopReason: Anthropic.Message['stop_reason'] = finishReason === 'length'
+          ? 'max_tokens'
+          : pushedToolCalls > 0
+            ? 'tool_use'
             : 'end_turn';
+        const reasoningDetails = message && Array.isArray(message.reasoning_details) ? message.reasoning_details : undefined;
+        if (stopReason === 'tool_use' && (reasoningDetails || Object.keys(extraContent).length)) {
+          await saveReplyState(opts.replyStates, params.model, content, {
+            extraContent,
+            ...(reasoningDetails ? { reasoningDetails } : {}),
+          } satisfies ChatReplyState);
+        }
 
         const usageObj = isRecord(json) && isRecord(json.usage) ? json.usage : undefined;
         const inputTokens = usageObj && typeof usageObj.prompt_tokens === 'number' ? usageObj.prompt_tokens : 0;
@@ -346,6 +358,7 @@ export function resolveAssistantRuntime(
   user?: AssistantKeyRing | null,
   overrides?: { model?: string | null; effort?: string | null },
   env?: ProviderEnv,
+  replyStates?: ReplyStateStore,
 ): AssistantRuntime {
   const anthropicKey = user?.byoAnthropicKey?.trim() || undefined;
   const openAiKey = user?.byoOpenAiKey?.trim() || undefined;
@@ -367,7 +380,12 @@ export function resolveAssistantRuntime(
 
   if (info.provider === 'openai' && openAiKey) {
     return {
-      client: createOpenAiCompatAssistantClient({ provider: 'openai', apiKey: openAiKey, supportsThinking: info.supportsThinking, env }),
+      client: createOpenAiAssistantClient({
+        apiKey: openAiKey,
+        url: providerEndpoint('openai', env),
+        headers: gatewayBase(env) ? gatewayAuthHeader(env) : {},
+        replyStates,
+      }),
       modelId,
       model: rawModel,
       provider: 'openai',
@@ -377,7 +395,7 @@ export function resolveAssistantRuntime(
   }
   if (info.provider === 'gemini' && geminiKey) {
     return {
-      client: createOpenAiCompatAssistantClient({ provider: 'gemini', apiKey: geminiKey, supportsThinking: info.supportsThinking, env }),
+      client: createOpenAiCompatAssistantClient({ provider: 'gemini', apiKey: geminiKey, supportsThinking: info.supportsThinking, env, replyStates }),
       modelId,
       model: rawModel,
       provider: 'gemini',
@@ -387,7 +405,7 @@ export function resolveAssistantRuntime(
   }
   if (info.provider === 'openrouter' && openRouterKey) {
     return {
-      client: createOpenAiCompatAssistantClient({ provider: 'openrouter', apiKey: openRouterKey, supportsThinking: info.supportsThinking, env }),
+      client: createOpenAiCompatAssistantClient({ provider: 'openrouter', apiKey: openRouterKey, supportsThinking: info.supportsThinking, env, replyStates }),
       modelId,
       model: rawModel,
       provider: 'openrouter',
