@@ -230,7 +230,7 @@ test('Skip to content moves the keyboard there and leaves Agent work open', asyn
   // A link to a place in the page is not a task either.
   await page.goto('/app/agents#app-content', { waitUntil: 'networkidle' });
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
-  await expect(page.getByText('No shared task has the id')).toHaveCount(0);
+  await expect(page.getByText('No ticket has the id')).toHaveCount(0);
 });
 
 test('Agent work keeps its places over a slow connection', async ({ page, context }) => {

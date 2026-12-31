@@ -171,6 +171,23 @@ it('gives an overview of every project over the API', async () => {
   expect(seen.body.open).toHaveLength(1);
 });
 
+it('names what the user already has on a ticket when it is claimed, and never a teammate’s private items', async () => {
+  const [ana, ben] = [await key('ana', 'Claude Code'), await key('ben', 'Codex')];
+  const capture = (id: string, userId: string, title: string) =>
+    run(`INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, created_at, updated_at) VALUES (?, ?, 'image', 'screenshot', 'desktop', ?, ?, 'image/png', 3, 1, 1)`, id, userId, title, id);
+  await capture('cap_shot', 'ana', 'Safari checkout button hidden');
+  await capture('cap_other', 'ana', 'Checkout receipts folder');
+  await capture('cap_bens', 'ben', 'Safari checkout from Ben');
+  const opened = await ana.open({ title: 'Checkout button missing on Safari', project: 'Website' });
+  type Claimed = Ticket & { related?: { id: string; kind: string; title: string }[] };
+  const byBen = await ben.call<Claimed>('POST', `/tickets/${opened.body.id}/claim`, {});
+  expect(byBen.body.related?.map((item) => item.id)).toEqual(['cap_bens']);
+  await ben.call('POST', `/tickets/${opened.body.id}/updates`, { action: 'handoff', text: 'Yours.', claim_id: byBen.body.claim_id });
+  const byAna = await ana.call<Claimed>('POST', `/tickets/${opened.body.id}/claim`, {});
+  // Two shared words, not one.
+  expect(byAna.body.related).toMatchObject([{ id: 'cap_shot', kind: 'image', title: 'Safari checkout button hidden' }]);
+});
+
 it('gives one outside ticket to one of two updates at once, and says a saved change was saved when sending fails', async () => {
   const ana = await key('ana', 'Script');
   const [one, two] = [await ana.open(), await ana.open({ title: 'Other' })];

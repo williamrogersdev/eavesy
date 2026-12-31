@@ -50,7 +50,7 @@ people this week?"*, *"Prep me for my 1:1 with Sam."*
 The first eleven only read, and are marked read-only so Claude can run them
 without asking each time. The next four change nothing in your library but
 are not read-only: they reach you on your Mac, add a report for you to
-review, or end the connection. The rest change your library or your shared tasks
+review, or end the connection. The rest change your library or your tickets
 and need write access.
 
 | Tool | What it does |
@@ -64,7 +64,7 @@ and need write access.
 | `list_projects` | List your projects and your team's. |
 | `get_account_info` | Show which account and connection this is, and whether it can write. |
 | `resume_work` | Find the task Claude was on, with its status, decisions, limits and next steps. |
-| `list_shared_tasks`, `get_shared_task` | See the work your agents share, or wait for news of it. |
+| `find_tickets`, `get_ticket` | See the work your agents share, or wait for news of it. |
 | `send_to_human`, `ask_human` | Show a message, or ask a question, on your Mac. Off until you turn on agent messages in the Mac app. |
 | `report_feedback` | Flag a typo or an unclear passage for you to review. Changes nothing until you accept it. |
 | `sign_out` | Disconnect this connection. |
@@ -75,7 +75,7 @@ and need write access.
 | `attach_file` | Keep a file with a note. Write access. |
 | `create_project` | Make a project for notes and a log of its own. Write access. |
 | `check_in`, `message_agents` | See what your other agents are working on, on any computer, and send and get messages. Write access. |
-| `create_shared_task`, `claim_shared_task`, `update_shared_task` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
+| `open_ticket`, `claim_ticket`, `update_ticket` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
 | `update_action_item` | Mark an action item done or open again. Write access. |
 | `set_project`, `rename` | File an item under a project, or retitle it. Write access. |
