@@ -29,7 +29,8 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
 
 - An agent is a name on a connection. Hosted assistants use one connection from
   every computer, so `check_in` puts the computer in the name.
-- The same full name with a computer in it is one agent on every connection. So
+- The full name (`you`) has the computer in it, so the same full name is one
+  agent on every connection. A name without a computer is one per connection. So
   the command line's hook (`eavesy agents hook`, `cli/src/agent-hook.ts`) can
   give Claude Code or Codex its messages before a prompt, and the app's own
   Eavesy tools don't give them again.

@@ -68,7 +68,7 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
 
   switch (action) {
     case 'hook':
-      return runHook(rest[0], io);
+      return runHook(rest[0], io, computer);
     case 'check-in': {
       const seen = await checkIn(api(), whole(flags, 'wait'));
       if (json) {
