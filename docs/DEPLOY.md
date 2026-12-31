@@ -107,7 +107,7 @@ to an address on a domain set up under Cloudflare's Email Service → Email
 Sending, e.g. `invites@mail.eavesy.com`. Use a subdomain: setup adds a DMARC
 policy of `reject`, which on the main domain would also cover your other mail.
 Without it invitations go through Resend if that is set up; otherwise the person
-who invites gets a link to pass on.
+who invites gets a link to pass on. `deploy.yml` fills it in itself for eavesy.com.
 
 Email recaps (optional, both Workers): set `RESEND_API_KEY`,
 `RESEND_WEBHOOK_SECRET` (the `whsec_…` signing secret of the Resend webhook)

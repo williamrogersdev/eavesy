@@ -96,13 +96,14 @@ export async function sendTeamInvite(
   }
 }
 
+/** Never retried: Cloudflare can't tell a repeat from a second email. */
 async function sendThroughCloudflare(binding: SendEmail, from: string, invite: TeamInviteContent & { id: string; email: string }): Promise<InviteEmailResult> {
   try {
     await binding.send({ from: { email: from, name: 'Eavesy' }, to: invite.email, ...renderTeamInvite(invite) });
     return 'sent';
   } catch (error) {
     // An E_ code is Cloudflare refusing the email; anything else, or its own failure, may have gone out.
-    const thrown = error instanceof Error && 'code' in error ? error.code : null;
+    const thrown = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
     const code = typeof thrown === 'string' && /^E_[A-Z_]+$/.test(thrown) ? thrown : null;
     const uncertain = !code || code === 'E_INTERNAL_SERVER_ERROR';
     // The code alone: a message can hold the recipient's address.

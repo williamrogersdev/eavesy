@@ -113,6 +113,10 @@ function render(file) {
   if (app) t = t.replaceAll(PLACEHOLDER.appUrl, `https://${app}`);
   // The binding can send from this one address only.
   if (inviteFrom && file === 'web/wrangler.jsonc') {
+    if (!/^ {2}"main":/m.test(t) || /^ {2}"(vars|send_email)":/m.test(t)) {
+      console.error('render-wrangler: web/wrangler.jsonc changed shape, so the invite email settings can’t be added. Update render().');
+      process.exit(1);
+    }
     t = t.replace(
       /^ {2}"main":.*$/m,
       (line) => `${line}\n  "send_email": [{ "name": "INVITE_EMAIL", "allowed_sender_addresses": ["${inviteFrom}"] }],\n  "vars": { "INVITE_FROM": "${inviteFrom}" },`,

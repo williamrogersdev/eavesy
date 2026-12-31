@@ -58,7 +58,7 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
             <AppAlert tone={sent.email === 'sent' ? 'success' : 'info'}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="min-w-0 flex-1 basis-64 break-words">
-                  {inviteNotice(sent.to, sent.email)}
+                  {sent.id ? inviteNotice(sent.to, sent.email) : `${sent.to} is invited. Copy their link from the list below.`}
                 </p>
                 {sent.id && sent.email !== 'sent' ? <CopyLink id={sent.id} to={sent.to} /> : null}
               </div>

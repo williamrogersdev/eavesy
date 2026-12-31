@@ -82,6 +82,9 @@ describe('team invitation emails', () => {
 
     cloudflare.send = async () => { throw Object.assign(new Error('no'), { code: 'E_SENDER_NOT_VERIFIED' }); };
     expect((await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'cy@example.com' })).body.email).toBe('failed');
+    // A refusal counts whatever carries its code.
+    cloudflare.send = async () => { throw { code: 'E_RECIPIENT_SUPPRESSED' }; };
+    expect((await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'eve@example.com' })).body.email).toBe('failed');
     cloudflare.send = async () => { throw new Error('connection lost'); };
     expect((await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'dee@example.com' })).body.email).toBe('unknown');
     expect(resend).not.toHaveBeenCalled();
