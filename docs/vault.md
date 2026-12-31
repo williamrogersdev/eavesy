@@ -25,6 +25,9 @@ places are the person's projects.
 | See what happened | `vault_log` | `eavesy vault log` | `GET /v1/vault/log` |
 | Make a project | `create_project` | `eavesy vault project` | `POST /v1/projects` |
 
+Eavesy's own assistant on the Mac has `open_vault` and `keep_note`, and is told
+to write there instead of in TextEdit or on the clipboard.
+
 A connection in *Recall* mode writes when the user asks. In *Recall
 and remember* it keeps notes and logs its work without being asked. The person
 picks when an agent signs in, with taking notes picked to begin with, and the
