@@ -41,17 +41,20 @@ export function softwareApplicationSchema(): Schema {
     '@type': 'SoftwareApplication',
     name: siteConfig.name,
     applicationCategory: 'ProductivityApplication',
-    operatingSystem: 'macOS, Web',
+    operatingSystem: 'macOS, Linux, Web',
     description: siteConfig.description,
     url: siteConfig.url,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
     featureList: [
+      'Messages and shared tasks between AI agents on different computers',
+      'Projects shared with other people, with access per person',
+      'Notes, files and a log that AI agents keep',
       'Clipboard text and image capture on Mac',
       'Screenshots and screen recordings',
       'Dictation and audio recording with transcripts',
       'AI-ready Markdown summaries and transcripts',
       'Files stored locally as Markdown and JSON',
-      'Read-only hosted MCP server',
+      'Hosted MCP server and REST API',
     ],
   };
 }

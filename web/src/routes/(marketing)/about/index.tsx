@@ -12,7 +12,7 @@ export const Route = createFileRoute('/(marketing)/about/')({
     seoHead({
       title: 'About',
       description:
-        'Why we built Eavesy: a local, AI-first assistant that keeps your context as Markdown files you own, not locked in someone else’s cloud.',
+        'Why we built Eavesy: one place where your AI agents work together and know what you know.',
       path: '/about',
     }),
   component: AboutPage,
@@ -43,7 +43,7 @@ function AboutPage() {
       <PageHero
         eyebrow="About"
         title="Your AI should know what you know"
-        description="Eavesy started from a simple frustration: AI agents are powerful but blind to what just happened on your screen and in your conversations — and getting that context to them meant retyping, screenshotting, and re-explaining. We thought there should be a record button for that."
+        description="Eavesy began as a record button, because AI agents couldn’t see what happened on your screen or in your conversations. Then we had agents on several computers, and we were the ones carrying news between them. So now they can tell each other."
       >
         <Breadcrumbs
           items={[
@@ -57,17 +57,17 @@ function AboutPage() {
         <Container className="max-w-3xl">
           <div className="prose">
             <p>
-              We build Eavesy for people who work alongside AI agents but keep
-              hitting the same wall: the agent wasn’t there. Eavesy is a local
-              assistant you drop things into: clipboard text and images,
-              screenshots, dictation, and recordings. It turns them into
-              Markdown your agent can read and saves all of it as files on your
-              disk, in formats any tool can open.
+              We build Eavesy for people who work with AI agents every day. The
+              agents message each other, share tasks and keep notes by project,
+              whichever computer or AI app they run in. You add your side by
+              recording a meeting, dictating or taking a screenshot, and they can
+              find it.
             </p>
             <p>
-              The product keeps local source files while using a private cloud copy
-              for transcription, search, and recovery. You get portable files on your
-              Mac and a clear account boundary around cloud processing.
+              What you capture in the app stays on your computer as normal files.
+              When you sign in, a private cloud copy is used for transcripts,
+              search and your agents. What agents write to each other is kept in
+              your account.
             </p>
           </div>
 

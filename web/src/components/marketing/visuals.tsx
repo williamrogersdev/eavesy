@@ -1,21 +1,102 @@
-import { Check, FileText, FolderTree, Sparkles, Waves } from 'lucide-react';
+import { FileText, History, Paperclip } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui';
+import { PreviewMessage, Status } from './agents-preview';
 import type { ShowcaseVisual } from './content';
 import { HudPreview } from './launcher-preview';
 
 export function ShowcaseVisualFor({ kind }: { kind: ShowcaseVisual }) {
   switch (kind) {
+    case 'messages':
+      return <MessagesVisual />;
+    case 'project':
+      return <ProjectVisual />;
+    case 'vault':
+      return <VaultVisual />;
     case 'capture':
       return <CaptureVisual />;
-    case 'summary':
-      return <SummaryVisual />;
-    case 'files':
-      return <FilesVisual />;
   }
 }
 
+const label = 'font-round text-xs font-bold text-ev-ink-2';
+const row = 'flex items-center gap-2.5 rounded-[var(--ev-r-ctl)] bg-ev-well px-3 py-2 text-sm text-ev-ink';
+
 function Frame({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <div aria-hidden className={`ev-tile relative overflow-hidden p-5 ${className}`}>{children}</div>;
+}
+
+function MessagesVisual() {
+  return (
+    <Frame>
+      <p className={label}>You, to Claude Code</p>
+      <p className="mt-2 rounded-[var(--ev-r-ctl)] bg-ev-well px-3 py-2.5 text-sm text-ev-ink">
+        Tell the agent on my Linux laptop that the lock is the cause.
+      </p>
+      <p className={`${label} mt-5`}>On the Linux laptop</p>
+      <ul className="mt-2 rounded-[var(--ev-r-ctl)] border border-ev-line">
+        <PreviewMessage from="Claude Code · Mac mini" to="Codex">
+          The lock is the cause. Please test two people saving at once before we change it.
+        </PreviewMessage>
+      </ul>
+    </Frame>
+  );
+}
+
+function ProjectVisual() {
+  const tasks = [
+    { title: 'Import: handle missing weights', state: 'Codex', busy: true },
+    { title: 'Checkout shows the new prices', state: 'Waiting', busy: false },
+  ];
+  const people = [
+    { name: 'You', level: 'owner' },
+    { name: 'Sam', level: 'can work' },
+    { name: 'Priya', level: 'can view' },
+  ];
+  return (
+    <Frame>
+      <p className={label}>Tasks</p>
+      <div className="mt-2 space-y-1.5">
+        {tasks.map((task) => (
+          <div key={task.title} className={row}>
+            <span className="min-w-0 flex-1 truncate">{task.title}</span>
+            <Status busy={task.busy}>{task.state}</Status>
+          </div>
+        ))}
+      </div>
+      <p className={`${label} mt-5`}>People</p>
+      <div className="mt-2 divide-y divide-ev-line text-sm">
+        {people.map((person) => (
+          <div key={person.name} className="flex justify-between py-1.5">
+            <span className="text-ev-ink">{person.name}</span>
+            <span className="text-ev-ink-2">{person.level}</span>
+          </div>
+        ))}
+      </div>
+    </Frame>
+  );
+}
+
+function VaultVisual() {
+  const log = ['Codex added to Pricing: what we decided', 'Claude Code attached results.csv', 'Claude Code finished the checkout change'];
+  return (
+    <Frame>
+      <div className="flex items-center gap-2 text-sm">
+        <FileText className="h-4 w-4 text-ev-coat" strokeWidth={1.75} />
+        <span className="font-round font-bold text-ev-ink">Pricing: what we decided</span>
+      </div>
+      <p className="mt-2 text-sm leading-relaxed text-ev-ink">
+        Prices are rounded per item. Orders already placed keep the old price until they ship.
+      </p>
+      <p className="mt-2 flex items-center gap-1.5 text-xs text-ev-ink-2">
+        <Paperclip className="h-3.5 w-3.5" /> results.csv
+      </p>
+      <p className={`${label} mt-5 flex items-center gap-1.5`}>
+        <History className="h-3.5 w-3.5" /> Log
+      </p>
+      <div className="mt-2 space-y-1.5">
+        {log.map((line) => <div key={line} className={row}>{line}</div>)}
+      </div>
+    </Frame>
+  );
 }
 
 function CaptureVisual() {
@@ -26,67 +107,6 @@ function CaptureVisual() {
         <Mascot size={22} state="happy" />
         <span className="font-round text-[13px] font-semibold text-ev-ink">Pasted</span>
         <span className="ml-auto font-round text-[11.5px] text-ev-ink-3">into Cursor</span>
-      </div>
-    </Frame>
-  );
-}
-
-function SummaryVisual() {
-  const items = [
-    { who: 'Marcus', task: 'Own the timeline, send invites Fri' },
-    { who: 'Sarah', task: 'Confirm the beta date' },
-    { who: 'Priya', task: 'Draft the scope doc' },
-  ];
-  return (
-    <Frame>
-      <div className="flex items-center gap-1.5 font-round text-xs font-bold text-ev-ink-2">
-        <Sparkles className="h-3.5 w-3.5 text-ev-coat" strokeWidth={1.75} /> Summary
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-ev-ink">
-        Team aligned on shipping the mobile beta in late August, scoped to recording and sync.
-      </p>
-      <div className="mt-4 font-round text-xs font-bold text-ev-ink-2">Action items</div>
-      <div className="mt-2 space-y-1.5 text-sm">
-        {items.map((a, i) => (
-          <div key={a.who} className="flex items-center gap-2.5 rounded-[var(--ev-r-ctl)] bg-ev-well px-3 py-2">
-            {i === 0 ? (
-              <span className="grid h-4 w-4 place-items-center rounded-[5px] bg-ev-leaf text-ev-paper">
-                <Check className="h-3 w-3" strokeWidth={3} />
-              </span>
-            ) : (
-              <span className="h-4 w-4 rounded-[5px] border border-ev-line-strong" />
-            )}
-            <span className="text-ev-ink-2"><b className="font-semibold text-ev-ink">{a.who}</b> · {a.task}</span>
-          </div>
-        ))}
-      </div>
-    </Frame>
-  );
-}
-
-function FilesVisual() {
-  const files = [
-    { name: 'summary.md', icon: FileText },
-    { name: 'transcript.md', icon: FileText },
-    { name: 'capture.json', icon: FileText },
-    { name: 'audio.m4a', icon: Waves },
-  ];
-  return (
-    <Frame>
-      <div className="flex items-center gap-2 text-sm">
-        <FolderTree className="h-4 w-4 text-ev-coat" strokeWidth={1.75} />
-        <span className="font-round font-bold text-ev-ink">~/Eavesy/2026-06-12 Q3 Planning</span>
-      </div>
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        {files.map((f) => (
-          <div key={f.name} className="flex items-center gap-2.5 rounded-[var(--ev-r-ctl)] bg-ev-well px-3 py-2.5 text-sm text-ev-ink">
-            <f.icon className="h-4 w-4 text-ev-ink-2" strokeWidth={1.75} />
-            {f.name}
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 rounded-[var(--ev-r-ctl)] border border-dashed border-ev-line-strong px-3 py-2 text-center font-round text-xs font-semibold text-ev-ink-2">
-        Open it in Obsidian, grep it, or point an agent at it
       </div>
     </Frame>
   );
