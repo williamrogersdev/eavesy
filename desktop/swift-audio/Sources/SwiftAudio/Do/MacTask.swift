@@ -1236,7 +1236,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
-        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
+        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, holding: opens ? field.map { Self.text($0.node) } : nil, spare: fields.spare)
         wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Use mac_point so the person can fill it in." : "Check the view for what it did.")
         log("pressed")

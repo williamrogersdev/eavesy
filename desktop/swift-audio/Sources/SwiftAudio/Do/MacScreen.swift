@@ -162,7 +162,7 @@ enum MacKey: String, CaseIterable {
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.
-    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, spare: AXUIElement?) async throws -> Bool {
+    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, holding text: String? = nil, spare: AXUIElement?) async throws -> Bool {
         var secret = false
         // Named fields get the cursor before the app comes forward: with a password field
         // focused, macOS would keep the keyboard there from that moment.
@@ -173,6 +173,12 @@ enum MacKey: String, CaseIterable {
                 var focused: CFTypeRef?
                 AXUIElementCopyAttributeValue(field, "AXFocused" as CFString, &focused)
                 guard focused as? Bool == true else { throw DoError("The cursor didn't go into that field, so no key was pressed.") }
+                // Safari puts the page's own address back when its address bar gets the cursor.
+                if let text, value(of: field) != text {
+                    AXUIElementSetAttributeValue(field, "AXValue" as CFString, text as CFString)
+                    usleep(80_000)
+                    guard value(of: field) == text else { throw DoError("That field lost its text, so no key was pressed.") }
+                }
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
             let start = focus(in: app)
@@ -220,6 +226,12 @@ enum MacKey: String, CaseIterable {
             // The page has to take the last of it before the cursor goes.
             usleep(150_000)
         }
+    }
+
+    private static func value(of field: AXUIElement) -> String? {
+        var held: CFTypeRef?
+        AXUIElementCopyAttributeValue(field, "AXValue" as CFString, &held)
+        return held as? String
     }
 
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {

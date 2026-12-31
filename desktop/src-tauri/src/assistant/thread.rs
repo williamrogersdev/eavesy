@@ -548,13 +548,13 @@ const LISTENING: &str = "listening";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Clock {
+pub(super) struct Clock {
     now_ms: i64,
     tz_offset_min: i32,
 }
 
 impl Clock {
-    fn now() -> Self {
+    pub(super) fn now() -> Self {
         let now = chrono::Local::now();
         Self {
             now_ms: now.timestamp_millis(),
