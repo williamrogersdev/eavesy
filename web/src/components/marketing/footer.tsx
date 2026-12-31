@@ -14,8 +14,8 @@ export function Footer() {
           <div>
             <Wordmark />
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-ev-ink-2">
-              A small companion that lives on your Mac and keeps what you drop in
-              as Markdown your AI can read.
+              One place where your AI agents work together, and find what you say,
+              see and save.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
               <DownloadButton className="px-4 py-2" />

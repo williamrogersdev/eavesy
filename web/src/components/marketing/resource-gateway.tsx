@@ -10,18 +10,17 @@ export function ResourceGateway() {
     >
       <Container>
         <p className="text-xs font-semibold uppercase tracking-widest text-ev-coat">
-          Put your context to work
+          Guides and templates
         </p>
         <h2
           id="resource-gateway-title"
           className="mt-3 max-w-2xl font-round text-3xl font-extrabold tracking-tight text-ev-ink sm:text-4xl"
         >
-          A practical starting point for your next capture.
+          Get more from what you record.
         </h2>
         <p className="mt-4 max-w-2xl leading-relaxed text-ev-ink-2">
-          See what to record, how to check the source, and what to hand your
-          agent. Use the guides and editable Markdown templates with your own
-          evidence.
+          What to record, how to check it, and what to hand your agent, with
+          templates you can edit.
         </p>
         <div className="mt-8 grid gap-5 lg:grid-cols-3">
           {RESOURCE_WORKFLOWS.map((workflow) => (

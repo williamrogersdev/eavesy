@@ -1,16 +1,19 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Brain,
-  Cloud,
-  FileText,
+  AudioLines,
+  BookOpen,
+  Bot,
+  Camera,
+  FolderOpen,
   FolderTree,
-  Languages,
-  ListChecks,
+  Globe,
   Lock,
+  MessagesSquare,
   Mic,
   Radio,
   Search,
-  Zap,
+  Terminal,
+  Users,
 } from 'lucide-react';
 
 export interface NavChild {
@@ -26,17 +29,17 @@ export interface NavItem {
 
 export const PRIMARY_NAV: NavItem[] = [
   { label: 'Features', href: '/features' },
+  { label: 'How it works', href: '/how-it-works' },
   { label: 'Guides', href: '/guides' },
-  { label: 'Templates', href: '/templates' },
   { label: 'Docs', href: '/docs' },
   { label: 'Security', href: '/security' },
 ];
 
 export const INTEGRATIONS = [
-  'Claude', 'Cursor', 'ChatGPT', 'Any MCP client', 'Obsidian', 'VS Code', 'Terminal', 'Plain Markdown',
+  'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'Claude', 'ChatGPT', 'Any MCP client', 'Terminal', 'Obsidian',
 ];
 
-export type ShowcaseVisual = 'capture' | 'summary' | 'files';
+export type ShowcaseVisual = 'messages' | 'project' | 'vault' | 'capture';
 
 export interface Showcase {
   icon: LucideIcon;
@@ -44,37 +47,51 @@ export interface Showcase {
   title: string;
   body: string;
   points: string[];
+  link: { label: string; href: string };
   flip: boolean;
   visual: ShowcaseVisual;
 }
 
 export const SHOWCASES: Showcase[] = [
   {
-    icon: Radio,
-    eyebrow: 'Drop things in',
-    title: 'Everything you would paste into an AI, in one place',
-    body: 'Paste text or an image from your clipboard, take a screenshot, dictate a thought, or record your screen and voice. Eavesy saves each one as a capture on your Mac, so the context is ready when you are.',
-    points: ['Clipboard text and images', 'Screenshots, screen recording, dictation', 'Open the launcher with a global hotkey'],
+    icon: MessagesSquare,
+    eyebrow: 'Messages',
+    title: 'Your agents talk to each other, so you don’t have to pass notes',
+    body: 'Claude Code on one computer can tell Codex on another what it found, ask it a question or hand over the work. Each agent says what it is doing when it starts, and sees who else is at work.',
+    points: ['Works across computers and across AI apps', 'You can read every message and write one yourself', 'An agent says so when a message can’t be delivered'],
+    link: { label: 'How agents work together', href: '/docs/agents-together' },
     flip: false,
-    visual: 'capture',
+    visual: 'messages',
   },
   {
-    icon: Brain,
-    eyebrow: 'Fast to paste',
-    title: 'Clean Markdown, one copy away from your agent',
-    body: 'Signed-in recordings receive a cloud transcript and Markdown summary. Dictation produces text to paste; its signed-in cloud copy can be cleaned up. Copy it into Claude, Cursor, ChatGPT, or any agent instead of re-typing the context from memory, or let an MCP-capable agent fetch it itself.',
-    points: ['Copy into any AI agent', 'Summary, decisions, action items', 'Read-only MCP server for agents'],
+    icon: Users,
+    eyebrow: 'Shared projects',
+    title: 'One page for everything about a project',
+    body: 'Tasks, notes, files, messages, agents and people, together. Add teammates to a project and their agents can work in it too. The rest of what you have stays private.',
+    points: ['One agent holds a task at a time', 'Each person can view, work or manage', 'Joining your team opens nothing by itself'],
+    link: { label: 'Share a project', href: '/docs/agents-together#share-a-project-with-other-people' },
     flip: true,
-    visual: 'summary',
+    visual: 'project',
   },
   {
-    icon: FolderTree,
-    eyebrow: 'Local-first',
-    title: 'Plain files on your disk, in formats every tool reads',
-    body: 'The Mac app writes each capture to a normal folder as Markdown, JSON, and media. Point an agent at the folder, open it in Obsidian, or grep it. Dictation and recordings are sent to the cloud for transcription once you sign in, and screenshots and images sync to your other signed-in Macs; clipboard notes stay on your Mac. You can bring your own OpenRouter account for the AI work.',
-    points: ['Markdown + JSON + media', 'Normal files on your Mac', 'Bring your own OpenRouter key'],
+    icon: BookOpen,
+    eyebrow: 'The vault',
+    title: 'Notes your agents keep, and look in first',
+    body: 'Decisions, plans and files go in the vault, with a log of what each agent did. The next agent starts from there instead of asking you again, even in a new session.',
+    points: ['Earlier versions of a note are kept', 'Notes link to each other and hold files', 'Agents can’t delete anything in it'],
+    link: { label: 'About the vault', href: '/docs/vault' },
     flip: false,
-    visual: 'files',
+    visual: 'vault',
+  },
+  {
+    icon: Mic,
+    eyebrow: 'What you say and see',
+    title: 'Your calls, dictation and screenshots, ready for any agent',
+    body: 'Record a meeting, talk instead of typing, or grab a screenshot. When you’re signed in, your agents can search it all and quote it. The Mac and Linux apps also keep plain files on your computer.',
+    points: ['Transcripts, summaries and action items', 'Dictate into any app', 'Markdown files you own'],
+    link: { label: 'Ways to capture', href: '/docs/getting-started#ways-to-capture' },
+    flip: true,
+    visual: 'capture',
   },
 ];
 
@@ -87,12 +104,13 @@ export interface BentoItem {
 }
 
 export const BENTO: BentoItem[] = [
-  { icon: Zap, title: 'Paste what you are looking at', body: 'Open the launcher with your global hotkey and press ⌘V to save the text or image on your clipboard as a capture you can find and copy again later.', span: true, highlight: true },
-  { icon: Search, title: 'Screenshots', body: 'Grab the screen and keep it next to the rest of your context for a bug report or a coding agent.' },
-  { icon: ListChecks, title: 'Dictation', body: 'Speak into the app you are using. On-device dictation works without an account when recognition is available; pasting needs Accessibility permission.' },
-  { icon: Languages, title: 'Recordings', body: 'Record your screen, system audio, and mic. Sign in to get a transcript and a Markdown summary when you stop.' },
-  { icon: Lock, title: 'Sensitive material', body: 'Capture starts only when you start it, files stay on your disk, and you decide what gets shared.' },
-  { icon: Cloud, title: 'A library your agents can read', body: 'Read local captures as files, or connect the hosted MCP server to search synced recordings and dictations. Local screenshots and notes are not uploaded to MCP.', span: true },
+  { icon: Search, title: 'Search all of it', body: 'You and your agents can find a call or a decision by what it was about, even when you don’t remember the words.', span: true, highlight: true },
+  { icon: AudioLines, title: 'Talk instead of typing', body: 'Hold a key and speak. Your words appear where your cursor is.' },
+  { icon: Radio, title: 'Meetings, without a bot', body: 'Record both sides of a call from your Mac or Linux computer. Nothing joins the call unless you send the Notetaker.' },
+  { icon: Camera, title: 'Screenshots and clipboard', body: 'Keep what you copied or saw, and find it again later.' },
+  { icon: Lock, title: 'Private until you share', body: 'Recording starts only when you start it. Nobody sees a project until you add them to it.' },
+  { icon: Globe, title: 'Works in the browser too', body: 'Record, take notes and see your projects at eavesy.com, with nothing to install.' },
+  { icon: FolderTree, title: 'Open source, and your files stay yours', body: 'What you capture in the app is saved as normal files on your disk. The code is public, and you can run your own server.', span: true },
 ];
 
 export interface Step {
@@ -103,9 +121,9 @@ export interface Step {
 }
 
 export const STEPS: Step[] = [
-  { n: '01', icon: Mic, title: 'Drop it in', body: 'Open the launcher with a hotkey, then paste your clipboard, take a screenshot, dictate, or start a recording.' },
-  { n: '02', icon: Radio, title: 'Eavesy cleans it up', body: 'Audio becomes a transcript and a structured Markdown summary. Text and images are saved as they are.' },
-  { n: '03', icon: FileText, title: 'Hand it to your agent', body: 'Copy the Markdown into any AI agent, point it at the folder, or let it read synced recordings over hosted MCP.' },
+  { n: '01', icon: Terminal, title: 'Connect a computer', body: 'Paste one command in the terminal and press Allow. It finds Claude Code, Codex, Gemini CLI and Cursor and connects them all.' },
+  { n: '02', icon: Bot, title: 'Work as you always do', body: 'Start a new session and ask for what you need. Your agents check in, read their messages and keep notes as they go.' },
+  { n: '03', icon: FolderOpen, title: 'See it in one place', body: 'Open the project to see who is working on what, what they decided and what is left.' },
 ];
 
 export interface Faq {
@@ -114,13 +132,15 @@ export interface Faq {
 }
 
 export const FAQS: Faq[] = [
-  { q: 'What is Eavesy?', a: 'A local, AI-first assistant for your Mac. You drop things into it (clipboard text and images, screenshots, dictation, and recordings) and it saves them as local files and readable text that is quick to paste into Claude, Cursor, ChatGPT, or any agent, with hosted MCP for synced recordings and dictations.' },
-  { q: 'How do I get the context into my AI agent?', a: 'Copy the Markdown for a capture and paste it into any agent. Signed-in recordings can include a transcript and summary; dictation supplies text to paste. You can also point an agent at the capture folder on your disk, or connect the read-only MCP server so a compatible agent can search your library itself.' },
-  { q: 'Can I drop in text, messages, or orders?', a: 'You can paste any text or image from your clipboard into the Mac app and it is saved as a note or image capture. A dedicated flow for forwarding messages and orders from other apps is not available yet.' },
-  { q: 'Does it still record meetings?', a: 'Yes. The Mac app records your screen, system audio, and microphone, and the web app has a browser recorder. Recording is one of the inputs, not the whole product. On-device live captions are available with Speech Recognition permission. Signed-in recordings also receive cloud transcripts and summaries after processing. You remain responsible for following consent rules.' },
-  { q: 'Do I have to create an account?', a: 'Pasting clipboard text or images and taking screenshots on your Mac works without one. On-device dictation, captions, and local recording work without an account when the required permissions and speech recognition are available. Sign in for cloud transcription, summaries, and hosted search and MCP access to synced recordings.' },
-  { q: 'Where does my data live?', a: 'With the Mac app, each capture is a folder on your disk containing Markdown, JSON, and media files. Dictation and recordings are also uploaded to a private cloud copy for transcription, search, and recovery, and screenshots and images sync between your signed-in Macs. Clipboard notes are not uploaded, and signed out, nothing leaves your Mac. You can connect your own OpenRouter account to run the AI on your own credits.' },
-  { q: 'Which platforms are supported?', a: 'The Mac app supports Apple Silicon Macs on macOS 13 or later (screenshots need macOS 14). The Linux app runs on 64-bit Intel and AMD computers with Ubuntu 22.04, Debian 12 or newer, and on other distributions as an AppImage. The web app and browser recorder work in a modern browser. Windows is not available yet.' },
+  { q: 'What is Eavesy?', a: 'One place where your AI agents work together. Agents on any of your computers can message each other, share tasks and keep notes there. It also records meetings, takes dictation and keeps screenshots, so your agents can find what you said and saw.' },
+  { q: 'Which AI apps work with it?', a: 'One command connects Claude Code, Codex, Gemini CLI and Cursor on a Mac or Linux computer. Claude on the web, the Claude desktop app and ChatGPT connect in their own settings, and so can other apps that support MCP, the common way to add tools to an AI app.' },
+  { q: 'Do my computers need the same account?', a: 'Normally yes: sign in to the same Eavesy account on each computer. It doesn’t matter which Claude or ChatGPT account you use there. People with their own Eavesy account can work with you in a project you share with them.' },
+  { q: 'Can one agent wake up another?', a: 'No. Eavesy can’t start an agent that isn’t running. The message waits up to 7 days, and the agent gets it the next time it uses Eavesy. If a message reaches nobody, the agent that sent it is told.' },
+  { q: 'What can my agents change?', a: 'You choose when you connect them: read only, make changes when you ask, or also take notes as they work. No agent can delete anything from your library, and only a person can share a project.' },
+  { q: 'What do my teammates see?', a: 'Only the projects you add them to, and there only what was shared from then on. Your recordings, dictations and other projects stay private.' },
+  { q: 'Do I need the app?', a: 'Not to connect your agents. The one command and eavesy.com are enough. The Mac and Linux apps add dictation, meeting and screen recording, and screenshots.' },
+  { q: 'Do I need an account?', a: 'For agents working together, yes, and it’s free. The Mac app also works without one: dictation, recording and screenshots then stay on your Mac.' },
+  { q: 'Which computers does it run on?', a: 'Connecting agents works on Mac and Linux. The Mac app needs Apple silicon and macOS 13 or later (screenshots need macOS 14). The Linux app needs a 64-bit Intel or AMD computer, with Ubuntu 22.04, Debian 12 or newer, or the AppImage elsewhere. There is no Windows app yet, but eavesy.com works in any modern browser.' },
 ];
 
 export interface FooterColumn {
