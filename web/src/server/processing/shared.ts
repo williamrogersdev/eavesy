@@ -19,6 +19,9 @@ export interface ProcessingEnv extends ComputerEnv, WorkersAiEnv, MeetingBotsEnv
   PROCESSING_QUEUE: Queue<QueueMessage>;
   AI: WorkersAiRunner;
   ANTHROPIC_API_KEY: string;
+  /** `elevenlabs` transcribes recordings with ElevenLabs Scribe; anything else, or no key, is Whisper. */
+  TRANSCRIPTION_ENGINE?: string;
+  ELEVENLABS_API_KEY?: string;
 }
 
 export type ProcessingMessage = QueueMessage;

@@ -72,7 +72,7 @@ Batch transcription with speaker labels, list prices per hour of audio:
 |---|---|---|---|---|---|---|
 | Whisper large v3 turbo on Workers AI (today's words) | not in the leaderboard's top 12 | about 12x real time measured | none | about 100 | $0.03 | nothing |
 | Nova-3 on Workers AI (today's speakers) | Deepgram's own figure: 5.3% median batch WER | about 30x measured | yes, per word | 55 | $0.31 | nothing: same account, same binding |
-| ElevenLabs Scribe v3 | 1.95% on Artificial Analysis, joint best | 61x | yes, up to 32, per word | 90+ | $0.20 | new vendor account and key |
+| ElevenLabs Scribe v3 | 1.95% on Artificial Analysis, joint best | 61x | yes, up to 32, per word | 90+ | $0.20, $0.25 with key terms | new vendor account and key |
 | AssemblyAI STT-3.7 | 2.51% on Artificial Analysis | 110x | yes; can also name known speakers | 32, older model for the rest | about $0.23 | new vendor account and key; submit-then-poll API |
 | Deepgram Nova-3 direct | same model as on Workers AI | seconds | yes | 55 | $0.26 to $0.31 | new vendor account; no gain over the binding |
 | OpenAI `gpt-4o-transcribe-diarize` | — | — | yes | — | $0.36 | do not build on it: shuts down 2027-02-26 |
@@ -99,20 +99,44 @@ for Scribe v3 on English conversations).
    limited by the transcript and its speaker labels more than by the model,
    and Opus 5.6 is one setting away for anyone who wants it.
 
-### What step 2 needs from the owner
+### Where step 2 stands
 
-Nothing was signed up for or keyed in. To go ahead:
+The owner chose to try Scribe on 2026-12-31: compare both, and switch only if
+it is better. The code is in place and switched off:
 
-1. Create an ElevenLabs account at elevenlabs.io and choose a paid API plan
-   (speech to text is billed per hour of audio).
-2. Create an API key limited to speech to text.
-3. Add it as the secret `ELEVENLABS_API_KEY` on the `eavesy-processing` and
-   `eavesy` Workers (Cloudflare dashboard → Workers → Settings → Variables and
-   Secrets, or `wrangler secret put`).
-4. Ask for the engine to be wired in: a `SegmentTranscriber` next to
-   `web/src/lib/transcription/provider/workers-ai.ts`, a bench engine in
-   `web/bench/engines`, and the comparison run. Whisper stays as the fallback
-   when the vendor is down.
+- `web/src/lib/transcription/provider/elevenlabs.ts` calls Scribe behind the
+  same interface as Whisper. When a call fails, Whisper transcribes that audio; a
+  one-file recording Scribe hears nothing in gets Whisper's opinion too.
+- `eavesy-processing` uses it for recordings only when `TRANSCRIPTION_ENGINE`
+  is `elevenlabs` **and** `ELEVENLABS_API_KEY` is set. A key alone changes
+  nothing. Dictations, translation and notes spoken over a screenshot stay on
+  Whisper, and so do Nova-3's speaker labels.
+- `web/bench/engines` has the `scribe` and `scribe-whole` engines.
 
-Sending audio to a new vendor also means adding it to the privacy page and
-the subprocessor list before it is switched on.
+What to know about the vendor (their pages, read 2026-12-31):
+
+- [$0.20 per hour of audio](https://elevenlabs.io/pricing/api), plus $0.05 when key terms are sent. Eavesy always
+  sends them (names, the user's words), so count on $0.25.
+- The free plan includes 5 hours, enough for the comparison. Starter is $6 a
+  month and includes 30 hours.
+- They [may train on what is sent](https://help.elevenlabs.io/hc/en-us/articles/29952728805393-Is-my-data-used-to-improve-ElevenLabs-AI-models) unless the account turns that off, under
+  Terms and privacy > Data use. It is not retroactive, so do it first.
+- They keep requests and transcripts by default. Zero retention
+  (`enable_logging=false`) is for
+  [enterprise customers only](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
+
+To switch it on, in this order:
+
+1. Run the comparison on real recordings with hand-checked references, and
+   stop here if Scribe is not clearly better.
+2. Name ElevenLabs, and what it keeps, on the privacy page and its
+   subprocessor list, and deploy that.
+3. Set both on the processing Worker:
+
+   ```bash
+   cd workers/processing
+   bunx wrangler secret put ELEVENLABS_API_KEY
+   bunx wrangler secret put TRANSCRIPTION_ENGINE   # elevenlabs
+   ```
+
+To go back to Whisper, delete `TRANSCRIPTION_ENGINE`.

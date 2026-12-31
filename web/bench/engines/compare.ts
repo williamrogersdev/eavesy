@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SEGMENT_MS } from '@/lib/audio/session-upload';
+import { ElevenLabsSegmentTranscriber, SCRIBE_MODEL, scribeForm, scribeSender, scribeTranscription } from '@/lib/transcription/provider/elevenlabs';
 import { WorkersAiSegmentTranscriber } from '@/lib/transcription/provider/workers-ai';
+import type { SegmentTranscriber } from '@/lib/transcription/provider';
 import { isHallucination } from '@/lib/transcription/two-track';
 import { vocabularyFromText } from '@/lib/transcription/vocabulary';
 import { BENCH, RATE, readWav, writeWav, type TruthLine } from '../common';
@@ -18,7 +20,7 @@ const WHISPER_TIMEOUT_MS = 2 * 60 * 1000;
 
 const { values: args } = parseArgs({
   options: {
-    engines: { type: 'string', default: 'whisper,nemotron,nemotron-deepinfra' },
+    engines: { type: 'string', default: 'whisper,scribe,scribe-whole,nemotron,nemotron-deepinfra' },
     cases: { type: 'string' },
     only: { type: 'string' },
     language: { type: 'string', default: 'en' },
@@ -121,6 +123,20 @@ function folderCases(root: string): Case[] {
     });
 }
 
+/** The recording in the pieces the app uploads, with the production filter on every line. */
+async function inPieces(transcriber: SegmentTranscriber, c: Case): Promise<Turn[]> {
+  const step = Math.round((SEGMENT_MS / 1000) * RATE);
+  const turns: Turn[] = [];
+  for (let at = 0; at < c.samples.length; at += step) {
+    const wav = writeWav(floats(c.samples.subarray(at, at + step)));
+    const result = await transcriber.transcribe({ audio: new Uint8Array(wav), language: args.language, vocabulary: c.terms });
+    for (const segment of result.segments) {
+      if (!isHallucination(segment, { glossary: c.terms })) turns.push({ speaker: null, text: segment.text });
+    }
+  }
+  return turns;
+}
+
 const whisper: Engine = {
   name: 'whisper',
   speakers: false,
@@ -140,16 +156,31 @@ const whisper: Engine = {
           return body.result;
         }),
     });
-    const step = Math.round((SEGMENT_MS / 1000) * RATE);
-    const turns: Turn[] = [];
-    for (let at = 0; at < c.samples.length; at += step) {
-      const wav = writeWav(floats(c.samples.subarray(at, at + step)));
-      const result = await transcriber.transcribe({ audio: new Uint8Array(wav), language: args.language, vocabulary: c.terms });
-      for (const segment of result.segments) {
-        if (!isHallucination(segment, { glossary: c.terms })) turns.push({ speaker: null, text: segment.text });
-      }
-    }
-    return turns;
+    return inPieces(transcriber, c);
+  },
+};
+
+const scribeReady = () => (process.env.ELEVENLABS_API_KEY ? null : 'set ELEVENLABS_API_KEY');
+
+const scribe: Engine = {
+  name: 'scribe',
+  speakers: false,
+  ready: scribeReady,
+  run: (c, call) =>
+    inPieces(new ElevenLabsSegmentTranscriber((form) => call(() => scribeSender(process.env.ELEVENLABS_API_KEY ?? '')(form))), c),
+};
+
+const scribeWhole: Engine = {
+  name: 'scribe-whole',
+  speakers: true,
+  ready: scribeReady,
+  async run(c, call) {
+    const audio = new Uint8Array(writeWav(floats(c.samples)));
+    const form = scribeForm({ audio, language: args.language, vocabulary: c.terms, speakers: true });
+    const { segments } = scribeTranscription(await call(() => scribeSender(process.env.ELEVENLABS_API_KEY ?? '')(form)));
+    return segments
+      .filter((segment) => !isHallucination(segment, { glossary: c.terms }))
+      .map((segment) => ({ speaker: segment.speakerId ?? null, text: segment.text }));
   },
 };
 
@@ -235,6 +266,8 @@ function inputIdentity(engine: Engine, c: Case): string {
   const settings =
     engine === whisper
       ? { language: args.language, terms: c.terms, segmentMs: SEGMENT_MS }
+      : engine === scribe || engine === scribeWhole
+        ? { model: SCRIBE_MODEL, language: args.language, terms: c.terms, segmentMs: engine === scribe ? SEGMENT_MS : null }
       : engine === nemotronDeepinfra
         ? { model: NEMOTRON_MODEL, terms: c.terms }
         : { model: process.env.NEMOTRON_MODEL ?? NEMOTRON_MODEL, terms: c.terms };
@@ -314,7 +347,7 @@ function report(rows: Row[]): string {
   return `${lines.join('\n')}\n`;
 }
 
-const known = [whisper, nemotron, nemotronDeepinfra];
+const known = [whisper, scribe, scribeWhole, nemotron, nemotronDeepinfra];
 const asked = args.engines.split(',').map((name) => name.trim()).filter(Boolean);
 const unknown = asked.filter((name) => !known.some((engine) => engine.name === name));
 if (unknown.length) {

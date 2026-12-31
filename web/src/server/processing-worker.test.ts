@@ -217,6 +217,26 @@ describe('segment transcription', () => {
     ]);
   });
 
+  test('ElevenLabs hears audio only when it is chosen and has a key', async () => {
+    const realFetch = globalThis.fetch;
+    restoreFetch = () => { globalThis.fetch = realFetch; };
+    let calls = 0;
+    globalThis.fetch = (async (url: RequestInfo | URL) => {
+      if (!String(url).startsWith('https://api.elevenlabs.io/')) throw new Error('unexpected request');
+      calls += 1;
+      return Response.json({ language_code: 'en', language_probability: 1, text: 'scribe', words: [{ type: 'word', text: 'scribe', start: 1, end: 2 }] });
+    }) as typeof fetch;
+    const t = setup({ transcribe: () => ({ text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }) });
+    for (const idx of [0, 1, 2]) t.addSegment(idx, 'pending');
+    const run = (idx: number, settings: object) => deliver({ ...t.env, ...settings } as typeof t.env, { kind: 'transcribe-segment', meetingId: 'm1', idx });
+    await run(0, { ELEVENLABS_API_KEY: 'k' });
+    await run(1, { TRANSCRIPTION_ENGINE: 'elevenlabs' });
+    expect(calls).toBe(0);
+    await run(2, { TRANSCRIPTION_ENGINE: 'elevenlabs', ELEVENLABS_API_KEY: 'k' });
+    expect(calls).toBe(1);
+    expect(t.sqlite.query('SELECT text FROM transcript_segments ORDER BY start_ms').all()).toEqual([{ text: 'whisper' }, { text: 'whisper' }, { text: 'scribe' }]);
+  });
+
   test('labels each line with the language it was heard in', async () => {
     const t = setup({
       transcribe: () => ({

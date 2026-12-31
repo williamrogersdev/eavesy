@@ -5,6 +5,39 @@ mock.module('cloudflare:workers', () => ({ env: {}, waitUntil: () => undefined }
 const { mapWhisperResult, transcribeAudioFile } = await import('./transcribe-file');
 
 describe('Workers AI file transcription', () => {
+  test('steers the other engine to a language the user speaks when it is unsure', async () => {
+    const asked: (string | undefined)[] = [];
+    const primary = {
+      transcribe: async ({ language }: { language?: string }) => {
+        asked.push(language);
+        const text = language ? 'vale' : 'bale';
+        return { text, segments: [{ startMs: 0, endMs: 1000, text, isFinal: true }], language: language ?? 'gl', languageProbability: 0.3 };
+      },
+    };
+    const ai = { run: async () => { throw new Error('Whisper is not needed'); } };
+    expect(await transcribeAudioFile({ audio: new Uint8Array(1), language: 'auto', spoken: ['es'], ai, primary })).toMatchObject({ text: 'vale', language: 'es' });
+    expect(asked).toEqual(['auto', 'es']);
+  });
+
+  test('gets Whisper’s opinion when the other engine heard nothing worth keeping', async () => {
+    const ai = { run: async () => ({ text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }) };
+    const hears = (text: string) => ({ transcribe: async () => ({ text, segments: text ? [{ startMs: 0, endMs: 1000, text, isFinal: true }] : [] }) });
+    const run = (text: string, more: object = {}) => transcribeAudioFile({ audio: new Uint8Array(1), voiceNote: true, ai, primary: hears(text), ...more });
+    expect((await run('')).text).toBe('whisper');
+    expect((await run('Thank you.')).text).toBe('Thank you.');
+    expect((await run('Thank you.', { heardOnDevice: false })).text).toBe('whisper');
+  });
+
+  test('asks the other engine first, and Whisper only when it fails', async () => {
+    let whisper = 0;
+    const ai = { run: async () => { whisper += 1; return { text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }; } };
+    const heard = { text: 'scribe', segments: [{ startMs: 0, endMs: 1000, text: 'scribe', isFinal: true }], language: 'en' };
+    const audio = new Uint8Array(1);
+    expect(await transcribeAudioFile({ audio, ai, primary: { transcribe: async () => heard } })).toMatchObject({ text: 'scribe', language: 'en' });
+    expect(whisper).toBe(0);
+    expect((await transcribeAudioFile({ audio, ai, primary: { transcribe: async () => { throw new Error('down'); } } })).text).toBe('whisper');
+  });
+
   test('maps the documented turbo response and ignores malformed segments', () => {
     expect(
       mapWhisperResult({
