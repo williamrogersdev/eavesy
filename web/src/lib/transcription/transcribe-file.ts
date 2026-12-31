@@ -51,7 +51,19 @@ export async function transcribeAudioFile(opts: {
 
   const bytes = opts.audio instanceof Uint8Array ? opts.audio : new Uint8Array(opts.audio);
   if (opts.primary) {
-    const heard = await tryTranscribe(opts.primary, { audio: bytes, language: opts.language ?? undefined, vocabulary: opts.vocabulary });
+    const request = { audio: bytes, language: opts.language ?? undefined, vocabulary: opts.vocabulary };
+    let heard = await tryTranscribe(opts.primary, request);
+    const surer = heard && heard.segments.length > 0 && retryLanguage({
+      setting: opts.language,
+      detected: heard.language,
+      probability: heard.languageProbability,
+      established: undefined,
+      spoken: opts.spoken,
+    });
+    if (surer) {
+      const again = await tryTranscribe(opts.primary, { ...request, language: surer });
+      if (again && again.segments.length > 0) heard = again;
+    }
     if (heard) return keepHeard({ ...heard, timestampSource: 'segments' }, { lenient: opts.voiceNote, glossary: opts.vocabulary });
   }
   let language = whisperLanguage(opts.language);

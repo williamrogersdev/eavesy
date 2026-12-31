@@ -5,6 +5,20 @@ mock.module('cloudflare:workers', () => ({ env: {}, waitUntil: () => undefined }
 const { mapWhisperResult, transcribeAudioFile } = await import('./transcribe-file');
 
 describe('Workers AI file transcription', () => {
+  test('steers the other engine to a language the user speaks when it is unsure', async () => {
+    const asked: (string | undefined)[] = [];
+    const primary = {
+      transcribe: async ({ language }: { language?: string }) => {
+        asked.push(language);
+        const text = language ? 'vale' : 'bale';
+        return { text, segments: [{ startMs: 0, endMs: 1000, text, isFinal: true }], language: language ?? 'gl', languageProbability: 0.3 };
+      },
+    };
+    const ai = { run: async () => { throw new Error('Whisper is not needed'); } };
+    expect(await transcribeAudioFile({ audio: new Uint8Array(1), language: 'auto', spoken: ['es'], ai, primary })).toMatchObject({ text: 'vale', language: 'es' });
+    expect(asked).toEqual(['auto', 'es']);
+  });
+
   test('asks the other engine first, and Whisper only when it fails', async () => {
     let whisper = 0;
     const ai = { run: async () => { whisper += 1; return { text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }; } };
