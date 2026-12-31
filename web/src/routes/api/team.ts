@@ -3,7 +3,7 @@ import { z } from 'zod';
 import * as teamsRepo from '@/db/repo/teams';
 import { PROJECT_LIMITS } from '@/lib/projects';
 import { getCloudflareContext } from '@/server/cloudflare-context';
-import { type EmailEnv, sendingConfigured } from '@/server/email/resend';
+import { type InviteEmailEnv, invitesAreEmailed } from '@/server/email/team-invite';
 import { asCaller, callerEmail, requireManager, requireMembership } from '@/server/team-api';
 
 const nameSchema = z.object({ name: z.string().trim().min(1).max(teamsRepo.MAX_TEAM_NAME) });
@@ -20,12 +20,16 @@ const patchSchema = z
 export const Route = createFileRoute('/api/team')({
   server: {
     handlers: {
-      /** The caller's team with its people, and the invitations waiting for them. */
-      GET: async () =>
+      /** The caller's team with its people, and the invitations waiting for them. `?waiting=1` is only the invitations they can accept now. */
+      GET: async ({ request }) =>
         asCaller(async ({ userId, db }) => {
           const membership = await teamsRepo.membershipOf(db, userId);
+          const waitingOnly = new URL(request.url).searchParams.get('waiting') === '1';
+          // Every page asks this, so someone already in a team, who can't join another, costs one query.
+          if (waitingOnly && membership) return Response.json({ invitations: [] });
           const email = await callerEmail(db, userId);
           const invitations = email ? await teamsRepo.invitesFor(db, email) : [];
+          if (waitingOnly) return Response.json({ invitations });
           if (!membership) return Response.json({ team: null, email, invitations });
           const [members, invites, context] = await Promise.all([
             teamsRepo.listMembers(db, membership.teamId),
@@ -38,7 +42,7 @@ export const Route = createFileRoute('/api/team')({
             email,
             invitations,
             /** Whether inviting someone emails them; without it the inviter passes the link on. */
-            emailsInvites: sendingConfigured(getCloudflareContext<EmailEnv>().env),
+            emailsInvites: invitesAreEmailed(getCloudflareContext<InviteEmailEnv>().env),
             members,
             invites,
           });

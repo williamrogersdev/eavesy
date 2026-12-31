@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { InvitationRow } from '@/components/team/invitation-row';
 import { createResource } from '@/lib/api/shared-resource';
-import { answerInvitation, teamSchema } from '@/lib/api/team';
+import { answerInvitation, waitingSchema } from '@/lib/api/team';
 import { useRouter } from '@/lib/next-compat/navigation';
 
-const waiting = createResource('/api/team', (json) => teamSchema.parse(json).invitations);
+const waiting = createResource('/api/team?waiting=1', (json) => waitingSchema.parse(json).invitations);
 
 export function refreshWaitingInvites() {
   return waiting.refresh();

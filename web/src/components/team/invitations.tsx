@@ -39,7 +39,7 @@ export function Invitations({ state, busy, change }: { state: TeamState; busy: b
           <ul className="flex flex-col gap-2">
             {invitations.map((invitation) => (
               <li key={invitation.id} className="rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3">
-                <InvitationRow invitation={invitation} busy={busy} onAnswer={(accept) => void change(() => answerInvitation(invitation.id, accept))} />
+                <InvitationRow invitation={invitation} busy={busy} inTeam={state.team !== null} onAnswer={(accept) => void change(() => answerInvitation(invitation.id, accept))} />
               </li>
             ))}
           </ul>

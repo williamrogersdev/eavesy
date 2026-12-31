@@ -3,8 +3,7 @@ import { z } from 'zod';
 import * as teamsRepo from '@/db/repo/teams';
 import * as usersRepo from '@/db/repo/users';
 import { getCloudflareContext } from '@/server/cloudflare-context';
-import { type EmailEnv, sendingConfigured } from '@/server/email/resend';
-import { sendTeamInvite, teamInviteLink } from '@/server/email/team-invite';
+import { type InviteEmailEnv, invitesAreEmailed, sendTeamInvite, teamInviteLink } from '@/server/email/team-invite';
 import { guardBurst, guardUserQuota } from '@/server/rate-limit';
 import { asCaller, requireManager } from '@/server/team-api';
 
@@ -22,10 +21,10 @@ export const Route = createFileRoute('/api/team/invites')({
           const membership = await requireManager(db, userId);
           // Only an owner hands out the admin role.
           if (parsed.data.role === 'admin' && membership.role !== 'owner') throw new teamsRepo.TeamError('forbidden');
-          const env = getCloudflareContext<EmailEnv>().env;
+          const env = getCloudflareContext<InviteEmailEnv>().env;
           // Each invitation emails an address outside the account.
           // Without email set up nothing goes out, and the team's seat limit bounds the rows.
-          if (sendingConfigured(env)) {
+          if (invitesAreEmailed(env)) {
             const limited = await guardBurst(userId, 'team-invite') ?? await guardUserQuota(userId, 'team-invite');
             if (limited) return limited;
           }
