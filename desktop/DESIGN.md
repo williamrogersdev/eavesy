@@ -933,6 +933,11 @@ people's apps. The mic turns red only while it listens.
 opens. The window is as tall as what it says, up to the size you gave it, and
 gets that size back with the search. Its top edge never moves.
 
+While Eavesy works, one line under the answer says what it's doing ("Notes:
+Press “New Note”"), with **Stop** at its right. It's the panel's own line
+(`WorkingNow`), and steps in your apps fold into one line you can open. If
+Eavesy starts before you're done talking, the line shows under your words.
+
 It shows your last question, what Eavesy did, its answer, and any card that
 waits for your click; "Whole conversation" in the footer opens the rest in the
 panel. Eavesy's mode, memory and rules can't be changed here. While you talk,

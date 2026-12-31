@@ -11,12 +11,40 @@ import {
   stopAssistant,
   type AssistantBook,
   type AssistantCard,
+  type AssistantThread,
 } from '@/lib/desktop/bridge';
 import { errMsg } from '@/lib/desktop/errors';
 import { Bubble, Button, Mascot, Menu } from './ui';
-import { acceptLabel, foldAppWork, modeIsLoud, modeLabel, rulesWaitingLine, splitAsk, toolLabel, workingLine, workLabel } from './eavesy-model';
+import { acceptLabel, foldAppWork, modeIsLoud, modeLabel, rulesWaitingLine, splitAsk, toolLabel, workingLine, workLabel, type AppWork } from './eavesy-model';
 import type { Eavesy } from './use-eavesy';
 import type { Flash } from './types';
+
+/** What Eavesy is doing right now, with Stop always in the same place. The panel and the search window show the same one. */
+export function WorkingNow({ apps, flash }: { apps: AssistantThread['apps']; flash: Flash }) {
+  const working = workingLine(apps);
+  const stop = () => {
+    stopAssistant().catch((error: unknown) => flash(errMsg(error, 'Couldn’t stop'), 4000, 'warn'));
+  };
+  return (
+    <span className="ev-turn-now">
+      <span className="ev-turn-thinking" role="img" aria-label={working ? undefined : 'Eavesy is working on it'} aria-hidden={working !== null}><i /><i /><i /></span>
+      {working && <span className="ev-turn-doing">{working}</span>}
+      <Button variant="outline" size="sm" onClick={stop}>Stop</Button>
+    </span>
+  );
+}
+
+/** A run of steps in your apps: one line until you open it. */
+export function AppSteps({ work }: { work: AppWork }) {
+  return (
+    <details className="ev-work">
+      <summary>{workLabel(work)}</summary>
+      <ol>
+        {work.lines.map((line, i) => <li key={i} className="ev-turn-step" data-ok={line.ok}>{line.text}</li>)}
+      </ol>
+    </details>
+  );
+}
 
 /**
  * The conversation with Eavesy, opened in place over the captures
@@ -49,11 +77,6 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
   const toggleOffRecord = () => {
     setAssistantOffRecord(!offRecord).catch((error: unknown) => flash(errMsg(error, 'Couldn’t change that'), 5000, 'warn'));
   };
-
-  const stop = () => {
-    stopAssistant().catch((error: unknown) => flash(errMsg(error, 'Couldn’t stop'), 4000, 'warn'));
-  };
-  const working = workingLine(thread.apps);
 
   const effective = state?.effective ?? 'ask';
   const loud = modeIsLoud(effective);
@@ -149,12 +172,7 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
             if (work) {
               return (
                 <li key={`work-${work.id}`} className="ev-turn" data-who="eavesy">
-                  <details className="ev-work">
-                    <summary>{workLabel(work)}</summary>
-                    <ol>
-                      {work.lines.map((line, i) => <li key={i} className="ev-turn-step" data-ok={line.ok}>{line.text}</li>)}
-                    </ol>
-                  </details>
+                  <AppSteps work={work} />
                 </li>
               );
             }
@@ -206,11 +224,7 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
           {thread.busy && (
             <li className="ev-turn" data-who="eavesy">
               <span className="ev-turn-name">Eavesy</span>
-              <span className="ev-turn-now">
-                <span className="ev-turn-thinking" aria-label={working ? undefined : 'Eavesy is thinking'} aria-hidden={working !== null}><i /><i /><i /></span>
-                {working && <span className="ev-turn-doing">{working}</span>}
-                <Button variant="outline" size="sm" onClick={stop}>Stop</Button>
-              </span>
+              <WorkingNow apps={thread.apps} flash={flash} />
             </li>
           )}
         </ol>

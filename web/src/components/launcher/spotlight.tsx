@@ -1796,7 +1796,7 @@ export function Spotlight() {
               <ArrowUp size={18} strokeWidth={2.2} />
             </button>
           ) : (
-            <button type="button" className="ag-round" data-listening={!!listeningTo || undefined} title={listeningTo ? 'Done talking' : 'Talk to Eavesy'} aria-label={listeningTo ? 'Done talking' : 'Talk to Eavesy'} disabled={conversation.thread.busy || (!!live && !listeningTo)} onClick={talk}>
+            <button type="button" className="ag-round" data-listening={!!listeningTo || undefined} title={listeningTo ? 'Done talking' : 'Talk to Eavesy'} aria-label={listeningTo ? 'Done talking' : 'Talk to Eavesy'} disabled={!listeningTo && (conversation.thread.busy || !!live)} onClick={talk}>
               <Mic size={17} strokeWidth={2} />
             </button>
           ))}
