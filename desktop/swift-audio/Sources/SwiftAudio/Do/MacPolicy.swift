@@ -177,6 +177,32 @@ struct MacSecretSpot: Equatable {
     var place = ""
 }
 
+/// Tells when what a press or a scroll started is over, so nobody waits longer than it takes.
+struct MacSettling {
+    /// Some windows fill in piece by piece. Holding still for less than this may be the gap between two pieces.
+    static let still = Duration.milliseconds(350)
+
+    /// What the window showed before it. Without that, only the time tells.
+    let before: MacWindow?
+    let limit: Duration
+    /// The newest reading, and when the window first showed that.
+    private var last: (view: MacWindow, since: Duration)?
+
+    init(before: MacWindow?, limit: Duration) {
+        self.before = before
+        self.limit = limit
+    }
+
+    /// Takes the newest reading, begun this long after the step.
+    mutating func isOver(_ now: MacWindow, after elapsed: Duration) -> Bool {
+        let since = last.flatMap { now.looksLike($0.view) ? $0.since : nil } ?? elapsed
+        last = (now, since)
+        if elapsed >= limit { return true }
+        guard let before, !now.looksLike(before) else { return false }
+        return elapsed - since >= Self.still
+    }
+}
+
 /// What an agent was shown of a window. An action names the revision it was
 /// chosen from, and each revision is good for one.
 struct MacWindow {
@@ -228,6 +254,11 @@ struct MacWindow {
     }
 
     mutating func markCut() { cut = true }
+
+    /// Whether they show the same things. Every reading has a revision of its own.
+    func looksLike(_ other: MacWindow) -> Bool {
+        title == other.title && part == other.part && cut == other.cut && text == other.text && controls == other.controls && secrets == other.secrets
+    }
 
     func control(revision: UUID?, index: Int?, value: String?) throws -> MacControl {
         guard revision == self.revision, let index, controls.indices.contains(index) else {
