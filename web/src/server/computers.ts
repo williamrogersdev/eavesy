@@ -117,14 +117,20 @@ export async function collectKeys(db: Db, secret: string, now = Date.now()): Pro
       return { app, key, id: pid('mcp'), tokenHash: await sha256Hex(key) };
     }),
   );
-  for (const { app, id, tokenHash } of made) {
-    await db.insert(tokens).values({
-      id, userId, tokenHash, name: `${appName(app)} on ${name}`,
-      scopesJson: link.scopesJson ?? '["read"]', agentMode: link.agentMode ?? 'recall',
-      createdAt: now, expiresAt: now + MCP_TOKEN_TTL_MS,
-      computerId, computer: name, computerHost: link.name, app,
-    });
-    await replaceConnections(db, userId, id, and(eq(tokens.userId, userId), eq(tokens.computerId, computerId), eq(tokens.app, app), ne(tokens.id, id), isNull(tokens.revokedAt)), now);
+  try {
+    for (const { app, id, tokenHash } of made) {
+      await db.insert(tokens).values({
+        id, userId, tokenHash, name: `${appName(app)} on ${name}`,
+        scopesJson: link.scopesJson ?? '["read"]', agentMode: link.agentMode ?? 'recall',
+        createdAt: now, expiresAt: now + MCP_TOKEN_TTL_MS,
+        computerId, computer: name, computerHost: link.name, app,
+      });
+      await replaceConnections(db, userId, id, and(eq(tokens.userId, userId), eq(tokens.computerId, computerId), eq(tokens.app, app), ne(tokens.id, id), isNull(tokens.revokedAt)), now);
+    }
+  } catch (error) {
+    // The script asks again, and what was made so far is replaced then.
+    await db.update(links).set({ status: 'allowed' }).where(eq(links.secretHash, secretHash));
+    throw error;
   }
   const [user] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
   return { status: 'done', name, email: user?.email ?? null, keys: made.map(({ app, key }) => ({ app, key })) };

@@ -103,6 +103,19 @@ describe('connecting a computer', () => {
     expect((await web('GET', link)).status).toBe(404);
   });
 
+  it('can be collected again when it failed half way', async () => {
+    const { link, secret } = await start(crypto.randomUUID());
+    await web('PATCH', link, { access: 'notes' });
+    await testEnv.DB.prepare("CREATE TRIGGER fail_codex BEFORE INSERT ON mcp_tokens WHEN NEW.app = 'codex' BEGIN SELECT RAISE(ABORT, 'down'); END").run();
+    await expect(script({ secret })).rejects.toThrow();
+    await testEnv.DB.prepare('DROP TRIGGER fail_codex').run();
+    const keys = await script({ secret });
+    expect(keys.status).toBe('done');
+    expect(await call(keys['key-claude-code'], 'recent')).not.toHaveProperty('status');
+    const live = await testEnv.DB.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL').bind(actor.userId).first<{ n: number }>();
+    expect(live?.n).toBe(3);
+  });
+
   it('runs out', async () => {
     const { link, secret } = await start(crypto.randomUUID());
     await web('PATCH', link, { access: 'notes' });

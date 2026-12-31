@@ -12,7 +12,7 @@
  * as a connection, and revoking it kills both its access and refresh token.
  */
 
-import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { pid } from '../db/ids';
@@ -526,15 +526,14 @@ async function exchangeCode(db: Db, form: URLSearchParams, now: number): Promise
   );
   let earlier: SQL | undefined = others;
   if (isClientDocumentUrl(clientId)) {
-    const kept = db
-      .select({ id: schema.mcpTokens.id })
+    // Named one by one, so a sign-in on another computer at this moment is not among them.
+    const rows = await db
+      .select({ id: schema.mcpTokens.id, refreshExpiresAt: schema.mcpTokens.refreshExpiresAt })
       .from(schema.mcpTokens)
-      .where(and(others, gt(schema.mcpTokens.refreshExpiresAt, now)))
-      .orderBy(sql`coalesce(${schema.mcpTokens.lastUsedAt}, ${schema.mcpTokens.createdAt}) desc`)
-      .limit(DOCUMENT_CLIENT_CONNECTIONS_MAX - 1);
-    // Read first: the batch below revokes in the same rows this picks from.
-    const ids = (await kept).map((one) => one.id);
-    earlier = and(others, ids.length ? notInArray(schema.mcpTokens.id, ids) : undefined);
+      .where(others)
+      .orderBy(sql`coalesce(${schema.mcpTokens.lastUsedAt}, ${schema.mcpTokens.createdAt}) desc`);
+    const live = rows.filter((one) => (one.refreshExpiresAt ?? 0) > now).slice(0, DOCUMENT_CLIENT_CONNECTIONS_MAX - 1);
+    earlier = and(others, inArray(schema.mcpTokens.id, rows.filter((one) => !live.includes(one)).map((one) => one.id)));
   }
   await replaceConnections(db, row.userId, id, earlier, now);
   return tokenResponse(tokens, scopes);
