@@ -1,6 +1,6 @@
 import { isDictationStyle } from '@/lib/transcription/dictation-style';
 import { z } from 'zod';
-import { PROJECT_LIMITS } from '@/lib/projects';
+import { GENERAL, PROJECT_LIMITS } from '@/lib/projects';
 import { resolveIngestActor } from '@/server/device-auth';
 
 export const projectFieldsSchema = z.object({
@@ -14,6 +14,12 @@ export const projectFieldsSchema = z.object({
   /** Share with your team, or keep to yourself. */
   shared: z.boolean().optional(),
 });
+
+/** Refuses the name of the place for what has no project, which people and agents would mix up with a project called that. */
+export function reservedName(name: string | undefined): Response | null {
+  if (name?.toLowerCase() !== GENERAL) return null;
+  return Response.json({ error: 'reserved_name', message: '“General” is where things without a project are. Pick another name.' }, { status: 400 });
+}
 
 /** Signed-in web user or paired desktop. */
 export async function projectActor(request: Request) {

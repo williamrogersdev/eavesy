@@ -120,7 +120,8 @@ export async function summarizeMeeting(input: SummarizeInput): Promise<MeetingSu
     text = await openRouterChat({
       apiKey: input.openRouter.apiKey,
       model: OPENROUTER_MODELS.summary,
-      maxTokens: 4096,
+      maxTokens: 16_000,
+      effort: 'medium',
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
@@ -135,6 +136,7 @@ export async function summarizeMeeting(input: SummarizeInput): Promise<MeetingSu
       ...refusalFallback(model),
       model,
       max_tokens: 16_000,
+      output_config: { effort: 'medium' },
       system: systemPrompt,
       messages: [{ role: 'user', content: userMessage }],
     });

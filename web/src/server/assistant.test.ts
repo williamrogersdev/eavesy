@@ -73,7 +73,7 @@ describe('runTurn', () => {
 
     expect(
       turnInput.safeParse({
-        model: 'openai:gpt-5.4',
+        model: 'openai:gpt-6.2-sol',
         effort: 'high',
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       }).success,
@@ -327,10 +327,10 @@ describe('memory', () => {
     expect(sent).toContain('- Writes &amp;lt; in HTML');
     // Thinking can't be turned off on the assistant's models: the request never asks for that.
     expect(merged.calls[0]).not.toHaveProperty('thinking');
-    expect(merged.calls[0].model).toBe('claude-sonnet-5-5');
+    expect(merged.calls[0].model).toBe('claude-sonnet-5-6');
     const chosen = fakeClient([text(JSON.stringify({ notes: ['Uses bun, not npm'] }))]);
-    await runConsolidate(chosen.client, input, 'claude-opus-5-5');
-    expect(chosen.calls[0].model).toBe('claude-opus-5-5');
+    await runConsolidate(chosen.client, input, 'claude-opus-5-6');
+    expect(chosen.calls[0].model).toBe('claude-opus-5-6');
     const same = fakeClient([text(JSON.stringify({ notes: ['a', 'b', 'c', 'd'] }))]);
     await expect(runConsolidate(same.client, input)).rejects.toThrow();
     const cut = fakeClient([text('{"notes": ["a"')], 'max_tokens');

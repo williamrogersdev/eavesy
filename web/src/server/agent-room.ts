@@ -94,7 +94,7 @@ function named(recipient: string, agent: Pick<Presence, 'agent' | 'connection' |
 const addressed = { id: m.id, userId: m.userId, shared: m.shared, recipientUserId: m.recipientUserId, sender: m.sender, connectionId: m.connectionId, recipient: m.recipient, recipientKey: m.recipientKey, workspace: m.workspace, folderId: m.folderId };
 type Addressed = Pick<Mail, keyof typeof addressed>;
 
-/** A row says its computer only where its name does too, so a name with one is that agent on every connection. */
+/** A row says its computer only where its name does too (fullName, touch), so equal names mean equal computers: one agent, on any connection. */
 const isSender = (mail: Addressed, agent: Presence) =>
   sqlLower(mail.sender) === agent.agentKey && (mail.connectionId === agent.connectionId || (mail.connectionId !== null && mail.userId === agent.userId && agent.computer !== null));
 const sameAgent = (a: Presence, b: Presence) => a.userId === b.userId && a.agentKey === b.agentKey && (a.connectionId === b.connectionId || (a.computer !== null && b.computer !== null));
@@ -110,7 +110,10 @@ function oneEach(rows: Presence[]): Presence[] {
       continue;
     }
     const newer = agents[at];
-    const { workspace, folderId, shared } = newer.workspace || newer.folderId ? newer : row;
+    // A project named on one connection holds on the other, unless the agent has moved to other work since.
+    const moved = newer.folderId !== null || (newer.workspace !== null && (row.workspace === null || placeName(newer.workspace) !== placeName(row.workspace)));
+    const { folderId, shared } = moved ? newer : row;
+    const workspace = newer.workspace ?? (moved ? null : row.workspace);
     agents[at] = { ...newer, workspace, folderId, shared, doing: newer.doing ?? row.doing, readId: Math.max(newer.readId, row.readId), connectionIds: [...(newer.connectionIds ?? []), row.connectionId] };
   }
   return agents;
@@ -250,6 +253,8 @@ export interface CheckIn {
   waitSec?: number;
   /** Also what it was given before, for an agent that lost its context. */
   includeRead?: boolean;
+  /** Counts messages as read up to this one only, for a caller that says afterwards what it passed on. */
+  readTo?: number;
 }
 
 /** The computer belongs in the name: hosted assistants share one connection, so two called "Claude" would be one agent. */
@@ -292,9 +297,10 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
     ...(fresh.more ? { more_messages: true } : {}),
     ...(input.includeRead ? { earlier_messages: earlier } : {}),
   };
+  const upTo = fresh.rows.length && input.readTo !== undefined ? Math.min(input.readTo, fresh.upTo) : fresh.upTo;
   const read = () =>
-    fresh.upTo > me.readId
-      ? db.update(p).set({ readId: sql`max(${p.readId}, ${fresh.upTo})` }).where(and(eq(p.userId, userId), eq(p.agentKey, me.agentKey), me.computer ? or(eq(p.connectionId, me.connectionId), isNotNull(p.computer)) : eq(p.connectionId, me.connectionId)))
+    upTo > me.readId
+      ? db.update(p).set({ readId: sql`max(${p.readId}, ${upTo})` }).where(and(eq(p.userId, userId), eq(p.agentKey, me.agentKey), me.computer ? or(eq(p.connectionId, me.connectionId), isNotNull(p.computer)) : eq(p.connectionId, me.connectionId)))
       : undefined;
 
   if (waitSec) {
@@ -355,8 +361,8 @@ export interface NewMessage {
   admit?: () => Promise<void>;
 }
 
-/** Sends a message. From an agent when `from` is its presence, else from the person. */
-export async function sendMessage(db: Db, userId: string, from: Presence | { person: string }, input: NewMessage, now = Date.now()) {
+/** Sends a message. From an agent when `from` is its presence, else from the person, in the project they write it in. */
+export async function sendMessage(db: Db, userId: string, from: Presence | { person: string; folderId?: string | null }, input: NewMessage, now = Date.now()) {
   const words = text(input.text, 'text', MESSAGE_MAX);
   if (!words) throw new AgentTaskError('text is required');
   const agent = 'person' in from ? null : from;
@@ -392,7 +398,7 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
   let recipient: string | null = line(input.to, 'to', AGENT_MAX) || null;
   let recipientUserId: string | null = null;
   // Where it is said: the sender's own project, or the one a teammate is spoken to in.
-  let folderId = agent?.folderId ?? null;
+  let folderId = from.folderId ?? null;
   if (input.replyTo !== undefined) {
     const [asked] = await db.select().from(m).where(and(readable(m, userId), eq(m.id, input.replyTo))).limit(1);
     if (!asked) throw new AgentTaskError(`There is no message ${input.replyTo}. Messages are kept for 7 days.`, 404);
@@ -400,7 +406,8 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
       recipient = asked.sender;
       recipientUserId = asked.userId;
     }
-    if (asked.shared) folderId = asked.folderId;
+    // A person answers from a page that shows every project, so the answer goes where the question was.
+    if (asked.shared || !agent) folderId = asked.folderId;
   }
   if (recipient && /^(everyone|everybody|all|all agents|anyone)$/i.test(recipient)) recipient = EVERYONE;
   // The sender's own agent of that name before a teammate's.
@@ -492,14 +499,20 @@ export async function notice(db: Db, userId: string, connectionId: string, start
   return lines.length ? `Eavesy: ${lines.join(' ')}` : null;
 }
 
-/** The person's view: every agent heard from in a week, and every message. */
-export async function room(db: Db, userId: string, now = Date.now()) {
+/** The person's view: every agent heard from in a week, and every message. `folderId` narrows it to a project, or with null to what has none. */
+export async function room(db: Db, userId: string, { folderId }: { folderId?: string | null } = {}, now = Date.now()) {
   const everyone = await presences(db, userId, now);
+  const here = folderId === undefined ? everyone : everyone.filter((agent) => agent.folderId === folderId);
   const [projects, mail] = await Promise.all([
-    folderNames(db, everyone),
-    db.select().from(m).where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(50),
+    folderNames(db, here),
+    db
+      .select()
+      .from(m)
+      .where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS), folderId === undefined ? undefined : folderId === null ? isNull(m.folderId) : eq(m.folderId, folderId)))
+      .orderBy(desc(m.id))
+      .limit(50),
   ]);
-  return { agents: everyone.map((agent) => shownAgent(agent, projects, now)), messages: await shownMail(db, userId, mail, everyone) };
+  return { agents: here.map((agent) => shownAgent(agent, projects, now)), messages: await shownMail(db, userId, mail, everyone) };
 }
 export type Room = Awaited<ReturnType<typeof room>>;
 

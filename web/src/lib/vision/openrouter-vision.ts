@@ -17,7 +17,8 @@ export const openRouterVisionEngine: VisionEngine = {
       await openRouterChat({
         apiKey: opts.apiKey,
         model: opts.model,
-        maxTokens: 2048,
+        maxTokens: 8_000,
+        effort: 'low',
         messages: [
           { role: 'system', content: VISION_OCR_SYSTEM_PROMPT },
           {

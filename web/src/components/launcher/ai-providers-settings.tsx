@@ -28,12 +28,12 @@ const PROVIDERS: readonly ProviderSpec[] = [
   },
   {
     id: 'openai',
-    name: 'OpenAI (GPT-5 / o3)',
+    name: 'OpenAI (GPT-6)',
     placeholder: 'sk-…',
     field: 'byoOpenAiKey',
     hasKey: (p) => p.hasOpenAiKey,
     hint: (p) => p.openAiKeyHint,
-    defaultBlurb: 'Adds GPT-5.4, GPT-5.4 mini, o3 and GPT-4.1.',
+    defaultBlurb: 'Adds GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.1 Terra and GPT-6 Luna.',
   },
   {
     id: 'gemini',
@@ -42,7 +42,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
     field: 'byoGeminiKey',
     hasKey: (p) => p.hasGeminiKey,
     hint: (p) => p.geminiKeyHint,
-    defaultBlurb: 'Adds Gemini 2.5 Pro and Gemini 2.5 Flash.',
+    defaultBlurb: 'Adds Gemini Helium, Carbon, Neon and 3.5 Flash-Lite.',
   },
   {
     id: 'openrouter',

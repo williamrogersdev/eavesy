@@ -16,7 +16,7 @@ test('a note keeps its files, links and earlier versions, and the log says what 
   expect(edited.ok(), await edited.text()).toBe(true);
 
   await page.goto('/app/vault', { waitUntil: 'networkidle' });
-  await page.getByPlaceholder('Search notes').fill(`${key} source`);
+  await page.getByPlaceholder('Search notes in every project').fill(`${key} source`);
   await page.getByRole('link', { name: `${key} source` }).first().click();
   await expect(page.getByText('Second text.')).toBeVisible();
 
@@ -40,6 +40,9 @@ test('a note keeps its files, links and earlier versions, and the log says what 
   await page.goto('/app/vault?view=log&project=general', { waitUntil: 'networkidle' });
   const log = page.getByRole('region', { name: 'Log' });
   await expect(log.getByRole('listitem').filter({ hasText: 'result.csv' }).first()).toContainText('You');
-  await page.getByRole('link', { name: 'Memory', exact: true }).click();
+  // An address from before projects had pages leads to the same place.
+  await expect(page).toHaveURL(/\/app\/projects\/general\?view=log$/);
+  await page.goto('/app/projects', { waitUntil: 'networkidle' });
+  await page.getByRole('link', { name: 'Review memory' }).click();
   await expect(page).toHaveURL(/\/app\/memory$/);
 });

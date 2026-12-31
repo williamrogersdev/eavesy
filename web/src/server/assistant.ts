@@ -37,7 +37,7 @@ const PICTURE_CHARS = 1_600_000;
 /** The results in a turn that works in apps: the thread the Mac sends (180 KB) and its three latest windows. */
 const MAX_APP_RESULTS_CHARS = 400_000;
 const REPLY_TOKENS = 4_000;
-const SMART_REPLY_TOKENS = 8_000;
+const SMART_REPLY_TOKENS = 16_000;
 const MAX_SERVER_LIBRARY_STEPS = 4;
 const SERVER_LIBRARY_DEADLINE_MS = 45_000;
 

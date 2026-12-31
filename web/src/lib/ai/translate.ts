@@ -84,7 +84,8 @@ async function translateBatch(input: TranslateInput, batch: readonly Translatabl
     const reply = await openRouterChat({
       apiKey: input.openRouter.apiKey,
       model: OPENROUTER_MODELS.summary,
-      maxTokens: 8_000,
+      maxTokens: 16_000,
+      effort: 'low',
       messages: [
         { role: 'system', content: system },
         { role: 'user', content },
