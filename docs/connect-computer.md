@@ -36,7 +36,10 @@ Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `comput
   hooks in the same files are left alone.
 - A settings file it can't parse is left as it was.
 - Its rules block holds at least what `desktop/src-tauri/src/agents/defaults.md` says; `cli/test/connect.test.ts` checks that.
-  It is skipped where the Mac app already wrote its own.
+  It is skipped where the Mac app already wrote its own, and the app takes it out when it adds its own.
+- The app's **Connect this Mac** button (`connect_computer` in `desktop/src-tauri/src/agents/connect.rs`) opens
+  Terminal with this same command, so there is one way of connecting to keep working. It needs a window of its own
+  because Claude Code takes a connection only from the person.
 - `web/vite.config.ts` builds the `eavesy` command into `public/cli/eavesy.js`, so the script always installs the
   version that was deployed.
 

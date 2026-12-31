@@ -1,5 +1,20 @@
 import { expect, test } from '@playwright/test';
 
+test('one press connects every agent on this Mac, and they appear by themselves', async ({ page }) => {
+  await page.goto('/settings.html?mock');
+  await page.getByRole('button', { name: 'AI and agents', exact: true }).click();
+  await page.getByRole('button', { name: /^Connect this/ }).click();
+  await expect(page.getByText('Press Allow when your browser asks')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Codex: connected' })).toBeVisible({ timeout: 10_000 });
+});
+
+test('a Terminal that does not open says so', async ({ page }) => {
+  await page.goto('/settings.html?mock&noterminal');
+  await page.getByRole('button', { name: 'AI and agents', exact: true }).click();
+  await page.getByRole('button', { name: /^Connect this/ }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Terminal' })).toBeVisible();
+});
+
 test('macOS never corrects the words a replacement or a snippet is saved for', async ({ page }) => {
   await page.goto('/settings.html?mock');
   await page.getByRole('button', { name: 'Words', exact: true }).click();

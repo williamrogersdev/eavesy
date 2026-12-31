@@ -124,6 +124,12 @@ export function installDevMock(): void {
       return claudeStatus();
     },
     sign_in_claude_code: () => { setTimeout(() => { claudeCode.signIn = 'connected'; }, 4000); return null; },
+    // Allow is pressed 4s later.
+    connect_computer: () => {
+      if (params.has('noterminal')) throw new Error('macOS couldn\'t open Terminal.');
+      setTimeout(() => { mcpTokens.unshift({ id: 'mcp-3', name: 'Codex', createdAt: Date.now(), lastUsedAt: null, expiresAt: Date.now() + 86_400_000 * 90, scopes: ['read', 'write'], usesLegacyUrl: false }); }, 4000);
+      return null;
+    },
     account_info: params.has('signedout') ? null : { name: 'Robin Avery', email: 'robin@example.com' },
     get_settings: settings,
     change_writing: ({ change }: { change: { kind: 'voice'; mode: string } | { kind: 'approve' | 'forget'; from: string; to: string } }) => {

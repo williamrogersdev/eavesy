@@ -23,6 +23,7 @@ import { listMcpTokens, revokeMcpToken } from '@/lib/api/mcp-tokens';
 import {
   claudeCodeStatus,
   connectClaudeCode,
+  connectThisComputer,
   copyText,
   errMsg,
   isDesktop,
@@ -657,6 +658,37 @@ function ConnectedApps({
   );
 }
 
+/** Every agent on this Mac at once: Terminal runs the connect script, and one Allow in the browser does the rest. */
+function ThisMac({ onConnected }: { onConnected: () => void }) {
+  const [waiting, setWaiting] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (waiting === null) return;
+    const timer = setInterval(() => {
+      if (Date.now() - waiting > WAIT_LIMIT_MS) setWaiting(null);
+      else onConnected();
+    }, WAIT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [waiting, onConnected]);
+  const connect = () => {
+    setError(null);
+    void connectThisComputer().then(() => setWaiting(Date.now())).catch((e: unknown) => setError(errMsg(e, 'Couldn’t open Terminal.')));
+  };
+  return (
+    <>
+      <AppRow
+        mark={<Glyph icon={Terminal} />}
+        name="Connect your agents at once"
+        detail={waiting !== null
+          ? 'Terminal is open. Press Allow when your browser asks. Each agent then appears under Connected apps.'
+          : 'Claude Code, Codex, Gemini CLI and Cursor can then use your library and message your agents on other computers.'}
+        action={<Button variant={waiting === null ? 'primary' : 'outline'} size="sm" onClick={connect}>{waiting === null ? 'Connect this Mac' : 'Open Terminal again'}</Button>}
+      />
+      {error && <p role="alert" className="ev-set-hint ev-conn-warn">{error}</p>}
+    </>
+  );
+}
+
 type ClaudeMethod = 'app' | 'agent' | 'terminal';
 
 /** Have an agent do it: one prompt to paste, and the one part it hands back to you. */
@@ -985,6 +1017,11 @@ export function ConnectionsSettings({ signedIn, active }: { signedIn: boolean; a
   const showClaudeCode = !connected || open === 'claude-code';
   return (
     <>
+      {claude.desktop && (
+        <Card title="Library and messages">
+          <ThisMac onConnected={mcp.load} />
+        </Card>
+      )}
       <Card title="Connected apps">
         <ConnectedApps signedIn={signedIn} mcp={mcp} claudeLocal={stage === 'connected'} onClaudeSetup={() => setOpen('claude-code')} />
       </Card>

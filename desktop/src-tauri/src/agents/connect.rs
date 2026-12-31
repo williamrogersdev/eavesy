@@ -394,7 +394,23 @@ pub fn sign_in_claude_code(window: WebviewWindow) -> Result<(), String> {
     if !status.plugin && !status.server {
         return Err("Add Eavesy to Claude Code first.".into());
     }
-    let file = write_script(&sign_in_script(&cli, server_name(&status))).map_err(|error| format!("Couldn't write the sign-in script: {error}"))?;
+    in_terminal("Sign in to Eavesy", &sign_in_script(&cli, server_name(&status)))
+}
+
+/// The one step from eavesy.com/docs/connect-computer: it finds Claude Code, Codex, Gemini CLI and
+/// Cursor, you press Allow once in the browser, and each gets its own key. In a Terminal window, since
+/// Claude Code takes a new connection only from you, never from an agent's own session.
+const CONNECT_SCRIPT: &str = "#!/bin/sh\nclear\ncurl -fsSL https://eavesy.com/connect.sh | sh\necho\necho 'You can close this window.'\n";
+
+/// Opens Terminal running `connect.sh`, which opens the page with Allow on it.
+#[tauri::command(async)]
+pub fn connect_computer(window: WebviewWindow) -> Result<(), String> {
+    crate::assistant::from_ui(&window)?;
+    in_terminal("Connect to Eavesy", CONNECT_SCRIPT)
+}
+
+fn in_terminal(name: &str, script: &str) -> Result<(), String> {
+    let file = write_script(name, script).map_err(|error| format!("Couldn't write the script for Terminal: {error}"))?;
     #[cfg(target_os = "linux")]
     return crate::linux::terminal(&dirs::home_dir().unwrap_or_default().to_string_lossy(), Some(&file));
     #[cfg(not(target_os = "linux"))]
@@ -411,7 +427,7 @@ const SCRIPT_KEEP: Duration = Duration::from_secs(600);
 /// have put a file (or a link) where Terminal will run it. Terminal reads the
 /// file after `open` returns, so only folders from earlier sign-ins that are
 /// well past that are cleared.
-fn write_script(script: &str) -> std::io::Result<PathBuf> {
+fn write_script(name: &str, script: &str) -> std::io::Result<PathBuf> {
     let temp = std::env::temp_dir();
     for entry in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
         let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().unwrap_or_default() > SCRIPT_KEEP);
@@ -424,7 +440,7 @@ fn write_script(script: &str) -> std::io::Result<PathBuf> {
     #[cfg(unix)]
     folder.mode(0o700);
     folder.create(&dir)?;
-    let file = dir.join("Sign in to Eavesy.command");
+    let file = dir.join(format!("{name}.command"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -612,11 +628,11 @@ mod tests {
 
     #[test]
     fn the_script_goes_in_a_new_private_folder() {
-        let one = write_script("echo hi").unwrap();
+        let one = write_script("Sign in to Eavesy", "echo hi").unwrap();
         let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(one.parent().unwrap()).unwrap().permissions());
         assert_eq!(mode & 0o777, 0o700);
         assert_eq!(std::fs::read_to_string(&one).unwrap(), "echo hi");
-        let two = write_script("echo hi").unwrap();
+        let two = write_script("Sign in to Eavesy", "echo hi").unwrap();
         assert_ne!(one.parent(), two.parent());
         assert!(one.exists(), "a sign-in Terminal may not have read yet is kept");
         for file in [one, two] {
