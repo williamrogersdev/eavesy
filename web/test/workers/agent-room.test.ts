@@ -8,7 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import * as mcpRepo from '../../src/db/repo/mcp';
 import * as schema from '../../src/db/schema';
-import { checkIn, deleteMessage, room, sendMessage } from '../../src/server/agent-room';
+import { ACTIVE_MS, checkIn, deleteMessage, room, sendMessage } from '../../src/server/agent-room';
 
 const testEnv = env as unknown as { DB: D1Database; AUDIO_BUCKET: R2Bucket; TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
 const db = drizzle(testEnv.DB, { schema });
@@ -154,6 +154,21 @@ describe('two computers on one connection, as claude.ai gives them', () => {
     // Its own mail it still hears of.
     await claude.call('message_agents', { agent: mini.you, to: cloud.you, text: 'Will do.' });
     expect(await claude.told('message_agents', send)).toContain(`for "${cloud.you}"`);
+  });
+
+  it('are not told at every call of mail for one that has stopped', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    const cloud = await claude.checkIn('Claude Code', { computer: 'Cloud' });
+    await claude.send(cloud.you, 'The build is red.', { to: mini.you });
+    expect(await claude.told('list_projects')).toContain('Only if you checked in as that agent');
+    const quiet = (computer: string, ms: number) => testEnv.DB.prepare('UPDATE agent_presence SET seen_at = ? WHERE computer = ?').bind(Date.now() - ms, computer).run();
+    await quiet('Mac mini', 2 * ACTIVE_MS);
+    expect(await claude.told('list_projects')).toBeUndefined();
+    // A session that opens may be that agent coming back.
+    expect(await claude.told('resume_work')).toMatch(/1 unread message for "Claude Code · Mac mini".* If that is you, call check_in/);
+    // Alone on the connection for hours, it is told in the middle of its work too.
+    await quiet('Cloud', 5 * 60 * 60 * 1000);
+    expect(await claude.told('list_projects')).toContain(`1 unread message for "${mini.you}"`);
   });
 });
 
