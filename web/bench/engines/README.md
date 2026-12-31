@@ -1,13 +1,16 @@
 # Transcription engine comparison
 
-Runs the same recordings through Whisper (what Eavesy uses) and NVIDIA
-Nemotron 3.5 Transcribe, and scores both against a reference transcript. It
+Runs the same recordings through Whisper (what Eavesy uses), ElevenLabs
+Scribe v3 and NVIDIA Nemotron 3.5 Transcribe, and scores each against a
+reference transcript. It
 answers "would switching engines make transcripts better?" with numbers
 from our own kind of audio, not the vendor's leaderboard.
 
 | Engine | How it runs here |
 |---|---|
 | `whisper` | The production call (`WorkersAiSegmentTranscriber`, Whisper Large v3 Turbo on Workers AI) on 4-minute pieces, as the app uploads them, with the production hallucination filter. |
+| `scribe` | ElevenLabs Scribe v3 through `ElevenLabsSegmentTranscriber`, on the same 4-minute pieces and with the same filter. Compare this one with `whisper`. Needs `ELEVENLABS_API_KEY`; $0.20 an hour of audio, $0.25 with key terms, which it always sends. |
+| `scribe-whole` | The same model on the whole file at once with speaker labels, as a one-file recording could use it. |
 | `nemotron` | `nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B` through any OpenAI-compatible chat completions server, whole file at once (it takes up to an hour), with the model card's speaker-tag prompt. |
 | `nemotron-deepinfra` | The same model on DeepInfra's own inference endpoint ($0.002 a minute), which takes the audio as a form upload and the speaker-tag prompt as `initial_prompt`. Needs `DEEPINFRA_API_KEY`. |
 
@@ -19,7 +22,7 @@ from our own kind of audio, not the vendor's leaderboard.
   test, not a verdict.
 - **Your own**: `--cases <folder>` with one folder per recording holding
   `audio.*` (anything `afconvert` or `ffmpeg` reads), `reference.txt`, and
-  optionally `terms.txt` (vocabulary, one per line, sent to both engines).
+  optionally `terms.txt` (vocabulary, one per line, sent to every engine).
   Write `reference.txt` by hand: a model's transcript is not ground truth.
   Put `Name: words` on every line to score speakers too. Keep this folder,
   its audio and the saved responses out of Git.
@@ -29,7 +32,7 @@ from our own kind of audio, not the vendor's leaderboard.
 ```bash
 cd web
 bun bench/generate.ts
-CLOUDFLARE_ACCOUNT_ID=… NEMOTRON_BASE_URL=https://…/v1 NEMOTRON_API_KEY=… \
+CLOUDFLARE_ACCOUNT_ID=… ELEVENLABS_API_KEY=… NEMOTRON_BASE_URL=https://…/v1 NEMOTRON_API_KEY=… \
   ../scripts/cf bun bench/engines/compare.ts --cases ~/eavesy-eval
 ```
 
@@ -47,8 +50,8 @@ DeepInfra does not document an OpenAI-style route for this model, so use
 Whether its `initial_prompt` carries the speaker-tag instruction is not
 documented either: if the report shows one speaker found, it did not.
 
-Flags: `--engines whisper,nemotron,nemotron-deepinfra`, `--only <recording>`, `--language en`
-(Whisper only), and `--replay`, which re-scores the saved responses without
+Flags: `--engines whisper,scribe,scribe-whole,nemotron,nemotron-deepinfra`, `--only <recording>`, `--language en`
+(Whisper and Scribe), and `--replay`, which re-scores the saved responses without
 any network or spend.
 
 Every response is saved in `bench/out/engines/` (ignored by Git) as soon as
@@ -68,8 +71,8 @@ anything else fails and names the file to record again.
 - **cpWER**: speaker-attributed WER. Each reference speaker's words are
   paired with one recognized speaker's, picking the pairing with the fewest
   errors, so words given to the wrong person count, and a transcript with no
-  speaker tags scores as one speaker. Only Nemotron labels
-  speakers on one track; Whisper's "you" and "them" come from the two-track
+  speaker tags scores as one speaker. Only Nemotron and
+  `scribe-whole` label speakers on one track; Whisper's "you" and "them" come from the two-track
   split, which `bench/score.ts` measures.
 - **Speed**: audio length over the time the calls took, including the
   network.

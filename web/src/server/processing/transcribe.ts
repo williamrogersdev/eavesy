@@ -2,6 +2,7 @@ import * as dictionary from '@/db/repo/dictionary';
 import { repairTranscriptSegments, repairAi } from '@/lib/ai/repair-transcript';
 import { guardedImportWrite } from './import-guard';
 import { labelSpeakers } from './speakers';
+import { scribe, segmentTranscriber } from './transcriber';
 import { aiRunner } from '@/lib/ai/workers-ai';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { meetings, meetingSegments, transcriptSegments, users } from '@/db/schema';
@@ -12,7 +13,6 @@ import { combinedContext, contextTerms } from '@/lib/projects';
 import { resolveModelPlan } from '@/lib/providers/router';
 import { retryLanguage, spokenLanguages, whisperLanguage } from '@/lib/transcription/language';
 import { transcribeAudioFile } from '@/lib/transcription/transcribe-file';
-import { WorkersAiSegmentTranscriber } from '@/lib/transcription/provider/workers-ai';
 import { parseVocabulary } from '@/lib/transcription/vocabulary';
 import {
   ECHO_WINDOW_MS,
@@ -80,6 +80,7 @@ export async function handleProcessRecording(meetingId: string, db: Db, env: Pro
     vocabulary: [...meetingVocabulary(calendar), ...entries.map(e => e.to), ...contextTerms(project, team), ...parseVocabulary(userRow?.customVocabularyJson).reverse()],
     spoken: userRow ? spokenLanguages(userRow) : [],
     ai: aiRunner(env, 'transcription'),
+    primary: scribe(env),
   });
   const language = whisperLanguage(meeting.language) ?? transcription.language ?? null;
 
@@ -253,7 +254,7 @@ export async function handleTranscribeSegment(
       const object = await env.AUDIO_BUCKET.get(segment.r2Key);
       if (!object) throw new Error(`segment object missing: ${segment.r2Key}`);
       const audio = new Uint8Array(await object.arrayBuffer());
-      const transcriber = new WorkersAiSegmentTranscriber(aiRunner(env, 'transcription'));
+      const transcriber = segmentTranscriber(env);
       const prefs = await userPrefs(db, meeting.userId);
       const entries = await dictionary.listForTranscription(db, meeting.userId);
       const calendar = meeting.source === 'import' ? null : await loadMeetingContext(db, meeting);

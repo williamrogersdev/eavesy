@@ -1,5 +1,7 @@
 import { getCloudflareContext } from '@/server/cloudflare-context';
 import type { TimedWord, WordTimedSegment } from './sentences';
+import type { SegmentTranscriber } from './provider';
+import { tryTranscribe } from './provider/elevenlabs';
 import { audioBase64 } from './base64';
 import { retryLanguage, whisperLanguage } from './language';
 import { isGlossaryReadBack, isHallucination } from './two-track';
@@ -39,6 +41,8 @@ export async function transcribeAudioFile(opts: {
   voiceNote?: boolean;
   heardOnDevice?: boolean;
   ai?: FileTranscriptionRunner;
+  /** Another engine to ask first; Whisper takes over when it fails. */
+  primary?: SegmentTranscriber | null;
 }): Promise<FileTranscriptionResult> {
   const ai = opts.ai ?? aiFromRequestContext();
   if (!ai) {
@@ -46,6 +50,10 @@ export async function transcribeAudioFile(opts: {
   }
 
   const bytes = opts.audio instanceof Uint8Array ? opts.audio : new Uint8Array(opts.audio);
+  if (opts.primary) {
+    const heard = await tryTranscribe(opts.primary, { audio: bytes, language: opts.language ?? undefined, vocabulary: opts.vocabulary });
+    if (heard) return keepHeard({ ...heard, timestampSource: 'segments' }, { lenient: opts.voiceNote, glossary: opts.vocabulary });
+  }
   let language = whisperLanguage(opts.language);
   const prompt = whisperPrompt({ contextBlurb: opts.contextBlurb, vocabulary: opts.vocabulary });
   const run = async (vadFilter: boolean) =>

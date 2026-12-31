@@ -5,6 +5,16 @@ mock.module('cloudflare:workers', () => ({ env: {}, waitUntil: () => undefined }
 const { mapWhisperResult, transcribeAudioFile } = await import('./transcribe-file');
 
 describe('Workers AI file transcription', () => {
+  test('asks the other engine first, and Whisper only when it fails', async () => {
+    let whisper = 0;
+    const ai = { run: async () => { whisper += 1; return { text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }; } };
+    const heard = { text: 'scribe', segments: [{ startMs: 0, endMs: 1000, text: 'scribe', isFinal: true }], language: 'en' };
+    const audio = new Uint8Array(1);
+    expect(await transcribeAudioFile({ audio, ai, primary: { transcribe: async () => heard } })).toMatchObject({ text: 'scribe', language: 'en' });
+    expect(whisper).toBe(0);
+    expect((await transcribeAudioFile({ audio, ai, primary: { transcribe: async () => { throw new Error('down'); } } })).text).toBe('whisper');
+  });
+
   test('maps the documented turbo response and ignores malformed segments', () => {
     expect(
       mapWhisperResult({
