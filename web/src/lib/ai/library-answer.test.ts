@@ -50,13 +50,15 @@ test('final audit uses an independent approved model and constrains citation IDs
 });
 
 test('when the audit model refuses the call, the backup audits once', async () => {
-  const models:string[]=[];
-  const answer=await answerLibrary({async run(model){
-    models.push(model);
+  const calls:{model:string;input:unknown}[]=[];
+  const answer=await answerLibrary({async run(model,input){
+    calls.push({model,input});
     if(model===LIBRARY_AUDIT_MODEL) throw new Error('429');
     return {choices:[{finish_reason:'stop',message:{content:JSON.stringify({claims:[{text:'Kitchen table.',kind:'fact',sourceIds:['s1']}],unanswered:[]})}}]};
   }},'Where?',sources);
-  expect(models).toEqual([LIBRARY_MODEL,LIBRARY_AUDIT_MODEL,LIBRARY_AUDIT_BACKUP_MODEL]);
+  expect(calls.map(call=>call.model)).toEqual([LIBRARY_MODEL,LIBRARY_AUDIT_MODEL,LIBRARY_AUDIT_BACKUP_MODEL]);
+  expect(calls[2].input).toMatchObject({chat_template_kwargs:{enable_thinking:false},response_format:{type:'json_schema',json_schema:{properties:{claims:{items:{properties:{sourceIds:{items:{enum:['s1']}}}}}}}}});
+  expect(calls[2].input).not.toHaveProperty('reasoning_effort');
   expect(answer.claims[0].text).toBe('Kitchen table.');
   await expect(answerLibrary({async run(model){if(model!==LIBRARY_MODEL) throw new Error('down');return {response:{claims:[],unanswered:[]}};}},'Where?',sources)).rejects.toThrow('down');
 });

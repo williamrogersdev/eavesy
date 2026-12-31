@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { LIBRARY_MODEL } from './workers-ai';
 import { checkModels, checkWorkersAi, modelsInUse, openRouterId, parseModelList, parseWorkersAiChangelog, parseWorkersAiIndex, reportIssue } from './model-freshness';
 
 const row = (id: string, day: string, extra: Record<string, unknown> = {}) => ({
@@ -59,6 +60,9 @@ describe('model freshness', () => {
     const none = { missing: [], expiring: [], added: [] };
     expect(reportIssue(none, '2026-12-30', cloudflare)).toContain("- [Workers AI - Cloudflare's planned deprecations](https://developers.cloudflare.com/changelog/post/x/) (2027-01-08)");
     expect(reportIssue(none, '2026-12-30', { missing: [], posts: [] })).toBeNull();
+    expect(reportIssue(none, '2026-12-30', { missing: [], posts: [], failed: 'it answered 503' })).toContain("- Cloudflare's models: it answered 503");
+    // By default it checks the models Eavesy runs on.
+    expect(checkWorkersAi([], [], '2026-12-30').missing).toContain(LIBRARY_MODEL);
   });
 
   test('says nothing when everything is current', () => {

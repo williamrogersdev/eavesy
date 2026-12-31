@@ -109,13 +109,20 @@ export function parseWorkersAiChangelog(rss: string): ChangelogPost[] {
     const link = field('link');
     if (Number.isNaN(published) || !link.startsWith('https://developers.cloudflare.com/')) return [];
     if (!/@cf\/|\/workers-ai\/models\/[\w.-]/.test(item)) return [];
-    const title = field('title').replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+    const title = field('title').replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&').replace(/[[\]\\]/g, '\\$&');
     return [{ title, link, on: new Date(published).toISOString().slice(0, 10) }];
   });
 }
 
+export interface CloudflareReport {
+  missing: string[];
+  posts: ChangelogPost[];
+  /** Why Cloudflare's models could not be checked this time. */
+  failed?: string;
+}
+
 /** Whether a post retires a model Eavesy uses is left to the reader: it also names the replacements. */
-export function checkWorkersAi(index: string[], posts: ChangelogPost[], checkedOn: string, inUse: string[] = Object.values(WORKERS_AI_MODELS)): { missing: string[]; posts: ChangelogPost[] } {
+export function checkWorkersAi(index: string[], posts: ChangelogPost[], checkedOn: string, inUse: string[] = Object.values(WORKERS_AI_MODELS)): CloudflareReport {
   return {
     missing: [...new Set(inUse)].filter((id) => !index.includes(id.split('/').at(-1) ?? id)),
     posts: posts.filter((post) => post.on > checkedOn),
@@ -123,12 +130,13 @@ export function checkWorkersAi(index: string[], posts: ChangelogPost[], checkedO
 }
 
 /** The issue to open, in Markdown, or null when there is nothing to do. */
-export function reportIssue(report: ModelReport, checkedOn: string, cloudflare: ReturnType<typeof checkWorkersAi> = { missing: [], posts: [] }): string | null {
+export function reportIssue(report: ModelReport, checkedOn: string, cloudflare: CloudflareReport = { missing: [], posts: [] }): string | null {
   const sections: [string, string[]][] = [
     ['No longer listed', [...report.missing, ...cloudflare.missing].map((id) => `\`${id}\``)],
     ['Being retired', report.expiring.map(({ id, on }) => `\`${id}\` stops on ${on}`)],
     [`Released since ${checkedOn}`, report.added.map(({ id, on }) => `\`${id}\` (${on})`)],
     [`Cloudflare model news since ${checkedOn}`, cloudflare.posts.map(({ title, link, on }) => `[${title}](${link}) (${on})`)],
+    ['Not checked this week', cloudflare.failed ? [`Cloudflare's models: ${cloudflare.failed}`] : []],
   ];
   const filled = sections.filter(([, lines]) => lines.length);
   if (!filled.length) return null;

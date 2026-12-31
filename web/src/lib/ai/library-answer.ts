@@ -87,7 +87,8 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
         { role: 'user', content: JSON.stringify({ question, sources: sources.map(({ id, title, startMs, endMs, text }) => ({ id, title, startMs, endMs, text })), ...(draft === undefined ? {} : { draft }) }) },
       ],
     };
-    // The audit model takes few calls a minute. When its call fails, the backup does the one audit.
+    // Any failure goes to the backup, not only a rate limit: the audit model also refuses accounts
+    // without the paid plan, and Workers AI retires models. `aiRunner` logs the failed call.
     const result = stage === 'draft'
       ? await ai.run(model, { ...request, ...NO_THINKING })
       : await ai.run(LIBRARY_AUDIT_MODEL, { ...request, ...NO_REASONING })
