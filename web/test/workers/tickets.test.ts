@@ -167,7 +167,7 @@ it('gives an overview of every project over the API', async () => {
   await ana.open({ project: 'Website' });
   const seen = await ana.call<{ projects: unknown[]; open: Ticket[] }>('GET', '/tickets/overview');
   expect(seen.status).toBe(200);
-  expect(seen.body.projects).toEqual([{ project_id: 'site', project: 'Website', blocked: 0, working: 0, quiet: 0, open: 1, closed: 0 }]);
+  expect(seen.body.projects).toEqual([{ project_id: 'site', project: 'Website', needs_you: 0, blocked: 0, working: 0, quiet: 0, open: 1, closed: 0 }]);
   expect(seen.body.open).toHaveLength(1);
 });
 
@@ -199,4 +199,46 @@ it('gives one outside ticket to one of two updates at once, and says a saved cha
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const made = await createTask(db, 'ana', { kind: 'agent', name: 'A', connection: 'A', connectionId: ana.id }, { title: 'Saved', brief: 'b' }, { notify: () => Promise.reject(new Error('down')) });
   expect(made.title).toBe('Saved');
+});
+
+it('keep what a person settled in their exact words, tell whoever asked, and offer it before it is asked again', async () => {
+  const [asker, other] = [await key('ana', 'Codex'), await key('ana', 'Claude Code')];
+  type Settled = Ticket & { said?: { words: string; recorded_by?: string }; replaced_by?: string; claimable: boolean; already_said?: { id: string }[] };
+  const words = 'Ship it Friday.\nNot before “QA” signs off!';
+  const asked = await asker.call<Settled>('POST', '/tickets', { kind: 'question', title: 'When does the checkout release ship?', brief: 'It is ready.', for_agent: 'user' });
+  expect(asked.body).toMatchObject({ kind: 'question', claimable: false });
+  const overview = await asker.call<{ needs_you: Ticket[]; open: Ticket[] }>('GET', '/tickets/overview');
+  expect([overview.body.needs_you.map((one) => one.id), overview.body.open]).toEqual([[asked.body.id], []]);
+  const answered = await other.call<Settled>('POST', `/tickets/${asked.body.id}/updates`, { agent: 'Claude', action: 'answer', text: 'Friday, after QA.', said: { words, source: 'chat' } });
+  expect(answered.body).toMatchObject({ status: 'done', said: { words, recorded_by: 'Claude' } });
+  const mail = await testEnv.DB.prepare('SELECT recipient, text FROM agent_mail WHERE task_id = ?').bind(asked.body.id).all<{ recipient: string; text: string }>();
+  expect(mail.results).toHaveLength(1);
+
+  const again = await asker.call<Settled>('POST', '/tickets', { kind: 'question', title: 'Ship the checkout release now?', brief: 'Again.' });
+  expect(again.body.already_said?.map((one) => one.id)).toEqual([asked.body.id]);
+
+  // Of two that replace it at once, one does. The old one is no longer offered.
+  const change = (title: string) => other.call<Settled>('POST', '/tickets', { agent: 'Claude', kind: 'decision', title, brief: 'Checkout release', said: { words: 'Monday instead.' }, replaces: asked.body.id });
+  const both = await Promise.all([change('Checkout ships Monday'), change('Checkout ships on Monday')]);
+  expect(both.map((one) => one.status).sort()).toEqual([201, 409]);
+  const now = both.find((one) => one.status === 201)!.body;
+  const held = await asker.call<{ tickets: Settled[] }>('GET', '/tickets?kind=decision');
+  expect(held.body.tickets.map((one) => one.id)).toEqual([now.id]);
+  expect((await asker.call<Settled>('GET', `/tickets/${asked.body.id}`)).body.replaced_by).toBe(now.id);
+});
+
+it('refuse a decision without the words, and an answer to what is no question', async () => {
+  const ana = await key('ana', 'Codex');
+  expect((await ana.open({ kind: 'decision' })).status).toBe(400);
+  expect((await ana.open({ said: { words: 'Yes.' } })).status).toBe(400);
+  const work = await ana.open();
+  expect((await ana.call('POST', `/tickets/${work.body.id}/updates`, { action: 'answer', text: 'Yes.' })).status).toBe(409);
+  expect((await ana.open({ kind: 'decision', said: { words: 'Yes.' }, replaces: work.body.id })).status).toBe(409);
+});
+
+it('keep a decision in a private project from a teammate', async () => {
+  const [ana, ben] = [await key('ana', 'Codex'), await key('ben', 'Codex')];
+  await ana.open({ kind: 'decision', title: 'Checkout price stays private', brief: 'b', said: { words: 'Keep the price private.' } });
+  expect((await ben.call<{ tickets: Ticket[] }>('GET', '/tickets?kind=decision&status=all')).body.tickets).toEqual([]);
+  expect((await ben.open({ kind: 'question', title: 'Is the checkout price private?' })).body).not.toHaveProperty('already_said');
 });

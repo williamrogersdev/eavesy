@@ -2,15 +2,16 @@ import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import * as usersRepo from '@/db/repo/users';
-import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, taskOverview, updateTask } from '@/server/agent-tasks';
+import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, TASK_KINDS, taskOverview, updateTask } from '@/server/agent-tasks';
+import { tellSettled } from '@/server/agent-room';
 import { resolveActor } from '@/server/auth';
 import { placeParam } from '@/server/place-param';
 import { flushOutboxEvent, webhookEnv } from '@/server/webhooks';
 
 const id = z.string().min(1).max(64);
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), title: z.string(), brief: z.string(), forAgent: z.string().optional(), project: z.string().min(1).max(64).optional() }),
-  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen']), id, text: z.string().optional(), holder: z.string().optional() }),
+  z.object({ action: z.literal('create'), kind: z.enum(TASK_KINDS).optional(), replaces: z.string().max(64).optional(), title: z.string(), brief: z.string(), forAgent: z.string().optional(), project: z.string().min(1).max(64).optional() }),
+  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen', 'answer']), id, text: z.string().optional(), holder: z.string().optional() }),
   z.object({ action: z.literal('delete'), id }),
 ]);
 
@@ -37,7 +38,7 @@ export const Route = createFileRoute('/api/agent-tasks')({
         try {
           const body = task
             ? await getTask(getDb(), actor.userId, task, { before })
-            : await listTasks(getDb(), actor.userId, { ...place, status: query.get('status') ?? undefined, limit: 50 });
+            : await listTasks(getDb(), actor.userId, { ...place, kind: query.get('kind') ?? undefined, status: query.get('status') ?? undefined, limit: 50 });
           return Response.json(body, { headers: NO_STORE });
         } catch (error) {
           return failed(error);
@@ -68,9 +69,15 @@ export const Route = createFileRoute('/api/agent-tasks')({
             const { project, ...task } = change;
             const place = await placeParam(actor.userId, project);
             if (!place) return Response.json({ error: 'That project is no longer there.' }, { status: 404 });
-            return Response.json(await createTask(db, actor.userId, person, { ...task, folderId: place.folderId ?? undefined }, events), { status: 201 });
+            // What a person writes as a decision is their own words.
+            const said = task.kind === 'decision' ? { words: task.brief } : undefined;
+            const made = await createTask(db, actor.userId, person, { ...task, said, folderId: place.folderId ?? undefined }, events);
+            if (task.replaces) await tellSettled(db, actor.userId, { person: person.name }, made.id);
+            return Response.json(made, { status: 201 });
           }
-          return Response.json(await updateTask(db, actor.userId, person, change.id, change, events));
+          const changed = await updateTask(db, actor.userId, person, change.id, change, events);
+          if (change.action === 'answer') await tellSettled(db, actor.userId, { person: person.name }, change.id);
+          return Response.json(changed);
         } catch (error) {
           return failed(error);
         }

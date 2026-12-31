@@ -264,7 +264,7 @@ export const API_ROUTES: ApiRoute[] = [
     scope: 'read',
     handle: async ({ ctx, query }) => {
       return ctx.call('find_tickets', {
-        ...textParams(query, { status: 'status', query: 'query', project: 'project', for_agent: 'for_agent', link_system: 'link_system', link_key: 'link_key' }),
+        ...textParams(query, { kind: 'kind', status: 'status', query: 'query', project: 'project', for_agent: 'for_agent', link_system: 'link_system', link_key: 'link_key' }),
         limit: parseLimit(query, TASKS_PAGE_MAX),
       });
     },

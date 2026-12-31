@@ -1,4 +1,4 @@
-import { AGENT_MAX, BRIEF_MAX, ENTRY_MAX, LIST_MAX, REFS_MAX, TASK_ACTIONS, TITLE_MAX, WAIT_MAX_SEC } from '../../../web/src/server/agent-tasks';
+import { AGENT_MAX, BRIEF_MAX, ENTRY_MAX, LIST_MAX, REFS_MAX, SAID_MAX, TASK_ACTIONS, TASK_KINDS, TITLE_MAX, WAIT_MAX_SEC } from '../../../web/src/server/agent-tasks';
 import { WEBHOOK_EVENTS } from '../../../web/src/server/webhooks';
 
 const ITEM_KINDS = ['meeting', 'dictation', 'note', 'image', 'video', 'audio'];
@@ -409,6 +409,7 @@ export function openApiDocument(origin: string) {
           summary: 'List tickets',
           description: 'Latest change first, with those of projects shared with this account.',
           parameters: [
+            { name: 'kind', in: 'query', description: '`decision` lists all that a person settled, answers included, and only what still holds unless `status=all`.', schema: { type: 'string', enum: TASK_KINDS } },
             { name: 'status', in: 'query', description: '`claimable` is free, or its holder went quiet.', schema: { type: 'string', enum: ['unfinished', 'claimable', 'finished', 'all'], default: 'unfinished' } },
             { name: 'query', in: 'query', description: 'Only tickets whose title or text has all of these words.', schema: { type: 'string' } },
             { name: 'project', in: 'query', description: 'A project, by name.', schema: { type: 'string' } },
@@ -428,11 +429,14 @@ export function openApiDocument(origin: string) {
             type: 'object',
             properties: {
               agent: TICKET_AGENT,
+              kind: { type: 'string', enum: TASK_KINDS, default: 'work' },
               title: { type: 'string', maxLength: TITLE_MAX },
+              said: ref('Said'),
+              replaces: { type: 'string', description: 'With `kind: decision`: the id of the one that no longer holds. Agents on the project are told.' },
               brief: { type: 'string', maxLength: BRIEF_MAX, description: 'Markdown: the goal, what is known and what finished looks like. No passwords or keys.' },
               project: { type: 'string', description: 'A project, by name.' },
               workspace: { type: 'string', description: 'The repository or folder it is about.' },
-              for_agent: { type: 'string', description: 'The agent it is meant for. A hint only.' },
+              for_agent: { type: 'string', description: 'The agent it is meant for, a hint only. `user` when only a person can answer or do it.' },
               parent_id: { type: 'string', description: 'The ticket this is a part of.' },
               refs: TICKET_REFS,
               link: ref('TicketLink'),
@@ -461,15 +465,17 @@ export function openApiDocument(origin: string) {
                     properties: {
                       project_id: { type: ['string', 'null'] },
                       project: { type: ['string', 'null'], description: 'Null for tickets in no project.' },
+                      needs_you: { type: 'integer' },
                       blocked: { type: 'integer' },
                       working: { type: 'integer' },
                       quiet: { type: 'integer' },
                       open: { type: 'integer' },
                       closed: { type: 'integer' },
                     },
-                    required: ['project_id', 'project', 'blocked', 'working', 'quiet', 'open', 'closed'],
+                    required: ['project_id', 'project', 'needs_you', 'blocked', 'working', 'quiet', 'open', 'closed'],
                   },
                 },
+                needs_you: { type: 'array', items: ref('Ticket'), description: 'What only a person can answer or do.' },
                 blocked: {
                   type: 'array',
                   items: { allOf: [ref('Ticket'), { type: 'object', properties: { waiting_on: { type: ['string', 'null'], description: 'What the agent said it is stuck on.' } }, required: ['waiting_on'] }] },
@@ -479,7 +485,7 @@ export function openApiDocument(origin: string) {
                 open: { type: 'array', items: ref('Ticket'), description: 'Taken by no one.' },
                 closed: { type: 'array', items: ref('Ticket'), description: 'Done or cancelled in the last day.' },
               },
-              required: ['projects', 'blocked', 'working', 'quiet', 'open', 'closed'],
+              required: ['projects', 'needs_you', 'blocked', 'working', 'quiet', 'open', 'closed'],
             }),
             ...COMMON_ERRORS,
           },
@@ -526,7 +532,7 @@ export function openApiDocument(origin: string) {
           tags: ['Tickets'],
           operationId: 'updateTicket',
           summary: 'Log progress, hand on, close or reopen',
-          description: 'A ticket someone holds needs its `claim_id`. `done` and `cancel` don’t when nobody holds it, or when this key is the one that linked it to another system. `note` and `reopen` never do.',
+          description: 'A ticket someone holds needs its `claim_id`. `done` and `cancel` don’t when nobody holds it, or when this key is the one that linked it to another system. `note`, `reopen` and `answer`, which settles a question, never do.',
           parameters: [pathParam('id', 'The ticket’s id.')],
           requestBody: body({
             type: 'object',
@@ -534,6 +540,7 @@ export function openApiDocument(origin: string) {
               agent: TICKET_AGENT,
               action: { type: 'string', enum: TASK_ACTIONS },
               text: { type: 'string', maxLength: ENTRY_MAX, description: 'What happened, in Markdown.' },
+              said: ref('Said'),
               claim_id: { type: 'string' },
               refs: TICKET_REFS,
               link: ref('TicketLink'),
@@ -765,6 +772,18 @@ export function openApiDocument(origin: string) {
         apiKey: { type: 'http', scheme: 'bearer', description: 'An Eavesy API key (`nt_…`) or an MCP OAuth access token.' },
       },
       schemas: {
+      Said: {
+        type: 'object',
+        description: 'What a person said, word for word: needed to record a decision, and given with `answer` when the answer is theirs.',
+        properties: {
+          words: { type: 'string', maxLength: SAID_MAX },
+          source: { type: 'string', description: 'Where it was said.' },
+          at: { type: 'string', format: 'date-time' },
+          by: { type: 'string', readOnly: true },
+          recorded_by: { type: 'string', readOnly: true, description: 'The agent that wrote it down. Missing when the person typed it in Eavesy.' },
+        },
+        required: ['words'],
+      },
       TicketLink: {
         type: 'object',
         description: 'The same ticket in another system. A ticket has one, and one ticket has each key.',
@@ -780,6 +799,10 @@ export function openApiDocument(origin: string) {
         description: 'Reading one adds its text (`brief`), `log`, `subtasks` and what was decided.',
         properties: {
           id: { type: 'string' },
+          kind: { type: 'string', enum: TASK_KINDS, description: 'Missing for work.' },
+          said: ref('Said'),
+          replaces: { type: 'string' },
+          replaced_by: { type: 'string', description: 'The decision that took its place: this one no longer holds.' },
           title: { type: 'string' },
           status: { type: 'string', enum: ['open', 'working', 'blocked', 'done', 'cancelled'] },
           project: { type: ['string', 'null'] },
