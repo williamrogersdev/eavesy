@@ -13,6 +13,8 @@
 //   EAVESY_APP_DOMAIN       optional  custom domain for the web Worker (e.g. eavesy.com)
 //   EAVESY_WWW_DOMAIN       optional  extra custom domain for the web Worker
 //   EAVESY_MCP_DOMAIN       optional  custom domain for the MCP Worker
+//   EAVESY_INVITE_FROM      optional  address team invitations come from, on a domain set up in
+//                                     Cloudflare Email Sending (e.g. invites@mail.eavesy.com)
 //
 // Unset domains (or the value `none`) drop the route, so the Worker serves from
 // *.workers.dev.
@@ -68,6 +70,7 @@ const kv = env('EAVESY_KV_CACHE_ID');
 const app = env('EAVESY_APP_DOMAIN');
 const www = env('EAVESY_WWW_DOMAIN');
 const mcp = env('EAVESY_MCP_DOMAIN');
+const inviteFrom = env('EAVESY_INVITE_FROM');
 
 const missing = [!d1 && 'EAVESY_D1_DATABASE_ID', !kv && 'EAVESY_KV_CACHE_ID'].filter(Boolean);
 if (missing.length) {
@@ -83,6 +86,11 @@ for (const d of [app, www, mcp]) {
     console.error(`render-wrangler: invalid domain "${d}"`);
     process.exit(1);
   }
+}
+
+if (inviteFrom && !/^[a-z0-9._-]+@[a-z0-9.-]+$/i.test(inviteFrom)) {
+  console.error('render-wrangler: EAVESY_INVITE_FROM must be a plain email address');
+  process.exit(1);
 }
 
 // Drop route entries whose domain is unset, then substitute the rest.
@@ -103,6 +111,13 @@ function render(file) {
     t = value ? t.replaceAll(PLACEHOLDER[key], value) : dropRoute(t, PLACEHOLDER[key]);
   }
   if (app) t = t.replaceAll(PLACEHOLDER.appUrl, `https://${app}`);
+  // The binding can send from this one address only.
+  if (inviteFrom && file === 'web/wrangler.jsonc') {
+    t = t.replace(
+      /^ {2}"main":.*$/m,
+      (line) => `${line}\n  "send_email": [{ "name": "INVITE_EMAIL", "allowed_sender_addresses": ["${inviteFrom}"] }],\n  "vars": { "INVITE_FROM": "${inviteFrom}" },`,
+    );
+  }
   // An emptied routes list is invalid TOML/JSON-with-trailing-comma noise; remove it entirely.
   t = t.replace(/\nroutes = \[\s*\]\n/, '\n').replace(/\n\s*"routes": \[\s*\],?/, '');
   // Tolerate a trailing comma left behind by a removed final route entry.

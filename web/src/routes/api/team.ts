@@ -3,7 +3,7 @@ import { z } from 'zod';
 import * as teamsRepo from '@/db/repo/teams';
 import { PROJECT_LIMITS } from '@/lib/projects';
 import { getCloudflareContext } from '@/server/cloudflare-context';
-import { type EmailEnv, sendingConfigured } from '@/server/email/resend';
+import { type InviteEmailEnv, invitesAreEmailed } from '@/server/email/team-invite';
 import { asCaller, callerEmail, requireManager, requireMembership } from '@/server/team-api';
 
 const nameSchema = z.object({ name: z.string().trim().min(1).max(teamsRepo.MAX_TEAM_NAME) });
@@ -38,7 +38,7 @@ export const Route = createFileRoute('/api/team')({
             email,
             invitations,
             /** Whether inviting someone emails them; without it the inviter passes the link on. */
-            emailsInvites: sendingConfigured(getCloudflareContext<EmailEnv>().env),
+            emailsInvites: invitesAreEmailed(getCloudflareContext<InviteEmailEnv>().env),
             members,
             invites,
           });

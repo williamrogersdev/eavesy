@@ -5,6 +5,7 @@ import { Route as InvitesRoute } from '../../src/routes/api/team/invites';
 import { handler, holdClock, insertUser, resetTables, testEnv } from './support';
 
 const actor = vi.hoisted(() => ({ userId: 'user_ada' }));
+const cloudflare = vi.hoisted(() => ({ send: null as null | ((email: Record<string, unknown>) => Promise<unknown>) }));
 vi.mock('../../src/server/auth', () => ({
   resolveActor: async () => ({ userId: actor.userId, isAnonymous: false }),
   tryResolveActor: async () => ({ userId: actor.userId, isAnonymous: false }),
@@ -14,6 +15,8 @@ vi.mock('../../src/server/cloudflare-context', async () => {
   const withEmail = Object.create(env as object, {
     RESEND_API_KEY: { value: 're_test' },
     EMAIL_FROM: { value: 'Eavesy <team@example.com>' },
+    INVITE_EMAIL: { get: () => (cloudflare.send ? { send: cloudflare.send } : undefined) },
+    INVITE_FROM: { value: 'invites@mail.example.com' },
     APP_URL: { value: 'https://app.example.com/' },
   }) as unknown;
   return { getCloudflareContext: () => ({ env: withEmail }) };
@@ -41,6 +44,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  cloudflare.send = null;
 });
 
 describe('team invitation emails', () => {
@@ -63,6 +67,24 @@ describe('team invitation emails', () => {
     expect(email.text).toContain('as an admin');
     expect(email.text).toContain('https://app.example.com/app/team');
     expect(sent[0]!.headers.get('idempotency-key')).toMatch(new RegExp(`^team-invite:${String(invited.body.id)}:\\d+$`));
+  });
+
+  it('goes through Cloudflare alone when that is set up, and says when it was refused', async () => {
+    const resend = vi.fn();
+    vi.stubGlobal('fetch', resend);
+    const sent: Record<string, unknown>[] = [];
+    cloudflare.send = async (email) => sent.push(email);
+    const invited = await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'bo@example.com' });
+    expect(invited).toMatchObject({ status: 200, body: { email: 'sent' } });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ from: { email: 'invites@mail.example.com' }, to: 'bo@example.com' });
+    expect(sent[0]!.text).toContain(`https://app.example.com/app/team?invite=${String(invited.body.id)}`);
+
+    cloudflare.send = async () => { throw Object.assign(new Error('no'), { code: 'E_SENDER_NOT_VERIFIED' }); };
+    expect((await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'cy@example.com' })).body.email).toBe('failed');
+    cloudflare.send = async () => { throw new Error('connection lost'); };
+    expect((await as('user_ada', InvitesRoute, '/api/team/invites', { email: 'dee@example.com' })).body.email).toBe('unknown');
+    expect(resend).not.toHaveBeenCalled();
   });
 
   it('keeps the invitation and says so when the email is refused', async () => {
