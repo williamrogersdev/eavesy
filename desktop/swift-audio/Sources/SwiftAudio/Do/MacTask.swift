@@ -1217,6 +1217,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         // The address bar is the browser's own, whatever the page under it sells.
         let opens = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && MacPolicy.looksUp(address: Self.text($0.node), named: sites) } ?? false)
+        // What stands in the address bar and isn't the page's own address has to be typed there for Return to open it.
+        let typed = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && !$0.control.showsAddress
+            && MacPolicy.isAddressBar(identifier: string($0.node, "AXIdentifier"), label: $0.control.label) } ?? false)
         let near = key == .enter && !opens ? try await nearPaying(in: front, "Return") : false
         let free = key.onlyMoves || opens || (key == .enter && !near && field.map { MacPolicy.searches($0.control) } ?? false)
         let standing = near || (key == .enter && field == nil) ? nil : MacStanding(control)
@@ -1236,7 +1239,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
-        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, holding: opens ? field.map { Self.text($0.node) } : nil, spare: fields.spare)
+        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, holding: typed ? field.map { Self.text($0.node) } : nil, spare: fields.spare)
         wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Use mac_point so the person can fill it in." : "Check the view for what it did.")
         log("pressed")

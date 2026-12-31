@@ -114,9 +114,9 @@ enum MacPolicy {
         func bare(_ address: String) -> String {
             var text = Substring(address)
             for start in ["https://", "http://", "www."] where text.lowercased().hasPrefix(start) { text = text.dropFirst(start.count) }
-            return String(text.hasSuffix("/") ? text.dropLast() : text)
+            return String(text.hasSuffix("/") && !text.contains(where: { "?#".contains($0) }) ? text.dropLast() : text)
         }
-        return !held.isEmpty && [page.absoluteString, site].contains { bare($0) == bare(held) }
+        return !held.isEmpty && [page.absoluteString, page.port.map { "\(site):\($0)" } ?? site].contains { bare($0) == bare(held) }
     }
 
     static let calculator = "com.apple.calculator"

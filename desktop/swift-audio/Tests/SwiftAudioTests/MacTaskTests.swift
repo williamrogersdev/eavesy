@@ -92,6 +92,10 @@ final class MacTaskTests: XCTestCase {
         for address in ["https://www.example.com/a?b=c", "example.com/a?b=c", "example.com", "www.example.com/"] { XCTAssertTrue(MacPolicy.isAddress(address, of: page), address) }
         for words in ["", "my half written question", "cats", "notes.txt", "v1.2", "other.com", "example.com cats", "example.com/b", "example.com/a"] { XCTAssertFalse(MacPolicy.isAddress(words, of: page), words) }
         XCTAssertFalse(MacPolicy.isAddress("example.com", of: nil))
+        XCTAssertFalse(MacPolicy.isAddress("example.com/a?b=c/", of: page))
+        let local = URL(string: "http://127.0.0.1:8787/page/form")
+        for address in ["127.0.0.1:8787", "127.0.0.1:8787/page/form"] { XCTAssertTrue(MacPolicy.isAddress(address, of: local), address) }
+        XCTAssertFalse(MacPolicy.isAddress("127.0.0.1", of: local))
         var bar = field("Address and search bar", value: "example.com")
         XCTAssertEqual(MacPolicy.step(bar), .ask)
         bar.showsAddress = true
