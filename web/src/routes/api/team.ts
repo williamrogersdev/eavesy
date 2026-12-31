@@ -2,6 +2,8 @@ import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 import * as teamsRepo from '@/db/repo/teams';
 import { PROJECT_LIMITS } from '@/lib/projects';
+import { getCloudflareContext } from '@/server/cloudflare-context';
+import { type EmailEnv, sendingConfigured } from '@/server/email/resend';
 import { asCaller, callerEmail, requireManager, requireMembership } from '@/server/team-api';
 
 const nameSchema = z.object({ name: z.string().trim().min(1).max(teamsRepo.MAX_TEAM_NAME) });
@@ -18,14 +20,13 @@ const patchSchema = z
 export const Route = createFileRoute('/api/team')({
   server: {
     handlers: {
-      /** The caller's team with its people, or the invitations waiting for them. */
+      /** The caller's team with its people, and the invitations waiting for them. */
       GET: async () =>
         asCaller(async ({ userId, db }) => {
           const membership = await teamsRepo.membershipOf(db, userId);
-          if (!membership) {
-            const email = await callerEmail(db, userId);
-            return Response.json({ team: null, email, invitations: email ? await teamsRepo.invitesFor(db, email) : [] });
-          }
+          const email = await callerEmail(db, userId);
+          const invitations = email ? await teamsRepo.invitesFor(db, email) : [];
+          if (!membership) return Response.json({ team: null, email, invitations });
           const [members, invites, context] = await Promise.all([
             teamsRepo.listMembers(db, membership.teamId),
             teamsRepo.canInvite(membership.role) ? teamsRepo.listInvites(db, membership.teamId) : Promise.resolve([]),
@@ -34,6 +35,10 @@ export const Route = createFileRoute('/api/team')({
           return Response.json({
             team: { id: membership.teamId, name: membership.name, role: membership.role, sharesRecordings: membership.sharesRecordings, ...context },
             me: userId,
+            email,
+            invitations,
+            /** Whether inviting someone emails them; without it the inviter passes the link on. */
+            emailsInvites: sendingConfigured(getCloudflareContext<EmailEnv>().env),
             members,
             invites,
           });
