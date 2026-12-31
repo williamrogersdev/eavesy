@@ -69,8 +69,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     @Published private(set) var spot: NSImage?
     private(set) var picture: MacPicture?
     private(set) var window: MacWindow?
-    /// The same view once a step has used it up, to tell when that step shows.
-    private var lastView: MacWindow?
+    /// What the window showed right before a step, to tell when that step shows.
+    private var before: MacWindow?
+    /// How long the last reading of it took.
+    private var readingTook = Duration.zero
     private(set) var steps = 0
     private(set) var lastAsked = Date()
     private var nodes: [AXUIElement] = []
@@ -488,14 +490,21 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         show(view, found, of: front, range)
     }
 
+    /// Reads the window right before a step. An older view won't do: anything that
+    /// changed since would pass for what the step did. A window that takes long to
+    /// read isn't worth it, and neither is a view of another stretch.
+    private func readBefore() async throws {
+        before = nil
+        guard let source, range == .first, readingTook < .milliseconds(150) else { return }
+        before = try await scan(source, .first).0
+    }
+
     /// Looks again as soon as what was just done shows and has stopped changing,
     /// or after this long when nothing does.
     private func lookOnceSettled(within limit: Duration) async throws {
-        // The view from before only compares with one of the same stretch.
-        var settling = MacSettling(before: range == .first ? lastView : nil, limit: limit)
+        var settling = MacSettling(before: before, limit: limit)
         let start = ContinuousClock.now
-        // A window that takes long to read is read less often.
-        var pause = settling.before == nil ? limit : Duration.milliseconds(80)
+        var pause = before == nil ? limit : Duration.milliseconds(80)
         while true {
             try await Task.sleep(for: pause)
             let elapsed = ContinuousClock.now - start
@@ -506,7 +515,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 throw error
             }
             let (view, found, page) = try await scan(front, .first)
-            if settling.before != nil { pause = max(.milliseconds(80), ContinuousClock.now - start - elapsed) }
+            // It may take longer to read now. Then it's read less often, but not later than the limit.
+            pause = min(max(.milliseconds(80), readingTook), max(.zero, limit - (ContinuousClock.now - start)))
             guard settling.isOver(view, after: elapsed) else { continue }
             if elapsed < limit, page == .loading || found.busy { continue }
             // Still loading, or hardly there yet: that has a wait of its own.
@@ -526,7 +536,6 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func show(_ view: MacWindow, _ found: Found, of front: AXUIElement, _ range: MacRange) {
         window = view
-        lastView = view
         picture = nil
         nodes = found.controls
         secretNodes = found.secrets
@@ -545,6 +554,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Reads the window top to bottom, leaving out password fields and anything
     /// labelled as a secret.
     private func scan(_ front: AXUIElement, _ range: MacRange) async throws -> (MacWindow, Found, Page) {
+        let start = ContinuousClock.now
+        defer { readingTook = ContinuousClock.now - start }
         let title = Self.shown(string(front, "AXTitle"), limit: 200)
         var view = MacWindow(title: title)
         var found = Found()
@@ -714,6 +725,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if try await approve(step, every: every) == .task, let standing { allowed.insert(standing) }
         }
         try await waitWhileYouWork()
+        if value == nil { try await readBefore() }
         guard Self.site(of: node) == control.place else { throw DoError("The page changed, so nothing was done. Look at the new view.") }
         // It has to be the same thing in the same window as the one that was
         // shown to the agent, and to you.
@@ -746,6 +758,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func move(down: Bool, from node: AXUIElement?, edge: AXUIElement?, more: Bool) async throws {
         try await waitWhileYouWork()
+        try await readBefore()
         guard let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
         note = "Scrolled \(down ? "down" : "up")."
@@ -1097,6 +1110,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // The window may have changed while you decided.
             _ = try await nearPaying(in: front, click)
         }
+        try await readBefore()
         guard let app, let source, CFEqual(try currentWindow(), source), Self.frame(source) == frame, CFEqual(try hit(point), target), Self.site(of: target) == control.place else {
             throw DoError("The window changed, so nothing was done. Take a new picture.")
         }
@@ -1128,6 +1142,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // The window may have changed while you decided.
             if key == .enter { _ = try await nearPaying(in: front, "Return") }
         }
+        try await readBefore()
         guard let app, let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         if let field {
             guard Self.site(of: field.node) == place, var now = Self.control(field.node, role: string(field.node, "AXRole")) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
@@ -1269,8 +1284,6 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func approve(_ step: String, every: String?) async throws -> Answer {
         answer = nil
-        // A lot can change while you decide.
-        lastView = nil
         change(to: .review(step, every: offered(every)))
         for _ in 0..<6000 {
             try await Task.sleep(for: .milliseconds(100))
@@ -1287,7 +1300,6 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let any = CGEventType(rawValue: ~0) else { return }
         for _ in 0..<240 {
             guard app?.isActive == true, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < 2 else { return }
-            lastView = nil
             try await Task.sleep(for: .milliseconds(500))
         }
         throw DoError("The person is using \(name), so nothing was done. Try again later.")
