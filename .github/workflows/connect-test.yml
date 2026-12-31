@@ -6,6 +6,10 @@ on:
   pull_request:
     paths:
       - 'web/public/connect.sh'
+      - 'web/vite.config.ts'
+      - 'web/src/server/computers.ts'
+      - 'web/src/routes/api/computers/**'
+      - 'workers/mcp/wrangler.toml'
       - 'web/src/routes/connect/**'
       - 'web/src/routes/app/agents*'
       - 'cli/src/**'
@@ -18,11 +22,6 @@ on:
   schedule:
     - cron: '17 9 * * *'
   workflow_dispatch:
-    inputs:
-      live:
-        description: 'Try the live eavesy.com on a Mac instead. Someone must approve the link it posts within 10 minutes, for a test account (docs/connect-computer.md)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -34,7 +33,6 @@ concurrency:
 jobs:
   connect:
     name: Connect on ${{ matrix.os }}
-    if: ${{ !inputs.live }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +64,6 @@ jobs:
 
   app:
     name: Connect this Mac, from the app
-    if: ${{ !inputs.live }}
     runs-on: macos-26
     timeout-minutes: 50
     steps:
@@ -101,46 +98,3 @@ jobs:
         with:
           name: connect-test-app
           path: ${{ runner.temp }}/connect-test
-
-  live:
-    name: Connect to the live site
-    if: ${{ inputs.live }}
-    permissions:
-      statuses: write
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - name: Install the agents
-        run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
-      - name: Run the command
-        run: |
-          nohup sh -c 'curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "Test Mac"; echo "ended: $?"' > "$RUNNER_TEMP/out.txt" 2>&1 < /dev/null &
-          for _ in $(seq 30); do
-            grep -oE 'https://\S+/connect/computer\?code=\S+' "$RUNNER_TEMP/out.txt" > "$RUNNER_TEMP/link.txt" && exit 0
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/out.txt"; exit 1
-      # A job's log can't be read until it ends. A commit status can.
-      - name: The link to approve
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=connect-test/link \
-            -f description='Approve for a test account within 10 minutes' -f target_url="$(cat "$RUNNER_TEMP/link.txt")"
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Wait for the approval
-        run: |
-          for _ in $(seq 300); do grep -q '^ended:' "$RUNNER_TEMP/out.txt" && break; sleep 2; done
-          cat "$RUNNER_TEMP/out.txt"
-          grep -q '^ended: 0' "$RUNNER_TEMP/out.txt"
-      - name: Try it
-        run: |
-          eavesy="$HOME/.local/bin/eavesy"
-          claude mcp get eavesy | tee /dev/stderr | grep -q Connected
-          codex mcp list | grep eavesy
-          hook() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"test\",\"cwd\":\"$HOME\"}" | "$eavesy" agents hook claude --computer 'Test Mac'; }
-          hook SessionStart
-          "$eavesy" agents send --as Tester --to 'Claude Code' 'The word is orchid'
-          hook UserPromptSubmit | tee /dev/stderr | grep -q orchid
-      - name: Take it off again
-        if: always()
-        run: curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove

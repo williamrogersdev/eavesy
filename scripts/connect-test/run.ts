@@ -26,7 +26,13 @@ const AGENTS = [...(withClaude ? ['@anthropic-ai/claude-code'] : []), '@openai/c
 const appAt = process.argv.indexOf('--app');
 const app = appAt > 0 ? process.argv[appAt + 1] : undefined;
 if (app && !(process.env.CI && process.platform === 'darwin')) throw new Error('--app changes the home folder of the Mac it runs on, so it runs only in CI.');
+const nodeAt = Bun.which('node');
+if (!nodeAt) throw new Error('This needs Node.');
+for (const url of [SITE, MCP]) {
+  if (await fetch(url).then(() => true, () => false)) throw new Error(`Something else already runs at ${url}. Stop it first.`);
+}
 const model = startModel();
+const PROMPT = 'carry on with something unrelated';
 const LINK = /https?:\/\/\S+\/connect\/computer\?code=\S+/;
 const running: Bun.Subprocess[] = [];
 const failures: string[] = [];
@@ -51,7 +57,7 @@ async function run(command: string[], options: { cwd?: string; env?: Record<stri
 }
 
 function serve(name: string, command: string[], cwd: string, env: Record<string, string> = {}) {
-  running.push(Bun.spawn(command, { cwd, env: { ...process.env, ...env }, stdin: 'ignore', stdout: Bun.file(join(root, `${name}.log`)), stderr: Bun.file(join(root, `${name}.err`)) }));
+  running.push(Bun.spawn(command, { cwd, detached: true, env: { ...process.env, ...env }, stdin: 'ignore', stdout: Bun.file(join(root, `${name}.log`)), stderr: Bun.file(join(root, `${name}.err`)) }));
 }
 async function up(name: string, url: string) {
   for (let i = 0; i < 120; i++) {
@@ -128,7 +134,7 @@ async function throughCommand() {
   // Node alone: the folder it is in may hold agents of this machine's own.
   const node = join(root, 'node');
   mkdirSync(node);
-  symlinkSync(Bun.which('node')!, join(node, 'node'));
+  symlinkSync(nodeAt, join(node, 'node'));
   const mini = computer('Test Mini', [bin, node]);
   const laptop = computer('Test Laptop', [node]);
   mkdirSync(join(mini.home, '.cursor'));
@@ -167,10 +173,11 @@ async function throughCommand() {
     const sent = await laptop.sh(`${eavesy} agents send --as Tester --to '${name}' 'The word is ${word}'`);
     check(`a message goes from the laptop to ${name}`, sent.code === 0 && /Sent to .*Test Mini/.test(sent.all), sent.all);
     const start = model.asked.length;
-    const ran = await mini.sh(runs[app]('carry on with something unrelated'), 180);
+    const ran = await mini.sh(runs[app](PROMPT), 180);
     const bodies = since(start, app);
-    check(`${name} gets the message with its next prompt`, bodies[0]?.includes(word) === true, `${ran.all}\n${bodies[0] ?? 'nothing was sent to the model'}`);
-    check(`${name} can use Eavesy's tools`, bodies.some((body) => body.includes('mcp__eavesy')), ran.all);
+    // The first request with the prompt in it: an app may ask for other things, such as a title.
+    const prompted = bodies.find((body) => body.includes(PROMPT) && body.includes('mcp__eavesy'));
+    check(`${name} gets the message with its next prompt`, prompted?.includes(word) === true, `${ran.all}\n${prompted ?? 'the prompt was not sent to the model'}`);
     const last = bodies.at(-1) ?? '';
     const turns = JSON.stringify((JSON.parse(last || '{}') as { messages?: unknown[]; input?: unknown[] })[app === 'claude' ? 'messages' : 'input']?.slice(-3) ?? null, null, 1);
     check(`${name}'s check_in answers`, /you[\\"]+:[\\"]+[^"\\]*Test Mini/.test(last), `${ran.all}\n${turns}`);
@@ -179,9 +186,10 @@ async function throughCommand() {
   check('the laptop sees the agents on the first computer', (!withClaude || /Claude Code.*Test Mini/.test(seen.out)) && /Codex.*Test Mini/.test(seen.out), seen.all);
 
   const again = await connect(mini);
-  check('running it again repairs, and keeps one entry', again.code === 0 && (mini.file('.codex/hooks.json').match(/agents hook/g) ?? []).length === 2 && (!withClaude || (mini.file('.claude/settings.json').match(/agents hook/g) ?? []).length === 2), again.all);
+  check('running it again repairs, and keeps one entry', again.code === 0 && !again.page && (mini.file('.codex/config.toml').match(/\[mcp_servers\.eavesy\]/g) ?? []).length === 1 && (mini.file('.codex/hooks.json').match(/agents hook/g) ?? []).length === 2 && (!withClaude || (mini.file('.claude/settings.json').match(/agents hook/g) ?? []).length === 2), again.all);
   const gone = await mini.sh(`curl -fsSL ${SITE}/connect.sh | sh -s -- --remove`);
-  const left = ['.claude.json', '.claude/settings.json', '.claude/CLAUDE.md', '.codex/config.toml', '.codex/hooks.json', '.codex/AGENTS.md', '.gemini/settings.json', '.gemini/GEMINI.md', '.cursor/mcp.json'].filter((path) => /nt_|agents hook|Eavesy connect/.test(mini.file(path)));
+  const left = ['.claude.json', '.claude/settings.json', '.claude/CLAUDE.md', '.codex/config.toml', '.codex/hooks.json', '.codex/AGENTS.md', '.gemini/settings.json', '.gemini/GEMINI.md', '.cursor/mcp.json'].filter((path) => /nt_[0-9a-f]{64}|agents hook|Eavesy connect/.test(mini.file(path)))
+    .concat((await mini.sh('ls .local/bin/eavesy; grep -rlE "nt_[0-9a-f]{64}" .config .local 2>/dev/null')).out.split('\n').filter(Boolean));
   check('removing it leaves nothing behind', gone.code === 0 && !left.length, `${gone.all}\n${left.join('\n')}`);
   check('the page then says not connected', /Not connected/.test(await listed('Test Mini')));
 }
@@ -206,7 +214,7 @@ async function throughApp(path: string) {
   await sh(`launchctl setenv EAVESY_SITE_URL ${SITE}; launchctl setenv EAVESY_MCP_URL ${MCP}; launchctl setenv EAVESY_API_URL ${MCP}/v1`);
   const opened = await sh(`open --env EAVESY_API_BASE=${SITE} --env EAVESY_DEVICE_TOKEN=${token} --env EAVESY_NO_TELEMETRY=1 -a '${path}'`);
   await Bun.sleep(8000);
-  const pid = (await sh(`pgrep -f '${path}/Contents/MacOS/' | head -1`)).out.trim();
+  const pid = (await sh(`pgrep -x eavesy | head -1`)).out.trim();
   check('the app opens', opened.code === 0 && pid !== '', opened.all);
   for (const label of ['Settings…', 'AI and agents', 'Connect this Mac']) {
     const pressed = await run([press, pid, label, '45'], { seconds: 90 });
@@ -256,7 +264,10 @@ try {
     writeFileSync(join(process.env.CONNECT_TEST_LOGS, 'model.json'), JSON.stringify(model.asked, null, 1));
   }
   await browser.close();
-  for (const child of running) child.kill();
+  // Each is the head of its own group, which its helpers are in too.
+  for (const child of running) {
+    try { process.kill(-child.pid); } catch { /* It has ended. */ }
+  }
   await Promise.all(running.map((child) => child.exited));
   void model.stop();
   rmSync(root, { recursive: true, force: true });

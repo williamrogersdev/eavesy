@@ -52,7 +52,3 @@ no account or key. Run inside Claude Code it leaves out Claude Code, which takes
 
 `.github/workflows/connect-test.yml` runs it on a clean Mac and a clean Linux computer, and presses **Connect this Mac**
 in the real app there: on pull requests that touch this, every day, and by hand.
-
-The live site: start that workflow by hand with `live` on. It connects a clean Mac to eavesy.com and posts the link
-as the commit status `connect-test/link`. Approve it within 10 minutes for a test account
-(`scripts/test-accounts.mjs approve-computer`), never a person's own: the repo is public, and so is the link. The Mac then tries its agents and takes the connection off.

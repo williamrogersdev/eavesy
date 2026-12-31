@@ -63,7 +63,7 @@ export default defineConfig(({ command }) => ({
       viteEnvironment: { name: "ssr" },
       remoteBindings: !useLocalTestBindings,
       // A test's own database, apart from the one you develop with.
-      ...(process.env.EAVESY_LOCAL_STATE ? { persistState: { path: process.env.EAVESY_LOCAL_STATE } } : {}),
+      ...(useLocalTestBindings && process.env.EAVESY_LOCAL_STATE ? { persistState: { path: process.env.EAVESY_LOCAL_STATE } } : {}),
       ...(useLocalTestBindings
         ? {
             config: (config) => {
