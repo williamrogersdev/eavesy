@@ -7,6 +7,7 @@ import { GoogleCalendarCards, googleOutcome } from '@/components/integrations/go
 import { IntegrationCard, IntegrationGroup } from '@/components/integrations/integration-card';
 import { WebhookSettings } from '@/components/settings/webhook-settings';
 import { Link } from '@/components/ui/app-link';
+import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { AppAlert, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
 import { isDesktop } from '@/lib/desktop/bridge';
 import { isRecord } from '@/lib/json';
@@ -153,6 +154,7 @@ function IntegrationsPage() {
 
   return (
     <AppPage width="reading">
+      <SettingsTabs />
       <AppPageHeader title="Integrations" description="Everything Eavesy connects to, in one place." />
       <div><Link href="/app/browser" className={appButton('secondary')}>Review cloud browser jobs</Link></div>
 
