@@ -1,15 +1,17 @@
 'use client';
 
 import { FolderOpen, Inbox, Pencil, Plus, Trash2, Users } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from '@/components/ui/app-link';
-import { AppAlert, AppEmptyState, AppPageHeader, appButton } from '@/components/ui/app-page';
+import { AppAlert, AppPageHeader, appButton } from '@/components/ui/app-page';
 import { SaveToast, useSaveToast } from '@/components/ui/save-toast';
 import { createProject, deleteProject, listProjects, updateProject, type ProjectSummary } from '@/lib/api/projects';
 import { projectList } from '@/lib/api/use-projects';
 import { vaultWhen } from '@/lib/api/vault';
 import { GENERAL } from '@/lib/projects';
 import { cn } from '@/lib/utils';
+import { FirstProject } from './first-project';
 import { ProjectEditor, type ProjectSave } from './project-editor';
 import { ProjectPeople } from './project-people';
 import type { PlaceOverview } from '@/server/project-overview';
@@ -25,6 +27,7 @@ function plural(count: number, word: string) {
 /** Every project and General, each opening its page. `search` goes above the list, and `hideList` puts its results in the list's place. */
 export function ProjectManager({ search, hideList }: { search?: ReactNode; hideList?: boolean }) {
   const overview = useOverview();
+  const navigate = useNavigate();
   const [items, setItemsState] = useState<ProjectSummary[] | null>(cache);
   const [editing, setEditing] = useState<string | null>(null);
   const [peopleOf, setPeopleOf] = useState<string | null>(null);
@@ -69,6 +72,12 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
         setError('Could not load your projects. Reload the page to try again.');
       });
     return () => controller.abort();
+  }, []);
+
+  const showFound = useCallback((found: ProjectSummary[]) => {
+    cache = found;
+    setItemsState(found);
+    void projectList.refresh();
   }, []);
 
   const startNew = () => {
@@ -190,6 +199,18 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
 
       {search}
 
+      {!hideList && items?.length === 0 && !loadFailed && editing !== 'new' ? (
+        <FirstProject
+          onFound={showFound}
+          onMade={(project) => {
+            local.current.added.add(project.id);
+            setItems(() => [project]);
+            void projectList.refresh();
+            void navigate({ to: '/app/projects/$id', params: { id: project.id } });
+          }}
+        />
+      ) : null}
+
       {hideList ? null : <PlaceRow id={GENERAL} name="General" about="What has no project yet" place={overview?.[GENERAL]} />}
 
       {hideList ? null : items === null ? (
@@ -198,18 +219,7 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
             <li key={row} className="h-[68px] animate-pulse rounded-[var(--ev-r-panel)] bg-ev-well" />
           ))}
         </ul>
-      ) : items.length === 0 && loadFailed ? null : items.length === 0 && editing !== 'new' ? (
-        <AppEmptyState
-          icon={<FolderOpen />}
-          title="No projects yet"
-          description="Make one for each repo, client or team. Agents file their notes and tasks in it, and Eavesy learns the names and terms to spell right there."
-          action={(
-            <button type="button" onClick={startNew} className={appButton('primary')}>
-              <Plus className="h-4 w-4" /> Create a project
-            </button>
-          )}
-        />
-      ) : (
+      ) : items.length === 0 ? null : (
         <ul className="flex flex-col gap-2">
           {items.map((project) =>
             editing === project.id ? (

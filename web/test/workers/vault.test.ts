@@ -277,7 +277,7 @@ describe('who may see and do what', () => {
     const note = await claude.save({ title: 'Private', text: 'x' });
     const file = await claude.call<Attached>('attach_file', { note_id: note.id, name: 'a.txt', text: 'a' });
     await claude.call('log_work', { agent: 'Claude', text: 'Secret work' });
-    expect(await theirs.open()).toMatchObject({ projects: [], general: { notes: 0 }, notes: [], log: [] });
+    expect(await theirs.open()).toMatchObject({ projects: [], general: { notes: 0 }, notes: [], log: [], hint: expect.stringContaining('create_project') });
     for (const [tool, args] of [['get', { id: file.id }], ['vault_log', { note_id: note.id, version: 1 }], ['attach_file', { note_id: note.id, name: 'b', text: 'b' }], ['update_note', { id: note.id, text: 'b' }]] as const) {
       await expect(theirs.call(tool, args)).rejects.toThrow(/No (note|file|item) has the id/);
     }
