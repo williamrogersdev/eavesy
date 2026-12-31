@@ -340,7 +340,7 @@ const signature = (row: Signed<Pick<EntryRow, 'connection'>>): { teammate?: stri
   ...(row.connection === null ? {} : { connection: row.connection }),
 });
 
-async function projectNames(db: Db, rows: TaskRow[]): Promise<Map<string, string>> {
+async function projectNames(db: Db, rows: { folderId: string | null }[]): Promise<Map<string, string>> {
   const ids = [...new Set(rows.flatMap((row) => row.folderId ?? []))];
   if (!ids.length) return new Map();
   const found = await db.select({ id: schema.folders.id, name: schema.folders.name }).from(schema.folders).where(inArray(schema.folders.id, ids));
@@ -471,6 +471,54 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
     .orderBy(desc(t.updatedAt), desc(t.id))
     .limit(limit + 1);
   return { tasks: await summaries(db, rows.slice(0, limit), now), more: rows.length > limit };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const OVERVIEW_ROWS = 20;
+const REASON_CHARS = 300;
+
+/**
+ * Every project's tasks at a glance, for someone with many agents at work: what is stuck and on what, who is on
+ * what, whose holder went quiet, what nobody has taken, and what finished in the last day.
+ */
+export async function taskOverview(db: Db, userId: string, now = Date.now()) {
+  const held = sql`(${t.claimId} IS NOT NULL AND ${t.leaseUntil} > ${now})`;
+  const group = sql<'blocked' | 'quiet' | 'working' | 'open' | 'closed'>`CASE WHEN ${t.status} IN ('done', 'cancelled') THEN 'closed' WHEN ${t.status} = 'blocked' THEN 'blocked'
+    WHEN ${t.status} = 'open' THEN 'open' WHEN ${held} THEN 'working' ELSE 'quiet' END`;
+  const mine = and(readable(t, userId), or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - DAY_MS)));
+  const pick = async (name: 'blocked' | 'quiet' | 'working' | 'open' | 'closed') => {
+    const rows = await db.select().from(t).where(and(mine, sql`${group} = ${name}`)).orderBy(desc(t.updatedAt), desc(t.id)).limit(OVERVIEW_ROWS);
+    return summaries(db, rows, now);
+  };
+  const [counts, blocked, working, quiet, open, closed] = await Promise.all([
+    db.select({ folderId: t.folderId, group, n: sql<number>`count(*)` }).from(t).where(mine).groupBy(t.folderId, group),
+    pick('blocked'),
+    pick('working'),
+    pick('quiet'),
+    pick('open'),
+    pick('closed'),
+  ]);
+  const ids = blocked.map((task) => task.id);
+  // The newest reason is what it waits on now.
+  const reasons = ids.length
+    ? await db.select({ id: e.taskId, text: e.text }).from(e).where(and(inArray(e.taskId, ids), eq(e.kind, 'blocked'))).orderBy(asc(e.seq))
+    : [];
+  const waitingOn = new Map(reasons.map((entry) => [entry.id, entry.text.slice(0, REASON_CHARS)]));
+  const names = await projectNames(db, counts);
+  const projects = new Map<string | null, { project_id: string | null; project: string | null; blocked: number; working: number; quiet: number; open: number; closed: number }>();
+  for (const row of counts) {
+    const one = projects.get(row.folderId) ?? { project_id: row.folderId, project: names.get(row.folderId ?? '') ?? null, blocked: 0, working: 0, quiet: 0, open: 0, closed: 0 };
+    one[row.group] = Number(row.n);
+    projects.set(row.folderId, one);
+  }
+  return {
+    projects: [...projects.values()].sort((a, b) => (a.project ?? '\uffff').localeCompare(b.project ?? '\uffff')),
+    blocked: blocked.map((task) => ({ ...task, waiting_on: waitingOn.get(task.id) ?? null })),
+    working,
+    quiet,
+    open,
+    closed,
+  };
 }
 
 /** Unfinished tasks a question is about, for agent_context: how an agent that never heard of a task runs into it. */

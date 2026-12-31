@@ -7,7 +7,7 @@ import * as projects from '../../src/db/repo/projects';
 import * as teams from '../../src/db/repo/teams';
 import * as schema from '../../src/db/schema';
 import { checkIn, deleteMessage, notice, room, sendMessage, touch } from '../../src/server/agent-room';
-import { claimTask, createTask, deleteTask, getTask, listTasks, resumeWork, updateTask } from '../../src/server/agent-tasks';
+import { claimTask, createTask, deleteTask, getTask, listTasks, resumeWork, taskOverview, updateTask } from '../../src/server/agent-tasks';
 import { insertUser, resetTables, testEnv } from './support';
 
 const db = drizzle(testEnv.DB, { schema });
@@ -152,5 +152,61 @@ describe('a project with other people', () => {
     expect(await set(BO, CY, 'work')).toBe('ok');
     expect(await set(BO, ADA, null)).toBe('owner');
     expect(await set(CY, CY, null)).toBe('ok');
+  });
+
+  it('has the whole team in it once shared with the team, whoever joins later too, and from then on only', async () => {
+    await task(ADA, 'Before');
+    expect(await projects.update(db, { id: project, userId: ADA, shared: true })).toBe('ok');
+    await task(ADA, 'After');
+    expect(await titles(BO)).toEqual(['After']);
+    expect(await titles(CY)).toEqual(['After']);
+    expect(await titles(DI)).toEqual([]);
+    await task(BO, 'From Bo');
+    expect(await titles(ADA)).toEqual(['From Bo', 'After', 'Before']);
+
+    const teamId = (await teams.membershipOf(db, ADA))!.teamId;
+    const invite = await teams.invite(db, { teamId, email: 'di@example.com', role: 'member', invitedBy: ADA });
+    await teams.acceptInvite(db, { id: invite, userId: DI, email: 'di@example.com' });
+    expect(await titles(DI)).toEqual(['From Bo', 'After']);
+    expect((await people.list(db, { folderId: project, userId: ADA }))?.people.map(({ userId, role }) => [userId, role])).toEqual(
+      expect.arrayContaining([[ADA, 'manage'], [BO, 'work'], [CY, 'manage'], [DI, 'work']]),
+    );
+  });
+
+  it('keeps only the people added by name once it stops being the team’s', async () => {
+    await set(ADA, BO, 'view');
+    await projects.update(db, { id: project, userId: ADA, shared: true });
+    // Sharing with everyone doesn't raise the level someone was given.
+    await task(ADA, 'Ship it');
+    await expect(task(BO, 'Mine')).rejects.toThrow('only view');
+    await task(CY, 'From Cy');
+    expect(await projects.update(db, { id: project, userId: ADA, shared: false })).toBe('ok');
+    expect(await titles(CY)).toEqual(['From Cy']);
+    expect(await titles(BO)).toEqual(['From Cy', 'Ship it']);
+    expect((await projects.listForUser(db, CY)).length).toBe(0);
+    // Its last person going leaves it private: what is filed next is Ada's alone.
+    await set(ADA, BO, null);
+    await task(ADA, 'Private');
+    expect(await titles(BO)).toEqual([]);
+  });
+
+  it('shows every project at a glance, and only what the reader may see', async () => {
+    const other = await projects.create(db, ADA, { name: 'Secret' });
+    await projects.update(db, { id: project, userId: ADA, shared: true });
+    const [stuck, moving, quiet, free] = [await task(ADA, 'Stuck'), await task(ADA, 'Moving'), await task(ADA, 'Quiet'), await task(ADA, 'Free')];
+    await task(ADA, 'Hidden', other);
+    const held = await claimTask(db, ADA, agent(ADA), stuck.id);
+    await updateTask(db, ADA, agent(ADA), stuck.id, { action: 'blocked', text: 'Needs the API key.', claimId: held.claim_id });
+    await claimTask(db, BO, agent(BO), moving.id);
+    await claimTask(db, BO, agent(BO), quiet.id);
+    await testEnv.DB.prepare('UPDATE agent_tasks SET lease_until = 1 WHERE id = ?').bind(quiet.id).run();
+    await updateTask(db, ADA, { kind: 'person', name: 'Ada' }, free.id, { action: 'cancel', text: 'Not now.' });
+
+    const seen = await taskOverview(db, BO);
+    expect(seen.projects).toEqual([{ project_id: project, project: 'Launch', blocked: 1, working: 1, quiet: 1, open: 0, closed: 1 }]);
+    expect(seen.blocked).toMatchObject([{ title: 'Stuck', waiting_on: 'Needs the API key.' }]);
+    expect([seen.working, seen.quiet, seen.closed].map((list) => list.map((one) => one.title))).toEqual([['Moving'], ['Quiet'], ['Free']]);
+    expect((await taskOverview(db, ADA)).projects.map((one) => one.project)).toEqual(['Launch', 'Secret']);
+    expect((await taskOverview(db, DI)).projects).toEqual([]);
   });
 });

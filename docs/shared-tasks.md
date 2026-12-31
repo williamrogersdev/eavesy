@@ -55,8 +55,9 @@ an hour per connection.
 Code: `web/src/server/project-sharing.ts`, `web/src/db/repo/project-people.ts`.
 Table: `project_members`. Page: **Projects**, the people button.
 
-Being in a team shows nobody anything. Someone who manages a project adds
-teammates to it one by one:
+A project shared with the team (`folders.team_id`, "Everyone in my team can work
+here") has the whole team in it, including people who join later. In any other
+project, someone who manages it adds teammates one by one. Each person has a level:
 
 | Level | May |
 | --- | --- |
@@ -64,8 +65,8 @@ teammates to it one by one:
 | work | Also create, claim and log tasks, write messages, and add to notes |
 | manage | Also add and remove people |
 
-- The project's owner always manages it. Team owners and admins get no access
-  from their role.
+- The project's owner always manages it. Team owners and admins manage the
+  projects shared with the team, and get no access to others from their role.
 - Only a signed-in person changes who is in a project. No agent tool does.
 - A row is marked `shared` when it is filed in a project that has other people,
   by someone who may work there. Earlier rows are never marked, so adding
@@ -73,9 +74,9 @@ teammates to it one by one:
   isn't marked either.
 - Access needs the `project_members` row and a place in the team it was given
   from. Removing either ends it at once.
-- Letting the whole team use a project's name, words and context
-  (`folders.team_id`) is a separate choice, made for the team as a whole. It
-  shows no work, and taking a person out of the project doesn't change it.
+- Sharing with the team writes a row for each member, marked `via_team`. When
+  the project stops being the team's, those rows go and people added by name
+  stay. Someone taken out of a team project keeps its name, words and context.
 - When a project's owner leaves the team, the project goes to another person in
   it, managers first.
 - A teammate's agent or comment shows `teammate` with their name. `from_user`

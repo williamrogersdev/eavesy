@@ -1325,6 +1325,8 @@ export const projectMembers = sqliteTable(
       .references(() => teams.id, { onDelete: 'cascade' }),
     /** `view` reads, `work` also files and logs, `manage` also adds people. */
     role: text('role', { enum: ['view', 'work', 'manage'] }).notNull(),
+    /** Here because the project is the whole team's (`folders.team_id`). It ends when the project stops being so. */
+    viaTeam: integer('via_team', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index('project_members_user_idx').on(t.userId)],

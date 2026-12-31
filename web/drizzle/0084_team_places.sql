@@ -1,0 +1,1 @@
+ALTER TABLE `project_members` ADD `via_team` integer DEFAULT false NOT NULL;

@@ -2,7 +2,7 @@ import { and, asc, eq, gt, lte, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { cleanList, parseStringList, PROJECT_LIMITS, type TeamContext } from '@/lib/projects';
 import { pid } from '../ids';
-import { handOverNotes, leaveQueries } from './project-people';
+import { handOverNotes, joinTeamProjects, leaveQueries } from './project-people';
 import { captures, folders, meetingBots, meetings, projectMembers, teamInvites, teamMembers, teams, users } from '../schema';
 
 export type TeamRole = (typeof teamMembers.$inferSelect)['role'];
@@ -171,6 +171,7 @@ export async function acceptInvite(db: AppDb, args: { id: string; userId: string
   try {
     await db.batch([
       db.insert(teamMembers).values({ teamId: found.teamId, userId: args.userId, role: found.role, createdAt: now }),
+      joinTeamProjects(db, args.userId, now),
       db.delete(teamInvites).where(eq(teamInvites.id, found.id)),
     ]);
   } catch (error) {

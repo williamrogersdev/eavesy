@@ -161,3 +161,12 @@ it('cross accounts only inside a project both are in', async () => {
   // Eve's account can't see it, so the same link there is a ticket of her own.
   expect((await eve.open({ link: LINK })).status).toBe(201);
 });
+
+it('gives an overview of every project over the API', async () => {
+  const ana = await key('ana', 'Script');
+  await ana.open({ project: 'Website' });
+  const seen = await ana.call<{ projects: unknown[]; open: Ticket[] }>('GET', '/tickets/overview');
+  expect(seen.status).toBe(200);
+  expect(seen.body.projects).toEqual([{ project_id: 'site', project: 'Website', blocked: 0, working: 0, quiet: 0, open: 1, closed: 0 }]);
+  expect(seen.body.open).toHaveLength(1);
+});
