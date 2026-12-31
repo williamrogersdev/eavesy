@@ -72,9 +72,11 @@ beforeEach(() => {
 afterAll(() => { void server.stop(true); });
 
 describe('connect.sh', () => {
-  it('gives the same instructions as the Mac app', () => {
-    const rules = readFileSync(join(repo, 'desktop/src-tauri/src/agents/defaults.md'), 'utf8').trimEnd();
-    expect(readFileSync(script, 'utf8')).toContain(`<<'EAVESY_RULES'\n${rules}\nEAVESY_RULES\n`);
+  it('gives every instruction the Mac app does', () => {
+    const rules = readFileSync(join(repo, 'desktop/src-tauri/src/agents/defaults.md'), 'utf8').trim();
+    const text = readFileSync(script, 'utf8');
+    // The site is deployed more often than the app, so the script may say more.
+    for (const sentence of rules.split(/(?<=\.)\s+/)) expect(text).toContain(sentence);
   });
 
   it('connects every agent it finds, each with its own key, and keeps their other settings', async () => {

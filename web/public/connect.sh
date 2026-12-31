@@ -232,7 +232,7 @@ connect_cli() {
   fi
   mkdir -p "$(dirname "$COMMAND")" "$(dirname "$COMMAND_JS")" || return 1
   curl -fsSL "$SITE/cli/eavesy.js" -o "$TMP/eavesy.js" && [ -s "$TMP/eavesy.js" ] || return 1
-  put "$COMMAND_JS" <"$TMP/eavesy.js" || return 1
+  put "$COMMAND_JS" <"$TMP/eavesy.js" && chmod 700 "$COMMAND_JS" || return 1
   printf '%s\n' "$1" | put "$STATE/key" || return 1
   printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$NODE" "$COMMAND_JS" | put "$COMMAND" && chmod 700 "$COMMAND"
 }

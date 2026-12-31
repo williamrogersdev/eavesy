@@ -35,8 +35,8 @@ Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `comput
 - The message hook (`eavesy agents hook`) is found again by the command's path and "agents hook". The Mac app's
   hooks in the same files are left alone.
 - A settings file it can't parse is left as it was.
-- Its rules block repeats `desktop/src-tauri/src/agents/defaults.md`; `cli/test/connect.test.ts` keeps them equal. It is skipped
-  where the Mac app already wrote its own.
+- Its rules block holds at least what `desktop/src-tauri/src/agents/defaults.md` says; `cli/test/connect.test.ts` checks that.
+  It is skipped where the Mac app already wrote its own.
 - `web/vite.config.ts` builds the `eavesy` command into `public/cli/eavesy.js`, so the script always installs the
   version that was deployed.
 
