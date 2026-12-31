@@ -751,8 +751,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Adds what only this task can tell about a control.
     private func mark(_ control: inout MacControl, _ node: AXUIElement) {
         control.calculates = bundle == MacPolicy.calculator
-        guard control.kind == .fill, !control.value.isEmpty, let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
-        control.ownText = Self.text(node) == mine.text
+        guard control.kind == .fill, !control.value.isEmpty else { return }
+        if opensPages, control.role == "AXTextField", !Self.isInPage(node) {
+            control.showsAddress = MacPolicy.isAddress(Self.text(node), identifier: string(node, "AXIdentifier"), label: control.label)
+        }
+        guard let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
+        control.ownText = MacField.holds(mine.text, Self.text(node))
     }
 
     private func perform(_ shown: MacControl, _ node: AXUIElement, value: String?) async throws {
@@ -798,7 +802,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
             log("typed")
         } else {
-            let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
+            let status: AXError
+            if MacPolicy.restyles(control), !Self.isInPage(node), let app {
+                status = try await MacFront.press(node, app: app, window: source)
+            } else { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
             wentWell = status == .success
@@ -1073,8 +1080,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         var near = false
         try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) isn't possible here. Press a control by its index with mac_act instead, or ask the person to do this step.") { node in
             guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
-            guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
-            if MacStanding.leadsToPaying(control.label) { near = true }
+            let pays = MacPolicy.namesPaying(control.label)
+            guard MacPolicy.step(control) != .never, !pays || !Self.isInPage(node) else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
+            if pays || MacStanding.leadsToPaying(control.label) { near = true }
             return true
         }
         return near
@@ -1293,13 +1301,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         let before = Self.text(node)
         // Setting all of the text again would lose its formatting, such as a checklist in Notes.
-        if !Self.isInPage(node), MacField.adds(value, to: before) {
-            var end = CFRange(location: before.utf16.count, length: 0)
-            let rest = String(decoding: Array(value.utf16.dropFirst(before.utf16.count)), as: UTF16.self)
+        if !Self.isInPage(node), let more = MacField.addition(of: value, to: before) {
+            var end = CFRange(location: more.place, length: 0)
             if let place = AXValueCreate(.cfRange, &end), AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, place) == .success,
-               AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, rest as CFString) == .success,
+               AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, more.text as CFString) == .success,
                try await settles({ Self.text(node) != before }) {
-                return try await settles { Self.text(node) == value }
+                return try await settles { MacField.holds(value, Self.text(node)) }
             }
             guard Self.text(node) == before else { return false }
         }
@@ -1319,7 +1326,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, value as CFString) == .success else {
             throw DoError("\(name) didn't take the text.")
         }
-        if try await settles({ Self.text(node) == value }) { return true }
+        if try await settles({ MacField.holds(value, Self.text(node)) }) { return true }
         guard Self.text(node) != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
         return false
     }

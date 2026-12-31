@@ -75,6 +75,39 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNil(MacField.range(of: "Tea", in: "Tea, Tea") ?? MacField.range(of: "Jam", in: "Tea"))
         // The same to Swift, and not to the field.
         XCTAssertFalse(MacField.adds("cafe\u{301} au lait", to: "caf\u{e9}"))
+        // Notes ends its text with line breaks of its own. What's added goes on the line it left ready.
+        let more = MacField.addition(of: "Trip\nmilk\neggs", to: "Trip\n\n")
+        XCTAssertEqual(more?.place, 5)
+        XCTAssertEqual(more?.text, "milk\neggs")
+        XCTAssertNil(MacField.addition(of: "Trip\nmilk", to: "Trip\n\neggs"))
+        XCTAssertNil(MacField.addition(of: "Trip", to: "Trip\n"))
+        XCTAssertTrue(MacField.holds("Trip\nmilk", "Trip\nmilk\n"))
+        XCTAssertFalse(MacField.holds("Trip\nmilk", "Trip\n\nmilk"))
+    }
+
+    func testAnAddressIsReplacedWithoutAskingAndYourWordsAreNot() {
+        XCTAssertTrue(MacPolicy.isAddress("https://example.com/a", identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: ""))
+        XCTAssertTrue(MacPolicy.isAddress("example.com", identifier: "", label: "Address and search bar"))
+        XCTAssertFalse(MacPolicy.isAddress("my half written question", identifier: "", label: "Address and search bar"))
+        XCTAssertFalse(MacPolicy.isAddress("https://example.com", identifier: "", label: "Bookmark address"))
+        var bar = field("Address and search bar", value: "example.com")
+        XCTAssertEqual(MacPolicy.step(bar), .ask)
+        bar.showsAddress = true
+        XCTAssertEqual(MacPolicy.step(bar), .run)
+    }
+
+    func testAThingToBuyOnAListIsNotAPayment() {
+        var stamps = press("Buy stamps", role: "AXCheckBox")
+        XCTAssertEqual(MacPolicy.step(stamps), .ask)
+        XCTAssertNil(MacStanding(stamps))
+        stamps.place = "example.com"
+        XCTAssertEqual(MacPolicy.step(stamps), .never)
+        XCTAssertEqual(MacPolicy.step(press("Buy stamps")), .never)
+    }
+
+    func testOnlyAChangeOfStyleNeedsItsAppInFront() {
+        XCTAssertTrue(MacPolicy.restyles(press("Bold", role: "AXCheckBox")))
+        XCTAssertFalse(MacPolicy.restyles(press("Checklist")) || MacPolicy.restyles(field("Bold")))
     }
 
     func testReturnOnlyLooksThingsUpByItself() {

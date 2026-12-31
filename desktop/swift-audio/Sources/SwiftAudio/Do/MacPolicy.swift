@@ -24,6 +24,8 @@ struct MacControl: Equatable {
     var ownText = false
     /// It's in the Mac's Calculator, where a button only works out a sum.
     var calculates = false
+    /// The browser's own address bar, showing the address of the page. Nothing you wrote is there to lose.
+    var showsAddress = false
 
     var name: String { menu.isEmpty ? label : menu + " → " + label }
 }
@@ -73,10 +75,11 @@ enum MacPolicy {
     }
 
     static func step(_ control: MacControl) -> MacStep {
-        if matches(control.label, paying) || matches(control.label, payingElsewhere) { return .never }
+        // "Buy stamps" in a list of yours is a thing to do. Ticking it pays for nothing.
+        if namesPaying(control.label) { return listed.contains(control.role) && control.place.isEmpty ? .ask : .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
-            return control.value.isEmpty || control.ownText || control.subrole == "AXSearchField" ? .run : .ask
+            return control.value.isEmpty || control.ownText || control.showsAddress || control.subrole == "AXSearchField" ? .run : .ask
         }
         if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
         if control.calculates, control.role == "AXButton" { return .run }
@@ -86,6 +89,23 @@ enum MacPolicy {
         case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
         default: return navigating.contains(control.label.lowercased()) || starting.contains(control.label.lowercased()) ? .run : .ask
         }
+    }
+
+    /// What an app's own lists are made of, named by what's written in them.
+    private static let listed: Set<String> = ["AXCheckBox", "AXCell"]
+
+    static func namesPaying(_ label: String) -> Bool { matches(label, paying) || matches(label, payingElsewhere) }
+
+    /// Whether this press changes how the selected text looks. Many apps show the button
+    /// as pressed and leave the text alone unless they're in front.
+    static func restyles(_ control: MacControl) -> Bool {
+        control.kind == .press && ["bold", "italic", "underline"].contains(control.label.lowercased())
+    }
+
+    /// Whether a browser's own field, by its identifier or name, is the address bar, and
+    /// holds an address and not words you typed.
+    static func isAddress(_ held: String, identifier: String, label: String) -> Bool {
+        (identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar") && !held.contains(where: \.isWhitespace)
     }
 
     static let calculator = "com.apple.calculator"
@@ -201,10 +221,25 @@ enum MacPolicy {
 
 enum MacField {
     /// Whether this text is what a field holds with more after it.
-    static func adds(_ value: String, to held: String) -> Bool {
+    static func adds(_ value: String, to held: String) -> Bool { addition(of: value, to: held) != nil }
+
+    /// What this text adds to a field, and where, when all the field holds stays. Some apps
+    /// end what they hold with line breaks of their own, as Notes does, and those can differ.
+    static func addition(of value: String, to held: String) -> (place: Int, text: String)? {
         // Unit by unit: Swift calls some texts equal that a field doesn't.
-        !held.isEmpty && value.utf16.count > held.utf16.count && value.utf16.starts(with: held.utf16)
+        let value = Array(value.utf16), held = Array(held.utf16)
+        let same = zip(value, held).prefix { $0 == $1 }.count
+        guard same > 0, value.count > same, held[same...].allSatisfy(breaks.contains) else { return nil }
+        return (same, String(decoding: value[same...], as: UTF16.self))
     }
+
+    /// Whether a field holds this text, but for line breaks at the end.
+    static func holds(_ value: String, _ held: String) -> Bool {
+        func trimmed(_ text: String) -> [UInt16] { Array(text.utf16.reversed().drop(while: breaks.contains)) }
+        return trimmed(value) == trimmed(held)
+    }
+
+    private static let breaks: Set<UInt16> = [0x0A, 0x0D]
 
     /// Where this text is in a field, as accessibility counts. Nil when it's not there, or
     /// more than once, since then it isn't clear which one was meant.

@@ -128,6 +128,13 @@ enum MacKey: String, CaseIterable {
         }
     }
 
+    /// Presses a control with its app in front, for one that does nothing behind others.
+    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement) async throws -> AXError {
+        var status = AXError.failure
+        try await with(app, window) { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
+        return status
+    }
+
     /// How long since you touched the keyboard or the pointer.
     static var idle: TimeInterval {
         CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0
