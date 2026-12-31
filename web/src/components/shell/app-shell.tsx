@@ -6,14 +6,11 @@ import {
   ChevronsUpDown,
   FolderOpen,
   LayoutGrid,
-  ListChecks,
   LogOut,
-  Plug,
   Menu,
   Mic,
   Search,
   Settings,
-  Users,
   X,
 } from 'lucide-react';
 import { useLocation } from '@tanstack/react-router';
@@ -24,6 +21,7 @@ import { DropButton } from '@/components/drops/drop-button';
 import { DropsProvider } from '@/components/drops/drops-provider';
 import { CaptureBar } from '@/components/recorder/capture-bar';
 import { KindIcon } from '@/components/library/kind';
+import { SETTINGS_PAGES } from '@/components/settings/settings-tabs';
 import { appButton } from '@/components/ui/app-page';
 import { Link } from '@/components/ui/app-link';
 import { type LibItem, useLibraryItems } from '@/lib/api/use-library';
@@ -39,10 +37,7 @@ import { cn } from '@/lib/utils';
 const NAV_ITEMS = [
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app', label: 'Library', icon: LayoutGrid },
-  { href: '/app/agents', label: 'Agent work', icon: ListChecks },
-  { href: '/app/notetaker', label: 'Notetaker', icon: Bot },
-  { href: '/app/team', label: 'Team', icon: Users },
-  { href: '/app/integrations', label: 'Integrations', icon: Plug },
+  { href: '/app/agents', label: 'Agents', icon: Bot },
   { href: '/app/settings', label: 'Settings', icon: Settings },
 ] as const;
 
@@ -281,7 +276,7 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
         const Icon = item.icon;
         const active = item.href === '/app'
           ? pathname === '/app' || pathname === '/app/'
-          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/projects' && pathname === '/app/memory');
+          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/projects' && pathname === '/app/memory') || (item.href === '/app/settings' && SETTINGS_PAGES.includes(pathname));
         return (
           <Link
             key={item.href}

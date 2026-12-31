@@ -36,7 +36,7 @@ test('a person can add, steer and clear agent work', async ({ page }) => {
   await page.getByRole('button', { name: 'Yes, cancel it' }).click();
   await page.getByRole('button', { name: 'Delete task' }).click();
   await page.getByRole('button', { name: 'Delete for good' }).click();
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Finished', exact: true }).click();
   await expect(page.getByRole('button', { name: new RegExp(title) })).toHaveCount(0);
 });
@@ -54,12 +54,12 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#${id}$`));
   await content.evaluate((element) => element.scrollTo(0, element.scrollHeight));
-  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Agent work' }).click();
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeInViewport();
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Agents', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeInViewport();
   await page.goBack();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeInViewport();
 
   // Nothing is pushed out of the sidebar or drawn over its neighbour.
   const sidebar = page.getByRole('complementary').first();
@@ -78,9 +78,9 @@ test('the sidebar leads back from a task, and every part of it is in reach in a 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   const menu = page.getByRole('dialog', { name: 'Main navigation' });
   await expect(menu.getByRole('button', { name: /Local Tester/ })).toBeInViewport({ ratio: 1 });
-  await menu.getByRole('link', { name: 'Agent work' }).click();
+  await menu.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(menu).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeInViewport();
   await page.goBack();
   await expect(page.getByRole('heading', { name: title })).toBeInViewport();
 
@@ -112,7 +112,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
     await expect.poll(top).toBe(y);
   };
   const workspace = page.getByRole('navigation', { name: 'Workspace' });
-  const list = page.getByRole('heading', { name: 'Agent work' });
+  const list = page.getByRole('heading', { name: 'Agents', exact: true });
   const task = page.getByRole('heading', { name: `Scroll ${stamp} 6.` });
 
   await page.goto('/app/agents', { waitUntil: 'networkidle' });
@@ -124,7 +124,7 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await scrollTo(700);
 
   // The sidebar starts afresh, on this page and on others.
-  await workspace.getByRole('link', { name: 'Agent work' }).click();
+  await workspace.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(list).toBeInViewport();
   await expect.poll(top).toBe(0);
   await page.goBack();
@@ -140,8 +140,8 @@ test('a page followed to opens at its top, and Back returns to where it was', as
   await scrollTo(700);
 
   // Another page starts at its top as well, and does not cost the task its place.
-  await workspace.getByRole('link', { name: 'Integrations' }).click();
-  await expect(page).toHaveURL(/integrations/);
+  await workspace.getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL(/settings/);
   await expect.poll(top).toBe(0);
   await page.goBack();
   await expect(task).toBeAttached();
@@ -173,8 +173,8 @@ test('ordinary pages open at their top, and Back, Forward and a reload return to
     await content.evaluate((element, to) => element.scrollTo(0, to), y);
     await expect.poll(top).toBe(y);
   };
-  const follow = async (name: string) => {
-    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name }).click();
+  const follow = async (name: string, within = 'Workspace') => {
+    await page.getByRole('navigation', { name: within }).getByRole('link', { name }).click();
     await expect(page.getByRole('main').getByRole('heading', { name, level: 1 })).toBeAttached();
   };
 
@@ -182,11 +182,11 @@ test('ordinary pages open at their top, and Back, Forward and a reload return to
   await scrollTo(250);
   await follow('Settings');
   await expect.poll(top).toBe(0);
-  await follow('Integrations');
+  await follow('Integrations', 'Settings');
   // The same page followed to again is a new visit.
   await expect.poll(top).toBe(0);
   await scrollTo(120);
-  await follow('Agent work');
+  await follow('Agents');
   await expect.poll(top).toBe(0);
 
   await page.goBack();
@@ -226,10 +226,10 @@ test('Skip to content moves the keyboard there and leaves Agent work open', asyn
   await page.keyboard.press('Enter');
   await expect(page.locator('#app-content')).toBeFocused();
   await expect(page).toHaveURL(/\/app\/agents$/);
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   // A link to a place in the page is not a task either.
   await page.goto('/app/agents#app-content', { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { name: 'Agent work' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   await expect(page.getByText('No shared task has the id')).toHaveCount(0);
 });
 
@@ -250,7 +250,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
     await expect.poll(top).toBe(y);
   };
   const workspace = page.getByRole('navigation', { name: 'Workspace' });
-  const list = page.getByRole('heading', { name: 'Agent work' });
+  const list = page.getByRole('heading', { name: 'Agents', exact: true });
   const task = page.getByRole('heading', { name: `Slow ${stamp} 6.` });
 
   // The list arriving does not take a person away from the task they are writing.
@@ -277,7 +277,7 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   await expect(task).toBeAttached();
   await expect.poll(top).toBe(0);
   await scrollTo(700);
-  await workspace.getByRole('link', { name: 'Agent work' }).click();
+  await workspace.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(list).toBeAttached();
   await expect.poll(top).toBe(0);
   await page.waitForLoadState('networkidle');
@@ -313,10 +313,10 @@ test('Agent work keeps its places over a slow connection', async ({ page, contex
   await page.waitForTimeout(1_500);
 
   // An open task stays open until the next page is there.
-  await workspace.getByRole('link', { name: 'Integrations' }).click();
-  await expect(page).toHaveURL(/integrations/);
+  await workspace.getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL(/settings/);
   await expect(task).toBeAttached();
-  await expect(page.getByRole('main').getByRole('heading', { name: 'Integrations', level: 1 })).toBeAttached();
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Settings', level: 1 })).toBeAttached();
   await expect.poll(top).toBe(0);
 
   for (const id of ids) for (const action of ['cancel', 'delete']) await context.request.post('/api/agent-tasks', { headers, data: { action, id } });
