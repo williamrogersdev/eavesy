@@ -104,7 +104,7 @@ When a task needs one moved, such as an Anthropic API key into a Cloudflare vari
 
 It can't read a password field, which macOS keeps to itself, or a password manager, which no agent may use. For those the agent points and you copy.
 
-To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy, but Eavesy's clipboard history leaves out what an arrow asked you to copy.
+To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy, but Eavesy's clipboard history keeps nothing you copy while an arrow asks you to copy something. The arrow goes away with your first copy, and later ones are kept as usual.
 
 For agents: `untrustedWindow` lists `secrets` with `index`, `kind` (`field` or `value`), `label` and `filled`. `mac_point` takes `revision`, a `note` of up to 140 characters, one of `index`, `secret` or `x` and `y`, and `until` (`press`, `filled`, `copied` or `done`). The state is `pointing` until the person is done. `mac_secret_copy` takes `revision` and `secret` and returns `held`. `mac_secret_paste` takes `held` and the field's `secret` or `index`. The two can be in different app tasks of the same agent, while both are open.
 

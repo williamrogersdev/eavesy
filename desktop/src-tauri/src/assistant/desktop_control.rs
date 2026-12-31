@@ -7,7 +7,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -218,30 +217,7 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant
         return Err(SECRETS_OFF.into());
     }
     let line = request(name, args, id, assistant, agent.as_ref())?;
-    let reply = send(app, name, id, line).await?;
-    if let Some(time) = private_copy(&mut COPYING.lock().unwrap_or_else(|e| e.into_inner()), name, args, &reply) {
-        crate::clipboard::leave_out(time);
-    }
-    Ok(reply)
-}
-
-/// The task whose arrow is asking you to copy something.
-static COPYING: Mutex<Option<String>> = Mutex::new(None);
-
-/// How long the clipboard history should leave out what you copy: an arrow
-/// usually asks for a key. As long as an arrow can wait, then a moment more for
-/// the history to look at the copy that ended it.
-fn private_copy(copying: &mut Option<String>, name: &str, args: &Value, reply: &Value) -> Option<Duration> {
-    let job = args["job"].as_str()?;
-    if name == "mac_point" {
-        *copying = (args["until"] == "copied").then(|| job.to_string());
-        return copying.as_ref().map(|_| Duration::from_secs(31 * 60));
-    }
-    let over = copying.as_deref() == Some(job) && (name == "mac_stop" || reply["unchanged"] != true && !matches!(reply["state"].as_str(), Some("pointing" | "working")));
-    over.then(|| {
-        *copying = None;
-        Duration::from_secs(3)
-    })
+    send(app, name, id, line).await
 }
 
 async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
@@ -363,6 +339,8 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                             let _ = tx.send(reply);
                         }
                     }
+                } else if let Some(copying) = event.strip_prefix("copying.") {
+                    crate::clipboard::asked_to_copy(copying);
                 } else if event == "access" {
                     crate::permissions::request_accessibility(app.clone());
                 } else if event == "typed" {
@@ -404,6 +382,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
             let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
             if panel.as_ref().is_some_and(|p| p.generation == generation) {
                 *panel = None;
+                crate::clipboard::asked_to_copy("over");
             }
         }
         let _ = child.wait();
@@ -537,24 +516,6 @@ mod tests {
         ] {
             assert!(request("mac_point", &bad, id, false, None).is_err());
         }
-    }
-
-    #[test]
-    fn what_an_arrow_asks_you_to_copy_stays_out_of_the_history() {
-        let mut copying = None;
-        let mut after = |name: &str, args: Value, reply: Value| private_copy(&mut copying, name, &args, &reply).map(|time| time.as_secs());
-        let on = |job: &str| json!({"job":job});
-        assert_eq!(after("mac_point", json!({"job":"a","until":"filled"}), json!({"state":"working"})), None);
-        assert_eq!(after("mac_point", json!({"job":"a","until":"copied"}), json!({"state":"working"})), Some(31 * 60));
-        for state in ["working", "pointing"] {
-            assert_eq!(after("mac_wait", on("a"), json!({"state":state})), None);
-        }
-        assert_eq!(after("mac_wait", on("a"), json!({"unchanged":true})), None);
-        assert_eq!(after("mac_wait", on("b"), json!({"state":"ready"})), None);
-        assert_eq!(after("mac_wait", on("a"), json!({"state":"ready"})), Some(3));
-        assert_eq!(after("mac_wait", on("a"), json!({"state":"ready"})), None);
-        assert_eq!(after("mac_point", json!({"job":"a","until":"copied"}), json!({"state":"working"})), Some(31 * 60));
-        assert_eq!(after("mac_stop", on("a"), json!({})), Some(3));
     }
 
     #[test]

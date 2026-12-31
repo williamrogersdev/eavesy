@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -403,7 +403,7 @@ fn watch(app: &AppHandle, enabled: bool) {
                 // once that is over, in case the words stayed.
                 deferred = crate::commands::paste_in_flight();
                 let _guard = COMBINING.lock().unwrap_or_else(|e| e.into_inner());
-                if stable && !deferred && !left_out() && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
+                if stable && !deferred && !ASKED.lock().unwrap_or_else(|e| e.into_inner()).covers(count) && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
                     keep(&app, &exclusions, count, generation, previous.as_deref());
                 }
             }
@@ -415,16 +415,39 @@ fn watch(app: &AppHandle, enabled: bool) {
     }
 }
 
-static LEAVE_OUT: Mutex<Option<Instant>> = Mutex::new(None);
+/// What an arrow in Do asks you to copy, usually a key, isn't kept.
+struct Asked {
+    /// The tasks whose arrow is waiting for you to copy something.
+    waiting: Vec<String>,
+    /// The copy that ended the last of them: Do can see it before this does.
+    copy: Option<isize>,
+}
+static ASKED: Mutex<Asked> = Mutex::new(Asked { waiting: Vec::new(), copy: None });
 
-/// Keeps nothing copied from now until `time` has passed. Replaces the time before.
+/// What Do says about it: `<task>.start`, `<task>.<change count>` once that
+/// arrow is gone, or `over` when Do is.
 #[cfg_attr(windows, allow(dead_code))]
-pub fn leave_out(time: Duration) {
-    *LEAVE_OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + time);
+pub fn asked_to_copy(event: &str) {
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).hear(event);
 }
 
-fn left_out() -> bool {
-    LEAVE_OUT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| Instant::now() < until)
+impl Asked {
+    fn hear(&mut self, event: &str) {
+        let Some((task, what)) = event.split_once('.') else {
+            self.waiting.clear();
+            return;
+        };
+        self.waiting.retain(|other| other != task);
+        if what == "start" {
+            self.waiting.push(task.to_string());
+        } else {
+            self.copy = what.parse().ok();
+        }
+    }
+
+    fn covers(&self, count: Option<isize>) -> bool {
+        !self.waiting.is_empty() || (count.is_some() && count == self.copy)
+    }
 }
 
 fn active_source() -> Option<String> {
@@ -1288,6 +1311,26 @@ mod pasteboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_arrow_asks_you_to_copy_is_not_kept() {
+        let mut asked = Asked { waiting: Vec::new(), copy: None };
+        assert!(!asked.covers(Some(4)));
+        asked.hear("a.start");
+        asked.hear("b.start");
+        assert!(asked.covers(Some(5)));
+        // One arrow going leaves the other's copy out.
+        asked.hear("a.4");
+        assert!(asked.covers(Some(5)));
+        // The copy that ended it stays out, and the next one is kept.
+        asked.hear("b.5");
+        assert!(asked.covers(Some(5)));
+        assert!(!asked.covers(Some(6)));
+        assert!(!asked.covers(None));
+        asked.hear("a.start");
+        asked.hear("over");
+        assert!(!asked.covers(Some(6)));
+    }
 
     fn db() -> (Connection, PathBuf) {
         let conn = Connection::open_in_memory().unwrap();

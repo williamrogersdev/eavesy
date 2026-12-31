@@ -74,6 +74,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private var nodes: [AXUIElement] = []
     private var secretNodes: [AXUIElement] = []
     private let pointer = MacPointer()
+    private var asksForACopy = false
     /// What you answered to the step it's showing you.
     private var guided: MacGuided?
     /// You asked to see where, so the app comes forward now.
@@ -781,6 +782,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             pointer.stop()
             showsTheWay = false
         }
+        if guide.until == .copied {
+            asksForACopy = true
+            log("copying.\(id.uuidString).start")
+        }
+        defer { stopAskingForACopy() }
         // First, so the bar doesn't come up for a moment when the arrow can.
         showsTheWay = aim(Self.frame(of: target, in: source))
         change(to: .pointing(guide))
@@ -833,7 +839,16 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         throw DoError("Nobody did this in half an hour: \(guide.note)")
     }
 
+    /// The clipboard history leaves out what an arrow asks you to copy, usually
+    /// a key: every copy until this, and the one that's there now.
+    private func stopAskingForACopy() {
+        guard asksForACopy else { return }
+        asksForACopy = false
+        log("copying.\(id.uuidString).\(NSPasteboard.general.changeCount)")
+    }
+
     private func wrapUp(_ outcome: String, did: Bool = true) async throws {
+        stopAskingForACopy()
         pointer.stop()
         showsTheWay = false
         note = outcome
