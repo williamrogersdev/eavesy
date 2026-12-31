@@ -311,6 +311,25 @@ describe('a project with other people', () => {
     expect((await ada<{ text: string }>('vault_log', { note_id: note.id, version: entries[0].earlier_version })).text).toBe('First');
   });
 
+  it('loses nothing when two runs move the same note at once', async () => {
+    await set(BO, 'work');
+    const note = await save(bo, 'Handbook', 'First', { project: 'Launch' });
+    await set(BO, null);
+    let other: Promise<number> | null = null;
+    const bucket = new Proxy(testEnv.AUDIO_BUCKET, {
+      get: (target, key) => key === 'put'
+        ? async (...args: Parameters<R2Bucket['put']>) => {
+            other ??= rehomeRecentNotes(testEnv as unknown as ProcessingEnv);
+            expect(await other).toBe(1);
+            return target.put(...args);
+          }
+        : (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target),
+    });
+    expect(await rehomeRecentNotes({ ...testEnv, AUDIO_BUCKET: bucket } as unknown as ProcessingEnv)).toBe(0);
+    const row = await testEnv.DB.prepare('SELECT r2_key FROM captures WHERE id = ?').bind(note.id).first<{ r2_key: string }>();
+    expect(await (await testEnv.AUDIO_BUCKET.get(row!.r2_key))?.text()).toContain('First');
+  });
+
   it('gives a teammate on the web the note, its files and its history, but not the move, the bin or its files\' removal', async () => {
     await set(BO, 'work');
     await set(VI, 'view');

@@ -220,7 +220,12 @@ export async function rehomeNotes(env: ProcessingEnv, where: SQL, options: { lim
         if (!object) return;
         await env.AUDIO_BUCKET.put(to, await object.arrayBuffer(), { httpMetadata: object.httpMetadata });
         // The row moved on meanwhile. After an edit the old object is the note's earlier version, so only the copy goes.
-        if (!(await point(to)).length) return void (await env.AUDIO_BUCKET.delete(to));
+        // Unless another run moved it first: then the copy is what the row names.
+        if (!(await point(to)).length) {
+          const named = await env.DB.prepare('SELECT 1 FROM captures WHERE id = ?1 AND r2_key = ?2 UNION ALL SELECT 1 FROM note_files WHERE capture_id = ?1 AND r2_key = ?2 UNION ALL SELECT 1 FROM vault_log WHERE capture_id = ?1 AND r2_key = ?2 LIMIT 1').bind(note.id, to).first();
+          if (!named) await env.AUDIO_BUCKET.delete(to);
+          return;
+        }
         await env.AUDIO_BUCKET.delete(key);
         moved += 1;
       };

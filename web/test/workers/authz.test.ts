@@ -575,6 +575,9 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/projects' }, excludes: [PROJECT] } },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'creates a project owned by the caller' },
   },
+  '/api/projects/overview': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'counts only what the caller can read; project-page.test.ts has each level and someone outside' },
+  },
   '/api/projects/$id/': {
     PATCH: {
       unauthenticated: SIGNED_IN,
