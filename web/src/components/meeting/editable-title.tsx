@@ -51,7 +51,7 @@ export function EditableTitle({
           if (e.key === 'Enter') void commit();
           if (e.key === 'Escape') setDraft(null);
         }}
-        className="w-full rounded-[var(--ev-r-ctl)] bg-ev-paper px-2 py-0.5 text-2xl font-semibold text-ev-ink shadow-[var(--ev-focus)] outline-none"
+        className="w-full rounded-[var(--ev-r-ctl)] bg-ev-paper px-2 py-0.5 text-xl font-semibold text-ev-ink shadow-[var(--ev-focus)] outline-none"
       />
     );
   }
@@ -64,7 +64,7 @@ export function EditableTitle({
         className="group flex max-w-full items-start gap-2 text-left"
         title="Rename"
       >
-        <h1 className="min-w-0 break-words text-2xl font-semibold leading-tight text-ev-ink">{initial}</h1>
+        <h1 className="min-w-0 break-words text-xl font-semibold leading-tight text-ev-ink">{initial}</h1>
         {saving ? (
           <Loader2 className="mt-1.5 h-4 w-4 animate-spin text-ev-ink-3" />
         ) : (

@@ -81,17 +81,9 @@ function Connections({ tokens }: { tokens: McpToken[] }) {
             );
           })}
       </div>
-      <p className={muted}>
-        Each connection shows its last 30 calls. One conversation may include several recalls. Chats that
-        never call Eavesy are absent here. A session may have nothing to save.
-      </p>
       <details className="text-sm">
         <summary className="cursor-pointer font-semibold">Set up Claude, ChatGPT or Gemini</summary>
-        <p className="my-2">
-          Where custom MCP is available, connect https://mcp.eavesy.com to the same account in each client.
-          Choose Recall and remember in Connections to allow automatic saves. Restart the chat and add these
-          standing instructions.
-        </p>
+        <p className="my-2">Connect https://mcp.eavesy.com with Recall and remember, then add these standing instructions.</p>
         <textarea
           aria-label="Standing instructions"
           readOnly
@@ -100,20 +92,12 @@ function Connections({ tokens }: { tokens: McpToken[] }) {
           value={prompt}
           onFocus={(e) => e.target.select()}
         />
-        <p>
-          Try a test decision in one assistant and ask another to recall it by topic. Refresh here to check
-          activity. Without MCP, import a handoff below and attach exported Markdown to your next chat.
-        </p>
       </details>
       <details className="text-sm">
         <summary className="cursor-pointer font-semibold">Optional Chrome companion</summary>
         <p className="my-2">
-          Count chat addresses visited on these three sites locally for seven days. Right-click selected text
-          to open a draft in Eavesy. Check the account before saving.
-        </p>
-        <p className="mb-2">
-          Unzip, open chrome://extensions, enable Developer mode and choose Load unpacked. Select the
-          extracted folder and reload open chats.
+          Counts the chats you open on these three sites, on this computer only. Right-click selected text to save it.
+          To install, unzip it, open chrome://extensions, turn on Developer mode and choose Load unpacked.
         </p>
         <button className={small} onClick={() => void companion().catch(() => setFailed(true))}>
           Download Chrome companion

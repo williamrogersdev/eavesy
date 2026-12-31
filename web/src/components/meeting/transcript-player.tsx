@@ -61,7 +61,7 @@ function SeekBar({ audio, durationMs, chapters, onSeek }: { audio: RefObject<HTM
   }, [audio]);
   return (
     <>
-      <span className="w-24 shrink-0 text-xs font-semibold tabular-nums text-ev-ink-2">
+      <span className="w-24 shrink-0 text-xs tabular-nums text-ev-ink-2">
         {clockLabel(nowMs)} / {durationMs ? clockLabel(durationMs) : '--:--'}
       </span>
       <div className="relative flex-1">
@@ -259,9 +259,9 @@ export function TranscriptPlayer({
   if (shown.length === 0 && !audioUrl && attachments.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-4 rounded-[var(--ev-r-panel)] bg-ev-raised p-4 shadow-[0_0_0_1px_var(--ev-line),var(--ev-e-2)] sm:p-5">
+    <section className="flex flex-col gap-4 border-t border-ev-line pt-4">
       {audioUrl ? (
-        <div className="sticky top-2 z-10 rounded-full bg-ev-well/95 py-1.5 pl-1.5 pr-4 backdrop-blur">
+        <div className="sticky top-2 z-10 rounded-[var(--ev-r-panel)] bg-ev-well/95 py-1.5 pl-1.5 pr-4 backdrop-blur">
           <audio
             ref={audio}
             src={audioUrl}
@@ -284,7 +284,7 @@ export function TranscriptPlayer({
             <button
               type="button"
               onClick={() => (playing ? audio.current?.pause() : void audio.current?.play())}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ev-brand text-ev-on-brand shadow-[var(--ev-e-2)] transition hover:bg-ev-brand-hover active:scale-95"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ev-brand text-ev-on-brand transition hover:bg-ev-brand-hover active:scale-95"
               aria-label={playing ? 'Pause' : 'Play'}
             >
               {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
@@ -298,7 +298,7 @@ export function TranscriptPlayer({
         <div className="grid gap-4 xl:grid-cols-2">
           {chapters.length ? (
             <div>
-              <h3 className="mb-1.5 text-[13px] font-semibold text-ev-ink-2">Chapters</h3>
+              <h3 className="mb-1.5 text-[13px] font-medium text-ev-ink-2">Chapters</h3>
               <ol className="space-y-0.5">
                 {chapters.map((chapter, i) => (
                   <li key={chapter.startMs}>
@@ -328,10 +328,10 @@ export function TranscriptPlayer({
 
       <div>
         <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold text-ev-ink">Transcript</h2>
+          <h2 className="text-sm font-medium text-ev-ink">Transcript</h2>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             {translation.spoken.length > 0 ? (
-              <span className="text-xs font-semibold text-ev-ink-3" title="Languages heard in this meeting">
+              <span className="text-xs text-ev-ink-3" title="Languages heard in this meeting">
                 {translation.spoken.map(languageName).join(' · ')}
               </span>
             ) : null}
@@ -366,7 +366,7 @@ export function TranscriptPlayer({
             return (
               <div key={line.id}>
                 {heading ? (
-                  <h3 className="mb-1 mt-4 px-2 text-[13px] font-semibold text-ev-coat first:mt-1">
+                  <h3 className="mb-1 mt-4 px-2 text-[13px] font-medium text-ev-ink-2 first:mt-1">
                     {heading}
                   </h3>
                 ) : null}
@@ -530,7 +530,7 @@ function SpeakerNames({
 }) {
   return (
     <div>
-      <h3 className="mb-1.5 text-[13px] font-semibold text-ev-ink-2">Speakers</h3>
+      <h3 className="mb-1.5 text-[13px] font-medium text-ev-ink-2">Speakers</h3>
       <div className="space-y-1.5">
         {(['you', 'them'] as const).map((id) => (
           <SpeakerName key={id} meetingId={meetingId} id={id} name={speakerName(id, names)} onSaved={onSaved} />
@@ -619,7 +619,7 @@ function CopyText({ text, label, title, disabled = false }: { text: string; labe
         }
       })(); }}
       title={title}
-      className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
+      className="inline-flex h-7 items-center gap-1 rounded-[var(--ev-r-ctl)] px-2 text-xs text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
     >
       {copied ? <Check className="h-3 w-3" /> : <Clipboard className="h-3 w-3" />}
       {copied ? 'Copied' : label}

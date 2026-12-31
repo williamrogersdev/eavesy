@@ -19,7 +19,7 @@ export function ProcessingProgress({
     <div role="status" aria-label="Recording processing progress" className="flex items-start gap-3 rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3">
       <Mascot size={36} state="thinking" />
       <div className="min-w-0 flex-1">
-      <p className="text-sm font-semibold text-ev-ink">Your recording is safe. I&apos;m writing it down.</p>
+      <p className="text-sm font-medium text-ev-ink">Writing up your recording</p>
       <ol className="mt-2 grid gap-1.5 sm:grid-cols-3">
         {steps.map((step) => (
           <li key={step.label} className={step.done || step.active ? 'flex items-center gap-2 text-xs text-ev-ink' : 'flex items-center gap-2 text-xs text-ev-ink-3'}>
