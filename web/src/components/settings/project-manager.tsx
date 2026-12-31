@@ -1,14 +1,20 @@
 'use client';
 
-import { FolderOpen, Pencil, Plus, Trash2, Users } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { AppAlert, AppEmptyState, AppPageHeader, appButton } from '@/components/ui/app-page';
+import { FolderOpen, Inbox, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from '@/components/ui/app-link';
+import { AppAlert, AppPageHeader, appButton } from '@/components/ui/app-page';
 import { SaveToast, useSaveToast } from '@/components/ui/save-toast';
 import { createProject, deleteProject, listProjects, updateProject, type ProjectSummary } from '@/lib/api/projects';
-import { projectWords } from '@/lib/projects';
+import { projectList } from '@/lib/api/use-projects';
+import { vaultWhen } from '@/lib/api/vault';
+import { GENERAL } from '@/lib/projects';
 import { cn } from '@/lib/utils';
+import { FirstProject } from './first-project';
 import { ProjectEditor, type ProjectSave } from './project-editor';
 import { ProjectPeople } from './project-people';
+import type { PlaceOverview } from '@/server/project-overview';
 
 let cache: ProjectSummary[] | null = null;
 
@@ -18,7 +24,10 @@ function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
-export function ProjectManager() {
+/** Every project and General, each opening its page. `search` goes above the list, and `hideList` puts its results in the list's place. */
+export function ProjectManager({ search, hideList }: { search?: ReactNode; hideList?: boolean }) {
+  const overview = useOverview();
+  const navigate = useNavigate();
   const [items, setItemsState] = useState<ProjectSummary[] | null>(cache);
   const [editing, setEditing] = useState<string | null>(null);
   const [peopleOf, setPeopleOf] = useState<string | null>(null);
@@ -65,6 +74,12 @@ export function ProjectManager() {
     return () => controller.abort();
   }, []);
 
+  const showFound = useCallback((found: ProjectSummary[]) => {
+    cache = found;
+    setItemsState(found);
+    void projectList.refresh();
+  }, []);
+
   const startNew = () => {
     setError(null);
     setRetry(null);
@@ -86,6 +101,7 @@ export function ProjectManager() {
     toast.show('Project created');
     void createProject(fields)
       .then((saved) => {
+        void projectList.refresh();
         local.current.added.add(saved.id);
         setItems((current) => current.map((item) => (item.id === pendingId ? saved : item)));
       })
@@ -109,6 +125,7 @@ export function ProjectManager() {
     toast.show();
     void updateProject(project.id, fields)
       .then(() => {
+        void projectList.refresh();
         const entry = saves.current.get(project.id);
         if (entry && attempt > entry.confirmedAttempt) saves.current.set(project.id, { ...entry, confirmedAttempt: attempt, confirmed: updated });
       })
@@ -150,7 +167,7 @@ export function ProjectManager() {
     });
     if (editing === project.id) close();
     toast.show('Project deleted');
-    void deleteProject(project.id).catch((cause: unknown) => {
+    void deleteProject(project.id).then(() => projectList.refresh()).catch((cause: unknown) => {
       local.current.deleted.delete(project.id);
       setItems((current) => {
         const next = [...current];
@@ -166,7 +183,7 @@ export function ProjectManager() {
     <>
       <AppPageHeader
         title="Projects"
-        description="One for each repo, client or team you work on. A project tells Eavesy which names and terms to spell right, and the Mac app switches to it when the window you’re in matches."
+        description="Your agents’ vault. Open a project for its notes, files, tasks, messages, people and log. Anything without a project is in General."
         action={items && items.length > 0 && editing !== 'new' ? (
           <button type="button" onClick={startNew} className={appButton('primary')}>
             <Plus className="h-4 w-4" /> New project
@@ -180,24 +197,29 @@ export function ProjectManager() {
         <ProjectEditor key={retry?.id ?? 'new'} project={retry} creating onSave={create} onCancel={close} />
       ) : null}
 
-      {items === null ? (
+      {search}
+
+      {!hideList && items?.length === 0 && !loadFailed && editing !== 'new' ? (
+        <FirstProject
+          onFound={showFound}
+          onMade={(project) => {
+            local.current.added.add(project.id);
+            setItems(() => [project]);
+            void projectList.refresh();
+            void navigate({ to: '/app/projects/$id', params: { id: project.id } });
+          }}
+        />
+      ) : null}
+
+      {hideList ? null : <PlaceRow id={GENERAL} name="General" about="What has no project yet" place={overview?.[GENERAL]} />}
+
+      {hideList ? null : items === null ? (
         <ul aria-busy="true" aria-label="Loading projects" className="flex flex-col gap-2">
           {[0, 1, 2].map((row) => (
             <li key={row} className="h-[68px] animate-pulse rounded-[var(--ev-r-panel)] bg-ev-well" />
           ))}
         </ul>
-      ) : items.length === 0 && loadFailed ? null : items.length === 0 && editing !== 'new' ? (
-        <AppEmptyState
-          icon={<FolderOpen />}
-          title="No projects yet"
-          description="Add the names and terms you say often, and Eavesy spells them right in every recording for that project."
-          action={(
-            <button type="button" onClick={startNew} className={appButton('primary')}>
-              <Plus className="h-4 w-4" /> Create a project
-            </button>
-          )}
-        />
-      ) : (
+      ) : items.length === 0 ? null : (
         <ul className="flex flex-col gap-2">
           {items.map((project) =>
             editing === project.id ? (
@@ -223,6 +245,7 @@ export function ProjectManager() {
               <ProjectRow
                 key={project.id}
                 project={project}
+                place={overview?.[project.id]}
                 onPeople={() => setPeopleOf(project.id)}
                 confirming={confirming === project.id}
                 onEdit={() => {
@@ -246,6 +269,7 @@ export function ProjectManager() {
 
 function ProjectRow({
   project,
+  place,
   onPeople,
   confirming,
   onEdit,
@@ -253,6 +277,7 @@ function ProjectRow({
   onCancelDelete,
 }: {
   project: ProjectSummary;
+  place: PlaceOverview | undefined;
   onPeople: () => void;
   confirming: boolean;
   onEdit: () => void;
@@ -262,8 +287,6 @@ function ProjectRow({
   const pending = project.id.startsWith(PENDING);
   // A teammate's shared project: you file into it, but only its creator and the team's owners and admins change it.
   const readOnly = project.canEdit === false;
-  const words = projectWords(project);
-  const shown = words.slice(0, 8);
   const people = (
     <button type="button" onClick={onPeople} disabled={pending} aria-label={`People in ${project.name}`} title="Who can see and work in this project" className={cn(appButton('ghost', 'sm'), project.access && 'text-ev-leaf')}>
       <Users className="h-3.5 w-3.5" />
@@ -279,16 +302,11 @@ function ProjectRow({
       <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ev-manila-soft text-ev-manila-ink">
         <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
       </span>
-      <button
-        type="button"
-        onClick={readOnly ? undefined : onEdit}
-        disabled={pending || readOnly}
-        className="min-w-0 flex-1 text-left disabled:cursor-default"
-      >
+      <Link href={`/app/projects/${encodeURIComponent(project.id)}`} className={cn('min-w-0 flex-1', pending && 'pointer-events-none')}>
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span className="max-w-full truncate font-round text-[15px] font-bold text-ev-ink">{project.name}</span>
           <span className="shrink-0 text-xs text-ev-ink-2">
-            {plural(project.recordingCount, 'recording')} · {plural(words.length, 'word')}
+            {[place?.notes ? plural(place.notes, 'note') : null, place?.tasks ? plural(place.tasks, 'open task') : null, project.recordingCount ? plural(project.recordingCount, 'recording') : null].filter(Boolean).join(' · ') || 'Nothing here yet'}
           </span>
           {project.shared ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ev-coat-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-coat">
@@ -303,17 +321,8 @@ function ProjectRow({
           ) : null}
         </span>
         {project.about ? <span className="mt-0.5 block truncate text-[13px] text-ev-ink-2">{project.about}</span> : null}
-        {shown.length > 0 ? (
-          <span className="mt-2 flex flex-wrap gap-1">
-            {shown.map((word) => (
-              <span key={word} className="rounded-full bg-ev-well px-2 py-0.5 text-[12px] text-ev-ink-2">{word}</span>
-            ))}
-            {words.length > shown.length ? (
-              <span className="px-1 py-0.5 text-[12px] text-ev-ink-3">+{words.length - shown.length} more</span>
-            ) : null}
-          </span>
-        ) : null}
-      </button>
+        <Activity place={place} />
+      </Link>
       <div className="flex shrink-0 items-center gap-0.5">
         {confirming ? (
           <>
@@ -344,5 +353,45 @@ function ProjectRow({
         )}
       </div>
     </li>
+  );
+}
+
+/** What goes on in each project, or null until it is known. */
+function useOverview(): Record<string, PlaceOverview> | null {
+  const [places, setPlaces] = useState<Record<string, PlaceOverview> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/projects/overview', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => { if (response.ok) setPlaces((await response.json<{ places: Record<string, PlaceOverview> }>()).places); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  return places;
+}
+
+function Activity({ place }: { place: PlaceOverview | undefined }) {
+  if (!place) return null;
+  const { agents, changed } = place;
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ev-ink-2">
+      {agents.length ? <span className="max-w-full truncate rounded-full bg-ev-leaf-soft px-2 py-0.5 font-semibold text-ev-leaf">{agents.slice(0, 2).join(', ')}{agents.length > 2 ? ` and ${agents.length - 2} more` : ''} at work</span> : null}
+      {changed ? <span>Last change {vaultWhen(new Date(changed).toISOString())}</span> : null}
+    </span>
+  );
+}
+
+function PlaceRow({ id, name, about, place }: { id: string; name: string; about: string; place: PlaceOverview | undefined }) {
+  return (
+    <Link href={`/app/projects/${id}`} className="flex items-start gap-3 rounded-[var(--ev-r-panel)] bg-ev-well p-3.5">
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ev-raised text-ev-ink-2"><Inbox className="h-4 w-4" strokeWidth={1.75} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-round text-[15px] font-bold text-ev-ink">{name}</span>
+          <span className="text-xs text-ev-ink-2">{place ? [plural(place.notes, 'note'), place.tasks ? plural(place.tasks, 'open task') : null].filter(Boolean).join(' · ') : ''}</span>
+        </span>
+        <span className="mt-0.5 block text-[13px] text-ev-ink-2">{about}</span>
+        <Activity place={place} />
+      </span>
+    </Link>
   );
 }

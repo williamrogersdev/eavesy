@@ -157,6 +157,7 @@ export function summaryUserContent(args: Pick<MeetingSummaryRequest, 'transcript
 export function parseMeetingSummary(message: { stop_reason: string | null; content: readonly { type: string; text?: string }[] }) {
   if (message.stop_reason === 'refusal') throw new Error('summary refused by the model');
   if (message.stop_reason === 'max_tokens') throw new Error('summary truncated at max_tokens');
+  if (message.stop_reason === 'schema_enforcement_failed') throw new Error('summary did not match its schema');
   const text = message.content
     .map((block) => (block.type === 'text' ? block.text ?? '' : ''))
     .join('');
@@ -204,6 +205,7 @@ export async function requestMeetingSummary(client: Anthropic, args: MeetingSumm
     max_tokens: 16_000,
     system: meetingSummarySystemPrompt(args),
     output_config: {
+      effort: 'medium',
       format: { type: 'json_schema', schema: schemaFor(args) as unknown as Record<string, unknown> },
     },
     messages: [{ role: 'user', content: summaryUserContent(args) }],

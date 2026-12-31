@@ -31,6 +31,16 @@ const OLDER = Date.UTC(2026, 10, 20, 10, 0, 0);
 
 let ownerToken = '';
 
+const callAs = (token: string, body: unknown) =>
+  handler(LibraryRoute, 'POST')({
+    request: new Request('https://test/api/assistant/library', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    params: {},
+  });
+
 beforeAll(async () => {
   await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
 });
@@ -76,7 +86,7 @@ beforeEach(async () => {
   await testEnv.DB.batch([
     testEnv.DB.prepare(
       `INSERT INTO summaries (id, meeting_id, tldr, decisions_json, action_items_json, follow_ups_json, open_questions_json, topics_json, mentions_json, generated_by_model, generated_at)
-       VALUES ('sum_leads', 'meet_leads', 'Aligned on shipping the leads page V2 before the platform rebuild cutover.', ?, ?, '[]', '[]', ?, '[]', 'claude-sonnet-5-5', ?)`,
+       VALUES ('sum_leads', 'meet_leads', 'Aligned on shipping the leads page V2 before the platform rebuild cutover.', ?, ?, '[]', '[]', ?, '[]', 'claude-sonnet-5-6', ?)`,
     ).bind(
       JSON.stringify([{ text: 'Ship leads page filters first' }]),
       JSON.stringify([
@@ -205,16 +215,6 @@ describe('assistant-library', () => {
 
   it('reads meeting details, teammate recordings without private notes, action items, and projects over /api/assistant/library', async () => {
     const post = handler(LibraryRoute, 'POST');
-    const callAs = (token: string, body: unknown) =>
-      post({
-        request: new Request('https://test/api/assistant/library', {
-          method: 'POST',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-        }),
-        params: {},
-      });
-
     // Get own meeting with focused query
     const ownGet = await callAs(ownerToken, { action: 'get', id: 'meet_leads', query: 'API contract' });
     expect(ownGet.status).toBe(200);
@@ -267,5 +267,29 @@ describe('assistant-library', () => {
     const db = drizzle(testEnv.DB, { schema });
     const listRes = await runLibraryAction(db, { DB: testEnv.DB }, OWNER, { action: 'list', since: '2026-12-03', include_team: true, limit: 15 });
     expect(listRes.summary).toContain('4 recordings');
+  });
+
+  it('keeps one running note per title and project in the vault, and says who wrote it', async () => {
+    type Kept = { summary: string; data: { id: string; project: string; added_to_existing: boolean } };
+    const keep = async (body: Record<string, unknown>) => (await (await callAs(ownerToken, { action: 'keep_note', ...body })).json()) as Kept;
+    const first = await keep({ title: 'Leads audit', text: 'The form drops phones.', project: 'repackify web' });
+    expect(first.data).toMatchObject({ project: 'Repackify Web', added_to_existing: false });
+    const second = await keep({ title: 'leads audit', text: 'Fixed the form.', project: 'Repackify Web' });
+    expect(second.data).toMatchObject({ id: first.data.id, added_to_existing: true });
+    const elsewhere = await keep({ title: 'Leads audit', text: 'Not sure where this goes.' });
+    expect(elsewhere.data).toMatchObject({ project: 'General', added_to_existing: false });
+
+    const read = (await (await callAs(ownerToken, { action: 'get', id: first.data.id })).json()) as { data: { text: string } };
+    expect(read.data.text).toBe('The form drops phones.\n\nFixed the form.\n');
+    const opened = (await (await callAs(ownerToken, { action: 'open_vault', project: 'Repackify Web' })).json()) as { data: { notes: { id: string; saved_by: string }[]; log: { who: string; did: string }[] } };
+    expect(opened.data.notes.find((note) => note.id === first.data.id)?.saved_by).toBe('Eavesy');
+    expect(opened.data.log.filter((entry) => entry.who === 'Eavesy')).toHaveLength(2);
+    expect((await callAs(ownerToken, { action: 'keep_note', title: 'a', text: 'b', project: 'Nope' })).status).toBe(400);
+  });
+
+  it('never writes into a note the user wrote', async () => {
+    await testEnv.DB.prepare("INSERT INTO captures (id, user_id, kind, capture_mode, source, title, r2_key, content_type, bytes, transcript, transcript_status, note_author, created_at, updated_at) VALUES ('cap_mine', ?, 'note', 'note', 'web', 'Ideas', 'k/mine.md', 'text/markdown', 5, 'Mine.', 'complete', 'person', ?, ?)").bind(OWNER, YESTERDAY, YESTERDAY).run();
+    const kept = (await (await callAs(ownerToken, { action: 'keep_note', title: 'Ideas', text: 'From Eavesy.' })).json()) as { data: { id: string } };
+    expect(kept.data.id).not.toBe('cap_mine');
   });
 });

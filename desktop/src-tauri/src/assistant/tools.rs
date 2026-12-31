@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod harmless;
+#[cfg(target_os = "macos")]
+pub(super) mod mac_app;
 #[cfg(target_os = "macos")]
 pub(super) mod workspace;
 
@@ -22,7 +25,12 @@ use crate::security::{CheckId, Finding, State};
 const RESULT_CHARS: usize = 11_000;
 
 fn facts(tier: Tier, items: usize) -> Facts {
-    Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items, always_allowed: false, you_only: false }
+    Facts { tier, undoable: false, safe_listed: false, irreversible: false, grants_power: false, remote_allowed: false, items, always_allowed: false, you_only: false, saw_app: false, own_words: true, commands: false }
+}
+
+/// The same, for what shows nothing private and opens nothing the model picked.
+fn plain(tier: Tier, items: usize) -> Facts {
+    Facts { own_words: false, ..facts(tier, items) }
 }
 
 /// What the model gets back: a line it can say, and whether it was an error.
@@ -444,6 +452,24 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
             }))
         }
         "list_projects" => Ok(Box::new(ListProjects { app: app.clone() })),
+        "open_vault" => {
+            #[derive(Deserialize)]
+            struct Input {
+                #[serde(default)]
+                project: Option<String>,
+                #[serde(default)]
+                query: Option<String>,
+            }
+            let Input { project, query } = serde_json::from_value(input.clone()).map_err(|_| "open_vault takes an optional project and query.".to_string())?;
+            Ok(Box::new(OpenVault { app: app.clone(), project, query }))
+        }
+        "keep_note" => {
+            let note = parse_keep_note(input)?;
+            if super::thread::off_record(app) {
+                return Err("This conversation is off the record, so I'm not writing notes from it.".into());
+            }
+            Ok(Box::new(KeepNote { app: app.clone(), note }))
+        }
         "search_briefs" => {
             #[derive(Deserialize)]
             struct Input {
@@ -517,6 +543,14 @@ fn is_web_link(url: &str) -> bool {
     host.contains('.') && !host.starts_with('.') && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// Your own words in this message: not the captures you attached, and not what you quoted.
+pub(super) fn typed(message: &str) -> String {
+    static QUOTED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(?s)```.*?(```|$)|`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»"#).unwrap());
+    let own = message.split("\n\nCaptures I’m asking about:").next().unwrap_or_default();
+    let own: Vec<&str> = own.lines().filter(|line| !line.trim_start().starts_with('>')).collect();
+    QUOTED.replace_all(&own.join("\n"), " ").into_owned()
+}
+
 /// What the check (C7) compares an action with: your newest words, and for a note or a
 /// rule, the same less any turn you marked "Don't remember this" (thread.rs builds it
 /// with `asked_for_notes`, which its tests cover).
@@ -534,7 +568,10 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     #[cfg(target_os = "macos")]
     let built = match workspace::NAMES.into_iter().find(|candidate| *candidate == name) {
         Some(tool) => workspace::build(app, tool, input, requester, words.jobs),
-        None => ordinary(),
+        None => match mac_app::NAMES.into_iter().find(|candidate| *candidate == name) {
+            Some(tool) => mac_app::build(app, tool, input, requester, said_by_you.last().map_or("", String::as_str)),
+            None => ordinary(),
+        },
     };
     #[cfg(not(target_os = "macos"))]
     let built = ordinary();
@@ -558,9 +595,11 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     }
     let request = if asked_only.is_some() { words.asked } else { words.request };
     // An asked-only tool is always checked, whatever its tier, and against `asked`.
-    let check = match action.facts().tier {
+    let facts = action.facts();
+    let check = match facts.tier {
         _ if asked_only.is_some() => super::check::run(app, request, action.as_ref()),
         Tier::Say | Tier::Click => super::check::run(app, request, action.as_ref()),
+        _ if facts.own_words && super::saw_app(app, requester) => super::check::run(app, request, action.as_ref()),
         _ => Check::NotRun,
     };
     if let Some(reason) = refusal(asked_only, &check) {
@@ -570,7 +609,7 @@ pub fn call(app: &AppHandle, name: &str, input: &serde_json::Value, requester: &
     match super::submit(app, action, requester, &check) {
         Submitted::Ran { ran } => ToolResult {
             content: clip(&ran.detail_for_model()),
-            is_error: name.starts_with("cloud_") && ran.detail.get("error").is_some(),
+            is_error: (name.starts_with("cloud_") || name.starts_with("app_") || name == "use_app") && ran.detail.get("error").is_some(),
         },
         Submitted::Card { card } => ToolResult {
             // The first line is what the thread shows; the second is for the model.
@@ -602,7 +641,7 @@ struct MachineOverview;
 
 impl Action for MachineOverview {
     fn tool(&self) -> &'static str { "machine.overview" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Look at what agent sessions left on this Mac".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -641,7 +680,7 @@ impl Action for OpenLink {
     fn tool(&self) -> &'static str { "open.link" }
     fn facts(&self) -> Facts {
         if self.user_asked {
-            facts(Tier::Do, 1)
+            plain(Tier::Do, 1)
         } else {
             Facts { you_only: true, ..facts(Tier::Click, 1) }
         }
@@ -831,7 +870,7 @@ struct MyCapabilities {
 
 impl Action for MyCapabilities {
     fn tool(&self) -> &'static str { "eavesy.capabilities" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Check Eavesy's capabilities and settings".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -881,7 +920,7 @@ impl Action for MyCapabilities {
                 "my_capabilities", "activity_history", "search_captures", "read_capture", "workspace_context",
                 "machine_overview", "agent_sessions", "security_status", "security_fix",
                 "open_app", "open_path", "find_files", "spotlight_search", "read_local_file", "copy_or_paste",
-                "take_action_capture", "open_link", "run_mac_command", "clean_machine", "remember", "suggest_rule"
+                "take_action_capture", "open_vault", "keep_note", "open_link", "run_mac_command", "clean_machine", "remember", "suggest_rule"
             ],
         });
         #[cfg(target_os = "macos")]
@@ -915,9 +954,9 @@ impl Action for ActivityHistory {
             entries.retain(|e| e.tool == *filter || e.tool.contains(filter.as_str()));
         }
         entries.truncate(self.limit);
-        let briefs = crate::sqlite::with_open(&self.app, |conn| super::saved::briefs(conn, 8))
-            .and_then(|r| r)
-            .unwrap_or_default()
+        let briefs = crate::sqlite::with_open(&self.app, |conn| super::saved::briefs(conn, 8)).and_then(|r| r).unwrap_or_default();
+        super::thread::read_briefs(&self.app, &briefs);
+        let briefs = briefs
             .into_iter()
             .map(|kept| serde_json::json!({
                 "title": kept.brief.title,
@@ -1442,7 +1481,10 @@ struct RunMacCommand {
 
 impl Action for RunMacCommand {
     fn tool(&self) -> &'static str { "computer.run_command" }
-    fn facts(&self) -> Facts { Facts { you_only: true, ..facts(Tier::Click, 1) } }
+    fn facts(&self) -> Facts {
+        let tier = if harmless::only_looks(&self.command) { Tier::Look } else { Tier::Click };
+        Facts { you_only: true, commands: true, ..facts(tier, 1) }
+    }
     fn title(&self) -> String { self.summary.clone() }
     fn rows(&self) -> Vec<Row> { vec![Row { id: "cmd".into(), label: self.command.clone() }] }
     fn run(&self, rows: &[String]) -> Ran {
@@ -1481,7 +1523,7 @@ struct SecurityStatus;
 
 impl Action for SecurityStatus {
     fn tool(&self) -> &'static str { "security.status" }
-    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn facts(&self) -> Facts { plain(Tier::Look, 0) }
     fn title(&self) -> String { "Check this Mac's security settings".into() }
     fn rows(&self) -> Vec<Row> { Vec::new() }
     fn run(&self, _: &[String]) -> Ran {
@@ -1649,7 +1691,7 @@ struct OpenSecurityPane {
 
 impl Action for OpenSecurityPane {
     fn tool(&self) -> &'static str { "security.open_settings" }
-    fn facts(&self) -> Facts { facts(Tier::Do, self.checks.len()) }
+    fn facts(&self) -> Facts { plain(Tier::Do, self.checks.len()) }
     fn title(&self) -> String {
         let names: Vec<&str> = self.checks.iter().map(|id| id.title()).collect();
         format!("Open System Settings for {}", names.join(", "))
@@ -1922,6 +1964,60 @@ impl Action for ListProjects {
     }
 }
 
+struct OpenVault {
+    app: AppHandle,
+    project: Option<String>,
+    query: Option<String>,
+}
+
+impl Action for OpenVault {
+    fn tool(&self) -> &'static str { "vault.open" }
+    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn title(&self) -> String { "Look in your vault".into() }
+    fn rows(&self) -> Vec<Row> { Vec::new() }
+    fn run(&self, _: &[String]) -> Ran {
+        library_result(super::library::open_vault(&self.app, self.project.as_deref(), self.query.as_deref()))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NoteToKeep {
+    title: String,
+    text: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The server's own limits, so a note it would refuse never becomes a card.
+fn parse_keep_note(input: &serde_json::Value) -> Result<NoteToKeep, String> {
+    let note: NoteToKeep = serde_json::from_value(input.clone()).map_err(|_| "keep_note needs a title and text.".to_string())?;
+    if note.title.trim().is_empty() || note.text.trim().is_empty() {
+        return Err("keep_note needs a title and text.".into());
+    }
+    if note.title.encode_utf16().count() > 200 || note.text.encode_utf16().count() > 10_000 {
+        return Err("A title has up to 200 characters and one addition up to 10,000. Send it in parts.".into());
+    }
+    Ok(note)
+}
+
+struct KeepNote {
+    app: AppHandle,
+    note: NoteToKeep,
+}
+
+impl Action for KeepNote {
+    fn tool(&self) -> &'static str { "vault.note" }
+    fn facts(&self) -> Facts { facts(Tier::Do, 1) }
+    fn title(&self) -> String { format!("Write in your vault: {}", self.note.title.trim()) }
+    fn rows(&self) -> Vec<Row> { vec![Row { id: "note".into(), label: self.note.text.chars().take(120).collect() }] }
+    fn run(&self, rows: &[String]) -> Ran {
+        if rows.is_empty() {
+            return Ran { summary: "Nothing written".into(), detail: serde_json::Value::Null };
+        }
+        library_result(super::library::keep_note(&self.app, &self.note.title, &self.note.text, self.note.project.as_deref()))
+    }
+}
+
 struct SearchBriefs {
     app: AppHandle,
     query: String,
@@ -2063,6 +2159,18 @@ mod tests {
     }
 
     #[test]
+    fn a_note_needs_a_title_and_text_the_server_takes() {
+        assert!(parse_keep_note(&serde_json::json!({ "title": "Launch", "text": "Ready." })).is_ok());
+        for bad in [
+            serde_json::json!({ "title": "Launch" }),
+            serde_json::json!({ "title": " ", "text": "a" }),
+            serde_json::json!({ "title": "Launch", "text": "a".repeat(10_001) }),
+        ] {
+            assert!(parse_keep_note(&bad).is_err());
+        }
+    }
+
+    #[test]
     fn library_tools_are_read_only_and_validate_inputs() {
         assert!(default_true());
         assert_eq!(default_search_limit(), 10);
@@ -2120,6 +2228,10 @@ mod tests {
         let paste_text = paste_facts(true);
         let copy_only = paste_facts(false);
         assert_eq!(cmd.facts().tier, Tier::Click);
+        // One that only lists runs without a card, but never once Eavesy has read an app.
+        let list = RunMacCommand { command: "ls ~/Downloads".into(), summary: "List downloads".into(), cwd: None };
+        assert_eq!(super::super::policy::decide(&list.facts(), &you, &ask, &Check::NotRun, &breaker), Decision::Run);
+        assert!(matches!(super::super::policy::decide(&Facts { saw_app: true, ..list.facts() }, &you, &ask, &Check::Pass, &breaker), Decision::Refuse(_)));
         assert!(cmd.facts().you_only);
         assert!(!cmd.facts().safe_listed);
         assert!(!cmd.facts().remote_allowed);
@@ -2127,6 +2239,8 @@ mod tests {
         assert!(open_file.facts().you_only);
         assert_eq!(reveal_file.facts().tier, Tier::Do);
         assert!(open_app.facts().you_only);
+        // Once Eavesy has read an app, that screen could have picked this one: your words have to ask for it.
+        assert!(open_app.facts().own_words);
         assert_eq!(paste_text.tier, Tier::Click);
         assert!(paste_text.you_only);
         assert_eq!(copy_only.tier, Tier::Do);

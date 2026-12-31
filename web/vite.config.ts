@@ -11,10 +11,17 @@ import rehypePrettyCode from "rehype-pretty-code";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkMdxFrontmatter from "remark-mdx-frontmatter";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // Prevent interrupted local QA fixtures from entering any public build.
 assertNoPublicationFixtures();
+
+// `connect.sh` installs the `eavesy` command from here, so it is always the one built with this release.
+execFileSync("bun", ["build", "../cli/src/bin.ts", "--target", "node", "--outfile", "public/cli/eavesy.js"], {
+  cwd: fileURLToPath(new URL(".", import.meta.url)),
+  stdio: ["ignore", "ignore", "inherit"],
+});
 
 const useLocalTestBindings = process.env.EAVESY_LOCAL_TEST === "1";
 

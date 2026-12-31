@@ -8,7 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import * as mcpRepo from '../../src/db/repo/mcp';
 import * as schema from '../../src/db/schema';
-import { checkIn, deleteMessage, room, sendMessage } from '../../src/server/agent-room';
+import { ACTIVE_MS, checkIn, deleteMessage, room, sendMessage } from '../../src/server/agent-room';
 
 const testEnv = env as unknown as { DB: D1Database; AUDIO_BUCKET: R2Bucket; TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
 const db = drizzle(testEnv.DB, { schema });
@@ -154,6 +154,75 @@ describe('two computers on one connection, as claude.ai gives them', () => {
     // Its own mail it still hears of.
     await claude.call('message_agents', { agent: mini.you, to: cloud.you, text: 'Will do.' });
     expect(await claude.told('message_agents', send)).toContain(`for "${cloud.you}"`);
+  });
+
+  it('are not told at every call of mail for one that has stopped', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    const cloud = await claude.checkIn('Claude Code', { computer: 'Cloud' });
+    await claude.send(cloud.you, 'The build is red.', { to: mini.you });
+    expect(await claude.told('list_projects')).toContain('Only if you checked in as that agent');
+    const quiet = (computer: string, ms: number) => testEnv.DB.prepare('UPDATE agent_presence SET seen_at = ? WHERE computer = ?').bind(Date.now() - ms, computer).run();
+    await quiet('Mac mini', 2 * ACTIVE_MS);
+    expect(await claude.told('list_projects')).toBeUndefined();
+    // A session that opens may be that agent coming back.
+    expect(await claude.told('resume_work')).toMatch(/1 unread message for "Claude Code · Mac mini".* If that is you, call check_in/);
+    // Alone on the connection for hours, it is told in the middle of its work too.
+    await quiet('Cloud', 5 * 60 * 60 * 1000);
+    expect(await claude.told('list_projects')).toContain(`1 unread message for "${mini.you}"`);
+  });
+});
+
+describe('one agent on two connections, as the command line’s hook and the app’s own tools make it', () => {
+  it('is listed once, given each message once, and never its own', async () => {
+    const hook = await claude.checkIn('Claude Code · api', { computer: 'Mac mini', workspace: 'acme/api' });
+    await codex.checkIn(hook.you, { doing: 'Fixing sync' });
+    const other = await claude.checkIn('Codex', { computer: 'Laptop', workspace: 'acme/api' });
+    expect(other.agents).toMatchObject([{ agent: hook.you, doing: 'Fixing sync', workspace: 'acme/api' }]);
+
+    const sent = await claude.send(other.you, 'Lock first.', { to: hook.you });
+    expect(sent.reaches).toHaveLength(1);
+    expect((await claude.checkIn('Claude Code · api', { computer: 'Mac mini' })).messages).toMatchObject([{ text: 'Lock first.' }]);
+    expect(await codex.told('list_projects')).toBeUndefined();
+    expect((await codex.checkIn(hook.you)).messages).toEqual([]);
+
+    await codex.send(hook.you, 'Done.', { to: 'everyone' });
+    const again = await claude.checkIn('Claude Code · api', { computer: 'Mac mini' });
+    expect(again.messages).toEqual([]);
+    expect(again.agents.map((one) => one.agent)).toEqual([other.you]);
+  });
+
+  it('is not mixed up with the same agent on another computer', async () => {
+    const mini = await claude.checkIn('Claude Code · api', { computer: 'Mac mini', workspace: 'acme/api' });
+    const laptop = await codex.checkIn('Claude Code · api', { computer: 'Laptop', workspace: 'acme/api' });
+    expect(laptop.agents.map((one) => one.agent)).toEqual([mini.you]);
+    await claude.send(mini.you, 'Yours is the parser.', { to: laptop.you });
+    expect((await claude.checkIn(mini.you)).messages).toEqual([]);
+    expect((await codex.checkIn(laptop.you)).messages).toMatchObject([{ text: 'Yours is the parser.' }]);
+  });
+
+  it('keeps the project it named when the other connection knows only the workspace', async () => {
+    const now = Date.now();
+    await testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, created_at, updated_at) VALUES ('f1', ?, 'Billing', ?, ?)`).bind(USER, now, now).run();
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini', workspace: 'acme/api', project: 'Billing' });
+    await codex.checkIn(mini.you, { workspace: 'acme/api' });
+    expect((await claude.checkIn('Codex', { computer: 'Laptop' })).agents).toMatchObject([{ agent: mini.you, project: 'Billing' }]);
+  });
+
+  it('keeps messages unread until told how far they were passed on', async () => {
+    const mini = await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    const laptop = await codex.checkIn('Codex', { computer: 'Laptop' });
+    const first = await claude.send(mini.you, 'One.', { to: laptop.you });
+    await claude.send(mini.you, 'Two.', { to: laptop.you });
+    expect((await codex.checkIn(laptop.you, { read_to: 0 })).messages).toHaveLength(2);
+    expect((await codex.checkIn(laptop.you, { read_to: first.id })).messages).toHaveLength(2);
+    expect((await codex.checkIn(laptop.you)).messages).toMatchObject([{ text: 'Two.' }]);
+  });
+
+  it('leaves two of one name apart when neither says its computer', async () => {
+    await claude.checkIn('Reviewer', {});
+    await codex.checkIn('Reviewer', {});
+    await claude.send('Reviewer', 'Hello.', { to: 'everyone' });
+    expect((await codex.checkIn('Reviewer', {})).messages).toMatchObject([{ text: 'Hello.' }]);
   });
 });
 

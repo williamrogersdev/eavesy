@@ -116,6 +116,9 @@ export function NoteComposer({ projects, defaultProjectId, onSaved, onClose }: {
           </button>
         </div>
       </header>
+      {projects.some((p) => p.id === projectId && (p.access === 'work' || p.access === 'manage'))
+        ? <p className="px-4 pt-2 text-xs text-ev-ink-2">The other people in this project will read this note, and so will their agents.</p>
+        : null}
       <div className="px-4 py-3">
         <textarea
           ref={field}

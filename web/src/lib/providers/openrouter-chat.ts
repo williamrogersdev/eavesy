@@ -3,8 +3,8 @@ import { isRecord } from '@/lib/json';
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 export const OPENROUTER_MODELS = {
-  vision: 'anthropic/claude-sonnet-4.6',
-  summary: 'anthropic/claude-sonnet-4.6',
+  vision: 'anthropic/claude-sonnet-5.6',
+  summary: 'anthropic/claude-sonnet-5.6',
 } as const;
 
 export interface ORTextPart {
@@ -25,7 +25,9 @@ export async function openRouterChat(opts: {
   apiKey: string;
   model: string;
   messages: ORMessage[];
-  maxTokens?: number;
+  /** Counts the model's thinking as well as its answer. */
+  maxTokens: number;
+  effort: 'low' | 'medium';
 }): Promise<string> {
   const res = await fetch(CHAT_URL, {
     method: 'POST',
@@ -38,7 +40,8 @@ export async function openRouterChat(opts: {
     body: JSON.stringify({
       model: opts.model,
       messages: opts.messages,
-      max_tokens: opts.maxTokens ?? 2048,
+      max_tokens: opts.maxTokens,
+      reasoning: { effort: opts.effort },
     }),
   });
 
@@ -51,7 +54,8 @@ export async function openRouterChat(opts: {
   const firstChoice = choices[0];
   const message = isRecord(firstChoice) ? firstChoice.message : undefined;
   const content = isRecord(message) ? message.content : undefined;
-  if (typeof content !== 'string') {
+  // Empty when thinking used up the whole limit: never pass that on as the answer.
+  if (typeof content !== 'string' || !content.trim()) {
     throw new Error('OpenRouter chat returned no text content');
   }
   return content;

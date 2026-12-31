@@ -4,10 +4,11 @@ import { getDb } from '@/db/client';
 import * as usersRepo from '@/db/repo/users';
 import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, updateTask } from '@/server/agent-tasks';
 import { resolveActor } from '@/server/auth';
+import { placeParam } from '@/server/place-param';
 
 const id = z.string().min(1).max(64);
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), title: z.string(), brief: z.string(), forAgent: z.string().optional() }),
+  z.object({ action: z.literal('create'), title: z.string(), brief: z.string(), forAgent: z.string().optional(), project: z.string().min(1).max(64).optional() }),
   z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen']), id, text: z.string().optional(), holder: z.string().optional() }),
   z.object({ action: z.literal('delete'), id }),
 ]);
@@ -29,10 +30,12 @@ export const Route = createFileRoute('/api/agent-tasks')({
         const task = query.get('id');
         const before = query.has('before') ? Number(query.get('before')) : undefined;
         if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return Response.json({ error: 'invalid_request' }, { status: 400 });
+        const place = await placeParam(actor.userId, query.get('project'));
+        if (!place) return Response.json({ error: 'not found' }, { status: 404 });
         try {
           const body = task
             ? await getTask(getDb(), actor.userId, task, { before })
-            : await listTasks(getDb(), actor.userId, { status: query.get('status') ?? undefined, limit: 50 });
+            : await listTasks(getDb(), actor.userId, { ...place, status: query.get('status') ?? undefined, limit: 50 });
           return Response.json(body, { headers: NO_STORE });
         } catch (error) {
           return failed(error);
@@ -59,7 +62,10 @@ export const Route = createFileRoute('/api/agent-tasks')({
             return Response.json({ ok: true });
           }
           if (change.action === 'create') {
-            return Response.json(await createTask(db, actor.userId, person, change), { status: 201 });
+            const { project, ...task } = change;
+            const place = await placeParam(actor.userId, project);
+            if (!place) return Response.json({ error: 'That project is no longer there.' }, { status: 404 });
+            return Response.json(await createTask(db, actor.userId, person, { ...task, folderId: place.folderId ?? undefined }), { status: 201 });
           }
           return Response.json(await updateTask(db, actor.userId, person, change.id, change));
         } catch (error) {

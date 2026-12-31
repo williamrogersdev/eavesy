@@ -14,6 +14,7 @@ pub mod brief;
 pub mod cards;
 mod check;
 mod library;
+pub mod listening;
 pub mod memory;
 pub mod voice;
 pub mod policy;
@@ -151,6 +152,7 @@ pub fn submit(app: &AppHandle, action: Box<dyn Action>, requester: &Requester, c
     let (scopes, rows) = (action.scopes(), action.rows().len());
     let covering = if scopes.len() == rows { rules::covering(&policy.rules, &scopes, rows) } else { None };
     facts.always_allowed = covering.is_some();
+    facts.saw_app = saw_app(app, requester);
     let mut breaker = core.breaker.lock().unwrap();
     let ran_by_rule = policy::only_by_rule(&facts, requester, &effective, check, &breaker);
     let decision = gate(&facts, requester, &effective, check, &mut breaker);
@@ -192,6 +194,12 @@ pub fn submit(app: &AppHandle, action: Box<dyn Action>, requester: &Requester, c
             Submitted::Card { card }
         }
     }
+}
+
+/// Whether what's on one of your screens could be behind this: your conversation has
+/// read an app since it was last cleared. Agents answer for what they read themselves.
+fn saw_app(app: &AppHandle, requester: &Requester) -> bool {
+    matches!(requester, Requester::You { .. }) && thread::saw_app(app)
 }
 
 /// Decides, and counts an unattended tier 2 or 3 run, under one breaker guard so
@@ -435,7 +443,7 @@ mod tests {
 
     #[test]
     fn unattended_runs_trip_the_breaker_for_the_next_one() {
-        let facts = Facts { tier: Tier::Click, undoable: true, safe_listed: true, irreversible: false, grants_power: false, remote_allowed: false, items: 1, always_allowed: false, you_only: false };
+        let facts = Facts { tier: Tier::Click, undoable: true, safe_listed: true, irreversible: false, grants_power: false, remote_allowed: false, items: 1, always_allowed: false, you_only: false, saw_app: false, own_words: true, commands: false };
         let you = Requester::You { spoken: false };
         let bypass = Effective { mode: Mode::Bypass, trusted_folders: vec![] };
         let mut breaker = Breaker::new(std::time::Duration::from_secs(60), 3);

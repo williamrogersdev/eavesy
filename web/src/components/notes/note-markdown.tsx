@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from 'react';
+import { createContext, Fragment, type ReactNode, useContext } from 'react';
+import { Link } from '@/components/ui/app-link';
 import { cn } from '@/lib/utils';
 
 /**
@@ -77,18 +78,29 @@ export function noteBlocks(source: string): NoteBlock[] {
   return blocks;
 }
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(https?:\/\/[^\s<>)]+)/g;
+/** Where the [[titles]] in a note lead: the notes' ids by their titles in lower case, or by id. */
+export const NoteLinks = createContext<ReadonlyMap<string, string>>(new Map());
+
+/** A [[link]] to another note, or the words as typed while there is no such note. */
+function NoteLink({ typed }: { typed: string }) {
+  const [target, label] = typed.slice(2, -2).split('|', 2);
+  const id = useContext(NoteLinks).get(target.split('#', 1)[0].trim().toLowerCase());
+  return id ? <Link href={`/app/captures/${id}`} className="font-medium text-ev-coat hover:text-ev-coat-hover">{label?.trim() || target.trim()}</Link> : <>{typed}</>;
+}
+
+const INLINE = /(\[\[[^[\]\n]{1,300}\]\])|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(https?:\/\/[^\s<>)]+)/g;
 
 /** Bold, italic, inline code and links to http(s) addresses. Anything else is shown as typed. */
 export function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let at = 0;
   for (const match of text.matchAll(INLINE)) {
-    const [whole, code, bold, italic, link, bare] = match;
+    const [whole, note, code, bold, italic, link, bare] = match;
     const start = match.index ?? 0;
     if (start > at) out.push(text.slice(at, start));
     const key = `${start}`;
-    if (code) out.push(<code key={key} className="rounded bg-ev-well px-1 py-0.5 font-mono text-[0.9em]">{code.slice(1, -1)}</code>);
+    if (note) out.push(<NoteLink key={key} typed={note} />);
+    else if (code) out.push(<code key={key} className="rounded bg-ev-well px-1 py-0.5 font-mono text-[0.9em]">{code.slice(1, -1)}</code>);
     else if (bold) out.push(<strong key={key} className="font-semibold">{bold.slice(2, -2)}</strong>);
     else if (italic) out.push(<em key={key}>{italic.slice(1, -1)}</em>);
     else if (link) {

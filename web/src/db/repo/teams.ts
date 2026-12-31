@@ -2,7 +2,7 @@ import { and, asc, eq, gt, lte, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { cleanList, parseStringList, PROJECT_LIMITS, type TeamContext } from '@/lib/projects';
 import { pid } from '../ids';
-import { leaveQueries } from './project-people';
+import { handOverNotes, leaveQueries } from './project-people';
 import { captures, folders, meetingBots, meetings, projectMembers, teamInvites, teamMembers, teams, users } from '../schema';
 
 export type TeamRole = (typeof teamMembers.$inferSelect)['role'];
@@ -236,6 +236,7 @@ export async function removeMember(db: AppDb, args: { teamId: string; actorRole:
     // The team keeps its projects, so they leave the removed member's recordings, captures and bots.
     // If this fails they still have no access: that needs the place in the team they just lost.
     await db.batch([
+      ...handOverNotes(db, args.userId),
       ...unfile(
         db,
         (table) => sql`${table.userId} = ${args.userId} AND ${table.folderId} IN (SELECT f.id FROM folders f WHERE f.team_id = ${args.teamId})
@@ -299,9 +300,9 @@ function unfile(db: AppDb, where: (table: Filed) => SQL) {
   ] as const;
 }
 
-/** Leaves the team (see `departQueries`), as one transaction. */
+/** Leaves the team (see `departQueries`), as one transaction. What they shared stays, unlike when an account is deleted. */
 export async function depart(db: AppDb, userId: string) {
-  await db.batch(departQueries(db, userId));
+  await db.batch([...handOverNotes(db, userId), ...departQueries(db, userId)]);
 }
 
 /** Deletes the team for everyone. Only an owner does this. */

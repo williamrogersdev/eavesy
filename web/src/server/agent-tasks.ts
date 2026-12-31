@@ -26,7 +26,7 @@ import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { sha256Hex } from '../lib/sha256';
 import { cleanText } from './agent-inbox';
-import { circle, projectAccess, readable, teammateNames } from './project-sharing';
+import { circle, projectAccess, readable, teammateNames, VIEW_ONLY } from './project-sharing';
 
 type Db = DrizzleD1Database<typeof schema>;
 type TaskRow = typeof schema.agentTasks.$inferSelect;
@@ -65,7 +65,6 @@ const WAIT_POLL_MS = 2_000;
 
 export const TASK_ACTIONS = ['note', 'progress', 'blocked', 'handoff', 'done', 'cancel', 'reopen'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
-const VIEW_ONLY = 'This user can only view this project, so nothing was changed. Someone who manages the project can let them work in it, on eavesy.com.';
 const FINISHED: TaskStatus[] = ['done', 'cancelled'];
 
 /** A message for whoever made the call. */
@@ -413,7 +412,8 @@ export interface ListFilter {
   status?: unknown;
   query?: unknown;
   forAgent?: unknown;
-  folderId?: string;
+  /** A project, or null for what has none. */
+  folderId?: string | null;
   parentId?: unknown;
   limit?: unknown;
 }
@@ -435,7 +435,7 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
       and(
         readable(t, userId),
         state,
-        filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
+        filter.folderId === null ? isNull(t.folderId) : filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
         typeof filter.parentId === 'string' && filter.parentId ? eq(t.parentId, filter.parentId) : undefined,
         // Meant for that agent, or for nobody in particular.
         forAgent ? or(isNull(t.forAgent), sql`lower(${t.forAgent}) = ${forAgent}`) : undefined,

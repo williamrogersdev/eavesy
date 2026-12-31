@@ -68,7 +68,7 @@ function fakeApi(
     const note = notes.get(noteId);
     if (init?.method === 'PATCH') {
       if (!note) return fail(404, `No item has the id "${noteId}".`);
-      if (!note.mine) return fail(403, 'That note was not saved by this connection, so it cannot be changed here.');
+      if (!note.mine) return fail(403, 'The user wrote that note, so it cannot be changed here.');
       note.text = `${note.text.trimEnd()}\n\n${String(body?.text).trim()}\n`;
       note.updated += 1000;
       const reply = json(item(note));
@@ -123,20 +123,20 @@ describe('eavesy note', () => {
 
   test('save says so when nothing or more than one project matches, and --no-context sends none', async () => {
     const none = await cli(['note', 'save', 'hello'], { fetch: fakeApi().fetcher });
-    expect(none.out).toContain('Not filed under a project.');
+    expect(none.out).toContain('Not filed under a project');
     const two = await cli(['note', 'save', 'hello'], { fetch: fakeApi({ projects: { Repackify: ['repackify'], 'Pallet site': ['repackify'] } }).fetcher });
     expect(two.code).toBe(0);
     expect(two.out).toContain('Not filed: it matches "Repackify" (on "repackify") and "Pallet site" (on "repackify")');
     const api = fakeApi({ projects: { Repackify: ['repackify'] } });
     const off = await cli(['note', 'save', '--no-context', 'hello'], { fetch: api.fetcher });
     expect(api.calls[0].body).toEqual({ text: 'hello', request_id: expect.any(String) });
-    expect(off.out).toContain('Not filed under a project.');
+    expect(off.out).toContain('Not filed under a project');
     const given = fakeApi({ projects: { Eavesy: ['eavesy'] } });
     await cli(['note', 'save', '--context', 'eavesy desktop', 'hello'], { fetch: given.fetcher });
     expect(given.calls[0].body).toEqual({ text: 'hello', context: 'eavesy desktop', request_id: expect.any(String) });
   });
 
-  test('add appends to a note this key saved and reads it back; the user’s own note is refused', async () => {
+  test('add appends to an agent’s note and reads it back; the user’s own note is refused', async () => {
     const api = fakeApi();
     await cli(['note', 'save', 'Day one'], { fetch: api.fetcher });
     const added = await cli(['note', 'add', 'cap_1', 'Day', 'two'], { fetch: api.fetcher });
@@ -146,7 +146,7 @@ describe('eavesy note', () => {
 
     const refused = await cli(['note', 'add', 'cap_users', 'x'], { fetch: api.fetcher });
     expect(refused).toMatchObject({ code: 1, out: '' });
-    expect(refused.err).toContain('not saved by this connection');
+    expect(refused.err).toContain('The user wrote that note');
     expect(api.notes.get('cap_users')?.text).toBe('written by hand');
     expect((await cli(['note', 'add', 'cap_none', 'x'], { fetch: api.fetcher })).err).toContain('No item has the id');
   });
@@ -251,7 +251,7 @@ describe('eavesy note', () => {
     expect(api.calls).toHaveLength(0);
     const wrong = await cli(['note', 'save', 'hello'], { fetch: api.fetcher, env: { EAVESY_API_KEY: 'nt_bad' } });
     expect(wrong.code).toBe(1);
-    expect(wrong.err).toContain('Check EAVESY_API_KEY');
+    expect(wrong.err).toContain('check EAVESY_API_KEY');
     const empty = await cli(['note', 'save'], { fetch: api.fetcher, readStdin: async () => undefined });
     expect(empty.code).toBe(2);
     expect((await cli(['note', 'frobnicate'], { fetch: api.fetcher })).code).toBe(2);

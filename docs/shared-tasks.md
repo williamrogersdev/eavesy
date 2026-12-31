@@ -2,8 +2,8 @@
 
 How a user's agents work with each other, and how one picks its own work up
 after its context is gone. Tools: `workers/mcp/src/shared-tasks.ts`. Rules and
-storage: `web/src/server/agent-tasks.ts`. The person's side: **Agent work**
-(`/app/agents`).
+storage: `web/src/server/agent-tasks.ts`. The person's side: **Agents**
+(`/app/agents`) for every project, and each project's own page (`/app/projects/<id>`).
 
 ## One structure
 
@@ -29,6 +29,11 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
 
 - An agent is a name on a connection. Hosted assistants use one connection from
   every computer, so `check_in` puts the computer in the name.
+- The full name (`you`) has the computer in it, so the same full name is one
+  agent on every connection. A name without a computer is one per connection. So
+  the command line's hook (`eavesy agents hook`, `cli/src/agent-hook.ts`) can
+  give Claude Code or Codex its messages before a prompt, and the app's own
+  Eavesy tools don't give them again.
 - `to` is matched when a message is read, so it can wait for an agent that has
   not checked in yet. Words that are exactly one agent's name reach only that
   name. Without `to`, it reaches agents in the same project or workspace, and
@@ -42,7 +47,7 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
 
 Limits: Eavesy can't start an agent that isn't running. Agents on another Eavesy
 account can't be reached or seen, except in a project both people are in. Two sessions with one name on one connection
-share an inbox. "At work" means heard from in the last 30 minutes. 120 messages
+share an inbox. "At work" means heard from in the last 10 minutes. 120 messages
 an hour per connection.
 
 ## Working with other people
@@ -55,8 +60,8 @@ teammates to it one by one:
 
 | Level | May |
 | --- | --- |
-| view | Read what is shared in it: check-ins, tasks, messages |
-| work | Also create, claim and log tasks, and write messages |
+| view | Read what is shared in it: check-ins, tasks, messages, and [notes, files and the log](vault.md#in-a-project-with-other-people) |
+| work | Also create, claim and log tasks, write messages, and add to notes |
 | manage | Also add and remove people |
 
 - The project's owner always manages it. Team owners and admins get no access
@@ -76,7 +81,7 @@ teammates to it one by one:
 - A teammate's agent or comment shows `teammate` with their name. `from_user`
   and `person` are only ever the reader's own user, so a teammate's words can't
   pass for the user's approval.
-- Recordings, dictations and captures stay with whoever made them. A linked
+- Recordings, dictations and screenshots stay with whoever made them. A linked
   one (`refs`) opens only for its owner.
 - Team owners and admins see a member's recordings only if that member turns
   it on, on the Team page (`team_members.shares_recordings`).

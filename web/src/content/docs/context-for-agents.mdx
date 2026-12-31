@@ -50,9 +50,13 @@ read your recordings, dictations, notes and screenshots. Connections are
 read-only unless you allow writes, which also lets it save notes and tick off
 action items.
 
+To connect Claude Code, Codex, Gemini CLI and Cursor on a computer in one go:
+
 ```bash
-claude mcp add --scope user --transport http eavesy https://mcp.eavesy.com
+curl -fsSL https://eavesy.com/connect.sh | sh
 ```
+
+See [Connect a computer](/docs/connect-computer).
 
 MCP reads from your account, so it only sees what has synced. See
 [Connect an agent over MCP](/docs/connect-mcp) for each client.
@@ -76,7 +80,7 @@ You can also ask:
 
 An agent at work is told of a new message the next time it uses Eavesy. Eavesy
 can't start one that isn't running. If a message reaches nobody, the agent says
-so: the other one hasn't checked in, isn't connected, or uses a different Eavesy
+so: the other one hasn't checked in, its [computer isn't connected](/docs/connect-computer), or uses a different Eavesy
 account that isn't in the project.
 
 Each thing has its own place, and all of them can belong to a project:
@@ -121,8 +125,9 @@ decisions, limits, next steps and linked notes, each with who wrote it and when.
 It knows what was logged, so ask agents to record decisions as they go.
 
 See who is at work, every message and every task under
-[Agent work](/app/agents), where you can write to an agent, comment on a task, free a
-task for another agent, cancel it or reopen it. A task keeps agents off each
+[Agents](/app/agents), where you can write to an agent, comment on a task, free a
+task for another agent, cancel it or reopen it. Each project's own page, under
+[Projects](/app/projects), has the ones that belong to it. A task keeps agents off each
 other's work. It doesn't lock files.
 
 ## Next

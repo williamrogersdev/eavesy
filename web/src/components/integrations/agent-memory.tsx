@@ -31,8 +31,9 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
     blurb="Let assistants pick up previous work from your library."
     action={<button type="button" disabled={busy} className={appButton('secondary','sm')} onClick={()=>void load()}>Refresh</button>}>
     <div className="grid gap-3 text-sm">
-      <p>Recall uses relevant notes, meetings, saved captures and tasks. Remember also lets this agent save confirmed decisions, preferences and handoffs as editable notes. Everyone with access to your library through your account can read them.</p>
+      <p>Recall uses relevant notes, meetings, saved captures and tasks. Remember also lets this agent keep notes and a log in your vault as it works, and save decisions, preferences and handoffs, without asking each time. Everyone with access to your library through your account can read them.</p>
       <div className="flex flex-wrap items-center gap-3">
+        <a href="/app/projects" className="underline">Open the vault</a>
         <a href="/app/memory" className="underline">Review memories and assistant activity</a>
         {instructions}
       </div>

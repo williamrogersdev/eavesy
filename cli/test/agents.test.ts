@@ -59,6 +59,6 @@ test('a failed send still shows the messages checking in took', async () => {
 test('needs a key, and a real command', async () => {
   const none = await cli(['agents', 'check-in'], {}, '');
   expect([none.code, none.calls.length]).toEqual([2, 0]);
-  expect(none.err).toContain('needs an API key');
+  expect(none.err).toContain('eavesy connect');
   expect((await cli(['agents', 'shout'], {})).code).toBe(2);
 });

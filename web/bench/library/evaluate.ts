@@ -6,8 +6,8 @@ import { answerLibrary, validateLibraryAnswer } from '../../src/lib/ai/library-a
 import { LIBRARY_MODEL } from '../../src/lib/ai/workers-ai';
 import type { WorkersAiRunner } from '../../src/lib/ai/embed';
 
-/** Models tried side by side with --compare. */
-const COMPARE_MODELS = [LIBRARY_MODEL, '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
+/** Models that write the draft, side by side with --compare. The audit models can't draft. */
+const COMPARE_MODELS = [LIBRARY_MODEL, '@cf/openai/gpt-oss-120b', '@cf/zai-org/glm-4.7-flash'];
 
 const live = process.argv.includes('--live');
 const output = join(import.meta.dir, 'out');

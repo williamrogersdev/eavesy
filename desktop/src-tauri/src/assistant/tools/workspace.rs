@@ -364,7 +364,8 @@ impl Action for Workspace {
         };
         Facts {
             you_only: true,
-            ..super::facts(tier, 1)
+            // Every one of these waits for your review of its exact steps.
+            ..super::plain(tier, 1)
         }
     }
     fn title(&self) -> String {

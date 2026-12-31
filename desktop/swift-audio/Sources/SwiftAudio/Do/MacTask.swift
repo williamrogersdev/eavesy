@@ -52,11 +52,15 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// It works in the cloud, such as a Claude project, and may be asking while
     /// you're not looking. It never gets a yes for the whole task.
     let cloud: Bool
+    /// Eavesy itself, doing something you asked it for.
+    let isEavesy: Bool
     private let url: URL
     private let bundle: String
     @Published private(set) var state = State.proposed
     @Published private(set) var access: MacAccess?
     @Published private(set) var note = ""
+    /// The last step did what was asked, so another can build on it. The note says the same in words.
+    private(set) var wentWell = false
     /// What you said yes to for the rest of this task.
     @Published private(set) var allowed: Set<MacStanding> = []
     /// Whether that includes pictures.
@@ -91,7 +95,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, cloud: Bool = false) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, cloud: Bool = false, isEavesy: Bool = false) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
@@ -102,8 +106,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         self.id = id
         self.cloud = cloud
         self.goal = shown
+        self.isEavesy = isEavesy
         let asking = MacPolicy.plain(agent ?? "", limit: 60)
-        self.agent = !asking.isEmpty ? asking : cloud ? Self.unnamedCloud : Self.unnamed
+        self.agent = isEavesy ? "Eavesy" : !asking.isEmpty ? asking : cloud ? Self.unnamedCloud : Self.unnamed
         let place = MacPolicy.plain(folder ?? "", limit: 40)
         self.folder = place.isEmpty ? nil : place
         self.url = url
@@ -354,6 +359,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func run(_ body: @escaping @MainActor (MacTask) async throws -> Void) {
         // What the last step did says nothing about this one.
         note = ""
+        wentWell = false
         change(to: .working)
         work = Task { [weak self] in
             guard let self else { return }
@@ -362,6 +368,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             } catch {
                 guard !Task.isCancelled else { return }
                 note = error.localizedDescription
+                wentWell = false
                 guard app?.isTerminated == false else { return end("failed: \(name) quit.") }
                 if window == nil { try? await look() }
             }
@@ -683,7 +690,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             throw DoError("The window changed, so nothing was done. Look at the new view.")
         }
         if let value {
-            note = try await type(value, into: node)
+            wentWell = try await type(value, into: node)
+            note = wentWell
                 ? "Typed into “\(control.name)”."
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
             log("typed")
@@ -691,7 +699,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
-            note = status == .success ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
+            wentWell = status == .success
+            note = wentWell ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
             log("pressed")
             try await Task.sleep(for: .milliseconds(700))
         }
@@ -704,10 +713,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let source, CFEqual(try currentWindow(), source) else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let action = down ? "AXScrollDownByPage" : "AXScrollUpByPage"
         note = "Scrolled \(down ? "down" : "up")."
+        wentWell = true
         if let area = try await scroller(action, around: node, in: source) {
             switch Self.turnPage(of: area, down: down) {
             case .moved: break
-            case .atEnd: note = Self.stuck(down)
+            case .atEnd: (note, wentWell) = (Self.stuck(down), false)
             case .noBar:
                 guard AXUIElementPerformAction(area, action as CFString) == .success else { throw DoError("\(name) didn't scroll.") }
             }
@@ -720,7 +730,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             // Go on from where it got to: the first part would aim at the same control again.
             let next = range.scrolled(down: down, more: more)
             if next == range, let before, before == Self.frame(edge) {
-                note = Self.stuck(down)
+                (note, wentWell) = (Self.stuck(down), false)
             }
             return try await look(next)
         } else {
@@ -800,7 +810,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if let guided {
                 return try await wrapUp(guided == .skip
                     ? "The person skipped this step: “\(guide.note)”. Don't show it again unless they ask."
-                    : "The person says it's done. Check the view.")
+                    : "The person says it's done. Check the view.", did: guided == .done)
             }
             switch guide.until {
             case .press where pointer.pressed:
@@ -817,15 +827,16 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 if now != start, !now.isEmpty, still >= 10 { return try await wrapUp("The person filled it in.") }
             default: break
             }
-            if missing >= 20 { return try await wrapUp("What you pointed at is gone, so the person may have done it. Check the view.") }
+            if missing >= 20 { return try await wrapUp("What you pointed at is gone, so the person may have done it. Check the view.", did: false) }
         }
         throw DoError("Nobody did this in half an hour: \(guide.note)")
     }
 
-    private func wrapUp(_ outcome: String) async throws {
+    private func wrapUp(_ outcome: String, did: Bool = true) async throws {
         pointer.stop()
         showsTheWay = false
         note = outcome
+        wentWell = did
         change(to: .working)
         try await look()
     }
@@ -858,7 +869,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let source, CFEqual(try currentWindow(), source), Self.site(of: node) == place, same else {
             throw DoError("The window changed, so nothing was done. Look at the new view.")
         }
-        note = try await type(held.value, into: node)
+        wentWell = try await type(held.value, into: node)
+        note = wentWell
             ? "Put \(held.name) into “\(field.label)”. If the page has a save button, press it next."
             : "Put \(held.name) into “\(field.label)”, but the field shows something else. Ask the person to check it."
         log("secret")
@@ -1039,6 +1051,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         guard try await !cursor(in: source).inSecret else { throw Self.inSecret }
         try await MacFront.click(point, app: app, window: source)
+        wentWell = true
         note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
         log("pressed")
         try await Task.sleep(for: .milliseconds(500))
@@ -1074,6 +1087,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
         let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
+        wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Use mac_point so the person can fill it in." : "Check the view for what it did.")
         log("pressed")
         try await Task.sleep(for: .milliseconds(700))
@@ -1085,12 +1099,17 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return AXUIElementCopyActionNames(node, &actions) == .success && (actions as? [String])?.contains(action) == true
     }
 
+    /// Whether this area can be moved. Safari's only has a scroll bar to move it with.
+    private static func scrolls(_ node: AXUIElement, _ action: String) -> Bool {
+        string(node, "AXRole") == "AXScrollArea" && (can(action, node) || element(node, "AXVerticalScrollBar") != nil)
+    }
+
     /// What scrolls around a control, or else the largest thing in the window that does.
     private func scroller(_ action: String, around node: AXUIElement?, in front: AXUIElement) async throws -> AXUIElement? {
         var next = node
         for _ in 0..<100 {
             guard let here = next else { break }
-            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) { return here }
+            if Self.scrolls(here, action) { return here }
             next = element(here, "AXParent")
         }
         var best: (area: AXUIElement, size: CGFloat)?
@@ -1100,7 +1119,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let here = queue[seen]
             seen += 1
             if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
-            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) {
+            if Self.scrolls(here, action) {
                 let size = Self.area(here)
                 if size > best?.size ?? 0 { best = (here, size) }
             }
@@ -1216,7 +1235,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     }
 
     private func log(_ event: String) {
-        FileHandle.standardOutput.write(Data(((cloud ? "cloud." : "agent.") + event + "\n").utf8))
+        // Throws nothing once Eavesy has quit: the task still has to end.
+        try? FileHandle.standardOutput.write(contentsOf: Data(((cloud ? "cloud." : "agent.") + event + "\n").utf8))
     }
 }
 
@@ -1229,7 +1249,7 @@ extension DoWindow {
             guard let app = request.app, let goal = request.goal else { throw DoError("Name an app and say what you need it for.") }
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
-            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder, cloud: request.cloud ?? false)
+            let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder, cloud: request.cloud ?? false, isEavesy: request.assistant == true)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -1251,6 +1271,9 @@ extension DoWindow {
             }
             macTasks.append(task)
             watchIdleApps()
+            // You already said which app and what for, so the card would only
+            // ask you the same thing again.
+            if task.isEavesy, !task.takesOver, let access = request.grant.flatMap(MacAccess.init) { task.allow(access) }
             updateStatus()
             return ["job": task.id.uuidString, "state": task.status, "next": "The person chooses on this Mac. Use mac_wait."]
         }
@@ -1282,6 +1305,7 @@ extension DoWindow {
         if !task.note.isEmpty { result["note"] = task.note }
         if let copied { result["copied"] = copied }
         if case .pointing = task.state { result["next"] = "The person is being shown what to do. Use mac_wait." }
+        if task.state == .ready { result["wentWell"] = task.wentWell }
         if task.state == .ready, let access = task.access, let window = task.window { result["untrustedWindow"] = window.result(access, allowed: task.allowed) }
         if task.state == .ready, let picture = task.picture { result["untrustedPicture"] = picture.result }
         return result
@@ -1376,7 +1400,7 @@ struct MacTaskRow: View {
     private var proposed: some View {
         question("Let \(task.agent == MacTask.unnamed ? "a local agent" : task.agent == MacTask.unnamedCloud ? "a cloud agent" : task.agent) use \(task.name)?") {
             // Marked as the agent's words: they could claim anything.
-            Text(verbatim: "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Text(verbatim: task.isEavesy ? task.goal : "It says: " + task.goal).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if task.cloud { small("It works in the cloud, over your Eavesy account. What it sees in \(task.name) is sent there.") }
             if let folder = task.folder { small("From its session in \(folder)").lineLimit(1) }
             if task.takesOver { small("Another agent still has \(task.name). Allowing this ends its task.") }
@@ -1484,9 +1508,10 @@ final class CardPanel: NSPanel {
     private var keeper: Task<Void, Never>?
 
     init() {
-        // With the Claude and Codex card (card.rs), above notifications: one over a
-        // button would take the click meant for it. They stay in Notification Center.
-        panel.level = .statusBar
+        // Above notifications, as the Claude and Codex card is (card.rs): one over a button
+        // would take the click meant for it. They stay in Notification Center. And above
+        // Eavesy's own search window (LEVEL in spotlight.rs), which can be open under it.
+        panel.level = NSWindow.Level(rawValue: 27)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

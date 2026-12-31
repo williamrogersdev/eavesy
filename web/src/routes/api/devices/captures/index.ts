@@ -11,6 +11,7 @@ import { devices } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import * as capturesRepo from '@/db/repo/captures';
 import { resolveIngestActor } from '@/server/device-auth';
+import { noteEntry } from '@/server/vault';
 import { publishSync } from '@/server/drops-hub';
 import { bucket, captureKey, deleteObject, putObject } from '@/server/r2';
 import { guardUserQuota, refundUserQuota } from '@/server/rate-limit';
@@ -157,6 +158,8 @@ export const Route = createFileRoute('/api/devices/captures/')({
         // The user's other Macs are told first, so the note is on its way to them
         // while the webhook is queued.
         const created = async (id: string) => {
+          // The note is stored: a log entry that fails is no reason to send it again.
+          if (type.kind === 'note') await noteEntry(db, id, { userId: actor.userId, agent: null, connection: null }, 'created', null, { now: createdAt }).catch((cause: unknown) => console.warn('[device-captures] note not logged', id, cause));
           await publishSync(actor.userId, actor.deviceId);
           await emitWebhookEvent(webhookEnv(), actor.userId, 'capture.created', webhookItem({ id, kind: type.kind, title, createdAt }));
         };
@@ -287,6 +290,7 @@ export const Route = createFileRoute('/api/devices/captures/')({
         try {
           await putObject(r2Key, body, contentType);
           for (let attempt = 0; attempt < 3; attempt++) {
+            const change = await capturesRepo.personEdit(db, actor.userId, existing.id, current.r2Key);
             const updatedAt = await capturesRepo.replaceNote(db, {
               captureId: existing.id,
               userId: actor.userId,
@@ -297,11 +301,12 @@ export const Route = createFileRoute('/api/devices/captures/')({
               ifNotUpdatedAfter: ifUpdatedAt,
               // The Mac sends its own title with every edit, "Note" for a quick note: a title someone chose is kept.
               title: noteTitleAfterEdit({ current: existing.title, before: existing.transcript, after: text, sent: headerText(request.headers.get('x-title')) }),
+              change,
             });
             if (updatedAt !== null) {
               const replaced = current.r2Key;
               await publishSync(actor.userId, actor.deviceId);
-              await deleteObject(replaced).catch((cause: unknown) => console.error('[device-captures] replaced note object left behind', replaced, cause));
+              if (!change) await deleteObject(replaced).catch((cause: unknown) => console.error('[device-captures] replaced note object left behind', replaced, cause));
               return Response.json({ id: existing.id, updatedAt });
             }
             const now = await lookup();

@@ -9,6 +9,7 @@ import { and, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizz
 import type { AppDb } from '@/db/client';
 import { teamReadableExists } from '@/db/repo/team-access';
 import { captures, dictations, embeddings, meetings } from '@/db/schema';
+import { readableCaptures } from '@/server/project-sharing';
 import { ftsMatch, isBrowse, parseSearchQuery, SEARCH_KINDS, validTimeZone, type ParsedQuery, type RecordingType, type SearchKind } from './query';
 
 type CaptureKind = Exclude<SearchKind, 'meeting' | 'dictation'>;
@@ -57,6 +58,8 @@ export interface SearchRequest {
   timeZone?: string;
   /** Also what the user may read as a team owner or admin. */
   includeTeam?: boolean;
+  /** Also the notes teammates share in projects the user was added to. A hit's ownerId says whose it is. */
+  sharedNotes?: boolean;
   /**
    * Matches by meaning, best first. Called only when word matches don't fill the page, so a search
    * the index answers costs no model call. The note says why it could not run.
@@ -161,7 +164,7 @@ function dictationWhere(req: SearchRequest, scope: Scope): SQL | undefined {
 
 function captureWhere(req: SearchRequest, scope: Scope): SQL | undefined {
   return and(
-    eq(captures.userId, req.userId),
+    req.sharedNotes ? readableCaptures(req.userId) : eq(captures.userId, req.userId),
     isNull(captures.deletedAt),
     inArray(captures.kind, scope.captureKinds),
     req.folderId ? eq(captures.folderId, req.folderId) : undefined,
@@ -405,18 +408,20 @@ async function wordMatches(db: AppDb, req: SearchRequest, scope: Scope, parsed: 
   if (!own) return [];
   // A teammate's recordings are matched without their private notes, and are not narrowed by owner in the index.
   const team = req.includeTeam ? ftsMatch(parsed, mode, { notes: false }) : null;
+  const shared = req.sharedNotes && scope.captureKinds.includes('note') ? ftsMatch(parsed, mode, { notes: false }) : null;
   const filters = meetingFilters(req, scope);
-  const [ownMeetings, teamMeetings, dictationRows, captureRows] = await Promise.all([
+  const [ownMeetings, teamMeetings, dictationRows, captureRows, sharedRows] = await Promise.all([
     scope.wantMeetings ? matchMeetings(db, own, and(ownMeeting(req.userId), filters), limit) : [],
     scope.wantMeetings && team ? matchMeetings(db, team, and(ne(meetings.userId, req.userId), teamReadableExists(req.userId), filters), limit) : [],
     scope.wantDictations ? matchDictations(db, own, dictationWhere(req, scope), limit) : [],
     scope.captureKinds.length ? matchCaptures(db, own, captureWhere(req, scope), limit) : [],
+    shared ? matchCaptures(db, shared, and(ne(captures.userId, req.userId), captureWhere(req, scope)), limit) : [],
   ]);
   return [
     ...ownMeetings.map((row) => ({ hit: meetingHit(row, req.userId), bm25: row.score ?? 0 })),
     ...teamMeetings.map((row) => ({ hit: meetingHit(row, req.userId), bm25: row.score ?? 0 })),
     ...dictationRows.map((row) => ({ hit: dictationHit(row), bm25: row.score ?? 0 })),
-    ...captureRows.map((row) => ({ hit: captureHit(row), bm25: row.score ?? 0 })),
+    ...[...captureRows, ...sharedRows].map((row) => ({ hit: captureHit(row), bm25: row.score ?? 0 })),
   ].sort((a, b) => a.bm25 - b.bm25 || b.hit.at - a.hit.at);
 }
 
