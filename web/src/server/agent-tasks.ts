@@ -412,7 +412,8 @@ export interface ListFilter {
   status?: unknown;
   query?: unknown;
   forAgent?: unknown;
-  folderId?: string;
+  /** A project, or null for what has none. */
+  folderId?: string | null;
   parentId?: unknown;
   limit?: unknown;
 }
@@ -434,7 +435,7 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
       and(
         readable(t, userId),
         state,
-        filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
+        filter.folderId === null ? isNull(t.folderId) : filter.folderId ? eq(t.folderId, filter.folderId) : undefined,
         typeof filter.parentId === 'string' && filter.parentId ? eq(t.parentId, filter.parentId) : undefined,
         // Meant for that agent, or for nobody in particular.
         forAgent ? or(isNull(t.forAgent), sql`lower(${t.forAgent}) = ${forAgent}`) : undefined,

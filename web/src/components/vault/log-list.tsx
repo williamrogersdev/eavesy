@@ -12,7 +12,7 @@ export function LogList({ entries, hideProject }: { entries: LogEntry[]; hidePro
             {'note' in entry && entry.note ? <Link href={`/app/captures/${entry.note.id}`} className="font-medium text-ev-coat hover:text-ev-coat-hover">{entry.note.title || 'a note'}</Link> : null}
             {'task' in entry ? <Link href={`/app/agents#${entry.task.id}`} className="font-medium text-ev-coat hover:text-ev-coat-hover">{entry.task.title}</Link> : null}
           </p>
-          {entry.text ? <p className="line-clamp-4 whitespace-pre-wrap break-words text-ev-ink-2">{entry.text}</p> : null}
+          {entry.text && entry.text !== 'Created.' ? <p className="line-clamp-4 whitespace-pre-wrap break-words text-ev-ink-2">{entry.text}</p> : null}
           <p className="text-xs text-ev-ink-2">
             <time dateTime={entry.at}>{vaultWhen(entry.at)}</time>
             {hideProject ? '' : ` · ${entry.project}`}
