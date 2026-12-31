@@ -32,6 +32,12 @@ Notes for this machine's toolchain:
 - On the macOS 27 SDK, `aws-lc-sys` fails to link. The script falls back to a
   26.x Command Line Tools SDK when one is installed.
 
+## Connecting a computer: `scripts/connect-test/run.ts`
+
+Runs the connect command with the real Claude Code, Codex and Gemini CLI, on a clean home folder with no account.
+In CI it also runs on a clean Mac and presses the button in the real app. See
+[connect-computer.md](connect-computer.md#testing-it).
+
 ## The real Linux app: `desktop/scripts/linux-session.py`
 
 Runs a headless GNOME Shell with its own D-Bus, home folder, clipboard and
