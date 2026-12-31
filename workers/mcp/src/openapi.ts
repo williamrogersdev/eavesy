@@ -462,6 +462,7 @@ export function openApiDocument(origin: string) {
               project: { type: 'string', description: 'A project, by name.' },
               wait_sec: { type: 'integer', minimum: 0, maximum: 50 },
               include_read: { type: 'boolean', description: 'Also return `earlier_messages`, already read.' },
+              read_to: { type: 'integer', minimum: 0, description: 'Count messages as read only up to this id. Send 0 to leave them unread, then the last id you passed on.' },
             },
             required: ['agent'],
           }),
