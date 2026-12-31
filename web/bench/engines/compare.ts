@@ -14,6 +14,7 @@ import { vocabularyFromText } from '@/lib/transcription/vocabulary';
 import { BENCH, RATE, readWav, writeWav, type TruthLine } from '../common';
 import { NEMOTRON_MODEL, deepinfraForm, deepinfraTurns, nemotronRequest, nemotronTurns } from './nemotron';
 import { novaTranscriber } from './nova';
+import { whisperInput, whisperVariant, type WhisperVariant } from './whisper-variant';
 import { cpErrors, parseReference, withoutFillers, wordErrors, words, type Turn, type WordErrors } from './score';
 
 const OUT = join(BENCH, 'out', 'engines');
@@ -52,6 +53,8 @@ interface Engine {
   speakers: boolean;
   ready(): string | null;
   run(c: Case, call: (send: () => Promise<unknown>) => Promise<unknown>): Promise<Turn[]>;
+  /** Set on `whisper?…`: what it changes from the production call. */
+  variant?: WhisperVariant;
 }
 
 const floats = (samples: Int16Array) => Float32Array.from(samples, (s) => s / 32768);
@@ -130,8 +133,8 @@ function folderCases(root: string): Case[] {
 }
 
 /** The recording in the pieces the app uploads, with the production filter on every line. */
-async function inPieces(transcriber: SegmentTranscriber, c: Case): Promise<Turn[]> {
-  const step = Math.round((SEGMENT_MS / 1000) * RATE);
+async function inPieces(transcriber: SegmentTranscriber, c: Case, pieceMs: number = SEGMENT_MS): Promise<Turn[]> {
+  const step = Math.round((pieceMs / 1000) * RATE);
   const turns: Turn[] = [];
   for (let at = 0; at < c.samples.length; at += step) {
     const wav = writeWav(floats(c.samples.subarray(at, at + step)));
@@ -159,17 +162,23 @@ async function workersAi(model: string, contentType: string, body: BodyInit): Pr
   return reply.result;
 }
 
-const whisper: Engine = {
-  name: 'whisper',
-  speakers: false,
-  ready: cloudflareReady,
-  async run(c, call) {
-    const transcriber = new WorkersAiSegmentTranscriber({
-      run: (model, input) => call(() => workersAi(model, 'application/json', JSON.stringify(input))),
-    });
-    return inPieces(transcriber, c);
-  },
-};
+/** The production call, or with a variant, that call with some settings changed. */
+function whisperEngine(name: string, variant?: WhisperVariant): Engine {
+  return {
+    name,
+    speakers: false,
+    ready: cloudflareReady,
+    variant,
+    run(c, call) {
+      const transcriber = new WorkersAiSegmentTranscriber({
+        run: (model, input) => call(() => workersAi(model, 'application/json', JSON.stringify(variant ? whisperInput(input, variant) : input))),
+      });
+      return inPieces(transcriber, c, variant?.pieceMs);
+    },
+  };
+}
+
+const whisper = whisperEngine('whisper');
 
 const nova: Engine = {
   name: 'nova',
@@ -283,7 +292,9 @@ interface Row {
 function inputIdentity(engine: Engine, c: Case): string {
   const hash = createHash('sha256').update(new Uint8Array(c.samples.buffer, c.samples.byteOffset, c.samples.byteLength));
   const settings =
-    engine === whisper
+    engine.variant
+      ? { language: c.language, terms: c.terms, segmentMs: engine.variant.pieceMs ?? SEGMENT_MS, input: engine.variant.input }
+      : engine === whisper
       ? { language: c.language, terms: c.terms, segmentMs: SEGMENT_MS }
       : engine === nova
         ? { model: NOVA_MODEL, language: c.language, segmentMs: SEGMENT_MS }
@@ -296,7 +307,7 @@ function inputIdentity(engine: Engine, c: Case): string {
 }
 
 async function measure(engine: Engine, c: Case): Promise<Row> {
-  const file = join(OUT, c.name, `${engine.name}.json`);
+  const file = join(OUT, c.name, `${encodeURIComponent(engine.name)}.json`);
   const base = { case: c.name, engine: engine.name, seconds: c.samples.length / RATE };
   const input = inputIdentity(engine, c);
   let saved: Saved = { input, ms: 0, responses: [] };
@@ -371,7 +382,9 @@ function report(rows: Row[]): string {
 }
 
 const known = [whisper, nova, scribe, scribeWhole, nemotron, nemotronDeepinfra];
-const asked = args.engines.split(',').map((name) => name.trim()).filter(Boolean);
+const asked = [...new Set(args.engines.split(',').map((name) => name.trim()).filter(Boolean))];
+const variants = asked.filter((name) => name.startsWith('whisper?')).map((name) => whisperEngine(name, whisperVariant(name)));
+known.push(...variants);
 const unknown = asked.filter((name) => !known.some((engine) => engine.name === name));
 if (unknown.length) {
   console.error(`Unknown engine ${unknown.join(', ')}; choose from ${known.map((engine) => engine.name).join(', ')}.`);
@@ -400,11 +413,14 @@ if (active.length === 0) {
 
 const rows: Row[] = [];
 for (const c of cases) {
-  for (const engine of active) {
+  const score = async (engine: Engine) => {
     const row = await measure(engine, c);
     console.log(`${c.name} / ${engine.name}: ${row.error ?? pct(row.wer)}`);
     rows.push(row);
-  }
+  };
+  // One at a time, so speeds compare; Whisper's variants are the same model, so they can share.
+  for (const engine of active.filter((engine) => !engine.variant)) await score(engine);
+  await Promise.all(active.filter((engine) => engine.variant).map(score));
 }
 const markdown = report(rows);
 mkdirSync(OUT, { recursive: true });
