@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { Recorder } from '@/components/recorder/recorder';
+import { Link } from '@/components/ui/app-link';
 import { AppPage, AppPageHeader } from '@/components/ui/app-page';
 
 export const Route = createFileRoute('/app/record')({
@@ -22,6 +23,11 @@ function RecordPage() {
           ? 'Talk for a minute about something you’re working on. Eavesy turns it into context you can hand to an AI.'
           : 'Voice notes or whole meetings. Your transcript and brief are ready shortly after you stop.'}
       />
+      {first ? null : (
+        <p className="text-sm text-ev-ink-2">
+          Meeting on Google Meet or Teams? <Link href="/app/notetaker" className="font-semibold text-ev-coat hover:text-ev-coat-hover">Send the notetaker</Link> and it records for you.
+        </p>
+      )}
       <Recorder
         onSaved={async (meetingId) => {
           setStage('opening');

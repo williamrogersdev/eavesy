@@ -26,8 +26,9 @@ export function Link({
       </a>
     );
   }
+  // The router marks a link as the current page: only for that page, not for every page under it.
   return (
-    <RouterLink to={href as never} replace={replace} {...rest}>
+    <RouterLink to={href as never} replace={replace} activeOptions={{ exact: true }} {...rest}>
       {children}
     </RouterLink>
   );

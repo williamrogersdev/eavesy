@@ -70,7 +70,8 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
 export function RoomAgents({ agents, empty, beside }: { agents: RoomAgent[]; empty: string; beside?: boolean }) {
   return (
     <section className="grid gap-2">
-      <h2 className={heading}>Agents</h2>
+      {/* On the Agents page the title already says Agents. */}
+      <h2 className={heading}>{beside ? 'Agents' : 'Checked in'}</h2>
       {agents.length ? (
         <ul aria-label="Agents" className={panel}>{agents.map((agent) => <Agent key={`${agent.teammate ?? ''}/${agent.connection}/${agent.agent}`} agent={agent} beside={beside} />)}</ul>
       ) : (
