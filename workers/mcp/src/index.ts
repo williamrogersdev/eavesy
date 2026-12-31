@@ -2222,7 +2222,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
       const by = authorOf(args, token);
-      if (args.project !== null && !stringArg(args.project)) throw new UserFacingError('project must be a project name, or null to take it out of one');
+      if (args.project !== null && !stringArg(args.project)) throw new UserFacingError('project must be a project name, or null (or "General") to take it out of one');
       const { project } = args.project === null || isGeneral(args.project) ? { project: undefined } : await projectArg(db, userId, args.project);
       const folderId = project?.id ?? null;
       const now = Date.now();

@@ -86,7 +86,7 @@ team, or running it, opens nothing.
 - **Nobody sees back past the sharing.** Each log entry keeps whether the note
   was shared when it happened, so earlier texts, titles and places stay its
   owner's. Moving a note to another project closes its history to the new people.
-  The project it leaves keeps a line that it was moved out, not where to.
+  The project it leaves keeps a line saying the note was moved out, but not where it went.
 - Only the owner moves, shares or deletes a note or removes its files. On the
   web, someone who works in the project can also edit a note a person wrote.
 - What someone with *view* saves in the project is theirs alone.
