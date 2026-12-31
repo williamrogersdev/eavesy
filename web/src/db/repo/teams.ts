@@ -83,9 +83,10 @@ export async function listInvites(db: AppDb, teamId: string, now = Date.now()) {
  */
 export async function invitesFor(db: AppDb, email: string, now = Date.now()) {
   return await db
-    .select({ id: teamInvites.id, teamName: teams.name, role: teamInvites.role })
+    .select({ id: teamInvites.id, teamName: teams.name, role: teamInvites.role, inviterEmail: users.email })
     .from(teamInvites)
     .innerJoin(teams, eq(teams.id, teamInvites.teamId))
+    .leftJoin(users, eq(users.id, teamInvites.invitedBy))
     .where(and(eq(teamInvites.email, normalizeEmail(email)), gt(teamInvites.expiresAt, now)))
     .orderBy(asc(teamInvites.createdAt));
 }

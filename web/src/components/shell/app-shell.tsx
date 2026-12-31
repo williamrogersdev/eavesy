@@ -11,6 +11,7 @@ import {
   Mic,
   Search,
   Settings,
+  Users,
   X,
 } from 'lucide-react';
 import { useLocation } from '@tanstack/react-router';
@@ -22,6 +23,7 @@ import { DropsProvider } from '@/components/drops/drops-provider';
 import { CaptureBar } from '@/components/recorder/capture-bar';
 import { KindIcon } from '@/components/library/kind';
 import { SETTINGS_PAGES } from '@/components/settings/settings-tabs';
+import { WaitingInvites } from '@/components/team/waiting-invites';
 import { appButton } from '@/components/ui/app-page';
 import { Link } from '@/components/ui/app-link';
 import { type LibItem, useLibraryItems } from '@/lib/api/use-library';
@@ -38,6 +40,7 @@ const NAV_ITEMS = [
   { href: '/app/projects', label: 'Projects', icon: FolderOpen },
   { href: '/app', label: 'Library', icon: LayoutGrid },
   { href: '/app/agents', label: 'Agents', icon: Bot },
+  { href: '/app/team', label: 'Team', icon: Users },
   { href: '/app/settings', label: 'Settings', icon: Settings },
 ] as const;
 
@@ -144,6 +147,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <CaptureBar />
           </header>
           <main id="app-content" tabIndex={-1} className="min-h-0 outline-none flex-1 overflow-y-auto overscroll-contain">
+            {pathname.replace(/\/$/, '') === '/app/team' ? null : <WaitingInvites />}
             {children}
           </main>
         </div>
