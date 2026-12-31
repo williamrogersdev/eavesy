@@ -396,7 +396,7 @@ impl Action for Workspace {
             &self.input,
         )) {
             Ok(Ok(reply)) => report(reply),
-            // Do turns a proposal down before it queues it.
+            // Do said that it didn't queue this one, or it never got there.
             Ok(Err(refusal)) if self.name.ends_with("_propose") => Ran {
                 summary: "Nothing was started. Correct the request, then try again.".into(),
                 detail: json!({"error":refusal}),

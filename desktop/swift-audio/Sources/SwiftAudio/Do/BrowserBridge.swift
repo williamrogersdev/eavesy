@@ -116,11 +116,20 @@ extension DoWindow {
     func respond(_ request: BridgeRequest) {
         var reply: [String: Any] = ["request": request.request.uuidString]
         do { reply["result"] = try handle(request) }
-        catch { reply["error"] = error.localizedDescription }
+        catch {
+            reply["error"] = error.localizedDescription
+            // Only when it's sure that no task is waiting or running under this request.
+            if request.operation.hasSuffix("_propose"), !holds(request.request) { reply["started"] = false }
+        }
         if let data = try? JSONSerialization.data(withJSONObject: reply) {
             // Eavesy may have quit. This is on the way to exit too, so it mustn't throw.
             try? FileHandle.standardOutput.write(contentsOf: data + Data([10]))
         }
+    }
+
+    private func holds(_ id: UUID) -> Bool {
+        proposals.contains { $0.id == id } || jobs.contains { $0.id == id } || closedJobs[id] != nil
+            || macTasks.contains { $0.id == id } || guests.state(id) != nil
     }
 
     func handle(_ request: BridgeRequest) throws -> [String: Any] {

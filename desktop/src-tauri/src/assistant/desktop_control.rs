@@ -226,7 +226,7 @@ pub(super) async fn conversation_or_refusal(app: &AppHandle, name: &str, args: &
         Err(refusal) => return Ok(Err(refusal)),
     };
     let reply = answer(app, name, id, line).await?;
-    Ok(result(reply))
+    refused(&reply).map_or_else(|| result(reply).map(Ok), |refusal| Ok(Err(refusal)))
 }
 
 /// Asks for one of your apps for Eavesy itself.
@@ -246,6 +246,11 @@ async fn dispatch(app: &AppHandle, name: &str, args: &Value, id: Uuid, assistant
 
 async fn send(app: &AppHandle, name: &str, id: Uuid, line: String) -> Result<Value, String> {
     result(answer(app, name, id, line).await?)
+}
+
+/// Why Do turned a proposal down, if it said that nothing was started.
+fn refused(reply: &Value) -> Option<String> {
+    (reply["started"] == json!(false)).then(|| reply["error"].as_str().map(str::to_owned)).flatten()
 }
 
 fn result(reply: Value) -> Result<Value, String> {
@@ -585,6 +590,14 @@ mod tests {
         assert_eq!(shown["content"][1], json!({"type":"image","data":"QUJD","mimeType":"image/jpeg"}));
         assert_eq!(shown["structuredContent"], json!({"state":"ready","picture":{"width":4,"height":3}}));
         assert!(!shown["content"][0]["text"].as_str().unwrap().contains("QUJD"));
+    }
+
+    #[test]
+    fn only_do_can_say_that_nothing_was_started() {
+        assert_eq!(refused(&json!({"error":"Review existing requests in Do first.","started":false})).as_deref(), Some("Review existing requests in Do first."));
+        assert_eq!(refused(&json!({"error":"Something broke."})), None);
+        assert_eq!(refused(&json!({"error":"Something broke.","started":true})), None);
+        assert_eq!(refused(&json!({"result":{"state":"awaiting_user"}})), None);
     }
 
     #[test]

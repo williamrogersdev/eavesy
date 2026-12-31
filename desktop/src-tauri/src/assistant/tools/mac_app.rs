@@ -296,6 +296,9 @@ fn is_browser(app: &str) -> bool {
 
 /// The host in a word that reads like an address, such as "python.org/downloads".
 fn site(word: &str) -> Option<&str> {
+    if word.contains(['"', '“', '”', '«', '»', '`', '\'', '‘', '’', '@']) {
+        return None;
+    }
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
     let word = word.strip_prefix("https://").unwrap_or(word);
     let host = word.split(['/', '?', '#']).next()?;
@@ -969,6 +972,7 @@ mod tests {
         assert!(is_browser("Safari") && !is_browser("Notes"));
         assert_eq!(sites("Go to https://www.Python.org/downloads, then nodejs.org."), ["www.python.org", "nodejs.org"]);
         assert!(sites("open report.pdf from me@example.com, or \"evil.com\"").is_empty());
+        assert!(["\"evil.com\"", "“evil.com", "me@evil.com"].iter().all(|word| site(word).is_none()));
     }
 
     #[test]

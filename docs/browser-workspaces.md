@@ -74,7 +74,7 @@ Your choice covers that app and that task. It ends when the agent finishes or qu
 | --- | --- |
 | Follow a link to another page, switch tabs, open a menu, go back, type in an empty field, add to the end of a field's text or replace what it typed itself | It goes ahead |
 | Press a Calculator key, open a new note, tab or window, or turn on bold, a heading or a list | It goes ahead |
-| Press Return in a search field, or in a browser's address bar for a search, a Wikipedia page or a site you named when you asked Eavesy; Tab, Page Up and Page Down | It goes ahead |
+| Press Return in a search field, or in a browser's address bar for a search, a Wikipedia page or the front page of a site you named when you asked Eavesy; Tab, Page Up and Page Down | It goes ahead |
 | Any other button, a link that acts as one or goes to an address such as `/logout` or `/checkout`, or replacing text that's already there | You say yes to that one step |
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
 | A control that says pay, buy or check out | Never. You do it yourself |

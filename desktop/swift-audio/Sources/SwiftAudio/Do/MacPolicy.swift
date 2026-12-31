@@ -97,7 +97,7 @@ enum MacPolicy {
 
     /// Whether what's in a browser's address bar can be opened without asking: words to
     /// search for, or a page to look things up on. Any other address could carry
-    /// something the agent read out to whoever is there, unless you named the site yourself.
+    /// something the agent read out to whoever is there, unless it's the front page of a site you named yourself.
     static func looksUp(address text: String, named: [String] = []) -> Bool {
         let text = text.trimmingCharacters(in: .whitespaces).lowercased()
         guard !text.isEmpty else { return false }
@@ -107,7 +107,7 @@ enum MacPolicy {
               url.user == nil, url.port == nil, let host = url.host, !acts(url) else { return false }
         if host == "wikipedia.org" || host.hasSuffix(".wikipedia.org") { return ["", "/"].contains(url.path) || url.path.hasPrefix("/wiki/") }
         let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        if named.contains(where: { ($0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0) == site }) { return url.query == nil && url.fragment == nil }
+        if named.contains(where: { ($0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0) == site }) { return ["", "/"].contains(url.path) && url.query == nil && url.fragment == nil }
         return ["google.com", "bing.com", "duckduckgo.com", "youtube.com"].contains(site) && ["", "/", "/search", "/results"].contains(url.path)
     }
 

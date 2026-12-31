@@ -87,9 +87,9 @@ final class MacTaskTests: XCTestCase {
                      "google.com/url?q=https://example.com", "javascript:alert(1)", "file:///tmp/a", "en.wikipedia.org/w/index.php?action=delete"] {
             XCTAssertFalse(MacPolicy.looksUp(address: text), text)
         }
-        // A site you named yourself, but not with something added to its address.
-        for text in ["example.com", "https://www.example.com/forms/post"] { XCTAssertTrue(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
-        for text in ["example.com/?q=secret", "example.com/logout", "sub.example.com", "example.com.evil.com"] { XCTAssertFalse(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
+        // The front page of a site you named yourself, and nothing further in.
+        for text in ["example.com", "https://www.example.com/"] { XCTAssertTrue(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
+        for text in ["example.com/?q=secret", "example.com/#secret", "example.com/logout", "example.com/checkout", "https://www.example.com/forms/post", "sub.example.com", "example.com.evil.com"] { XCTAssertFalse(MacPolicy.looksUp(address: text, named: ["example.com"]), text) }
         XCTAssertEqual(MacKey.allCases.filter(\.onlyMoves), [.tab, .pageUp, .pageDown])
     }
 
