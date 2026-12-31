@@ -6,6 +6,7 @@ test('one press connects every agent on this Mac, and they appear by themselves'
   await page.getByRole('button', { name: /^Connect this/ }).click();
   await expect(page.getByText('Press Allow when your browser asks')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Codex: connected' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Start a new session in each agent')).toBeVisible();
 });
 
 test('a Terminal that does not open says so', async ({ page }) => {

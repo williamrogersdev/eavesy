@@ -659,30 +659,37 @@ function ConnectedApps({
 }
 
 /** Every agent on this Mac at once: Terminal runs the connect script, and one Allow in the browser does the rest. */
-function ThisMac({ onConnected }: { onConnected: () => void }) {
+function ThisMac({ tokens, onConnected }: { tokens: McpToken[] | null; onConnected: () => void }) {
   const [waiting, setWaiting] = useState<number | null>(null);
+  /** The sign-ins from before Terminal opened, so new ones stand out. */
+  const [before, setBefore] = useState<Set<string> | null>(null);
+  const added = before ? (tokens ?? []).filter((token) => !before.has(token.id)) : [];
+  const connected = added.length > 0;
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (waiting === null) return;
+    // The keys are all made at once, so the first one ends the wait.
+    if (waiting === null || connected) return;
     const timer = setInterval(() => {
       if (Date.now() - waiting > WAIT_LIMIT_MS) setWaiting(null);
       else onConnected();
     }, WAIT_POLL_MS);
     return () => clearInterval(timer);
-  }, [waiting, onConnected]);
+  }, [waiting, connected, onConnected]);
   const connect = () => {
     setError(null);
-    void connectThisComputer().then(() => setWaiting(Date.now())).catch((e: unknown) => setError(errMsg(e, 'Couldn’t open Terminal.')));
+    void connectThisComputer().then(() => { setBefore(tokens && new Set(tokens.map((token) => token.id))); setWaiting(Date.now()); }).catch((e: unknown) => setError(errMsg(e, 'Couldn’t open Terminal.')));
   };
   return (
     <>
       <AppRow
         mark={<Glyph icon={Terminal} />}
         name="Connect your agents at once"
-        detail={waiting !== null
+        detail={connected
+          ? 'Connected. Start a new session in each agent to use Eavesy.'
+          : waiting !== null
           ? 'Terminal is open. Press Allow when your browser asks. Each agent then appears under Connected apps.'
           : 'Claude Code, Codex, Gemini CLI and Cursor can then use your library and message your agents on other computers.'}
-        action={<Button variant={waiting === null ? 'primary' : 'outline'} size="sm" onClick={connect}>{waiting === null ? 'Connect this Mac' : 'Open Terminal again'}</Button>}
+        action={<Button variant={waiting === null && !connected ? 'primary' : 'outline'} size="sm" onClick={connect}>{waiting !== null && !connected ? 'Open Terminal again' : connected ? 'Connect again' : 'Connect this Mac'}</Button>}
       />
       {error && <p role="alert" className="ev-set-hint ev-conn-warn">{error}</p>}
     </>
@@ -1019,7 +1026,7 @@ export function ConnectionsSettings({ signedIn, active }: { signedIn: boolean; a
     <>
       {claude.desktop && (
         <Card title="Library and messages">
-          <ThisMac onConnected={mcp.load} />
+          <ThisMac tokens={mcp.tokens} onConnected={mcp.load} />
         </Card>
       )}
       <Card title="Connected apps">

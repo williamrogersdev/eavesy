@@ -400,9 +400,14 @@ pub fn sign_in_claude_code(window: WebviewWindow) -> Result<(), String> {
 /// The one step from eavesy.com/docs/connect-computer: it finds Claude Code, Codex, Gemini CLI and
 /// Cursor, you press Allow once in the browser, and each gets its own key. In a Terminal window, since
 /// Claude Code takes a new connection only from you, never from an agent's own session.
-const CONNECT_SCRIPT: &str = "#!/bin/sh\nclear\ncurl -fsSL https://eavesy.com/connect.sh | sh\necho\necho 'You can close this window.'\n";
+/// The script comes with the app, so what runs is what was released.
+const CONNECT_SCRIPT: &str = concat!(
+    "#!/bin/sh\nclear\n(\n",
+    include_str!("../../../../web/public/connect.sh"),
+    "\n)\necho\necho 'You can close this window.'\n"
+);
 
-/// Opens Terminal running `connect.sh`, which opens the page with Allow on it.
+/// Opens Terminal running it, which opens the page with Allow on it.
 #[tauri::command(async)]
 pub fn connect_computer(window: WebviewWindow) -> Result<(), String> {
     crate::assistant::from_ui(&window)?;
@@ -624,6 +629,16 @@ mod tests {
         // The background sleep holds the pipes open; killing the group closes them.
         assert!(run(Path::new("/bin/sh"), &["-c", "sleep 30 & sleep 30"], Duration::from_millis(200)).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_connect_script_runs_and_the_window_says_when_it_is_done() {
+        let file = write_script("Connect to Eavesy", CONNECT_SCRIPT).unwrap();
+        // An option it doesn't know ends it at once, before it changes or sends anything.
+        let out = Command::new("/bin/sh").arg(&file).arg("--nothing").env("TERM", "dumb").stdin(Stdio::null()).output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Unknown option: --nothing"), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).ends_with("You can close this window.\n"), "{out:?}");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     #[test]

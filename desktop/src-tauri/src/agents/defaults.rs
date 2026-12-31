@@ -221,13 +221,26 @@ fn marker(rules: &str, skill: bool, local: bool, cloud: bool) -> String {
 
 /// The block `eavesy.com/connect.sh` adds to the same file (BEGIN and END there).
 /// It says the same as `RULES`, so the app's copy takes its place.
+const SCRIPT_BEGIN: &str = "<!-- Eavesy connect: added by eavesy.com/connect.sh -->\n";
+const SCRIPT_END: &str = "<!-- End Eavesy connect -->\n";
 fn without_script_block(guide: &str) -> String {
-    const BEGIN: &str = "<!-- Eavesy connect: added by eavesy.com/connect.sh -->\n";
-    const END: &str = "<!-- End Eavesy connect -->\n";
-    let Some((before, rest)) = guide.split_once(BEGIN) else { return guide.to_owned() };
-    let Some((_, after)) = rest.split_once(END) else { return guide.to_owned() };
+    let Some((before, rest)) = guide.split_once(SCRIPT_BEGIN) else { return guide.to_owned() };
+    let Some((_, after)) = rest.split_once(SCRIPT_END) else { return guide.to_owned() };
     let before = before.strip_suffix("\n\n").map_or(before.to_owned(), |text| format!("{text}\n"));
     before + after
+}
+
+/// When the app's copy goes but the script's own connection stays, the agent still
+/// needs to know when to use it. `connect.sh --remove` takes this out again.
+fn with_script_block(client: &Client, servers: &serde_json::Map<String, Value>, guide: String) -> String {
+    let connected = servers.get("eavesy").is_some_and(|entry| {
+        let entry = entry.to_string();
+        entry.contains(URL) && entry.contains("Bearer nt_")
+    });
+    if !connected || !matches!(client.id, "codex" | "claude" | "gemini") || guide.contains(SCRIPT_BEGIN) {
+        return guide;
+    }
+    format!("{guide}\n{SCRIPT_BEGIN}{RULES}{SCRIPT_END}")
 }
 
 /// Whether the guide holds today's instructions, whichever servers it says are Eavesy's own.
@@ -382,6 +395,7 @@ fn edit(
             }
         }
     }
+    let base = if enable { without_script_block(&base) } else { with_script_block(client, servers, base) };
     if changed && !toml {
         rendered = serde_json::to_string_pretty(&doc).map_err(|_| UNSUPPORTED)? + "\n";
     }
@@ -398,7 +412,7 @@ fn edit(
         }
     }
     let updated = if enable {
-        without_script_block(&base) + &marker(RULES, skill, owned[0], owned[1])
+        base + &marker(RULES, skill, owned[0], owned[1])
     } else {
         base
     };
@@ -664,6 +678,12 @@ mod tests {
         assert!(text.starts_with("Mine\n") && !text.contains("Eavesy connect") && text.contains("<!-- Eavesy defaults"));
         assert!(!read(&config).unwrap().contains(CLOUD));
         assert_eq!(update(&root, c, "/A/eavesy", "status").unwrap(), (true, true));
+        // Taking the app's out leaves the script's connection with its instructions, and once.
+        update(&root, c, "/A/eavesy", "remove").unwrap();
+        let text = read(&guide).unwrap();
+        assert!(text.starts_with("Mine\n") && !text.contains("<!-- Eavesy defaults"));
+        assert_eq!((text.matches(SCRIPT_BEGIN).count(), text.matches(SCRIPT_END).count()), (1, 1));
+        assert_eq!(without_script_block(&text).trim(), "Mine");
         // One that was cut short is left alone.
         assert_eq!(without_script_block("a\n<!-- Eavesy connect: added by eavesy.com/connect.sh -->\nb"), "a\n<!-- Eavesy connect: added by eavesy.com/connect.sh -->\nb");
         fs::remove_dir_all(root).unwrap();
