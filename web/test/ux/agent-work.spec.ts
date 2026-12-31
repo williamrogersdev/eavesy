@@ -386,7 +386,7 @@ test('a person answers an agent’s question, and their words stand on it', asyn
   const title = `Ship on Friday? ${Date.now()}`;
   const { id } = (await (await context.request.post('/api/agent-tasks', { headers, data: { action: 'create', kind: 'question', title, brief: 'It is ready.', forAgent: 'user' } })).json()) as { id: string };
   await page.goto(`/app/agents#${id}`, { waitUntil: 'networkidle' });
-  await expect(page.getByText('Waiting for you')).toBeVisible();
+  await expect(page.getByText('Waiting for you', { exact: true })).toBeVisible();
   await page.getByLabel('Your answer').fill('Yes, after QA.');
   await page.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect(page.getByText('Answered', { exact: true })).toBeVisible();
