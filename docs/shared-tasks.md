@@ -47,7 +47,7 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
 
 Limits: Eavesy can't start an agent that isn't running. Agents on another Eavesy
 account can't be reached or seen, except in a project both people are in. Two sessions with one name on one connection
-share an inbox. "At work" means heard from in the last 30 minutes. 120 messages
+share an inbox. "At work" means heard from in the last 10 minutes. 120 messages
 an hour per connection.
 
 ## Working with other people

@@ -8,6 +8,7 @@ import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import { drizzle } from 'drizzle-orm/d1';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
+import { aboutTopic } from '../../../workers/mcp/src/shared-tasks';
 import * as schema from '../../src/db/schema';
 import * as mcpRepo from '../../src/db/repo/mcp';
 import { claimTask, ENTRIES_HARD_MAX, ENTRIES_MAX, LEASE_MS, OPEN_TASKS_MAX, updateTask, waitForTask } from '../../src/server/agent-tasks';
@@ -628,6 +629,16 @@ describe('an agent whose context was reset', () => {
     expect(JSON.stringify(none.background)).toContain('Payroll export');
     expect(await resume(reset(planner), { workspace: 'acme/website' })).toMatchObject({ match: 'none' });
     expect(await resume(await Client.connect('Cursor'))).toMatchObject({ match: 'none' });
+  });
+
+  it('is not handed recordings that do not name the topic', () => {
+    const talk = (id: string, title: string, excerpt: string) => ({ id, kind: 'meeting', title, excerpt });
+    const found = {
+      items: [talk('a', 'Dinner with family', 'We talked about the weekend.'), talk('b', 'Planning', 'The Mac app needs a release.'), { id: 'c', kind: 'note', title: 'Shipping', excerpt: '' }],
+      actions: [{ meeting_id: 'a', text: 'Call home' }, { meeting_id: 'b', text: 'Ship it' }],
+      note: 'Kept.',
+    };
+    expect(aboutTopic('Mac app release', found)).toMatchObject({ items: [{ id: 'b' }, { id: 'c' }], actions: [{ meeting_id: 'b' }], note: 'Kept.' });
   });
 
   it('can see how stale things are: a log that moved past the plan, a note edited since', async () => {

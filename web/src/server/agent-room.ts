@@ -21,7 +21,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import { cleanText } from './agent-inbox';
 import { projectAccess, readable, teammateNames } from './project-sharing';
-import { AGENT_MAX, AgentTaskError, iso, LEASE_MS, libraryItems, line, parseRefs, placeName, readTask, refsArg, requestId, sqlLower, type TaskSummary, text, unfinishedTasks, WORKSPACE_MAX } from './agent-tasks';
+import { AGENT_MAX, AgentTaskError, iso, libraryItems, line, parseRefs, placeName, readTask, refsArg, requestId, sqlLower, type TaskSummary, text, unfinishedTasks, WORKSPACE_MAX } from './agent-tasks';
 
 type Db = DrizzleD1Database<typeof schema>;
 /** `person` is set for someone else's agent: whose it is. */
@@ -36,8 +36,8 @@ export const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 export const MESSAGE_MAX = 4_000;
 export const DOING_MAX = 200;
 export const COMPUTER_MAX = 30;
-/** Heard from this recently is taken to be at work, as with a claim on a task. */
-export const ACTIVE_MS = LEASE_MS;
+/** Heard from this recently is taken to be at work. Shorter than a claim on a task: a session that ended says nothing, and another agent may wait for its answer. */
+export const ACTIVE_MS = 10 * 60 * 1000;
 /** Others are listed this long after they were last heard from. */
 const LISTED_MS = 24 * 60 * 60 * 1000;
 /** A session may go this long without a word to Eavesy and still be told of its messages. */
