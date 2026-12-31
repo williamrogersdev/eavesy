@@ -8,7 +8,7 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## Ask Eavesy by voice or chat
 
-Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. It starts on what's clear while you're still talking, and takes the rest as you say it, so you can change your mind mid-sentence. It's done listening when you go quiet, or press the shortcut again to end it sooner. To take your time, hold the shortcut down while you talk and let go when you're done.
+Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. It starts on what's clear while you're still talking, and takes the rest as you say it, so you can change your mind mid-sentence. The mic stays open while it works, up to 30 seconds after your last word, so you can say “stop” or add something. It closes when the work is done, or when you press the shortcut again. To take your time, hold the shortcut down while you talk and let go when you're done.
 
 Once it's working, the bar has two buttons. **Stop**, or saying “stop”, ends what it's doing and keeps listening for a few seconds, so you can say what you want instead. **End** stops both. Either way, what it already did stays done.
 

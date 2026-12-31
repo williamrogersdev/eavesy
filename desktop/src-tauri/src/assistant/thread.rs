@@ -5,6 +5,7 @@
 //! The thread is saved in the local database as it grows (saved.rs), so it's still
 //! there after a restart. Off the record, nothing is saved.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -389,10 +390,24 @@ pub(super) fn add(app: &AppHandle, text: &str) -> bool {
     true
 }
 
+/// Eavesy has its answer and holds it until you've finished talking.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// Whether Eavesy is working on an answer, not holding a finished one for you to stop talking.
+pub(super) fn working(app: &AppHandle) -> bool {
+    !ANSWERED.load(Ordering::SeqCst) && app.state::<Mutex<Thread>>().lock().unwrap().busy
+}
+
+/// A reply that says it's waiting for the rest of your words (LISTENING in assistant.ts).
+fn waits(content: &[Block]) -> bool {
+    let said: String = content.iter().filter_map(|block| match block { Block::Text { text } => Some(text.trim()), _ => None }).collect();
+    matches!(said.as_str(), "…" | "...")
+}
+
 /// "Stop", said on its own while Eavesy is working, does what the button does.
 fn says_stop(text: &str) -> bool {
     let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_string).collect();
-    matches!(words.join(" ").as_str(), "stop" | "stop stop" | "stop it" | "stop that" | "stop please" | "please stop" | "cancel" | "cancel that" | "never mind" | "nevermind" | "eavesy stop")
+    matches!(words.join(" ").as_str(), "stop" | "stop stop" | "stop it" | "stop that" | "stop please" | "please stop" | "cancel" | "cancel that" | "never mind" | "nevermind" | "eavesy stop" | "stop eavesy" | "okay stop" | "ok stop" | "no stop" | "wait stop" | "stop stop stop" | "wait" | "hold on")
 }
 
 fn has_more(app: &AppHandle) -> bool {
@@ -414,12 +429,11 @@ pub(super) fn wait_until_free(app: &AppHandle) {
 /// Eavesy has its answer, but you're still talking: keeps it until you say more, which
 /// makes it out of date (true), or finish.
 fn overtaken(app: &AppHandle) -> bool {
-    while super::voice::still_talking(app) && !stopping() {
-        if has_more(app) {
-            return true;
-        }
+    ANSWERED.store(true, Ordering::SeqCst);
+    while super::voice::still_talking(app) && !stopping() && !has_more(app) {
         std::thread::sleep(Duration::from_millis(50));
     }
+    ANSWERED.store(false, Ordering::SeqCst);
     has_more(app)
 }
 
@@ -694,7 +708,8 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
             (going, joined(yours.iter().map(|turn| words(turn)).collect(), parts), asked_for_notes(&yours, words), thread.saw_app)
         };
         let request = newest_chars(&said_by_you[said_by_you.len().saturating_sub(CHECKED_TURNS)..].join("\n"), CHECK_CHARS).to_string();
-        let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).chain(super::voice::still_talking(app).then_some(LISTENING)).collect();
+        let listening = super::listening::talking();
+        let features: Vec<&'static str> = FEATURES.iter().copied().chain(saw_app.then_some(SAW_APP)).chain(listening.then_some(LISTENING)).collect();
         let reply = tauri::async_runtime::block_on(async {
             let mut stop = STOP.subscribe();
             tokio::select! {
@@ -726,6 +741,15 @@ fn answer(app: &AppHandle, text: String, spoken: bool) {
                 _ => None,
             })
             .collect();
+        // It did what it could and waits for the rest of what you're saying. Asked again once
+        // you've said it, or once it's clear that was all.
+        if listening && calls.is_empty() && waits(&content) {
+            while super::listening::talking() && !has_more(app) && !stopping() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            step -= 1;
+            continue;
+        }
         if calls.is_empty() && overtaken(app) {
             step -= 1;
             continue;
@@ -1378,11 +1402,18 @@ mod tests {
 
     #[test]
     fn stop_said_on_its_own_stops_and_anything_else_is_more_to_do() {
-        for text in ["Stop.", "stop, stop!", "Never mind.", "cancel that"] {
+        for text in ["Stop.", "stop, stop!", "Never mind.", "cancel that", "Okay, stop.", "Wait!"] {
             assert!(says_stop(text), "{text}");
         }
-        for text in ["", "stop the server", "cancel my 3 PM", "don't stop"] {
+        for text in ["", "stop the server", "cancel my 3 PM", "don't stop", "wait for the page"] {
             assert!(!says_stop(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_reply_that_is_nothing_else_waits() {
+        for (text, waiting) in [(" … ", true), ("...", true), ("Okay…", false), ("", false)] {
+            assert_eq!(waits(&said(text).content), waiting, "{text}");
         }
     }
 

@@ -19,6 +19,9 @@ const MID_SENTENCE: Duration = Duration::from_millis(3_000);
 const NOISY: Duration = Duration::from_millis(4_000);
 /// How much longer the mic stays open after you press Stop on what Eavesy is doing.
 const AFTER_STOP: Duration = Duration::from_secs(4);
+/// How long after your last word the mic stays open while Eavesy works on it, so you can
+/// say "stop" or change your mind. It closes sooner, once Eavesy is done.
+const WHILE_IT_WORKS: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_millis(100);
 
 /// Words nobody ends a request on.
@@ -101,6 +104,11 @@ impl Ear {
         now.duration_since(self.last_word) >= NOISY || self.quiet(now) >= if leads_on(&last.text) { MID_SENTENCE } else { DONE }
     }
 
+    /// Whether to close the mic.
+    fn over(&self, now: Instant, working: bool) -> bool {
+        self.finished(now) && !(working && now.duration_since(self.last_word) < WHILE_IT_WORKS)
+    }
+
     fn stopped(&mut self, now: Instant) {
         self.last_word = now + AFTER_STOP;
         self.stop = Some(Stop { at_ms: now.duration_since(self.started).as_millis() as i64, phrases: self.phrases.clone() });
@@ -144,19 +152,25 @@ pub fn start(app: &AppHandle, session_id: &str) {
             return;
         }
         let now = Instant::now();
-        let (finished, so_far) = match ear().as_ref() {
-            Some(ear) if ear.session_id == session_id => (ear.finished(now), ear.so_far(now)),
+        let working = super::voice::hearing().as_deref() == Some(session_id.as_str()) && super::thread::working(&app);
+        let (over, so_far) = match ear().as_ref() {
+            Some(ear) if ear.session_id == session_id => (ear.over(now, working), ear.so_far(now)),
             _ => return,
         };
         if let Some(so_far) = so_far {
             super::voice::hear(&app, &session_id, &so_far);
         }
         // While the key is held, letting go is how it ends.
-        if finished && crate::dictate::finish_talk(&app, &session_id) {
+        if over && crate::dictate::finish_talk(&app, &session_id) {
             ear().take_if(|ear| ear.session_id == session_id);
             return;
         }
     });
+}
+
+/// Whether you're in the middle of saying something to Eavesy: the mic can be open longer.
+pub fn talking() -> bool {
+    ear().as_ref().is_some_and(|ear| !ear.finished(Instant::now()))
 }
 
 /// A caption from the capture engine. Quick: the engine's reader calls this.
@@ -266,6 +280,21 @@ mod tests {
         let mut ear = Ear::new("s", start);
         ear.heard(&said("Okay.", 0, true), start);
         assert_eq!(ear.so_far(at(1_000)), None);
+    }
+
+    #[test]
+    fn stays_open_while_eavesy_works_on_it() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut ear = Ear::new("s", start);
+        ear.heard(&said("open Linear", 0, false), start);
+        assert!(!ear.over(at(1_300), true));
+        assert!(ear.over(at(1_300), false));
+        // Not for good: a room goes on making noise.
+        assert!(!ear.over(at(29_000), true));
+        assert!(ear.over(at(30_000), true));
+        ear.heard(&said("stop", 28_000, false), at(28_000));
+        assert!(!ear.over(at(31_000), true));
     }
 
     #[test]

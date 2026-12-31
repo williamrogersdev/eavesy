@@ -825,12 +825,17 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         return AXUIElementCopyActionNames(node, &actions) == .success && (actions as? [String])?.contains(action) == true
     }
 
+    /// Whether this area can be moved. Safari's only has a scroll bar to move it with.
+    private static func scrolls(_ node: AXUIElement, _ action: String) -> Bool {
+        string(node, "AXRole") == "AXScrollArea" && (can(action, node) || element(node, "AXVerticalScrollBar") != nil)
+    }
+
     /// What scrolls around a control, or else the largest thing in the window that does.
     private func scroller(_ action: String, around node: AXUIElement?, in front: AXUIElement) async throws -> AXUIElement? {
         var next = node
         for _ in 0..<100 {
             guard let here = next else { break }
-            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) { return here }
+            if Self.scrolls(here, action) { return here }
             next = element(here, "AXParent")
         }
         var best: (area: AXUIElement, size: CGFloat)?
@@ -840,7 +845,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             let here = queue[seen]
             seen += 1
             if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
-            if string(here, "AXRole") == "AXScrollArea", Self.can(action, here) {
+            if Self.scrolls(here, action) {
                 let size = Self.area(here)
                 if size > best?.size ?? 0 { best = (here, size) }
             }
@@ -954,7 +959,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     }
 
     private func log(_ event: String) {
-        FileHandle.standardOutput.write(Data(((cloud ? "cloud." : "agent.") + event + "\n").utf8))
+        // Throws nothing once Eavesy has quit: the task still has to end.
+        try? FileHandle.standardOutput.write(contentsOf: Data(((cloud ? "cloud." : "agent.") + event + "\n").utf8))
     }
 }
 
@@ -1205,9 +1211,10 @@ private final class CardPanel: NSPanel {
     private var keeper: Task<Void, Never>?
 
     init() {
-        // With the Claude and Codex card (card.rs), above notifications: one over a
-        // button would take the click meant for it. They stay in Notification Center.
-        panel.level = .statusBar
+        // Above notifications, as the Claude and Codex card is (card.rs): one over a button
+        // would take the click meant for it. They stay in Notification Center. And above
+        // Eavesy's own search window (LEVEL in spotlight.rs), which can be open under it.
+        panel.level = NSWindow.Level(rawValue: 27)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
