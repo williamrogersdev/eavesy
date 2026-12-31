@@ -8,6 +8,7 @@ desktop.
 | --- | --- |
 | Web, workers, Rust, Swift, HUD/launcher UI | `scripts/test-local.sh` (headless, on the host) |
 | The installed Mac app: first run, permissions, menu bar, windows, paste | `desktop/scripts/vm-test.sh` (a throwaway macOS VM) |
+| Anything signed in to the live service: the real AI, sync, agents, teams | A [test account](#signed-in-to-the-live-service-test-accounts) |
 | The real Linux app | `desktop/scripts/linux-session.py` (a throwaway GNOME desktop) |
 
 ## Headless checks: `scripts/test-local.sh`
@@ -54,6 +55,52 @@ shows up as a busy `WebKitWebProcess`.
 
 `desktop/scripts/test-linux-packages.sh` starts a built `.deb` and AppImage on a
 virtual screen. CI runs it on every package it builds.
+
+## Signed in to the live service: test accounts
+
+Three accounts on eavesy.com exist only for testing, so nobody has to sign in
+or approve anything for an agent:
+
+| Account | For |
+| --- | --- |
+| `solo` | The default. On its own, in no team |
+| `lead` | Owns "Test team" and manages "Test shared project" |
+| `mate` | Belongs to that team and works in that project |
+
+They have no password and no website sign-in: `scripts/test-accounts.mjs`
+approves a waiting Mac or computer in the live database, which takes
+Cloudflare access. There is no test sign-in in the site's own code, so don't
+add one. They use the real AI within an ordinary account's daily limits, and
+no email is sent to them.
+
+```bash
+node scripts/test-accounts.mjs --print approve-mac 'https://eavesy.com/connect/mac?code=…'
+```
+
+`--print` writes code for the Cloudflare connector's `execute` tool. Run it
+there with the account that holds the `eavesy` Worker. Where the Cloudflare
+token is (`scripts/cf`, [DEPLOY.md](DEPLOY.md#account-and-authentication)), it
+can run directly: `scripts/cf node scripts/test-accounts.mjs …`.
+
+| Command | What it does |
+| --- | --- |
+| `approve-mac <link or code> [account]` | Signs in the Mac app that shows this link. The app opens it in the browser when you click Sign in; it lasts 10 minutes |
+| `approve-computer <link or code> [account] [notes\|write\|read]` | Allows the `connect.sh` request that shows this link |
+| `list` | What is signed in to each account |
+| `sign-out <account>` | Ends every sign-in and key of one account. Do this when you're done |
+| `setup` | Makes the accounts again if they are gone. Safe to repeat |
+
+Rules:
+
+- Check that the link came from your own test machine. The script refuses a Mac
+  that belongs to a real account.
+- Put nothing private in these accounts: every agent with access shares them.
+- Never add a real person to "Test team", or a test account to a real one.
+- Nobody can open the website as one of them. For pages, use
+  [local development mode](SELF_HOSTING.md#local-development-mode-no-accounts).
+
+`web/test/workers/test-accounts.test.ts` holds the script to what the real
+sign-ins expect. If you change pairing or `computer_links`, it will tell you.
 
 ## The real app in a VM: `desktop/scripts/vm-test.sh`
 

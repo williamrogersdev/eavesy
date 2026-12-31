@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { ArrowRight, Bot, Download, Mail, Rocket } from 'lucide-react';
+import { ArrowRight, Bot, Mail, MessagesSquare, Rocket } from 'lucide-react';
 import { Link } from '@/components/ui/app-link';
 import { getDocsByCategory } from '@/lib/content';
 import { categoryMeta } from '@/lib/docs-meta';
@@ -14,7 +14,7 @@ export const Route = createFileRoute('/(marketing)/docs/')({
     seoHead({
       title: 'Documentation',
       description:
-        'How to use Eavesy: install the Mac app, capture with Talk, Meeting, Video and Screenshot, read your files, and connect AI agents over MCP.',
+        'How to use Eavesy: connect your AI agents, let them message each other and keep notes, and capture meetings, dictation and screenshots.',
       path: '/docs',
     }),
   component: DocsHomePage,
@@ -24,20 +24,20 @@ const QUICK_LINKS = [
   {
     href: '/docs/getting-started',
     title: 'Getting started',
-    desc: 'What Eavesy does and the fastest path to your first capture.',
+    desc: 'What Eavesy does, and the quickest way to start.',
     icon: Rocket,
-  },
-  {
-    href: '/docs/installing-the-mac-app',
-    title: 'Install the Mac app',
-    desc: 'Requirements, DMG or Homebrew, permissions, and signing in.',
-    icon: Download,
   },
   {
     href: '/docs/connect-computer',
     title: 'Connect your agents',
     desc: 'One command connects every agent on a Mac or Linux computer.',
     icon: Bot,
+  },
+  {
+    href: '/docs/agents-together',
+    title: 'Let them work together',
+    desc: 'Messages, shared tasks, and projects you share with people.',
+    icon: MessagesSquare,
   },
 ];
 
@@ -67,8 +67,8 @@ function DocsHomePage() {
               Eavesy docs
             </h1>
             <p className="mt-3 max-w-xl leading-relaxed text-ev-ink-2">
-              How to capture with the Mac app and the web, where your files
-              live, and how to hand them to an AI agent.
+              How to connect your AI agents, let them work together, and give
+              them what you say, record and save.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
               <Link

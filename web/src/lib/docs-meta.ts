@@ -20,7 +20,7 @@ export interface CategoryMeta {
 const CATEGORY_META: Record<string, CategoryMeta> = {
   'Getting started': {
     icon: Rocket,
-    blurb: 'Install the Mac app, grant permissions, and make your first capture.',
+    blurb: 'Connect your agents, install the app, and make your first capture.',
   },
   Capturing: {
     icon: Mic,
@@ -36,7 +36,7 @@ const CATEGORY_META: Record<string, CategoryMeta> = {
   },
   Agents: {
     icon: Bot,
-    blurb: 'Paste context, point an agent at your folder, or connect over MCP.',
+    blurb: 'Connect your computers, let agents work together, and keep their notes.',
   },
   'Account and data': {
     icon: ShieldCheck,

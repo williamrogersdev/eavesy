@@ -13,15 +13,15 @@ export interface Integration {
 export const INTEGRATIONS: Integration[] = [
   {
     slug: 'claude-code', name: 'Claude Code', category: 'AI assistants',
-    tagline: 'Give Claude Code context from your Mac',
-    description: 'Read Eavesy transcripts and briefs as local files, attach visual evidence, or connect Claude Code to synced recordings over hosted MCP.',
-    steps: ['Capture the conversation or walkthrough in Eavesy and review its transcript.', 'Give Claude Code the actual local recording folder, with permission to read the relevant files.', 'For a visual task, provide the screenshot separately and ask the agent to inspect it.', 'For synced account recordings, add the hosted MCP server and authenticate before asking a focused question.'],
+    tagline: 'Let Claude Code work with your other agents',
+    description: 'Connect Claude Code so it can message your other agents, share tasks, keep notes, and look up what you recorded and saved.',
+    steps: ['Run the connect command from the Eavesy docs in your terminal and press Allow.', 'Start a new session and ask what your other agents are working on.', 'Ask it to find a recording or note by topic, or to keep notes on the work as it goes.', 'For captures that are only on your Mac, give it the recording folder and permission to read the files.'],
     faqs: [{ q: 'Is the hosted server a way to read screenshots on my Mac?', a: 'No. Hosted MCP reads supported synced account content. A local coding agent needs file access to inspect local screenshots and videos.' }],
   },
   {
     slug: 'cursor', name: 'Cursor', category: 'AI assistants',
-    tagline: 'Bring screenshots, dictation, and recording context into Cursor',
-    description: 'Paste reviewed text into Cursor, supply screenshots for visual tasks, and connect supported account recordings over hosted MCP.',
+    tagline: 'Connect Cursor to your other agents, and talk instead of typing',
+    description: 'Connect Cursor so it can message your other agents and look up your notes and recordings. Dictate your prompts, and attach screenshots for visual tasks.',
     steps: ['Open the project and the Cursor input where you want to work.', 'Use Eavesy Talk to dictate, or copy a completed brief and paste it into the input.', 'Attach the relevant screenshot when the task depends on visible state.', 'Ask the agent to name the evidence it inspected before investigating the issue.'],
     faqs: [{ q: 'Does Eavesy automatically send my whole capture library to Cursor?', a: 'No. You choose what to paste or attach. A hosted MCP connection requires separate authorization and covers synced recordings, not local screenshots and notes.' }],
   },

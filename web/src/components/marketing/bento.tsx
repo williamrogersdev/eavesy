@@ -5,13 +5,13 @@ export function Bento() {
   return (
     <section className="px-6 py-20 sm:py-24">
       <div className="mx-auto mb-12 max-w-2xl text-center">
-        <p className="font-round text-sm font-bold text-ev-coat">What you can drop in</p>
+        <p className="font-round text-sm font-bold text-ev-coat">Also in Eavesy</p>
         <h2 className="mt-4 text-balance text-3xl font-extrabold tracking-tight sm:text-5xl">
-          One place for everything your AI needs to see.
+          Everything you say, see and save.
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-ev-ink-2 sm:text-base">
-          Eavesy holds the text, images, and recordings your prompt would otherwise
-          lose, as Markdown you can copy in a second.
+          Eavesy keeps your side of the work too, so your agents don&apos;t need you to
+          explain it again.
         </p>
       </div>
       <div className="mx-auto grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
