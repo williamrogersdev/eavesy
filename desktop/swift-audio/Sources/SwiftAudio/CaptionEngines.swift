@@ -176,13 +176,13 @@ final class SFSpeechEngine: SpeechEngine {
             return (ended, line)
         }
 
-        /// Whether `after` is `before` with more to it, not the text starting over. A word or
-        /// two of it may have turned out to be another. Text that starts over does it with a
-        /// word or two at first, so it's shorter.
+        /// Whether `after` is `before` with more to it, not the text starting over. One word
+        /// in four may have turned out to be another. In a short phrase none may: one word is
+        /// all that tells "open the notes" from "open the calendar".
         private static func goesOn(_ before: String, _ after: String) -> Bool {
             let words = [before, after].map { $0.lowercased().split { !$0.isLetter && !$0.isNumber } }
-            let same = zip(words[0], words[1]).filter { $0 == $1 }.count
-            return words[1].count >= words[0].count && same * 2 > words[0].count
+            let changed = zip(words[0], words[1]).filter { $0 != $1 }.count
+            return words[1].count >= words[0].count && changed <= words[0].count / 4
         }
     }
 

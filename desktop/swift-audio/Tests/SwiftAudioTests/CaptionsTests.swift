@@ -501,7 +501,7 @@ final class SFSpeechSpanTests: XCTestCase {
             var span = SFSpeechEngine.Span()
             _ = span.line("Open the notes", openedMs: 0, heardMs: 2_000, timedMs: (100, 900))
             span.sound(fromMs: 3_000, toMs: 5_000)
-            let next = span.line(timed == nil ? "Open the" : "Open the calendar", openedMs: 0, heardMs: 5_100, timedMs: timed)
+            let next = span.line("Open the calendar", openedMs: 0, heardMs: 5_100, timedMs: timed)
             XCTAssertEqual(next.ended?.text, "Open the notes")
             XCTAssertEqual(next.line.startMs, 3_000)
         }
