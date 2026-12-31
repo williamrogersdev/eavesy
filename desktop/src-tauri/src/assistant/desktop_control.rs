@@ -340,7 +340,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                         }
                     }
                 } else if let Some(copying) = event.strip_prefix("copying.") {
-                    crate::clipboard::asked_to_copy(copying);
+                    crate::clipboard::asked_to_copy(&app, copying);
                 } else if event == "access" {
                     crate::permissions::request_accessibility(app.clone());
                 } else if event == "typed" {
@@ -382,7 +382,7 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
             let mut panel = PANEL.lock().unwrap_or_else(|e| e.into_inner());
             if panel.as_ref().is_some_and(|p| p.generation == generation) {
                 *panel = None;
-                crate::clipboard::asked_to_copy("over");
+                crate::clipboard::asked_to_copy(&app, "over");
             }
         }
         let _ = child.wait();

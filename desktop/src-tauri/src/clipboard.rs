@@ -385,6 +385,12 @@ fn watch(app: &AppHandle, enabled: bool) {
     let generation = WATCHER.fetch_add(1, Ordering::SeqCst) + 1;
     if !enabled { return; }
     let app = app.clone();
+    {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.copy.is_none() {
+            asked.copy = left_out_file(&app).and_then(|file| std::fs::read_to_string(file).ok()).and_then(|count| count.trim().parse().ok());
+        }
+    }
     let spawned = std::thread::Builder::new().name("eavesy-clipboard".into()).spawn(move || {
         // What is on the clipboard as Eavesy starts is the first item.
         let exclusions = crate::settings::load(&app).clipboard_exclusions;
@@ -427,8 +433,23 @@ static ASKED: Mutex<Asked> = Mutex::new(Asked { waiting: Vec::new(), copy: None 
 /// What Do says about it: `<task>.start`, `<task>.<change count>` once that
 /// arrow is gone, or `over` when Do is.
 #[cfg_attr(windows, allow(dead_code))]
-pub fn asked_to_copy(event: &str) {
-    ASKED.lock().unwrap_or_else(|e| e.into_inner()).hear(event);
+pub fn asked_to_copy(app: &AppHandle, event: &str) {
+    let copy = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.hear(event);
+        asked.copy
+    };
+    if let (Some(copy), Some(file)) = (copy, left_out_file(app)) {
+        if let Err(error) = std::fs::write(file, copy.to_string()) {
+            crate::telemetry::capture("clipboard.left_out", &error.to_string());
+        }
+    }
+}
+
+/// Holds the change count of the last copy left out: it can still be on the
+/// clipboard when Eavesy opens again.
+fn left_out_file(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_data_dir().ok()?.join("clipboard-left-out"))
 }
 
 impl Asked {
