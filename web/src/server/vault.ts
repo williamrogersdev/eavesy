@@ -368,8 +368,12 @@ export async function logWork(db: Db, userId: string, by: Author, input: { text:
 export const noteEntry = (db: Db, noteId: string, by: Author, action: 'created' | 'renamed' | 'moved' | 'attached', words: string | null = null, { now, ownerOnly }: { now?: number; ownerOnly?: boolean } = {}) =>
   logChange(db, noteId, { action, authorId: by.userId, agent: by.agent, connection: by.connection, text: words, ownerOnly }, { now });
 
+/** A project's own line about something Eavesy saw happen there. */
+const placeLine = (db: Db, by: Author, { folderId, shared }: { folderId: string; shared: boolean }, words: string) =>
+  db.insert(v).values({ userId: by.userId, authorId: by.userId, folderId, shared, action: 'logged', agent: by.agent, connection: by.connection, text: words, createdAt: Date.now() });
+
 /** Logs a new title or place of a note, when it did change. `before` is the note as it was. */
-export async function noteFiled(db: Db, by: Author, before: Pick<Note, 'id' | 'kind' | 'captureMode' | 'title' | 'folderId'>, after: { title?: string; folderId?: string | null }): Promise<void> {
+export async function noteFiled(db: Db, by: Author, before: Pick<Note, 'id' | 'kind' | 'captureMode' | 'title' | 'folderId' | 'shared'>, after: { title?: string; folderId?: string | null }): Promise<void> {
   if (before.kind !== 'note' || before.captureMode !== 'note') return;
   // The change itself is saved by now, so a log that can't be written must not make it look as if it failed.
   try {
@@ -379,6 +383,8 @@ export async function noteFiled(db: Db, by: Author, before: Pick<Note, 'id' | 'k
     if (after.folderId !== undefined && moves) {
       const name = async (id: string | null) => (id ? await projectsRepo.nameForUser(db, by.userId, id) : null) ?? GENERAL;
       await noteEntry(db, before.id, by, 'moved', `From ${await name(before.folderId)} to ${await name(after.folderId)}.`, { ownerOnly: true });
+      // The note takes its history along, so the project it leaves keeps a line that it was there. Whoever read it there reads that, but not where it went.
+      if (before.folderId) await placeLine(db, by, { folderId: before.folderId, shared: before.shared }, `Moved the note "${before.title}" out of this project.`);
     }
   } catch (error) {
     console.error('[vault] a note was renamed or moved, but not logged', before.id, error);
@@ -562,7 +568,8 @@ export async function fileResponse(bucket: R2Bucket, file: FileRow): Promise<Res
 // ---- Projects ----
 
 /** Makes a project, or gives back the one that already has the name: two agents never make it twice. */
-export async function ensureProject(db: Db, userId: string, input: { name: unknown; about?: unknown; match?: unknown }) {
+export async function ensureProject(db: Db, by: Author, input: { name: unknown; about?: unknown; match?: unknown }) {
+  const { userId } = by;
   const name = line(input.name, 'name', PROJECT_LIMITS.name);
   if (!name) throw new VaultError('name is required');
   if (name.toLowerCase() === GENERAL.toLowerCase()) throw new VaultError(`"${GENERAL}" is where things without a project are. Pick another name.`);
@@ -580,5 +587,6 @@ export async function ensureProject(db: Db, userId: string, input: { name: unkno
     await projectsRepo.remove(db, { id, userId });
     return shown(first, false);
   }
+  await placeLine(db, by, { folderId: id, shared: false }, 'Made this project.').catch((error) => console.error('[vault] a project was made, but not logged', id, error));
   return shown(first ?? { name, about, match: [] }, true);
 }

@@ -161,6 +161,7 @@ export const VAULT_TOOLS: ToolDef[] = [
         name: { type: 'string', minLength: 1, maxLength: PROJECT_LIMITS.name, description: 'What the user calls it.' },
         about: { type: 'string', maxLength: PROJECT_LIMITS.about, description: 'What it is, in a sentence or two.' },
         match: { type: 'array', maxItems: PROJECT_LIMITS.match, items: { type: 'string', maxLength: PROJECT_LIMITS.term }, description: 'Words that show something belongs here, such as the repository\'s name. Without any, the project\'s name is the word.' },
+        agent: agentArg,
       },
       required: ['name'],
     },
@@ -240,8 +241,8 @@ async function run(context: Context, name: string, args: Record<string, unknown>
       since: context.time(args.since, 'since'), before: context.time(args.before, 'before'), limit: whole(args.limit, 'limit'),
     });
   }
-  if (name === 'create_project') return ensureProject(db, userId, { name: args.name, about: args.about, match: args.match });
   const by = authorOf(args, connection);
+  if (name === 'create_project') return ensureProject(db, by, { name: args.name, about: args.about, match: args.match });
   if (name === 'log_work') {
     const agent = agentName(args.agent);
     if (args.request_id !== undefined && (typeof args.request_id !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(args.request_id))) {

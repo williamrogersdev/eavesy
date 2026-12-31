@@ -187,6 +187,16 @@ describe('a project with other people', () => {
     // Shared, then moved on: the next project's people don't get the last one's history.
     await bo('update_note', { id: note.id, text: 'From Bo' });
     await ada('set_project', { id: note.id, project: 'Divorce' });
+    // The project it left keeps a line of it, without saying where it went.
+    const [left] = (await bo<{ entries: Entry[] }>('vault_log', { project: 'Launch' })).entries;
+    expect(left).toMatchObject({ did: 'logged', text: 'Moved the note "New name" out of this project.' });
+    expect(JSON.stringify(await bo('vault_log'))).not.toContain('Divorce');
+    // One the others never saw leaves no line for them.
+    const secret = await save(ada, 'Secret', 'x', { project: 'Launch' });
+    await testEnv.DB.prepare('UPDATE captures SET shared = 0 WHERE id = ?').bind(secret.id).run();
+    await ada('set_project', { id: secret.id, project: null });
+    expect(JSON.stringify(await bo('vault_log'))).not.toContain('Secret');
+    expect(JSON.stringify(await ada('vault_log', { project: 'Launch' }))).toContain('Secret');
     await people.set(db, { folderId: other, actorId: ADA, userId: VI, role: 'view' });
     await ada('set_project', { id: note.id, project: 'Divorce' });
     expect((await vi_<{ entries: Entry[] }>('vault_log', { note_id: note.id })).entries).toEqual([]);

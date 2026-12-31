@@ -183,8 +183,8 @@ export const API_ROUTES: ApiRoute[] = [
         throw new UserFacingError(`title must be text of 1 to ${TITLE_MAX_CHARS} characters`);
       }
       let result: Record<string, unknown> = {};
-      if ('project' in input) result = { ...result, ...(await ctx.call('set_project', { id: params.id, project: input.project })) as object };
-      if (input.title !== undefined) result = { ...result, ...(await ctx.call('rename', { id: params.id, title: input.title })) as object };
+      if ('project' in input) result = { ...result, ...(await ctx.call('set_project', { id: params.id, project: input.project, agent: input.agent })) as object };
+      if (input.title !== undefined) result = { ...result, ...(await ctx.call('rename', { id: params.id, title: input.title, agent: input.agent })) as object };
       return result;
     },
   },
