@@ -176,7 +176,7 @@ const nova: Engine = {
   speakers: false,
   ready: cloudflareReady,
   run: (c, call) =>
-    inPieces(novaTranscriber((audio, query) => call(() => workersAi(`${NOVA_MODEL}?${query}`, 'audio/wav', new Blob([new Uint8Array(audio)])))), c),
+    inPieces(novaTranscriber((path, audio) => call(() => workersAi(path, 'audio/wav', new Blob([new Uint8Array(audio)])))), c),
 };
 
 const scribeReady = () => (process.env.ELEVENLABS_API_KEY ? null : 'set ELEVENLABS_API_KEY');

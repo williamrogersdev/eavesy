@@ -41,7 +41,7 @@ const run = (command: string, args: string[]) => execFileSync(command, args, { s
 /** Saves a URL to a file and returns the path. */
 function download(url: string): string {
   const file = join(temp, String(Bun.hash(url)));
-  if (!existsSync(file)) run('curl', ['-sSf', '--proto', '=https', '--retry', '4', '--max-time', '900', '-o', file, url]);
+  if (!existsSync(file)) run('curl', ['-sSfL', '--proto', '=https', '--proto-redir', '=https', '--retry', '4', '--max-time', '900', '-o', file, url]);
   return file;
 }
 
@@ -76,7 +76,7 @@ function ami() {
 function fleurs() {
   for (const [language, config] of Object.entries(LANGUAGES)) {
     const [tsv, clips] = [`${config}/test.tsv`, `${config}/audio/test`];
-    run('bash', ['-c', 'set -o pipefail; curl -sSf --proto =https --max-time 900 "$1" | tar -xz -C "$2" "$3" "$4"', 'fleurs', `${FLEURS}/${config}.tar.gz`, temp, tsv, clips]);
+    run('bash', ['-c', 'set -o pipefail; curl -sSfL --proto =https --proto-redir =https --max-time 900 "$1" | tar -xz -C "$2" "$3" "$4"', 'fleurs', `${FLEURS}/${config}.tar.gz`, temp, tsv, clips]);
     const audio: Float32Array[] = [];
     const lines: string[] = [];
     let length = 0;

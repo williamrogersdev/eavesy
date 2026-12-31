@@ -147,10 +147,12 @@ describe('public references', () => {
     `<w nite:id="x" starttime="${start}" endtime="${end}"${extra}>${text}</w>`;
 
   test('puts AMI words in turns, in time order, up to the cut', () => {
-    const a = [word('Okay', 1, 1.4), word('.', 1.4, 1.4, ' punc="true"'), word('it&#39;s', 5, 5.2), word('goi', 5.2, 5.3, ' trunc="true"'), word('late', 5.3, 5.6), word('gone', 9.9, 10.1)].join('\n');
-    const b = `<vocalsound nite:id="y" starttime="2" endtime="3" type="cough"/>${word('Right', 3, 3.3)}`;
+    const a = [word('Okay', 1, 1.4), word('so', 1.5, 1.8), word('.', 1.4, 1.4, ' punc="true"'), word('it&#39;s', 5, 5.2), word('goi', 5.2, 5.3, ' trunc="true"'), word('late', 5.3, 5.6), word('gone', 9.9, 10.1)].join('\n');
+    const b = `<vocalsound nite:id="y" starttime="2" endtime="3" type="cough"/>${word('Mm', 1.4, 1.5)}${word('Right', 3, 3.3)}`;
     expect(amiReference([{ speaker: 'A', xml: a }, { speaker: 'B', xml: b }], 10)).toEqual([
       { speaker: 'A', text: 'Okay' },
+      { speaker: 'B', text: 'Mm' },
+      { speaker: 'A', text: 'so' },
       { speaker: 'B', text: 'Right' },
       { speaker: 'A', text: "it's late" },
     ]);
@@ -165,7 +167,7 @@ describe('public references', () => {
 
   test('drops hesitations in English only', () => {
     expect(withoutFillers(words('Um, mm-hmm, uh yes'), 'en')).toEqual(['yes']);
-    expect(withoutFillers(['um', 'hello'], 'en-GB')).toEqual(['hello']);
+    for (const tag of ['en-GB', 'en_us']) expect(withoutFillers(['um', 'hello'], tag)).toEqual(['hello']);
     expect(withoutFillers(words('um carro'), 'pt')).toEqual(['um', 'carro']);
   });
 });
@@ -175,13 +177,13 @@ describe('Nova-3', () => {
 
   test('names the language, or asks for it to be detected', async () => {
     const sent: string[] = [];
-    const nova = novaTranscriber(async (_, query) => {
-      sent.push(query.toString());
+    const nova = novaTranscriber(async (path) => {
+      sent.push(path);
       return reply(' Hello. ');
     });
     expect((await nova.transcribe({ audio: new Uint8Array(), language: 'en' })).segments[0].text).toBe('Hello.');
     await nova.transcribe({ audio: new Uint8Array() });
-    expect(sent).toEqual(['smart_format=true&language=en', 'smart_format=true&detect_language=true']);
+    expect(sent).toEqual(['@cf/deepgram/nova-3?smart_format=true&language=en', '@cf/deepgram/nova-3?smart_format=true&detect_language=true']);
   });
 
   test('silence is no words, a reply without a transcript is an error', () => {

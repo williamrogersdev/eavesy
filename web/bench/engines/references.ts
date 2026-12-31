@@ -17,24 +17,25 @@ function decode(text: string): string {
  * broken off halfway are left out.
  */
 export function amiReference(tracks: readonly { speaker: string; xml: string }[], seconds: number): Turn[] {
-  const turns: { speaker: string; start: number; text: string[] }[] = [];
-  for (const { speaker, xml } of tracks) {
-    let turn: (typeof turns)[number] | null = null;
-    let last = 0;
-    for (const [, attributes, text] of xml.matchAll(/<w\s([^>]*[^/])>([^<]*)<\/w>/g)) {
-      if (/\b(punc|trunc)="true"/.test(attributes)) continue;
+  const spoken = tracks.flatMap(({ speaker, xml }) =>
+    [...xml.matchAll(/<w\s([^>]*[^/])>([^<]*)<\/w>/g)].flatMap(([, attributes, text]) => {
+      if (/\b(punc|trunc)="true"/.test(attributes)) return [];
       const start = Number(/\bstarttime="([\d.]+)"/.exec(attributes)?.[1] ?? NaN);
       const end = Number(/\bendtime="([\d.]+)"/.exec(attributes)?.[1] ?? NaN);
-      if (Number.isNaN(start) || Number.isNaN(end) || end > seconds) continue;
-      if (!turn || start - last > TURN_GAP_S) {
-        turn = { speaker, start, text: [] };
-        turns.push(turn);
-      }
-      turn.text.push(decode(text.trim()));
-      last = end;
+      return end <= seconds && !Number.isNaN(start) ? [{ speaker, start, end, text: decode(text.trim()) }] : [];
+    }),
+  );
+  const turns: { speaker: string; end: number; text: string }[] = [];
+  for (const word of spoken.sort((a, b) => a.start - b.start)) {
+    const turn = turns.at(-1);
+    if (turn?.speaker === word.speaker && word.start - turn.end <= TURN_GAP_S) {
+      turn.text += ` ${word.text}`;
+      turn.end = word.end;
+    } else {
+      turns.push({ speaker: word.speaker, end: word.end, text: word.text });
     }
   }
-  return turns.sort((a, b) => a.start - b.start).map((turn) => ({ speaker: turn.speaker, text: turn.text.join(' ') }));
+  return turns.map(({ speaker, text }) => ({ speaker, text }));
 }
 
 /** FLEURS test sentences (id, file, sentence as written, ...), one reading of each. */
