@@ -265,7 +265,7 @@ describe('a project with other people', () => {
     await other('update_note', { id: note.id, mode: 'replace', text: 'Fit to share, twice', if_updated_at: (await other<Note>('get', { id: note.id })).updated_at });
     await testEnv.DB.prepare('DELETE FROM vault_log WHERE capture_id = ? AND user_id = ? AND id > (SELECT min(id) + 1 FROM vault_log WHERE capture_id = ? AND user_id = ?)').bind(note.id, heir, note.id, heir).run();
 
-    // Their bytes come along, so they outlive the leaver's account.
+    // Their bytes come along, so they outlive the leaver's account. One case leaves the move to the purge itself.
     const env_ = { ...testEnv, VECTORIZE: { deleteByIds: async () => undefined } } as unknown as ProcessingEnv;
     if (how !== 'leaves the team') expect(await rehomeRecentNotes(env_)).toBeGreaterThan(0);
     expect(how === 'leaves the team' ? 0 : await rehomeRecentNotes(env_)).toBe(0);
@@ -274,6 +274,41 @@ describe('a project with other people', () => {
     expect((await testEnv.AUDIO_BUCKET.list({ prefix: `users/${leaver}/` })).objects).toEqual([]);
     expect((await other<Note>('get', { id: note.id })).text).toBe('Fit to share, twice');
     expect((await other<{ text: string }>('get', { id: (await other<Note>('get', { id: note.id })).files[0].id })).text).toBe('attached');
+  });
+
+  it('deletes what someone shared, bytes and all, when their account goes while they are in the project', async () => {
+    await set(BO, 'work');
+    const note = await save(bo, 'Handbook', 'By Bo', { project: 'Launch' });
+    const mine = await save(ada, 'Agenda', 'By Ada', { project: 'Launch' });
+    const env_ = { ...testEnv, VECTORIZE: { deleteByIds: async () => undefined } } as unknown as ProcessingEnv;
+    await handlePurgeAccount(BO, db as unknown as Parameters<typeof handlePurgeAccount>[1], env_);
+    await expect(ada('get', { id: note.id })).rejects.toThrow('No');
+    expect(await ada<Note>('get', { id: mine.id })).toMatchObject({ text: 'By Ada', project: 'Launch' });
+    expect((await testEnv.AUDIO_BUCKET.list({ prefix: `users/${BO}/` })).objects).toEqual([]);
+  });
+
+  it('keeps the earlier version of a note edited while its bytes are on the move', async () => {
+    await set(BO, 'work');
+    const note = await save(bo, 'Handbook', 'First', { project: 'Launch' });
+    await set(BO, null);
+    const { updated_at } = await ada<Note>('get', { id: note.id });
+    let edited = false;
+    const bucket = new Proxy(testEnv.AUDIO_BUCKET, {
+      get: (target, key) => key === 'put'
+        ? async (...args: Parameters<R2Bucket['put']>) => {
+            if (!edited) {
+              edited = true;
+              await ada('update_note', { id: note.id, mode: 'replace', text: 'Second', if_updated_at: updated_at });
+            }
+            return target.put(...args);
+          }
+        : (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target),
+    });
+    await rehomeRecentNotes({ ...testEnv, AUDIO_BUCKET: bucket } as unknown as ProcessingEnv);
+    expect(edited).toBe(true);
+    expect((await ada<Note>('get', { id: note.id })).text).toBe('Second');
+    const { entries } = await ada<{ entries: Entry[] }>('vault_log', { note_id: note.id });
+    expect((await ada<{ text: string }>('vault_log', { note_id: note.id, version: entries[0].earlier_version })).text).toBe('First');
   });
 
   it('gives a teammate on the web the note, its files and its history, but not the move, the bin or its files\' removal', async () => {

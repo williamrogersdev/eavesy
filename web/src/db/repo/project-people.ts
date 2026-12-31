@@ -65,7 +65,7 @@ export function handOverNotes(db: AppDb, userId: string, folderId?: string, now 
   const heirIn = (folder: SQL) => sql`(SELECT CASE WHEN f.user_id <> ${userId} THEN f.user_id ELSE ${nextOwner(userId, sql`f.id`)} END FROM folders f WHERE f.id = ${folder})`;
   const heir = heirIn(sql`c.folder_id`);
   const theirs = sql`(SELECT pm.folder_id FROM project_members pm WHERE pm.user_id = ${userId}${folderId === undefined ? sql`` : sql` AND pm.folder_id = ${folderId}`})`;
-  const kept = sql`c.user_id = ${userId} AND c.shared = 1 AND c.deleted_at IS NULL
+  const kept = sql`c.user_id = ${userId} AND c.kind = 'note' AND c.shared = 1 AND c.deleted_at IS NULL
     AND c.folder_id IN ${theirs} AND ${heir} IS NOT NULL`;
   const keptIds = sql`(SELECT c.id FROM captures c WHERE ${kept})`;
   const heirOf = (id: SQL) => sql`(SELECT ${heir} FROM captures c WHERE c.id = ${id})`;
@@ -78,6 +78,7 @@ export function handOverNotes(db: AppDb, userId: string, folderId?: string, now 
       userId: heirOf(sql`captures.id`),
       // Their words are never shown as the new owner's: a note they wrote is saved by them, by name.
       appName: sql`CASE WHEN ${captures.savedByConnectionId} IS NULL THEN coalesce((SELECT nullif(trim(u.display_name), '') FROM users u WHERE u.id = ${userId}), 'A former teammate') ELSE ${captures.appName} END`,
+      // No Mac of the leaver's syncs it any more, and the new owner's Macs never had it.
       source: 'web',
       clientCaptureId: null,
       deviceId: null,

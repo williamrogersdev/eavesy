@@ -1,5 +1,5 @@
 import { computer } from '../cloud-computer';
-import { and, desc, eq, gt, inArray, isNotNull, like, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, like, lte, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
 import {
@@ -23,7 +23,8 @@ import { deleteEmbeddings, deletePrefix } from './embed';
 import { chunked, D1_IN_LIST_SIZE, sendMessages } from './queue-batch';
 import { purgeAccountBots } from '@/server/meeting-bots/service';
 import { purgeAccountEmails } from '@/server/email/recaps';
-import { depart as departTeam } from '@/db/repo/teams';
+import { departQueries } from '@/db/repo/teams';
+import { reportError } from '@/server/observability';
 
 export async function handleCleanup(meetingId: string, db: Db, env: ProcessingEnv) {
   const meeting = (await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1))[0];
@@ -69,7 +70,8 @@ export async function handlePurgeAccount(userId: string, db: Db, env: Processing
   await deletePrefix(env.AUDIO_BUCKET, `anonymous/${userId}/`);
 
   // Before the membership row goes: hand the team to someone else, or delete it when nobody is left.
-  await departTeam(db, userId);
+  // Not `depart`: a deleted account's notes go with it, so nothing is handed over here.
+  await db.batch(departQueries(db, userId));
 
   // Their projects go with them: out of anyone else's recordings filed there first (a shared project's teammates).
   for (const table of ['meetings', 'captures', 'meeting_bots']) {
@@ -204,41 +206,51 @@ const REHOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1_000;
  * of the bucket to their new owner's, so the leaver's account can be deleted without them. Each object is
  * copied before its row moves and removed after, so one that stops halfway is found again.
  */
-export async function rehomeNotes(env: ProcessingEnv, where: SQL): Promise<number> {
+export async function rehomeNotes(env: ProcessingEnv, where: SQL, options: { limit?: number; onError?: (error: unknown, noteId: string) => void } = {}): Promise<number> {
   const db = drizzle(env.DB, { schema });
-  const notes = await db.select({ id: captures.id, userId: captures.userId, r2Key: captures.r2Key }).from(captures).where(and(eq(captures.kind, 'note'), where));
+  const notes = await db.select({ id: captures.id, userId: captures.userId, r2Key: captures.r2Key }).from(captures).where(and(eq(captures.kind, 'note'), sql`(${where})`)).orderBy(asc(captures.updatedAt)).limit(options.limit ?? -1);
   let moved = 0;
   for (const note of notes) {
-    const home = `users/${note.userId}/`;
-    const away = (key: string | null): key is string => key !== null && /^users\/[^/]+\//.test(key) && !key.startsWith(home);
-    const move = async (key: string, point: (to: string) => Promise<unknown[]>) => {
-      const to = key.replace(/^users\/[^/]+\//, home);
-      const object = await env.AUDIO_BUCKET.get(key);
-      if (!object) return;
-      await env.AUDIO_BUCKET.put(to, await object.arrayBuffer(), { httpMetadata: object.httpMetadata });
-      const pointed = await point(to);
-      // An edit moved the row on meanwhile, to an object of its own.
-      if (!pointed.length) await env.AUDIO_BUCKET.delete(to);
-      await env.AUDIO_BUCKET.delete(key);
-      moved += 1;
-    };
-    if (away(note.r2Key)) {
-      await move(note.r2Key, (to) => db.update(captures).set({ r2Key: to }).where(and(eq(captures.id, note.id), eq(captures.r2Key, note.r2Key))).returning({ id: captures.id }));
+    try {
+      const home = `users/${note.userId}/`;
+      const away = (key: string | null): key is string => key !== null && /^users\/[^/]+\//.test(key) && !key.startsWith(home);
+      const move = async (key: string, point: (to: string) => Promise<unknown[]>) => {
+        const to = key.replace(/^users\/[^/]+\//, home);
+        const object = await env.AUDIO_BUCKET.get(key);
+        if (!object) return;
+        await env.AUDIO_BUCKET.put(to, await object.arrayBuffer(), { httpMetadata: object.httpMetadata });
+        // The row moved on meanwhile. After an edit the old object is the note's earlier version, so only the copy goes.
+        if (!(await point(to)).length) return void (await env.AUDIO_BUCKET.delete(to));
+        await env.AUDIO_BUCKET.delete(key);
+        moved += 1;
+      };
+      if (away(note.r2Key)) {
+        await move(note.r2Key, (to) => db.update(captures).set({ r2Key: to }).where(and(eq(captures.id, note.id), eq(captures.r2Key, note.r2Key))).returning({ id: captures.id }));
+      }
+      const files = await db.select({ id: noteFiles.id, r2Key: noteFiles.r2Key }).from(noteFiles).where(eq(noteFiles.captureId, note.id));
+      for (const file of files) if (away(file.r2Key)) await move(file.r2Key, (to) => db.update(noteFiles).set({ r2Key: to }).where(and(eq(noteFiles.id, file.id), eq(noteFiles.r2Key, file.r2Key))).returning({ id: noteFiles.id }));
+      // Versions from before the note was shared are still the leaver's.
+      const versions = await db.select({ id: vaultLog.id, r2Key: vaultLog.r2Key }).from(vaultLog).where(and(eq(vaultLog.captureId, note.id), eq(vaultLog.userId, note.userId), isNotNull(vaultLog.r2Key)));
+      for (const version of versions) if (away(version.r2Key)) await move(version.r2Key, (to) => db.update(vaultLog).set({ r2Key: to }).where(and(eq(vaultLog.id, version.id), eq(vaultLog.r2Key, version.r2Key!))).returning({ id: vaultLog.id }));
+    } catch (error) {
+      if (!options.onError) throw error;
+      options.onError(error, note.id);
     }
-    const files = await db.select({ id: noteFiles.id, r2Key: noteFiles.r2Key }).from(noteFiles).where(eq(noteFiles.captureId, note.id));
-    for (const file of files) if (away(file.r2Key)) await move(file.r2Key, (to) => db.update(noteFiles).set({ r2Key: to }).where(eq(noteFiles.id, file.id)).returning({ id: noteFiles.id }));
-    // Versions from before the note was shared are still the leaver's.
-    const versions = await db.select({ id: vaultLog.id, r2Key: vaultLog.r2Key }).from(vaultLog).where(and(eq(vaultLog.captureId, note.id), eq(vaultLog.userId, note.userId), isNotNull(vaultLog.r2Key)));
-    for (const version of versions) if (away(version.r2Key)) await move(version.r2Key, (to) => db.update(vaultLog).set({ r2Key: to }).where(eq(vaultLog.id, version.id)).returning({ id: vaultLog.id }));
   }
   return moved;
 }
 
-/** The hourly run: notes that changed hands lately. */
+/** Notes the hourly run moves at most: each takes a few reads and writes, and the next run goes on. */
+const REHOME_PER_RUN = 100;
+
+/** The hourly run: notes that changed hands lately. One that fails waits for the next run, and does not hold up the rest. */
 export const rehomeRecentNotes = (env: ProcessingEnv, now = Date.now()) =>
   rehomeNotes(env, sql`${captures.updatedAt} > ${now - REHOME_WINDOW_MS} AND (${captures.r2Key} LIKE 'users/%' AND ${captures.r2Key} NOT LIKE 'users/' || ${captures.userId} || '/%'
     OR EXISTS (SELECT 1 FROM note_files nf WHERE nf.capture_id = ${captures.id} AND nf.r2_key NOT LIKE 'users/' || ${captures.userId} || '/%')
-    OR EXISTS (SELECT 1 FROM vault_log vl WHERE vl.capture_id = ${captures.id} AND vl.user_id = ${captures.userId} AND vl.r2_key NOT LIKE 'users/' || ${captures.userId} || '/%'))`);
+    OR EXISTS (SELECT 1 FROM vault_log vl WHERE vl.capture_id = ${captures.id} AND vl.user_id = ${captures.userId} AND vl.r2_key NOT LIKE 'users/' || ${captures.userId} || '/%'))`, {
+    limit: REHOME_PER_RUN,
+    onError: (error, noteId) => reportError('moving a handed-over note failed', error, { noteId }),
+  });
 
 /** Notes changed within this long are checked for objects an edit left behind. */
 export const NOTE_OBJECT_SWEEP_WINDOW_MS = 48 * 60 * 60 * 1_000;
