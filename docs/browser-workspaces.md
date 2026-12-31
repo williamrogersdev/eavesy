@@ -100,11 +100,11 @@ Some steps are yours: signing in, a code from your phone, paying, or anything yo
 
 An agent never gets a password or key. Password fields, and keys told by their shape, are listed for it by name only, blacked out in pictures and shown as `[hidden]` in text. Telling keys by shape is a best effort: a short or unusual one shown as plain text can get through.
 
-When a task needs one moved, such as an Anthropic API key into a Cloudflare variable, an agent on this Mac can ask Eavesy to do it. You get a card that says which one, from where and into which field on which site, and you say yes every time. Eavesy keeps the value in memory until the task ends. It never goes on the clipboard, into a file or a log. Agents in the cloud can't do this; they point instead.
+When a task needs one moved, such as an Anthropic API key into a Cloudflare variable, an agent on this Mac can ask Eavesy to do it. You get a card that says which one, from where and into which field on which site, and you say yes every time. Eavesy keeps the value in memory until the task ends. It never goes on the clipboard, into a file or a log. For a password field, the app comes to the front for a moment while Eavesy types it in. Agents in the cloud can't do this; they point instead.
 
 It can't read a password field, which macOS keeps to itself, or a password manager, which no agent may use. For those the agent points and you copy.
 
-To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy.
+To always do it yourself, turn off **Settings → AI and agents → Agent sessions → Copy passwords and keys for me**. Agents then show you what to copy and where it goes. What you copy yourself is on the clipboard, like anything else you copy, but Eavesy's clipboard history leaves out what an arrow asked you to copy.
 
 For agents: `untrustedWindow` lists `secrets` with `index`, `kind` (`field` or `value`), `label` and `filled`. `mac_point` takes `revision`, a `note` of up to 140 characters, one of `index`, `secret` or `x` and `y`, and `until` (`press`, `filled`, `copied` or `done`). The state is `pointing` until the person is done. `mac_secret_copy` takes `revision` and `secret` and returns `held`. `mac_secret_paste` takes `held` and the field's `secret` or `index`. The two can be in different app tasks of the same agent, while both are open.
 

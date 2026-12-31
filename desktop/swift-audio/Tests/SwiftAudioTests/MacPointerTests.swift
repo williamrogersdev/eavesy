@@ -75,6 +75,15 @@ final class MacPointerTests: XCTestCase {
         XCTAssertThrowsError(try secrets.keep("4821", called: "x", from: "y", job: job, agent: "Codex", folder: nil))
     }
 
+    func testTypingSplitsBetweenCharacters() {
+        let text = String(repeating: "a", count: 15) + "👩‍👩‍👧é" + String(repeating: "z", count: 40)
+        let parts = MacPolicy.keystrokes(text)
+        XCTAssertEqual(parts.map { String(utf16CodeUnits: $0, count: $0.count) }.joined(), text)
+        XCTAssertEqual(parts.map(\.count).max(), 16)
+        XCTAssertEqual(parts[0].count, 15)
+        XCTAssertEqual(MacPolicy.keystrokes(""), [])
+    }
+
     func testAViewNamesSecretsWithoutThem() throws {
         var view = MacWindow(title: "Keys")
         XCTAssertTrue(view.add(MacSecretSpot(kind: .value, label: "sk-a…9f2c", filled: true)))

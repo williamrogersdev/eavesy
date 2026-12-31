@@ -182,6 +182,36 @@ enum MacKey: String, CaseIterable {
         return secret
     }
 
+    /// Types into a password field with real keys: Safari never tells the page when
+    /// accessibility fills one, so the page would save it as empty. They go to
+    /// this app alone, and the cursor leaves the field afterwards.
+    static func type(_ text: String, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement, spare: AXUIElement?) async throws {
+        try await with(app, window) {
+            AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
+            usleep(80_000)
+            func ready() -> Bool {
+                var focused: CFTypeRef?
+                AXUIElementCopyAttributeValue(field, "AXFocused" as CFString, &focused)
+                return app.isActive && focused as? Bool == true
+            }
+            guard ready() else { throw DoError("The cursor didn't go into that field, so nothing was typed.") }
+            AXUIElementSetAttributeValue(field, "AXValue" as CFString, "" as CFString)
+            defer { leave(field, for: [spare]) }
+            for part in MacPolicy.keystrokes(text) {
+                guard ready() else { throw DoError("The cursor left that field while Eavesy typed, so it may hold only part of it. Ask the person to check.") }
+                for down in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw DoError("The keys couldn't be pressed.") }
+                    event.flags = []
+                    event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+                    event.postToPid(app.processIdentifier)
+                    usleep(8_000)
+                }
+            }
+            // The page has to take the last of it before the cursor goes.
+            usleep(150_000)
+        }
+    }
+
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)

@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -403,7 +403,7 @@ fn watch(app: &AppHandle, enabled: bool) {
                 // once that is over, in case the words stayed.
                 deferred = crate::commands::paste_in_flight();
                 let _guard = COMBINING.lock().unwrap_or_else(|e| e.into_inner());
-                if stable && !deferred && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
+                if stable && !deferred && !left_out() && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
                     keep(&app, &exclusions, count, generation, previous.as_deref());
                 }
             }
@@ -413,6 +413,18 @@ fn watch(app: &AppHandle, enabled: bool) {
     if let Err(error) = spawned {
         crate::telemetry::capture("clipboard.watch", &error.to_string());
     }
+}
+
+static LEAVE_OUT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Keeps nothing copied from now until `time` has passed. Replaces the time before.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn leave_out(time: Duration) {
+    *LEAVE_OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + time);
+}
+
+fn left_out() -> bool {
+    LEAVE_OUT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| Instant::now() < until)
 }
 
 fn active_source() -> Option<String> {

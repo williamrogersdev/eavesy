@@ -103,6 +103,16 @@ enum MacPolicy {
         return secret.prefix(4) + "…" + secret.suffix(4)
     }
 
+    /// Text in pieces one key press can carry, never splitting a character.
+    static func keystrokes(_ text: String) -> [[UniChar]] {
+        var parts: [[UniChar]] = []
+        for character in text {
+            let units = Array(String(character).utf16)
+            if let last = parts.last, last.count + units.count <= 16 { parts[parts.count - 1] += units } else { parts.append(units) }
+        }
+        return parts
+    }
+
     private static let keyShape = try? NSRegularExpression(pattern: "(?:" + [
         // Ones that say what they are.
         #"(?<![A-Za-z0-9])(?:(?:sk|pk|rk)[-_][\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[abeprs]-[\w-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|ph[xc]_\w{20,}|whsec_\w{16,}|cf[a-z]{2}_\w{20,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})"#,

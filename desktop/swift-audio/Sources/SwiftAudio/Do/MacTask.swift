@@ -794,6 +794,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             try await Task.sleep(for: .milliseconds(150))
             guard !app.isTerminated else { throw DoError("\(name) quit.") }
             // Comes forward once, when you pause, so it takes nothing from under your hands.
+            if showNow, case .node(let node) = target, Self.can("AXScrollToVisible", node) { AXUIElementPerformAction(node, "AXScrollToVisible" as CFString) }
             if showNow || (!forward && MacFront.idle >= 1.5) {
                 MacFront.show(app, source)
                 forward = true
@@ -853,8 +854,9 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func put(_ held: MacSecrets.Held, into field: MacSecretField, _ node: AXUIElement) async throws {
         let place = Self.site(of: node)
         let site = place == MacStanding.unknownPlace ? " on a page Eavesy can't identify" : Self.on(place)
+        let front = Self.isPasswordField(node) ? " \(name) comes to the front for a moment." : ""
         let replaces = field.filled ? " It replaces what's there." : ""
-        _ = try await approve("Put \(held.name) from \(held.from) into “\(field.label)”\(site).\(replaces) \(isEavesy ? "The AI" : agent) doesn't see it.", every: nil)
+        _ = try await approve("Put \(held.name) from \(held.from) into “\(field.label)”\(site).\(replaces) \(isEavesy ? "The AI" : agent) doesn't see it.\(front)", every: nil)
         try await waitWhileYouWork()
         let role = string(node, "AXRole")
         let same: Bool
@@ -1162,6 +1164,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Puts the text in the field and reads it back. False if the field ended up
     /// with something else, as one that formats what you type does.
     private func type(_ value: String, into node: AXUIElement) async throws -> Bool {
+        if Self.isPasswordField(node) {
+            guard let app, let source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
+            guard !value.contains(where: \.isNewline) else { throw DoError("It has more than one line, and a password field takes one.") }
+            try await MacFront.type(value, app: app, window: source, into: node, spare: cursor(in: source).spare)
+            // It only answers with dots, one for each character.
+            return try await settles { Self.text(node).count == value.count }
+        }
         let before = Self.text(node)
         if Self.isInPage(node) {
             // Safari puts the text wherever the page's own cursor is and calls that
@@ -1179,9 +1188,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, value as CFString) == .success else {
             throw DoError("\(name) didn't take the text.")
         }
-        // A password field only answers with dots.
-        let dots = string(node, "AXSubrole") == "AXSecureTextField"
-        if try await settles({ Self.text(node) == value || (dots && !Self.text(node).isEmpty) }) { return true }
+        if try await settles({ Self.text(node) == value }) { return true }
         guard Self.text(node) != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
         return false
     }
@@ -1194,6 +1201,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         return check()
     }
+
+    private static func isPasswordField(_ node: AXUIElement) -> Bool { string(node, "AXSubrole") == "AXSecureTextField" }
 
     private static func isInPage(_ node: AXUIElement) -> Bool { page(of: node) != nil }
 
