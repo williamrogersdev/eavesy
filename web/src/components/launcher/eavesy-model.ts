@@ -45,6 +45,9 @@ const TOOL_LABELS: Record<string, string> = {
   app_key: 'Pressed a key',
   app_picture: 'Took a picture',
   app_click: 'Clicked',
+  app_point: 'Showed you a step',
+  app_secret_copy: 'Held a password or key',
+  app_secret_paste: 'Put in a password or key',
   app_done: 'Gave it back',
   // The names the action core logs to Activity.
   'machine.overview': 'Looked at this Mac',
@@ -247,6 +250,7 @@ export function appLine(app: AppNow): string {
     case 'asking': return `Asking you for ${app.name}`;
     case 'opening': return `Opening ${app.name}`;
     case 'waiting': return `${app.name}: waiting for your answer on the card`;
+    case 'pointing': return `${app.name}: your turn. ${app.doing}`;
     case 'working': return app.doing ? `${app.name}: ${app.doing}` : `Working in ${app.name}`;
     case 'ready': return `Working in ${app.name}`;
   }
@@ -254,7 +258,7 @@ export function appLine(app: AppNow): string {
 
 /** The one line for all of them: what needs you first, then what's moving. Null when it's in none of your apps. */
 export function workingLine(apps: AssistantThread['apps']): string | null {
-  const order: AppNow['state'][] = ['asking', 'waiting', 'working', 'opening', 'ready'];
+  const order: AppNow['state'][] = ['asking', 'waiting', 'pointing', 'working', 'opening', 'ready'];
   const [first] = [...(apps ?? [])].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
   return first ? appLine(first) : null;
 }

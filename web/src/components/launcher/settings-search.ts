@@ -15,7 +15,7 @@ const SECTION_KEYWORDS: Record<SettingsSection, string> = {
   prompts: 'snippets templates slash commands saved text',
   projects: 'codebase client topic folder group',
   connections: 'mcp server local mac apps workspace access claude code chatgpt gemini cursor codex openclaw connector integration plugin token oauth',
-  agents: 'agent notifications notify claude code sessions hooks say speak read aloud voice when a session finishes needs you reply card messages send_to_human ask_human instructions finished quiet cloud access project reach awake mac_check',
+  agents: 'agent notifications notify claude code sessions hooks say speak read aloud voice when a session finishes needs you reply card messages send_to_human ask_human instructions finished quiet cloud access project reach awake mac_check passwords password keys key secrets copy paste arrow point guide',
   assistant: 'voice talk to eavesy speak memory rules permission mode ask auto bypass trusted folders instructions activity actions model models thinking depth effort gpt openai gemini anthropic claude openrouter api key keys provider providers',
   machine: 'this mac worktrees processes cleanup clean up disk leftover',
   permissions: 'microphone screen recording accessibility input monitoring speech privacy',

@@ -86,6 +86,41 @@ enum MacPolicy {
     /// Fields and values an agent never sees.
     static func isSecret(_ text: String) -> Bool { matches(text, secret) }
 
+    /// What stands in for a secret in anything an agent reads.
+    static let hidden = "[hidden]"
+
+    /// Keys and tokens in some text, told by their shape, whatever is written
+    /// next to them. One shown cut short, like `sk-ant-…9f2c`, isn't one.
+    static func keys(in text: String) -> [String] {
+        guard let keyShape else { return [] }
+        return keyShape.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+    }
+
+    /// Enough of a key to recognize it by, and too little to use. Nil for
+    /// anything shorter, such as a password, which would give too much away.
+    static func fingerprint(_ secret: String) -> String? {
+        guard secret.count >= 20, keys(in: secret) == [secret] else { return nil }
+        return secret.prefix(4) + "…" + secret.suffix(4)
+    }
+
+    /// Text in pieces one key press can carry, never splitting a character.
+    static func keystrokes(_ text: String) -> [[UniChar]] {
+        var parts: [[UniChar]] = []
+        for character in text {
+            let units = Array(String(character).utf16)
+            if let last = parts.last, last.count + units.count <= 16 { parts[parts.count - 1] += units } else { parts.append(units) }
+        }
+        return parts
+    }
+
+    private static let keyShape = try? NSRegularExpression(pattern: "(?:" + [
+        // Ones that say what they are.
+        #"(?<![A-Za-z0-9])(?:(?:sk|pk|rk)[-_][\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[abeprs]-[\w-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|ph[xc]_\w{20,}|whsec_\w{16,}|cf[a-z]{2}_\w{20,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})"#,
+        // Long runs with letters of both cases and digits all mixed up. Part of an address isn't one.
+        #"(?<![\w/=.@%-])(?=[\w-]*[a-z][A-Z])(?=[\w-]*[A-Za-z][0-9])(?=[\w-]*[0-9][A-Za-z])[A-Za-z0-9_-]{32,}(?![/=@%])"#,
+    ].joined(separator: "|") + #")(?![\w-]|…|\.\.|\*|•)"#
+        + #"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----"#)
+
     private static let paying = #"\b(pay|pay now|buy|purchase|check ?out|place (your )?order|donate)\b"#
     private static let committing = #"\b(delete|remove|erase|discard|trash|archive|log ?out|sign ?out|send|submit|publish|post|share|invite|confirm|accept|agree|approve|allow|authori[sz]e|grant|enable|disable|install|uninstall|save|apply|merge|deploy|transfer|subscribe|unsubscribe|revoke|reset|restore|cancel (plan|subscription|order))\b"#
     // The same in other languages, for links. An unknown button asks in any of them.
@@ -131,10 +166,22 @@ enum MacPolicy {
     }
 }
 
+/// Something in a window an agent knows is there and never sees: a field for a
+/// secret, or a key the window shows.
+struct MacSecretSpot: Equatable {
+    enum Kind: String { case field, value }
+    let kind: Kind
+    let label: String
+    let filled: Bool
+    /// The site it's on, or empty for the app itself.
+    var place = ""
+}
+
 /// What an agent was shown of a window. An action names the revision it was
 /// chosen from, and each revision is good for one.
 struct MacWindow {
     static let maxControls = 120
+    static let maxSecrets = 20
     static let maxBytes = 40_000
 
     let revision = UUID()
@@ -143,6 +190,7 @@ struct MacWindow {
     let part: Int
     private(set) var text: [String] = []
     private(set) var controls: [MacControl] = []
+    private(set) var secrets: [MacSecretSpot] = []
     private(set) var cut = false
     private var bytes = 0
 
@@ -173,6 +221,12 @@ struct MacWindow {
         return true
     }
 
+    mutating func add(_ secret: MacSecretSpot) -> Bool {
+        guard secrets.count < Self.maxSecrets, fits(secret.label.utf8.count + 80) else { return false }
+        secrets.append(secret)
+        return true
+    }
+
     mutating func markCut() { cut = true }
 
     func control(revision: UUID?, index: Int?, value: String?) throws -> MacControl {
@@ -197,7 +251,16 @@ struct MacWindow {
     func result(_ access: MacAccess, allowed: Set<MacStanding> = []) -> [String: Any] {
         var out: [String: Any] = ["revision": revision.uuidString, "title": title, "text": text.joined(separator: "\n"), "truncated": cut]
         if part > 1 { out["part"] = part }
-        guard access == .use else { return out }
+        if !secrets.isEmpty {
+            out["secrets"] = secrets.enumerated().map { index, secret -> [String: Any] in
+                ["index": index, "kind": secret.kind.rawValue, "label": secret.label, "filled": secret.filled]
+            }
+        }
+        guard access == .use else {
+            // Things it can point at. What they hold is in the text.
+            if !controls.isEmpty { out["targets"] = controls.enumerated().map { ["index": $0, "label": $1.name] as [String: Any] } }
+            return out
+        }
         out["controls"] = controls.enumerated().map { index, control -> [String: Any] in
             var row: [String: Any] = ["index": index, "kind": control.kind.rawValue, "role": control.role, "label": control.name]
             if !control.value.isEmpty { row["value"] = control.value }

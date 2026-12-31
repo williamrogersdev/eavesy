@@ -385,6 +385,14 @@ fn watch(app: &AppHandle, enabled: bool) {
     let generation = WATCHER.fetch_add(1, Ordering::SeqCst) + 1;
     if !enabled { return; }
     let app = app.clone();
+    {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.copy.is_none() {
+            asked.copy = left_out_file(&app).and_then(|file| std::fs::read_to_string(file).ok()).and_then(|count| count.trim().parse::<isize>().ok())
+                // The count starts again when the Mac does.
+                .filter(|copy| pasteboard::change_count() == Some(*copy));
+        }
+    }
     let spawned = std::thread::Builder::new().name("eavesy-clipboard".into()).spawn(move || {
         // What is on the clipboard as Eavesy starts is the first item.
         let exclusions = crate::settings::load(&app).clipboard_exclusions;
@@ -403,7 +411,7 @@ fn watch(app: &AppHandle, enabled: bool) {
                 // once that is over, in case the words stayed.
                 deferred = crate::commands::paste_in_flight();
                 let _guard = COMBINING.lock().unwrap_or_else(|e| e.into_inner());
-                if stable && !deferred && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
+                if stable && !deferred && !ASKED.lock().unwrap_or_else(|e| e.into_inner()).covers(count) && count != Some(OWN_WRITE.load(Ordering::SeqCst)) {
                     keep(&app, &exclusions, count, generation, previous.as_deref());
                 }
             }
@@ -412,6 +420,63 @@ fn watch(app: &AppHandle, enabled: bool) {
     });
     if let Err(error) = spawned {
         crate::telemetry::capture("clipboard.watch", &error.to_string());
+    }
+}
+
+/// What an arrow in Do asks you to copy, usually a key, isn't kept.
+struct Asked {
+    /// The tasks whose arrow is waiting for you to copy something.
+    waiting: Vec<String>,
+    /// The copy that ended the last of them: Do can see it before this does.
+    copy: Option<isize>,
+}
+static ASKED: Mutex<Asked> = Mutex::new(Asked { waiting: Vec::new(), copy: None });
+
+/// What Do says about it: `<task>.start`, then `<task>.<change count>` once that
+/// arrow is gone.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn asked_to_copy(app: &AppHandle, event: &str) {
+    let copy = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.hear(event);
+        asked.copy
+    };
+    if let (Some(copy), Some(file)) = (copy, left_out_file(app)) {
+        if let Err(error) = std::fs::write(file, copy.to_string()) {
+            crate::telemetry::capture("clipboard.left_out", &error.to_string());
+        }
+    }
+}
+
+/// Do is gone, and with it the arrows of these tasks. What's on the clipboard
+/// now can be what one asked for.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn stopped_asking(app: &AppHandle, tasks: &[String]) {
+    let count = pasteboard::change_count().unwrap_or(-1);
+    for task in tasks {
+        asked_to_copy(app, &format!("{task}.{count}"));
+    }
+}
+
+/// Holds the change count of the last copy left out: it can still be on the
+/// clipboard when Eavesy opens again.
+fn left_out_file(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_data_dir().ok()?.join("clipboard-left-out"))
+}
+
+impl Asked {
+    fn hear(&mut self, event: &str) {
+        let Some((task, what)) = event.split_once('.') else { return };
+        self.waiting.retain(|other| other != task);
+        if what == "start" {
+            self.waiting.push(task.to_string());
+        } else {
+            self.copy = what.parse().ok();
+        }
+    }
+
+    fn covers(&self, count: Option<isize>) -> bool {
+        !self.waiting.is_empty() || (count.is_some() && count == self.copy)
     }
 }
 
@@ -1276,6 +1341,27 @@ mod pasteboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_arrow_asks_you_to_copy_is_not_kept() {
+        let mut asked = Asked { waiting: Vec::new(), copy: None };
+        assert!(!asked.covers(Some(4)));
+        asked.hear("a.start");
+        asked.hear("b.start");
+        assert!(asked.covers(Some(5)));
+        // One arrow going leaves the other's copy out.
+        asked.hear("a.4");
+        assert!(asked.covers(Some(5)));
+        // The copy that ended it stays out, and the next one is kept.
+        asked.hear("b.5");
+        assert!(asked.covers(Some(5)));
+        assert!(!asked.covers(Some(6)));
+        assert!(!asked.covers(None));
+        // An arrow that goes with nothing copied leaves nothing new out.
+        asked.hear("a.start");
+        asked.hear("a.6");
+        assert!(!asked.covers(Some(7)));
+    }
 
     fn db() -> (Connection, PathBuf) {
         let conn = Connection::open_in_memory().unwrap();

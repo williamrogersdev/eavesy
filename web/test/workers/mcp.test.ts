@@ -1449,6 +1449,10 @@ describe('MCP messages to the human', () => {
       expect(JSON.parse(looked.content[0].text ?? '')).toMatchObject({ state: 'ready', picture: { width: 4, height: 3 } });
       expect(looked.content[0].text).not.toContain('QUJD');
       expect(looked.content.slice(1)).toEqual([{ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' }]);
+      // An arrow on the screen goes over the link too.
+      const revision = crypto.randomUUID();
+      const pointed = await answered('mac_point', { job, revision, secret: 0, note: 'Copy this key', until: 'copied', value: 'x' }, { state: 'pointing' });
+      expect(pointed.passed).toEqual({ job, revision, secret: 0, note: 'Copy this key', until: 'copied' });
       expect(await call(linked.token, 'mac_act', { job, value: 'x'.repeat(20_000) })).toEqual({ error: expect.stringContaining('too long') });
     } finally {
       await leaveLink(db(), 'user_mcp', 'mac-link');

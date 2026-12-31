@@ -186,6 +186,8 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNil(rows[1]["needsApproval"])
         XCTAssertEqual(rows[2]["personOnly"] as? Bool, true)
         XCTAssertNil(view.result(.look)["controls"])
+        // It can point at things in an app it may only look at.
+        XCTAssertEqual((view.result(.look)["targets"] as? [[String: Any]])?.compactMap { $0["label"] as? String }, ["Send", "Subject", "Pay"])
 
         XCTAssertFalse(view.add(field("Token", value: "hunter2", subrole: "AXSecureTextField")))
         XCTAssertFalse(view.add(field("API key", value: "hunter2")))
@@ -226,6 +228,9 @@ final class MacTaskTests: XCTestCase {
         XCTAssertThrowsError(try task.takePicture())
         XCTAssertThrowsError(try task.click(act))
         XCTAssertThrowsError(try task.press(act))
+        XCTAssertThrowsError(try task.point(act))
+        XCTAssertThrowsError(try task.copySecret(act))
+        XCTAssertThrowsError(try task.pasteSecret(act))
         XCTAssertEqual(task.state, .proposed)
         var how: String?
         task.onEnd = { how = $0 }

@@ -887,7 +887,7 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Read one item',
     description:
       'Read one item by the id search or recent returned. A recording comes with its summary (TL;DR, decisions, action items), ' +
-      'the user\'s own notes and its transcript; a dictation with its text; a note with its Markdown, its files, the notes it links to and those that link to it (linked_from); a file kept with a note with its text or image and a download_url; a screenshot with the text ' +
+      'the user\'s own notes and its transcript; a dictation with its text; a note with its Markdown, its files, the notes it links to and those that link to it (linked_from), and project null when it is in General; a file kept with a note with its text or image and a download_url; a screenshot with the text ' +
       'read from it, the app and window it came from, and the image itself; a video or audio capture with its transcript. ' +
       `Long text comes ${TEXT_PAGE_DEFAULT_CHARS.toLocaleString('en-US')} characters at a time: when next_offset is set, call again with that offset for the rest. ` +
       'The summary is often enough: pass include_transcript false to skip the transcript.',
@@ -1288,7 +1288,8 @@ const TOOL_DEFS: ToolDef[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
-        project: { type: ['string', 'null'], description: 'A project name from list_projects, or null for no project.' },
+        project: { type: ['string', 'null'], description: 'A project name from list_projects, or null (or "General") for no project.' },
+        agent: agentArg,
       },
       required: ['id', 'project'],
     },
@@ -1304,6 +1305,7 @@ const TOOL_DEFS: ToolDef[] = [
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
         title: { type: 'string', minLength: 1, maxLength: TITLE_MAX_CHARS, description: 'The new title.' },
+        agent: agentArg,
       },
       required: ['id', 'title'],
     },
@@ -2219,7 +2221,8 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     case 'set_project': {
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
-      if (args.project !== null && !stringArg(args.project)) throw new UserFacingError('project must be a project name, or null to take it out of one');
+      const by = authorOf(args, token);
+      if (args.project !== null && !stringArg(args.project)) throw new UserFacingError('project must be a project name, or null (or "General") to take it out of one');
       const { project } = args.project === null || isGeneral(args.project) ? { project: undefined } : await projectArg(db, userId, args.project);
       const folderId = project?.id ?? null;
       const now = Date.now();
@@ -2243,7 +2246,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           const access = await projectAccess(db, userId, folderId);
           const shared = (access?.shares ?? false) && (agentKept(before) || (before.shared && before.folderId === folderId));
           if (!(await capturesRepo.setProject(db, { captureId: id, userId, folderId, shared }))) continue;
-          await noteFiled(db, authorOf(args, token), before, { folderId });
+          await noteFiled(db, by, before, { folderId });
           const after = before.kind === 'note' && before.captureMode === 'note' ? await captureNow(id) : undefined;
           return {
             id, kind: before.kind, project: project?.name ?? null,
@@ -2258,6 +2261,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     case 'rename': {
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
+      const by = authorOf(args, token);
       const title = titleArg(args.title);
       if (!title) throw new UserFacingError('title is required');
       const now = Date.now();
@@ -2288,7 +2292,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
             .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, before?.userId ?? userId), isNull(schema.captures.deletedAt)))
             .returning({ kind: schema.captures.kind });
           if (!renamed[0]) continue;
-          if (before) await noteFiled(db, authorOf(args, token), before, { title });
+          if (before) await noteFiled(db, by, before, { title });
           return { id, kind: renamed[0].kind, title };
         }
       }
@@ -2994,6 +2998,18 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
   const kept = isNote && firstPage ? await Promise.all([filesOf(db, userId, c.id), linksOf(db, userId, { ...c, transcript: text }), readersOf(db, userId, c), mayChange(db, userId, c), teammateNames(db, userId, [c.userId])]) : null;
   const { excerpt: _excerpt, ...listing } = captureItem(c, [], null);
   const body = textPage(text, args);
+  // What a capture of the screen has. A note says only what it does have, not nulls to read past.
+  const screen = {
+    width: c.width,
+    height: c.height,
+    bundle_id: c.bundleId,
+    window_title: c.windowTitle,
+    page_url: c.pageUrl,
+    user_note: c.userNote,
+    selected_text: c.selectedText,
+    ax_text: sideText(c.axText, args),
+    context_md: sideText(c.contextMd, args),
+  };
   const value = {
     ...listing,
     project: await folderName(db, userId, c.folderId),
@@ -3006,21 +3022,12 @@ async function getCapture(env: Env, db: Db, userId: string, id: string, args: To
     source: c.source,
     content_type: c.contentType,
     bytes: c.bytes,
-    width: c.width,
-    height: c.height,
     /** A note's Markdown, text read from a screenshot or image, or a video or audio transcript. */
     text: body.text,
     ...pageFields('text', body),
     text_status: c.transcriptStatus,
     app_name: c.appName,
-    bundle_id: c.bundleId,
-    window_title: c.windowTitle,
-    page_url: c.pageUrl,
-    user_note: c.userNote,
-    selected_text: c.selectedText,
-    ax_text: sideText(c.axText, args),
-    context_md: sideText(c.contextMd, args),
-    image_attached: image !== null,
+    ...(isNote ? Object.fromEntries(Object.entries(screen).filter(([, field]) => field !== null)) : { ...screen, image_attached: image !== null }),
   };
   if (!image) return value;
   return new ToolOutput(value, [{ type: 'image', data: base64(new Uint8Array(await image.arrayBuffer())), mimeType: c.contentType }]);
