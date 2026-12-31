@@ -252,6 +252,25 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(local.offered("“Save”"), "“Save”")
     }
 
+    func testAStepIsOverOnceItShowsAndHoldsStill() {
+        func window(_ lines: String...) -> MacWindow {
+            var window = MacWindow(title: "A")
+            lines.forEach { window.add(text: $0) }
+            return window
+        }
+        func readings(_ windows: [MacWindow], before: MacWindow?, inPage: Bool = false) -> Int? {
+            var settling = MacSettling(before: before, limit: .milliseconds(700))
+            return windows.indices.first { settling.isOver(windows[$0], inPage: inPage, after: .milliseconds(100 * ($0 + 1))) }
+        }
+        let old = window("one"), half = window("one", "tw"), new = window("one", "two")
+        XCTAssertEqual(readings([new, new, new], before: old), 1)
+        XCTAssertEqual(readings([old, half, new, new], before: old), 3)
+        XCTAssertEqual(readings([half, new, new, new, new], before: old, inPage: true), 4)
+        // Nothing shows, or nothing tells what was there before: the whole time.
+        XCTAssertEqual(readings(Array(repeating: old, count: 9), before: old), 6)
+        XCTAssertEqual(readings(Array(repeating: new, count: 9), before: nil), 6)
+    }
+
     @MainActor func testItsCardKeepsClearOfTheOthers() {
         let area = NSRect(x: 0, y: 0, width: 1400, height: 800), size = NSSize(width: 500, height: 200)
         XCTAssertEqual(MacPrompt.origin(for: size, in: area, around: []), NSPoint(x: 450, y: 594))

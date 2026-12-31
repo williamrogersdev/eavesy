@@ -69,6 +69,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     @Published private(set) var spot: NSImage?
     private(set) var picture: MacPicture?
     private(set) var window: MacWindow?
+    /// The same view once a step has used it up, to tell when that step shows.
+    private var lastView: MacWindow?
     private(set) var steps = 0
     private(set) var lastAsked = Date()
     private var nodes: [AXUIElement] = []
@@ -486,6 +488,31 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         show(view, found, of: front, range)
     }
 
+    /// Looks again as soon as what was just done shows and has stopped changing,
+    /// or after this long when nothing does.
+    private func lookOnceSettled(within limit: Duration) async throws {
+        // The view from before only compares with one of the same stretch.
+        var settling = MacSettling(before: range == .first ? lastView : nil, limit: limit)
+        let start = ContinuousClock.now
+        while true {
+            try await Task.sleep(for: settling.before == nil ? limit : .milliseconds(80))
+            let elapsed = ContinuousClock.now - start
+            // Between one window closing and the next one opening there can be none.
+            let front: AXUIElement
+            do { front = try currentWindow() } catch {
+                if elapsed < limit { continue }
+                throw error
+            }
+            let (view, found, page) = try await scan(front, .first)
+            if page == .loading, elapsed < limit { continue }
+            guard settling.isOver(view, inPage: page != .none, after: elapsed) else { continue }
+            // Still loading, or hardly there yet: that has a wait of its own.
+            if page == .loading || view.controls.count < 5 { return try await look() }
+            try Task.checkCancellation()
+            return show(view, found, of: front, .first)
+        }
+    }
+
     /// The elements behind what a view lists.
     private struct Found {
         var controls: [AXUIElement] = []
@@ -494,6 +521,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func show(_ view: MacWindow, _ found: Found, of front: AXUIElement, _ range: MacRange) {
         window = view
+        lastView = view
         picture = nil
         nodes = found.controls
         secretNodes = found.secrets
@@ -703,10 +731,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             wentWell = status == .success
             note = wentWell ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
             log("pressed")
-            try await Task.sleep(for: .milliseconds(700))
+            return try await lookOnceSettled(within: .milliseconds(700))
         }
         // Typing leaves the window as it was, so the agent keeps its place.
-        try await look(value == nil ? .first : range)
+        try await look(range)
     }
 
     private func move(down: Bool, from node: AXUIElement?, edge: AXUIElement?, more: Bool) async throws {
@@ -737,8 +765,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         } else {
             throw DoError("Eavesy found nothing to scroll here. Read further with part, or look for something with find.")
         }
-        try await Task.sleep(for: .milliseconds(500))
-        try await look()
+        try await lookOnceSettled(within: .milliseconds(500))
     }
 
     private static func known(_ place: String) -> Bool { !place.isEmpty && place != MacStanding.unknownPlace }
@@ -1071,8 +1098,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         wentWell = true
         note = "Clicked" + (named ? " “\(control.name)”" : "") + ". Check the view for what it did."
         log("pressed")
-        try await Task.sleep(for: .milliseconds(500))
-        try await look()
+        try await lookOnceSettled(within: .milliseconds(500))
     }
 
     /// What the agent is called when its program can't be told.
@@ -1107,8 +1133,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Use mac_point so the person can fill it in." : "Check the view for what it did.")
         log("pressed")
-        try await Task.sleep(for: .milliseconds(700))
-        try await look()
+        try await lookOnceSettled(within: .milliseconds(700))
     }
 
     private static func can(_ action: String, _ node: AXUIElement) -> Bool {
@@ -1237,6 +1262,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private func approve(_ step: String, every: String?) async throws -> Answer {
         answer = nil
+        // A lot can change while you decide.
+        lastView = nil
         change(to: .review(step, every: offered(every)))
         for _ in 0..<6000 {
             try await Task.sleep(for: .milliseconds(100))
@@ -1253,6 +1280,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let any = CGEventType(rawValue: ~0) else { return }
         for _ in 0..<240 {
             guard app?.isActive == true, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < 2 else { return }
+            lastView = nil
             try await Task.sleep(for: .milliseconds(500))
         }
         throw DoError("The person is using \(name), so nothing was done. Try again later.")
