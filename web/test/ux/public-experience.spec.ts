@@ -109,6 +109,7 @@ test('the connect command is selected in full when the browser refuses to copy',
   await page.goto('/', { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Copy the command that connects your agents' }).click();
   await expect(page.getByRole('status')).toContainText('The command is selected');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   expect(await page.evaluate(() => getSelection()?.toString())).toBe('curl -fsSL https://eavesy.com/connect.sh | sh');
 });
 
