@@ -854,7 +854,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let place = Self.site(of: node)
         let site = place == MacStanding.unknownPlace ? " on a page Eavesy can't identify" : Self.on(place)
         let replaces = field.filled ? " It replaces what's there." : ""
-        _ = try await approve("Put \(held.name) from \(held.from) into “\(field.label)”\(site).\(replaces) \(agent) doesn't see it.", every: nil)
+        _ = try await approve("Put \(held.name) from \(held.from) into “\(field.label)”\(site).\(replaces) \(isEavesy ? "The AI" : agent) doesn't see it.", every: nil)
         try await waitWhileYouWork()
         let role = string(node, "AXRole")
         let same: Bool

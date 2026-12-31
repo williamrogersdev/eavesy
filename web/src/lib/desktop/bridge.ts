@@ -752,9 +752,9 @@ export interface AssistantThread {
   hearing?: string | null;
   /**
    * Your apps Eavesy is working in right now. `asking`: a card asks for the app; `waiting`: a card asks about one step;
-   * `ready`: it's deciding what's next. Missing from older builds.
+   * `pointing`: an arrow shows you a step that's yours, and `doing` says what; `ready`: it's deciding what's next. Missing from older builds.
    */
-  apps?: { name: string; state: 'asking' | 'opening' | 'working' | 'waiting' | 'ready'; doing: string }[];
+  apps?: { name: string; state: 'asking' | 'opening' | 'working' | 'waiting' | 'pointing' | 'ready'; doing: string }[];
   turns: {
     id: number;
     who: 'you' | 'eavesy';

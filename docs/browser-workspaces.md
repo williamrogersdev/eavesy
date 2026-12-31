@@ -89,7 +89,7 @@ This needs Accessibility access for Eavesy. Pictures also need Screen Recording 
 
 ### Your turn: arrows on your screen
 
-Some steps are yours: signing in, a code from your phone, paying, or anything you'd rather not hand over. Instead of describing them in a chat, the agent does everything up to that step, then Eavesy brings the window forward and draws an arrow to the exact spot, with a short note such as “Copy this key”. The note says which agent it's from.
+Some steps are yours: signing in, a code from your phone, paying, or anything you'd rather not hand over. Instead of describing them in a chat, the agent does everything up to that step, then Eavesy brings the window forward and draws an arrow to the exact spot, with a short note such as “Copy this key”. The note says which agent it's from. It works the same when you ask Eavesy yourself, by voice or by typing: “Put my Anthropic key into Cloudflare.”
 
 - Eavesy sees when you've done it (you clicked it, filled it in or copied something) and the agent goes on by itself. **Done** says so yourself, **Skip** passes on that step, and **Stop** ends the task.
 - The arrow follows the thing as you scroll or move the window. If it's out of sight, the bar at the top of the screen says “Your turn” with **Show me where**.
