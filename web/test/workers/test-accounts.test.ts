@@ -1,6 +1,10 @@
 /** scripts/test-accounts.mjs writes to the live tables itself, so it is held here to what the real sign-ins expect. */
 import { applyD1Migrations } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { drizzle } from 'drizzle-orm/d1';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import * as schema from '../../src/db/schema';
+import { COMPUTER_ACCESS } from '../../src/lib/computers';
+import { answerLink, startLink } from '../../src/server/computers';
 import { testAccounts } from '../../../scripts/test-accounts.mjs';
 import { Route as LinkRoute } from '../../src/routes/api/computers/link';
 import { Route as PairStartRoute } from '../../src/routes/api/devices/pair/start';
@@ -10,10 +14,12 @@ import { handler, insertUser, testEnv } from './support';
 
 const SITE = 'https://eavesy.com';
 /** The Cloudflare API, as far as the script uses it. */
+let failOn: RegExp | null = null;
 const cloudflare = {
   async request({ method, body }: { method: string; path: string; body?: unknown }) {
     if (method === 'GET') return { result: [{ name: 'eavesy', uuid: 'db' }] };
     const { sql, params } = body as { sql: string; params: unknown[] };
+    if (failOn && failOn.test(sql)) throw new Error('D1 went away');
     return { result: [{ results: (await testEnv.DB.prepare(sql).bind(...params).all()).results }] };
   },
 };
@@ -31,6 +37,10 @@ beforeAll(async () => {
   await applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS);
   await run('setup');
   await run('setup');
+});
+
+afterEach(() => {
+  failOn = null;
 });
 
 describe('test accounts', () => {
@@ -61,6 +71,7 @@ describe('test accounts', () => {
     const { code } = await startMac(deviceId);
     await expect(run('approve-mac', code)).rejects.toThrow('belongs to a real account');
     expect(await testEnv.DB.prepare('SELECT user_id FROM devices WHERE id = ?').bind(deviceId).first('user_id')).toBe('user_real');
+    expect((await macStatus(code, deviceId)).status).toBe('failed');
     await expect(run('approve-mac', code, 'user_real')).rejects.toThrow('Unknown test account');
   });
 
@@ -72,6 +83,44 @@ describe('test accounts', () => {
     const done = await (await post(LinkRoute, '/api/computers/link', new URLSearchParams({ secret: line(started, 'secret') }).toString())).text();
     expect(line(done, 'status')).toBe('done');
     expect(line(done, 'key-cli')).toMatch(/^nt_/);
-    expect((await run('list')).agents).toHaveLength(2);
+    expect((await run('list')).agents).toEqual([
+      expect.objectContaining({ account: 'user_test_lead', name: 'Claude Code on vm.local' }),
+      expect.objectContaining({ account: 'user_test_lead', name: 'Eavesy command line on vm.local' }),
+    ]);
+  });
+
+  it('lets the same code be tried again when an approval breaks off', async () => {
+    const deviceId = crypto.randomUUID();
+    const { code } = await startMac(deviceId);
+    failOn = /^INSERT INTO device_tokens/;
+    await expect(run('approve-mac', code)).rejects.toThrow(/^D1 went away$/);
+    failOn = null;
+    await run('approve-mac', code);
+    expect((await macStatus(code, deviceId)).status).toBe('paired');
+  });
+
+  it('says so when the code could not be freed', async () => {
+    const { code } = await startMac(crypto.randomUUID());
+    failOn = /^INSERT INTO device_tokens|claimed_by_user_id = NULL/;
+    await expect(run('approve-mac', code)).rejects.toThrow('could not be freed');
+  });
+
+  it('takes back what was approved but not collected when it signs out', async () => {
+    const deviceId = crypto.randomUUID();
+    const { code } = await startMac(deviceId);
+    await run('approve-mac', code);
+    await run('sign-out', 'solo');
+    expect((await macStatus(code, deviceId)).status).toBe('expired');
+  });
+
+  it.each(COMPUTER_ACCESS)('gives a computer the same "%s" access as the Allow page', async (access) => {
+    const db = drizzle(testEnv.DB, { schema });
+    const grants = [];
+    for (const allow of [(code: string) => answerLink(db, 'user_test_mate', code, access), (code: string) => run('approve-computer', code, 'mate', access)]) {
+      const { code, codeHash } = await startLink(db, { computerId: crypto.randomUUID(), name: 'vm', platform: 'macos', apps: ['cli'] });
+      await allow(code);
+      grants.push(await testEnv.DB.prepare('SELECT status, scopes_json, agent_mode, user_id FROM computer_links WHERE code_hash = ?').bind(codeHash).first());
+    }
+    expect(grants[1]).toEqual(grants[0]);
   });
 });
