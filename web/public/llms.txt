@@ -11,13 +11,16 @@ Everyone gets the same fair-use limits: https://eavesy.com/docs/fair-use-limits
 - The vault holds notes, files and a log by project: `open_vault`, `save_note`, `update_note`, `attach_file`, `log_work`, `vault_log`, `create_project`. Docs: https://eavesy.com/docs/vault
 - Projects can be shared with teammates, each with view, work or manage access. Only a person can share one.
 
+## Ask Eavesy to do it (Mac app)
+Click Do it on the bar or press Option+Shift+Space and say what to do in a Mac app. It asks before it sends, saves or deletes, never pays, and draws an arrow at steps the person has to do. Docs: https://eavesy.com/docs/voice-control
+
 ## Capture modes (Mac app)
 - Talk (default shortcut Cmd+Shift+D, can be set to fn): microphone only. Tap toggles, hold longer than 350 ms for push-to-talk. Pastes on-device text where the cursor is, with or without an account. Any cleanup happens only in the cloud copy. Docs: https://eavesy.com/docs/talk-and-dictation
 - Meeting: microphone plus the audio the Mac plays. No screen. No bot joins the call. Docs: https://eavesy.com/docs/meetings
 - Video: screen, its audio, and the microphone. Docs: https://eavesy.com/docs/video
 - Screenshot: pick an area (macOS 14+). Clipboard (Cmd+V in the launcher), quick notes, and dropped files are kept too. Signed in, notes, clipboard text, screenshots and pasted images also upload to the account and sync to the user's other Macs; signed out, they stay on the Mac. Docs: https://eavesy.com/docs/screenshots-and-notes
 
-Open Eavesy: Cmd+Shift+Space. Only Open and Talk are global shortcuts. Docs: https://eavesy.com/docs/keyboard-shortcuts
+Open Eavesy: Cmd+Shift+Space. The global shortcuts are Open, Talk (Cmd+Shift+D) and Do it (Option+Shift+Space). Docs: https://eavesy.com/docs/keyboard-shortcuts
 
 ## Transcripts
 - On-device live captions while recording (on by default). The cloud transcript (Whisper on Cloudflare Workers AI, signed in only) replaces them.

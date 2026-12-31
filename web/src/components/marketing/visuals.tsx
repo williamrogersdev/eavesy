@@ -1,4 +1,4 @@
-import { FileText, History, Paperclip } from 'lucide-react';
+import { FileText, History, Paperclip, Sparkles } from 'lucide-react';
 import { Mascot } from '@/components/launcher/ui';
 import { PreviewMessage, Status } from './agents-preview';
 import type { ShowcaseVisual } from './content';
@@ -8,6 +8,8 @@ export function ShowcaseVisualFor({ kind }: { kind: ShowcaseVisual }) {
   switch (kind) {
     case 'messages':
       return <MessagesVisual />;
+    case 'voice':
+      return <VoiceVisual />;
     case 'project':
       return <ProjectVisual />;
     case 'vault':
@@ -37,6 +39,21 @@ function MessagesVisual() {
           The lock is the cause. Please test two people saving at once before we change it.
         </PreviewMessage>
       </ul>
+    </Frame>
+  );
+}
+
+function VoiceVisual() {
+  return (
+    <Frame className="flex min-h-[260px] flex-col justify-center bg-[linear-gradient(160deg,var(--ev-coat-soft),var(--ev-manila-soft))]">
+      <p className="mx-auto max-w-[300px] text-center text-[15px] leading-6 text-ev-ink">
+        “In Linear, open the login issue and set it to In progress.”
+      </p>
+      <div className="mx-auto mt-5 flex w-full max-w-[320px] items-center gap-2 rounded-full bg-ev-raised py-1.5 pl-3 pr-1.5 shadow-[var(--ev-e-2)]">
+        <Sparkles className="h-4 w-4 flex-none text-ev-coat" strokeWidth={1.75} />
+        <span className="min-w-0 flex-1 truncate font-round text-[13px] font-semibold text-ev-ink">Linear: Set to In progress</span>
+        <span className="rounded-full bg-ev-well px-3 py-1 font-round text-xs font-bold text-ev-ink">Stop</span>
+      </div>
     </Frame>
   );
 }
