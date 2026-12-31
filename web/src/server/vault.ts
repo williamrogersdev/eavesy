@@ -202,6 +202,7 @@ export async function openVault(db: Db, userId: string, { folderId, query }: Pla
             ...(one.access ? { your_access: one.access } : {}),
           })),
           general: { notes: general },
+          ...(projects.length ? {} : { hint: 'There are no projects yet. When the work you are on will continue, make one with create_project if you may write, named as the user calls it, and file your notes, tasks and log there.' }),
         }
       : {
           project: project?.name ?? GENERAL,
