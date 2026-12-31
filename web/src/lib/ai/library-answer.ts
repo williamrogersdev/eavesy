@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { WorkersAiRunner } from './embed';
-import { LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, NO_THINKING, replyContent, replyCutShort } from './workers-ai';
+import { LIBRARY_AUDIT_BACKUP_MODEL, LIBRARY_AUDIT_MODEL, LIBRARY_MODEL, NO_REASONING, NO_THINKING, replyContent, replyCutShort } from './workers-ai';
 export interface LibrarySource {
   id: string; meetingId: string; title: string; startMs: number; endMs: number; text: string; contextTruncated?: boolean;
 }
@@ -65,13 +65,13 @@ Read the ENTIRE question. Account for EVERY requested detail separately (e.g. lo
 Every claim must be entailed by the actual text of its sourceIds; select all relevant source IDs needed for the claim. Never invent IDs, identities, dates, outcomes, rationales, or industry assumptions. Do not infer that requested work was done. Distinguish suggestions, requests, decisions and completed work. Do not turn an earlier proposal into a current fact. If sources conflict, report the conflict with sources instead of resolving it yourself. No uncited prose. No source quote retyping.`;
 export async function answerLibrary(ai: WorkersAiRunner, question: string, sources: LibrarySource[], model: string = LIBRARY_MODEL): Promise<LibraryAnswer> {
   if (!sources.length) return { abstained: true, claims: [] };
-  if (model === LIBRARY_AUDIT_MODEL) throw new LibraryVerificationError();
+  if (model === LIBRARY_AUDIT_MODEL || model === LIBRARY_AUDIT_BACKUP_MODEL) throw new LibraryVerificationError();
   async function generate(stage: 'draft' | 'audit', draft?: unknown): Promise<unknown> {
-    const result = await ai.run(stage === 'draft' ? model : LIBRARY_AUDIT_MODEL, {
+    const request = {
       // No reasoning for the draft: it made answers too slow to wait for. A draft may miss a
       // detail that way; the audit reads the same excerpts and restores what it can.
       // Room for the longest answer the schema allows (12 claims), for the draft and the audit alike.
-      max_tokens: 8192, temperature: 0, ...(stage === 'draft' ? NO_THINKING : {}), response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
+      max_tokens: 8192, temperature: 0, response_format: stage === 'draft' ? { type: 'json_object' } : { type: 'json_schema', json_schema: {
         type: 'object', additionalProperties: false,
         properties: {
           claims: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, properties: {
@@ -86,7 +86,12 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
         { role: 'system', content: RULES + (stage === 'draft' ? '' : (draft === undefined ? '\nNo valid draft exists. Generate a complete answer from the supplied excerpts, applying the same evidence and completeness audit checks.' : '\nAudit and REWRITE the draft from scratch.') + '\n Check every requested part against all excerpts. Restore missing supported details, remove unsupported interpretations, correct source IDs and enum values. Return the complete final JSON, not a critique. A draft claim is not evidence. Answer only the requested issues; remove unrelated details. Check direction of obligations, conditional exceptions, negation, quantities and tense carefully. Preserve future intentions as proposals or requests, never completed changes. Distinguish a named identity from an unnamed addressee role: report the supported role without inventing a name or discarding the role evidence. Be concise: use one claim per requested detail when possible.') },
         { role: 'user', content: JSON.stringify({ question, sources: sources.map(({ id, title, startMs, endMs, text }) => ({ id, title, startMs, endMs, text })), ...(draft === undefined ? {} : { draft }) }) },
       ],
-    });
+    };
+    // The audit model takes few calls a minute. When its call fails, the backup does the one audit.
+    const result = stage === 'draft'
+      ? await ai.run(model, { ...request, ...NO_THINKING })
+      : await ai.run(LIBRARY_AUDIT_MODEL, { ...request, ...NO_REASONING })
+        .catch(() => ai.run(LIBRARY_AUDIT_BACKUP_MODEL, { ...request, ...NO_THINKING }));
     if (replyCutShort(result)) {
       console.warn(JSON.stringify({ message: 'library answer cut short', stage }));
       if (stage === 'draft') return undefined;
@@ -109,8 +114,8 @@ export async function answerLibrary(ai: WorkersAiRunner, question: string, sourc
   }
   const draft = await generate('draft');
   // Audit even an empty draft: otherwise a false abstention cannot be repaired.
-  // Exactly one independent audit, using the same metered runner and
-  // global atomic budget. No unbounded retries or unmetered provider fallback.
+  // Exactly one independent audit result, using the same metered runner and
+  // global atomic budget. No unbounded retries: a failed call gets one try on the backup.
   // Deliberately fail closed if the audit is invalid: reverting to the draft
   // could reintroduce unsupported claims the audit attempted to remove.
   const audited = await generate('audit', draft);

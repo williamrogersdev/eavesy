@@ -2,10 +2,12 @@ import { isRecord } from '@/lib/json';
 import { OPENROUTER_MODELS } from '@/lib/providers/openrouter-chat';
 import { MODELS } from './client';
 import { ASSISTANT_MODEL_CATALOG, MODEL_CHOICES } from './model-choice';
+import { WORKERS_AI_MODELS } from './workers-ai';
 
 /**
  * Whether the models Eavesy offers are still the current ones, judged against
- * OpenRouter's public list: it needs no key and carries every vendor.
+ * OpenRouter's public list: it needs no key and carries every vendor. The ones
+ * Cloudflare runs are judged against its public model index and changelog.
  * `.github/workflows/model-freshness.yml` runs this each week.
  */
 
@@ -88,17 +90,50 @@ export function checkModels(listed: ListedModel[], inUse: string[], checkedOn: s
   };
 }
 
+/** A post in Cloudflare's Workers AI changelog that names a model. */
+export interface ChangelogPost {
+  title: string;
+  link: string;
+  on: string;
+}
+
+/** The model names in Cloudflare's index page, without the `@cf/vendor/` part. */
+export function parseWorkersAiIndex(page: string): string[] {
+  return [...new Set([...page.matchAll(/\/workers-ai\/models\/([\w.-]+)\//g)].map((match) => match[1]))];
+}
+
+export function parseWorkersAiChangelog(rss: string): ChangelogPost[] {
+  return [...rss.matchAll(/<item>([\s\S]*?)<\/item>/g)].flatMap(([, item]) => {
+    const field = (name: string) => item.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1].trim() ?? '';
+    const published = Date.parse(field('pubDate'));
+    const link = field('link');
+    if (Number.isNaN(published) || !link.startsWith('https://developers.cloudflare.com/')) return [];
+    if (!/@cf\/|\/workers-ai\/models\/[\w.-]/.test(item)) return [];
+    const title = field('title').replaceAll('&apos;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+    return [{ title, link, on: new Date(published).toISOString().slice(0, 10) }];
+  });
+}
+
+/** Whether a post retires a model Eavesy uses is left to the reader: it also names the replacements. */
+export function checkWorkersAi(index: string[], posts: ChangelogPost[], checkedOn: string, inUse: string[] = Object.values(WORKERS_AI_MODELS)): { missing: string[]; posts: ChangelogPost[] } {
+  return {
+    missing: [...new Set(inUse)].filter((id) => !index.includes(id.split('/').at(-1) ?? id)),
+    posts: posts.filter((post) => post.on > checkedOn),
+  };
+}
+
 /** The issue to open, in Markdown, or null when there is nothing to do. */
-export function reportIssue(report: ModelReport, checkedOn: string): string | null {
+export function reportIssue(report: ModelReport, checkedOn: string, cloudflare: ReturnType<typeof checkWorkersAi> = { missing: [], posts: [] }): string | null {
   const sections: [string, string[]][] = [
-    ['No longer listed', report.missing.map((id) => `\`${id}\``)],
+    ['No longer listed', [...report.missing, ...cloudflare.missing].map((id) => `\`${id}\``)],
     ['Being retired', report.expiring.map(({ id, on }) => `\`${id}\` stops on ${on}`)],
     [`Released since ${checkedOn}`, report.added.map(({ id, on }) => `\`${id}\` (${on})`)],
+    [`Cloudflare model news since ${checkedOn}`, cloudflare.posts.map(({ title, link, on }) => `[${title}](${link}) (${on})`)],
   ];
   const filled = sections.filter(([, lines]) => lines.length);
   if (!filled.length) return null;
   return [
-    'Eavesy should run on current models. This compares the ones it offers with [OpenRouter\'s list](https://openrouter.ai/models).',
+    'Eavesy should run on current models. This compares the ones it offers with [OpenRouter\'s list](https://openrouter.ai/models) and [Cloudflare\'s](https://developers.cloudflare.com/workers-ai/models/).',
     ...filled.map(([title, lines]) => `## ${title}\n\n${lines.map((line) => `- ${line}`).join('\n')}`),
     'What to do: see "Updating the AI models" in [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#updating-the-ai-models).',
   ].join('\n\n');
