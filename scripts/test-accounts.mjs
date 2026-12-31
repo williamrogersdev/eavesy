@@ -77,27 +77,34 @@ export async function testAccounts(cloudflare, accountId, argv) {
     // As POST /api/devices/pair does with a code (web/src/routes/api/devices/pair.ts, web/src/server/pair-device.ts).
     const codeHash = await hash(plainCode(rest[0]));
     const user = await existing(rest[1] ?? 'solo');
+    const [asked] = await sql('SELECT p.device_id, d.user_id AS owner FROM device_pairing_codes p LEFT JOIN devices d ON d.id = p.device_id WHERE p.code_hash = ?', codeHash);
+    if (asked?.owner && !Object.keys(ACCOUNTS).some((account) => userId(account) === asked.owner)) {
+      // Tells the waiting app, so it stops.
+      await sql(`UPDATE device_pairing_codes SET failure = 'device_already_registered' WHERE code_hash = ? AND claimed_by_user_id IS NULL`, codeHash);
+      throw new Error('That Mac belongs to a real account, so it was left alone.');
+    }
     const [pairing] = await sql(
       `UPDATE device_pairing_codes SET claimed_by_user_id = ?
        WHERE code_hash = ? AND claimed_by_user_id IS NULL AND raw_token IS NULL AND failure IS NULL AND expires_at > ? RETURNING *`,
       user, codeHash, now,
     );
     if (!pairing) throw new Error('That code ran out or was used. Click Sign in in the app again for a new one.');
-    const [device] = await sql('SELECT user_id FROM devices WHERE id = ?', pairing.device_id);
-    if (device && !device.user_id.startsWith('user_test_')) {
-      await sql(`UPDATE device_pairing_codes SET claimed_by_user_id = NULL, failure = 'device_already_registered' WHERE code_hash = ?`, codeHash);
-      throw new Error('That Mac belongs to a real account, so it was left alone.');
+    try {
+      await sql(
+        `INSERT INTO devices (id, user_id, name, platform, root_folder_path, last_seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, name = excluded.name, platform = excluded.platform, root_folder_path = excluded.root_folder_path, last_seen_at = excluded.last_seen_at`,
+        pairing.device_id, user, pairing.name, pairing.platform ?? 'macos', pairing.root_folder_path, now, now,
+      );
+      await sql('UPDATE device_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', now, pairing.device_id);
+      const token = `eavesy_device_${random()}`;
+      await sql('INSERT INTO device_tokens (id, user_id, device_id, token_hash, name, created_at) VALUES (?, ?, ?, ?, ?, ?)', `dtok_test_${random().slice(0, 26)}`, user, pairing.device_id, await hash(token), pairing.name, now);
+      // The waiting app collects it, once.
+      await sql('UPDATE device_pairing_codes SET raw_token = ? WHERE code_hash = ?', token, codeHash);
+    } catch (error) {
+      // The same code can be tried again.
+      await sql('UPDATE device_pairing_codes SET claimed_by_user_id = NULL WHERE code_hash = ? AND raw_token IS NULL', codeHash);
+      throw error;
     }
-    await sql(
-      `INSERT INTO devices (id, user_id, name, platform, root_folder_path, last_seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, name = excluded.name, platform = excluded.platform, root_folder_path = excluded.root_folder_path, last_seen_at = excluded.last_seen_at`,
-      pairing.device_id, user, pairing.name, pairing.platform ?? 'macos', pairing.root_folder_path, now, now,
-    );
-    await sql('UPDATE device_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', now, pairing.device_id);
-    const token = `eavesy_device_${random()}`;
-    await sql('INSERT INTO device_tokens (id, user_id, device_id, token_hash, name, created_at) VALUES (?, ?, ?, ?, ?, ?)', `dtok_test_${random().slice(0, 26)}`, user, pairing.device_id, await hash(token), pairing.name, now);
-    // The waiting app collects it, once.
-    await sql('UPDATE device_pairing_codes SET raw_token = ? WHERE code_hash = ?', token, codeHash);
     return { approved: pairing.name, account: user };
   }
 
@@ -120,12 +127,15 @@ export async function testAccounts(cloudflare, accountId, argv) {
   if (command === 'list') {
     return {
       macs: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM device_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL`),
-      agents: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM mcp_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL`),
+      agents: await sql(`SELECT t.user_id AS account, t.name, t.last_used_at FROM mcp_tokens t WHERE t.user_id LIKE 'user\\_test\\_%' ESCAPE '\\' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`, now),
     };
   }
 
   if (command === 'sign-out') {
     const user = userId(rest[0]);
+    // Approved but not collected yet: the waiting app or script must not get in afterwards.
+    await sql('UPDATE device_pairing_codes SET raw_token = NULL, expires_at = ? WHERE claimed_by_user_id = ? AND expires_at > ?', now, user, now);
+    await sql(`UPDATE computer_links SET status = 'denied' WHERE user_id = ? AND status = 'allowed'`, user);
     const macs = await sql('UPDATE device_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id', now, user);
     const agents = await sql('UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id', now, user);
     return { account: user, macs: macs.length, agents: agents.length };
@@ -149,8 +159,8 @@ async function main() {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
-      const answer = await response.json();
-      if (!answer.success) throw new Error(`Cloudflare said ${response.status}: ${(answer.errors ?? []).map((error) => error.message).join('; ')}`);
+      const answer = await response.json().catch(() => null);
+      if (!answer?.success) throw new Error(`Cloudflare said ${response.status}: ${(answer?.errors ?? []).map((error) => error.message).join('; ')}`);
       return answer;
     },
   };
