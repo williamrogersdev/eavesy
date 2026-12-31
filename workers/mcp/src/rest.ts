@@ -14,7 +14,7 @@ import {
   testWebhookEndpoint,
   updateWebhookEndpoint,
 } from '../../../web/src/server/webhooks';
-import { LIST_MAX as TASKS_PAGE_MAX } from '../../../web/src/server/agent-tasks';
+import { LIST_MAX as TASKS_PAGE_MAX, taskOverview } from '../../../web/src/server/agent-tasks';
 import { UserFacingError } from './errors';
 import { fileResponse, LOG_PAGE_MAX, readFile, VaultError } from '../../../web/src/server/vault';
 import { ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
@@ -278,6 +278,12 @@ export const API_ROUTES: ApiRoute[] = [
       const ticket = (await ctx.call('create_shared_task', await body())) as { existing?: true };
       return apiJson(ticket, ticket.existing ? 200 : 201);
     },
+  },
+  {
+    method: 'GET',
+    path: '/tickets/overview',
+    scope: 'read',
+    handle: ({ ctx }) => taskOverview(drizzle(ctx.env.DB, { schema }), ctx.userId),
   },
   {
     method: 'GET',

@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import * as usersRepo from '@/db/repo/users';
-import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, updateTask } from '@/server/agent-tasks';
+import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, taskOverview, updateTask } from '@/server/agent-tasks';
 import { resolveActor } from '@/server/auth';
 import { placeParam } from '@/server/place-param';
 import { flushOutboxEvent, webhookEnv } from '@/server/webhooks';
@@ -28,6 +28,7 @@ export const Route = createFileRoute('/api/agent-tasks')({
         const actor = await resolveActor().catch(() => null);
         if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
         const query = new URL(request.url).searchParams;
+        if (query.get('view') === 'overview') return Response.json(await taskOverview(getDb(), actor.userId), { headers: NO_STORE });
         const task = query.get('id');
         const before = query.has('before') ? Number(query.get('before')) : undefined;
         if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return Response.json({ error: 'invalid_request' }, { status: 400 });

@@ -26,6 +26,7 @@ import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { sha256Hex } from '../lib/sha256';
 import { cleanText } from './agent-inbox';
+import { reportError } from './observability';
 import { circle, projectAccess, readable, teammateNames, VIEW_ONLY } from './project-sharing';
 import { linkOf, ticketEvent, ticketUrl, type TicketEventRow, type TicketLink } from './ticket-events';
 
@@ -340,7 +341,7 @@ const signature = (row: Signed<Pick<EntryRow, 'connection'>>): { teammate?: stri
   ...(row.connection === null ? {} : { connection: row.connection }),
 });
 
-async function projectNames(db: Db, rows: TaskRow[]): Promise<Map<string, string>> {
+async function projectNames(db: Db, rows: { folderId: string | null }[]): Promise<Map<string, string>> {
   const ids = [...new Set(rows.flatMap((row) => row.folderId ?? []))];
   if (!ids.length) return new Map();
   const found = await db.select({ id: schema.folders.id, name: schema.folders.name }).from(schema.folders).where(inArray(schema.folders.id, ids));
@@ -471,6 +472,54 @@ export async function listTasks(db: Db, userId: string, filter: ListFilter, now 
     .orderBy(desc(t.updatedAt), desc(t.id))
     .limit(limit + 1);
   return { tasks: await summaries(db, rows.slice(0, limit), now), more: rows.length > limit };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const OVERVIEW_ROWS = 20;
+const REASON_CHARS = 300;
+
+/**
+ * Every project's tasks at a glance, for someone with many agents at work: what is stuck and on what, who is on
+ * what, whose holder went quiet, what nobody has taken, and what finished in the last day.
+ */
+export async function taskOverview(db: Db, userId: string, now = Date.now()) {
+  const held = sql`(${t.claimId} IS NOT NULL AND ${t.leaseUntil} > ${now})`;
+  const group = sql<'blocked' | 'quiet' | 'working' | 'open' | 'closed'>`CASE WHEN ${t.status} IN ('done', 'cancelled') THEN 'closed' WHEN ${t.status} = 'blocked' THEN 'blocked'
+    WHEN ${t.status} = 'open' THEN 'open' WHEN ${held} THEN 'working' ELSE 'quiet' END`;
+  const mine = and(readable(t, userId), or(inArray(t.status, ['open', 'working', 'blocked']), gt(t.updatedAt, now - DAY_MS)));
+  const pick = async (name: 'blocked' | 'quiet' | 'working' | 'open' | 'closed') => {
+    const rows = await db.select().from(t).where(and(mine, sql`${group} = ${name}`)).orderBy(desc(t.updatedAt), desc(t.id)).limit(OVERVIEW_ROWS);
+    return summaries(db, rows, now);
+  };
+  const [counts, blocked, working, quiet, open, closed] = await Promise.all([
+    db.select({ folderId: t.folderId, group, n: sql<number>`count(*)` }).from(t).where(mine).groupBy(t.folderId, group),
+    pick('blocked'),
+    pick('working'),
+    pick('quiet'),
+    pick('open'),
+    pick('closed'),
+  ]);
+  const ids = blocked.map((task) => task.id);
+  // The newest reason is what it waits on now.
+  const reasons = ids.length
+    ? await db.select({ id: e.taskId, text: e.text }).from(e).where(and(inArray(e.taskId, ids), eq(e.kind, 'blocked'))).orderBy(asc(e.seq))
+    : [];
+  const waitingOn = new Map(reasons.map((entry) => [entry.id, entry.text.slice(0, REASON_CHARS)]));
+  const names = await projectNames(db, counts);
+  const projects = new Map<string | null, { project_id: string | null; project: string | null; blocked: number; working: number; quiet: number; open: number; closed: number }>();
+  for (const row of counts) {
+    const one = projects.get(row.folderId) ?? { project_id: row.folderId, project: names.get(row.folderId ?? '') ?? null, blocked: 0, working: 0, quiet: 0, open: 0, closed: 0 };
+    one[row.group] = Number(row.n);
+    projects.set(row.folderId, one);
+  }
+  return {
+    projects: [...projects.values()].sort((a, b) => (a.project ?? '\uffff').localeCompare(b.project ?? '\uffff')),
+    blocked: blocked.map((task) => ({ ...task, waiting_on: waitingOn.get(task.id) ?? null })),
+    working,
+    quiet,
+    open,
+    closed,
+  };
 }
 
 /** Unfinished tasks a question is about, for agent_context: how an agent that never heard of a task runs into it. */
@@ -766,7 +815,12 @@ function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { ag
 /** Sends what a change wrote for other systems, now that it landed. */
 async function tell(event: ReturnType<typeof ticketEvent>, { notify }: Request) {
   if (!notify) return;
-  for (const row of await event.sent()) await notify(row);
+  try {
+    for (const row of await event.sent()) await notify(row);
+  } catch (error) {
+    // The change is saved, so the caller must not hear that it failed. The hourly sweep sends what is left.
+    reportError('ticket events not sent', error);
+  }
 }
 
 const byline = (actor: Actor, authorId: string) =>
@@ -1063,10 +1117,12 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
     if (link && row.linkKey && (row.linkSystem !== link.system || row.linkKey !== link.key)) {
       throw new AgentTaskError(`This task is already linked to ${row.linkSystem} ${row.linkKey}. Nothing was changed.`, 409);
     }
-    if (link) {
+    const refuseTwin = async () => {
+      if (!link) return;
       const [twin] = await db.select({ id: t.id }).from(t).where(and(or(eq(t.userId, row.userId), readable(t, userId)), eq(t.linkSystem, link.system), eq(t.linkKey, link.key), ne(t.id, id))).limit(1);
       if (twin) throw new AgentTaskError(`${link.system} ${link.key} is already linked to the task ${twin.id}. Nothing was changed.`, 409);
-    }
+    };
+    await refuseTwin();
     // The system a ticket came from runs it, so its word ends the work here too.
     const runsIt = actor.kind === 'agent' && row.linkConnectionId === actor.connectionId && (action === 'done' || action === 'cancel');
     if (row.seq >= ENTRIES_HARD_MAX && action !== 'done' && action !== 'cancel') throw new AgentTaskError(FULL, 409);
@@ -1116,6 +1172,11 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
       .returning({ id: t.id });
     const log = logStatement(db, id, entry, now);
     const told = row.parentId ? TOLD_TO_PARENT[rule.kind] : undefined;
+    // The same link put on two tickets at once: the index lets one through, and the other is told so.
+    const orTwin = async (error: unknown): Promise<never> => {
+      await refuseTwin();
+      throw error;
+    };
     let changed: { id: string }[];
     if (row.parentId && told) {
       const parentEntry = pid('tse', now);
@@ -1130,9 +1191,9 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
           // Only if the change above landed.
           .where(and(eq(t.id, row.parentId), readable(t, userId), lt(t.seq, ENTRIES_HARD_MAX), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
         logStatement(db, row.parentId, { ...entry, facts: null, id: parentEntry, kind: 'subtask', text: `${actor.name} ${told} "${row.title}" (${row.id}): ${excerpt}`, request: null, argsHash: null }, now),
-      ]);
+      ]).catch(orTwin);
     } else {
-      [changed] = await db.batch([change, log, event.insert]);
+      [changed] = await db.batch([change, log, event.insert]).catch(orTwin);
     }
     if (!changed.length) await refuse(db, userId, id, action, claimId, seenHolder);
     await tell(event, request);
