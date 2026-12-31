@@ -12,6 +12,7 @@ on:
       - 'workers/mcp/wrangler.toml'
       - 'web/src/routes/connect/**'
       - 'web/src/routes/app/agents*'
+      - 'web/src/components/computers.tsx'
       - 'cli/src/**'
       - 'workers/mcp/src/**'
       - 'desktop/src-tauri/src/agents/**'
@@ -82,6 +83,7 @@ jobs:
           (cd workers/mcp && bun install --frozen-lockfile)
           (cd cli && bun install --frozen-lockfile)
           npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+          npm ls -g --depth 0
       - name: Build the app
         run: |
           desktop/scripts/prebuild.sh

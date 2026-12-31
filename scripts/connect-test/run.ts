@@ -109,17 +109,32 @@ async function connect(on: Computer) {
   return { code, page: page_, all: `${out}\n${await err}\n${page_}` };
 }
 
+/** The site and the MCP server share one local database file, which fails now and then when both use it at once.
+ *  An open page keeps asking the site, so none is left open. */
+const leave = () => page.goto('about:blank');
+
 /** Opens the page the script asked for and presses Allow. */
 async function allow(url: string, name: string) {
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.getByLabel('Name').fill(name);
   await page.getByRole('button', { name: 'Allow' }).click();
   await page.getByRole('heading', { name: `${name} is connected` }).waitFor();
+  await leave();
 }
 
 async function listed(name: string) {
   await page.goto(`${SITE}/app/agents`, { waitUntil: 'networkidle' });
-  return page.getByRole('list', { name: 'Computers' }).getByRole('listitem').filter({ hasText: name }).innerText();
+  const text = await page.getByRole('list', { name: 'Computers' }).getByRole('listitem').filter({ hasText: name }).innerText();
+  await leave();
+  return text;
+}
+
+/** What tools gave back, in a request to either model. */
+function toolResults(body = '{}'): string {
+  type Item = { type?: string; content?: unknown };
+  const { messages = [], input = [] } = JSON.parse(body) as { messages?: Item[]; input?: Item[] };
+  const items = [...input, ...messages.flatMap((message) => (Array.isArray(message.content) ? message.content as Item[] : []))];
+  return items.filter((item) => item.type === 'tool_result' || item.type?.endsWith('_call_output')).map((item) => JSON.stringify(item)).join('\n');
 }
 
 const since = (start: number, app: 'claude' | 'codex') => model.asked.slice(start).filter((one) => one.app === app).map((one) => one.body);
@@ -131,6 +146,7 @@ async function throughCommand() {
   check('the agents install', installed.code === 0, installed.all);
 
   const bin = join(agents, 'node_modules/.bin');
+  for (const agent of AGENTS) console.log(`     ${agent} ${(await Bun.file(join(agents, 'node_modules', agent, 'package.json')).json() as { version: string }).version}`);
   // Node alone: the folder it is in may hold agents of this machine's own.
   const node = join(root, 'node');
   mkdirSync(node);
@@ -178,9 +194,8 @@ async function throughCommand() {
     // The first request with the prompt in it: an app may ask for other things, such as a title.
     const prompted = bodies.find((body) => body.includes(PROMPT) && body.includes('mcp__eavesy'));
     check(`${name} gets the message with its next prompt`, prompted?.includes(word) === true, `${ran.all}\n${prompted ?? 'the prompt was not sent to the model'}`);
-    const last = bodies.at(-1) ?? '';
-    const turns = JSON.stringify((JSON.parse(last || '{}') as { messages?: unknown[]; input?: unknown[] })[app === 'claude' ? 'messages' : 'input']?.slice(-3) ?? null, null, 1);
-    check(`${name}'s check_in answers`, /you[\\"]+:[\\"]+[^"\\]*Test Mini/.test(last), `${ran.all}\n${turns}`);
+    const answer = toolResults(bodies.at(-1));
+    check(`${name}'s check_in answers`, /you[\\"]+:[\\"]+[^"\\]*Test Mini/.test(answer), `${ran.all}\n${answer || 'no tool answered'}`);
   }
   const seen = await laptop.sh(`${eavesy} agents check-in --as Tester`);
   check('the laptop sees the agents on the first computer', (!withClaude || /Claude Code.*Test Mini/.test(seen.out)) && /Codex.*Test Mini/.test(seen.out), seen.all);
