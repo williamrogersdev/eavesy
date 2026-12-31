@@ -7,7 +7,8 @@ Swift), `mobile/` (SwiftUI iPhone app, `mobile/README.md`). Setup and the exact 
 Don't test by driving the owner's own desktop (computer use). Run
 `scripts/test-local.sh` for headless checks, and `desktop/scripts/vm-test.sh`
 to drive the real Mac app inside a throwaway VM
-(`docs/TESTING-ENVIRONMENTS.md`).
+(`docs/TESTING-ENVIRONMENTS.md`). To test signed in on the live service, use the
+test accounts described there. Don't ask the owner to sign in or approve a link.
 
 ## Available tools
 

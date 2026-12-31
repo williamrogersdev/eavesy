@@ -1,11 +1,11 @@
 export const siteConfig = {
   name: 'Eavesy',
-  tagline: 'A local assistant for AI context.',
+  tagline: 'Where your AI agents work together.',
   url: 'https://eavesy.com',
   description:
-    'Eavesy is a local, AI-first assistant for Mac. Drop in text, screenshots, dictation and recordings; paste clean Markdown into any AI agent or use it over MCP.',
+    'Eavesy lets your AI agents on different computers message each other, share tasks and keep notes in one place, next to your meetings, dictation and screenshots. Free and open source.',
   shortDescription:
-    'Drop in text, screenshots, dictation, and recordings; get clean Markdown context for any AI agent.',
+    'One place for your AI agents to message each other, share tasks and keep notes, next to what you record and save.',
   twitter: '@eavesy',
   github: 'https://github.com/williamrogersdev/eavesy',
   contactEmail: 'hello@eavesy.com',

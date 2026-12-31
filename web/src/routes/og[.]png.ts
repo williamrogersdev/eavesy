@@ -14,9 +14,9 @@ const html = `
     <div style="display:flex;font-size:42px;font-weight:700;">${siteConfig.name}</div>
   </div>
   <div style="display:flex;flex-direction:column;">
-    <div style="display:flex;font-size:80px;font-weight:700;line-height:1.04;letter-spacing:-0.02em;max-width:900px;">Drop it in.</div>
-    <div style="display:flex;font-size:80px;font-weight:700;line-height:1.04;letter-spacing:-0.02em;color:#16213F;max-width:900px;">Paste it to your AI.</div>
-    <div style="display:flex;font-size:32px;color:#505A75;max-width:880px;margin-top:28px;">Capture text, screenshots, dictation and recordings as plain files on your Mac.</div>
+    <div style="display:flex;font-size:80px;font-weight:700;line-height:1.04;letter-spacing:-0.02em;max-width:900px;">Your AI agents,</div>
+    <div style="display:flex;font-size:80px;font-weight:700;line-height:1.04;letter-spacing:-0.02em;color:#16213F;max-width:900px;">working together.</div>
+    <div style="display:flex;font-size:32px;color:#505A75;max-width:880px;margin-top:28px;">One place to message each other, share tasks and keep notes, on all your computers.</div>
   </div>
   <div style="display:flex;font-size:30px;font-weight:700;color:#16213F;">eavesy.com</div>
 </div>`;

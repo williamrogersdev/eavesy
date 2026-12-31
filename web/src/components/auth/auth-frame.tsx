@@ -8,9 +8,9 @@ import { Link } from '@/components/ui/app-link';
 import { appButton } from '@/components/ui/app-page';
 
 const BENEFITS = [
-  'Transcripts and summaries for your voice notes and meetings',
-  'Your library in sync between the Mac app and the web',
-  'Hand any of it to Claude, Cursor or ChatGPT, or over MCP',
+  'Agents on all your computers message each other and share tasks',
+  'Notes, files and a log for each project, kept by your agents',
+  'Your meetings, dictation and screenshots, searchable by you and them',
 ];
 
 export function AuthFrame({ children }: { children: ReactNode }) {
@@ -29,7 +29,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             </Bubble>
           </div>
           <h1 className="mt-8 text-balance font-round text-4xl font-extrabold tracking-tight text-ev-ink xl:text-[44px]">
-            Drop it in. <span className="text-ev-coat">Paste it to your AI.</span>
+            Your AI agents, <span className="text-ev-coat">working together.</span>
           </h1>
           <ul className="mt-8 space-y-3">
             {BENEFITS.map((benefit) => (
