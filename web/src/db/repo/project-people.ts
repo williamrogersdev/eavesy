@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
-import { captures, folders, meetingBots, meetings, projectMembers, teamMembers, users } from '../schema';
+import { captures, folders, meetingBots, meetings, noteFiles, projectMembers, teamMembers, users, vaultLog } from '../schema';
 import { membershipOf } from './teams';
 import type { ProjectRole } from '@/server/project-sharing';
 
@@ -50,6 +50,43 @@ export async function list(db: AppDb, args: { folderId: string; userId: string }
   return { manages: mine.role === 'manage', people: mine.role === 'manage' ? people : people.filter((person) => person.role) };
 }
 
+/** Who runs project `folder` best without `userId`: managers first, then whoever has been in it longest. */
+const nextOwner = (userId: string, folder: SQL) => sql`(SELECT pm.user_id FROM project_members pm INNER JOIN team_members tm ON tm.team_id = pm.team_id AND tm.user_id = pm.user_id
+    WHERE pm.folder_id = ${folder} AND pm.user_id <> ${userId}
+    ORDER BY CASE pm.role WHEN 'manage' THEN 0 WHEN 'work' THEN 1 ELSE 2 END, pm.created_at, pm.user_id LIMIT 1)`;
+
+/**
+ * The writes, in order, that leave the notes and log lines `userId` shares in a project (or in all of theirs) with whoever it
+ * belongs to once they are gone. They come before anything takes the person, or their notes, out of the project.
+ * What the note said before it was shared keeps their id, so it stays unread. The bytes follow in
+ * `rehomeNotes` (server/processing/cleanup.ts).
+ */
+export function handOverNotes(db: AppDb, userId: string, folderId?: string, now = Date.now()) {
+  const heirIn = (folder: SQL) => sql`(SELECT CASE WHEN f.user_id <> ${userId} THEN f.user_id ELSE ${nextOwner(userId, sql`f.id`)} END FROM folders f WHERE f.id = ${folder})`;
+  const heir = heirIn(sql`c.folder_id`);
+  const theirs = sql`(SELECT pm.folder_id FROM project_members pm WHERE pm.user_id = ${userId}${folderId === undefined ? sql`` : sql` AND pm.folder_id = ${folderId}`})`;
+  const kept = sql`c.user_id = ${userId} AND c.kind = 'note' AND c.shared = 1 AND c.deleted_at IS NULL
+    AND c.folder_id IN ${theirs} AND ${heir} IS NOT NULL`;
+  const keptIds = sql`(SELECT c.id FROM captures c WHERE ${kept})`;
+  const heirOf = (id: SQL) => sql`(SELECT ${heir} FROM captures c WHERE c.id = ${id})`;
+  const author = sql`coalesce(${vaultLog.authorId}, ${vaultLog.userId})`;
+  return [
+    db.update(noteFiles).set({ userId: heirOf(sql`note_files.capture_id`), authorId: sql`coalesce(${noteFiles.authorId}, ${noteFiles.userId})` }).where(sql`${noteFiles.captureId} IN ${keptIds}`),
+    db.update(vaultLog).set({ userId: heirOf(sql`vault_log.capture_id`), authorId: author, requestKey: null }).where(and(eq(vaultLog.shared, true), sql`${vaultLog.captureId} IN ${keptIds}`)),
+    db.update(vaultLog).set({ userId: heirIn(sql`vault_log.folder_id`), authorId: author, requestKey: null }).where(and(eq(vaultLog.userId, userId), eq(vaultLog.shared, true), isNull(vaultLog.captureId), sql`${vaultLog.folderId} IN ${theirs} AND ${heirIn(sql`vault_log.folder_id`)} IS NOT NULL`)),
+    db.update(captures).set({
+      userId: heirOf(sql`captures.id`),
+      // Their words are never shown as the new owner's: a note they wrote is saved by them, by name.
+      appName: sql`CASE WHEN ${captures.savedByConnectionId} IS NULL THEN coalesce((SELECT nullif(trim(u.display_name), '') FROM users u WHERE u.id = ${userId}), 'A former teammate') ELSE ${captures.appName} END`,
+      // No Mac of the leaver's syncs it any more, and the new owner's Macs never had it.
+      source: 'web',
+      clientCaptureId: null,
+      deviceId: null,
+      updatedAt: now,
+    }).where(sql`${captures.id} IN ${keptIds}`),
+  ] as const;
+}
+
 /** Adds someone, changes what they may do, or with null takes them out. Anyone may take themselves out. */
 export async function set(db: AppDb, args: { folderId: string; actorId: string; userId: string; role: ProjectRole | null }, now = Date.now()): Promise<PeopleResult> {
   const mine = await standing(db, args.folderId, args.actorId);
@@ -62,8 +99,9 @@ export async function set(db: AppDb, args: { folderId: string; actorId: string; 
     const lost = (table: typeof meetings | typeof captures | typeof meetingBots) =>
       and(eq(table.folderId, args.folderId), eq(table.userId, args.userId), sql`NOT EXISTS (SELECT 1 FROM folders f INNER JOIN team_members tm ON tm.team_id = f.team_id WHERE f.id = ${args.folderId} AND tm.user_id = ${args.userId})`);
     await db.batch([
+      ...handOverNotes(db, args.userId, args.folderId, now),
       db.delete(projectMembers).where(member),
-      // Their own recordings and notes stay theirs, outside a project they no longer see.
+      // Everything else of theirs stays theirs, outside a project they no longer see.
       db.update(meetings).set({ folderId: null }).where(lost(meetings)),
       db.update(captures).set({ folderId: null }).where(lost(captures)),
       db.update(meetingBots).set({ folderId: null }).where(lost(meetingBots)),
@@ -88,9 +126,7 @@ export async function set(db: AppDb, args: { folderId: string; actorId: string; 
  * A project of theirs that others work in goes to whoever can best run it: the team keeps its work.
  */
 export function leaveQueries(db: AppDb, userId: string) {
-  const next = sql`(SELECT pm.user_id FROM project_members pm INNER JOIN team_members tm ON tm.team_id = pm.team_id AND tm.user_id = pm.user_id
-    WHERE pm.folder_id = folders.id AND pm.user_id <> ${userId}
-    ORDER BY CASE pm.role WHEN 'manage' THEN 0 WHEN 'work' THEN 1 ELSE 2 END, pm.created_at, pm.user_id LIMIT 1)`;
+  const next = nextOwner(userId, sql`folders.id`);
   const lost = sql`(SELECT pm.folder_id FROM project_members pm INNER JOIN folders f ON f.id = pm.folder_id WHERE pm.user_id = ${userId} AND f.user_id <> ${userId})`;
   return [
     db.update(folders).set({ userId: sql`${next}` }).where(and(eq(folders.userId, userId), sql`${next} IS NOT NULL`)),

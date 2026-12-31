@@ -660,6 +660,12 @@ export const mcpTokens = sqliteTable(
     clientId: text('client_id'),
     refreshHash: text('refresh_hash'),
     refreshExpiresAt: integer('refresh_expires_at'),
+    /** Set when connecting a computer made it (server/computers.ts): which computer, its name, and which agent there. */
+    computerId: text('computer_id'),
+    computer: text('computer'),
+    /** What that computer calls itself, when the person gave it another name. */
+    computerHost: text('computer_host'),
+    app: text('app'),
   },
   (t) => [
     index('mcp_tokens_user_idx').on(t.userId),
@@ -964,6 +970,33 @@ export const devicePairingCodes = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('device_pairing_codes_expires_idx').on(t.expiresAt)],
+);
+
+/**
+ * A computer asking to connect its agents (server/computers.ts). It shows the code and waits with the
+ * secret; only the person, signed in on the web, can allow it. Neither is kept, only their hashes.
+ */
+export const computerLinks = sqliteTable(
+  'computer_links',
+  {
+    codeHash: text('code_hash').primaryKey(),
+    secretHash: text('secret_hash').notNull(),
+    computerId: text('computer_id').notNull(),
+    name: text('name').notNull(),
+    /** What the person called it when they allowed it. */
+    givenName: text('given_name'),
+    platform: text('platform', { enum: ['macos', 'linux'] }).notNull(),
+    /** The agents found there, as ids. */
+    appsJson: text('apps_json').notNull(),
+    status: text('status', { enum: ['waiting', 'allowed', 'denied', 'done'] }).notNull().default('waiting'),
+    /** Who answered, and what they allowed. */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    scopesJson: text('scopes_json'),
+    agentMode: text('agent_mode'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('computer_links_secret_uq').on(t.secretHash), index('computer_links_expires_idx').on(t.expiresAt)],
 );
 
 export const contactMessages = sqliteTable(

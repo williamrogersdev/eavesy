@@ -69,8 +69,10 @@ import {
 } from '../../../web/src/server/mcp-oauth';
 import { relatedTasks } from '../../../web/src/server/agent-tasks';
 import { callMacApp, isMacAppTool, MAC_APP_TOOLS } from './mac-apps';
+import { CONNECT_COMMAND } from '../../../web/src/lib/computers';
+import { listComputers } from '../../../web/src/server/computers';
 import { notice } from '../../../web/src/server/agent-room';
-import { callSharedTask, CHECK_IN_INSTRUCTIONS, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS } from './shared-tasks';
+import { callSharedTask, CHECK_IN_INSTRUCTIONS, isSharedTaskTool, RESUME_INSTRUCTIONS, SHARED_TASK_INSTRUCTIONS, SHARED_TASK_TOOLS, withoutRecordings } from './shared-tasks';
 import { agentArg, authorOf, callVault, getFile, isGeneral, isVaultTool, serveFile, VAULT_INSTRUCTIONS, VAULT_TOOLS, vaultWriteInstructions } from './vault';
 import { filesOf, GENERAL, linksOf, mayChange, noteEntry, noteFiled, readersOf } from '../../../web/src/server/vault';
 import { circle, projectAccess, readableCaptures, teammateNames, VIEW_ONLY } from '../../../web/src/server/project-sharing';
@@ -980,8 +982,9 @@ const TOOL_DEFS: ToolDef[] = [
     title: 'Show account and connection',
     description:
       'Say which Eavesy account and connection this is: the email and name it is signed in as, the team with what it does and ' +
-      'its terms, whether the connection can write, and when it stops working unless renewed. Use it when results look like ' +
-      'they come from the wrong account, or before a change to check for write access.',
+      'its terms, whether the connection can write, when it stops working unless renewed, and which of the user\'s computers ' +
+      'are connected. Use it when results look like they come from the wrong account, before a change to check for write ' +
+      'access, or when an agent or computer the user expects is missing.',
     inputSchema: { type: 'object', properties: {} },
     annotations: READ_ONLY,
     scope: 'read',
@@ -1858,7 +1861,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       connection: token,
       folderId: async () => (await projectArg(db, userId, args.project)).project?.id,
       placeFolderId,
-      background: (topic) => callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token),
+      background: async (topic) => withoutRecordings(await callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token)),
     }, name, args);
   }
   if (isMacAppTool(name)) {
@@ -2527,7 +2530,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       )[0];
       // An OAuth connection lasts as long as its refresh token; its access token is renewed well before.
       const connectionExpiresAt = token.clientId ? token.refreshExpiresAt : mcpTokenExpiresAt(token);
-      const [membership, teamContext] = await Promise.all([teamsRepo.membershipOf(db, userId), teamsRepo.contextFor(db, userId)]);
+      const [membership, teamContext, computers] = await Promise.all([teamsRepo.membershipOf(db, userId), teamsRepo.contextFor(db, userId), listComputers(db, userId)]);
       return {
         email: user?.email ?? null,
         name: user?.displayName ?? null,
@@ -2537,11 +2540,14 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           : null,
         connection: {
           name: token.name,
+          ...(token.computer ? { computer: token.computer } : {}),
           access: parseMcpScopes(token.scopesJson),
           kind: token.clientId ? 'oauth' : 'token',
           created_at: new Date(token.createdAt).toISOString(),
           expires_at: connectionExpiresAt ? new Date(connectionExpiresAt).toISOString() : null,
         },
+        computers: computers.map(({ name, connected, last_used, agents }) => ({ name, connected, last_used, agents: agents.filter((one) => one.connected).map((one) => one.agent) })),
+        connect_a_computer: `The user connects a computer by running this in its terminal and pressing Allow: ${CONNECT_COMMAND}`,
       };
     }
     case 'sign_out': {

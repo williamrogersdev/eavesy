@@ -1,0 +1,46 @@
+# Connecting a computer
+
+`curl -fsSL https://eavesy.com/connect.sh | sh` connects every agent on a Mac or Linux computer with one
+approval. The help page is `web/src/content/docs/connect-computer.mdx`.
+
+| Part | Where |
+| --- | --- |
+| The script: finds agents, writes their settings, undoes it with `--remove` | `web/public/connect.sh` |
+| Requests, keys and the list of computers | `web/src/server/computers.ts`, `web/src/routes/api/computers/` |
+| Approval page | `web/src/routes/connect/computer.tsx` |
+| List and command on the website | `web/src/components/computers.tsx` |
+| `eavesy connect` and `eavesy status` | `cli/src/computer.ts` |
+| What agents see | `get_account_info` in `workers/mcp/src/index.ts` |
+
+## How it works
+
+1. The script posts the computer's id (random, kept in `~/.config/eavesy/computer`), name and agents. It gets a
+   code for the person and a secret for itself. `computer_links` holds hashes of both for 10 minutes.
+2. The signed-in person sees the code, the agents and a warning if the request came from another network, and
+   picks a name and access.
+3. The script collects with its secret. Keys are made at that moment, one per agent, and stored only as hashes.
+   Someone with the link alone gets nothing, and a second collect gets nothing.
+
+Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `computer_host` and `app`. It expires after
+90 days without use.
+
+## Rules
+
+- Connecting a computer again replaces only that computer's keys. Notes, tasks and messages move to the new ones.
+- The computer's name is the default for `check_in`. What an agent says itself wins. A claude.ai connector has no
+  computer, because one connection serves every computer.
+- The script never prints a key, puts one in a process list where it can avoid it, or writes one through a link.
+- Claude Code refuses a key on stdin inside its own session, because its prompt can't show the server. The script stops
+  there and asks the person to run it. Don't work around that by passing the key another way.
+- The message hook (`eavesy agents hook`) is found again by the command's path and "agents hook". The Mac app's
+  hooks in the same files are left alone.
+- A settings file it can't parse is left as it was.
+- Its rules block holds at least what `desktop/src-tauri/src/agents/defaults.md` says; `cli/test/connect.test.ts` checks that.
+  It is skipped where the Mac app already wrote its own.
+- `web/vite.config.ts` builds the `eavesy` command into `public/cli/eavesy.js`, so the script always installs the
+  version that was deployed.
+
+## Trying it locally
+
+Run the site with `EAVESY_LOCAL_TEST=1` and `workers/mcp` with `wrangler dev --persist-to ../../web/.wrangler/state`, then run
+the script with a throwaway `HOME`, `EAVESY_SITE_URL` and `EAVESY_MCP_URL`.

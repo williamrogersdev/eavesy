@@ -258,6 +258,15 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
   '/api/connections/openrouter/callback': {
     GET: { unauthenticated: { status: 302 }, scopedToCaller: 'stores the key on the caller' },
   },
+  '/api/computers/': {
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the caller’s computers' },
+    DELETE: { unauthenticated: SIGNED_IN, scopedToCaller: 'Disconnects only the caller’s computer, or the one whose own key is presented; computers tests cover another user’s' },
+  },
+  '/api/computers/link': {
+    POST: { public: 'Called by a computer that is not connected yet; issues a short-lived code, then keys to the holder of its secret once a signed-in person allows it. Rate limited per IP' },
+    GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Shows a request the caller holds the code of; once answered, only to the person who answered (computers tests)' },
+    PATCH: { unauthenticated: SIGNED_IN, scopedToCaller: 'Connects a computer to the caller; an answered request can’t be answered again (computers tests)' },
+  },
   '/api/contact': { POST: { public: 'Public contact form, rate limited per IP' } },
   '/api/devices/captures/': {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/devices/captures' }, excludes: [CAPTURE] } },
