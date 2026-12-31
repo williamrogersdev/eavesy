@@ -145,9 +145,16 @@ describe('runTurn', () => {
     const names = (features: string[]) => toolsFor(features).map((tool) => tool.name);
     const apps = APP_TOOLS.map((tool) => tool.name);
     expect(names(['computer']).filter((name) => apps.includes(name))).toEqual([]);
-    expect(names(['computer', 'mac_apps'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
-    expect(names(['computer', 'mac_apps', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
+    expect(names(['computer', 'mac_apps', 'mac_point'])).toEqual(expect.arrayContaining([...apps, 'run_mac_command']));
+    expect(names(['computer', 'mac_apps', 'mac_point', 'saw_app'])).toEqual(expect.arrayContaining([...apps, 'open_app']));
     expect(names(['computer', 'mac_apps', 'saw_app'])).not.toContain('run_mac_command');
+    // Everything a Mac can send at once (thread.rs FEATURES, and the two it adds).
+    const all = ['security', 'awareness', 'computer', 'library', 'vault', 'workspaces', 'cloud_computer', 'mac_apps', 'mac_point', 'saw_app', 'listening'];
+    expect(turnInput.safeParse({ features: all, messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }] }).success).toBe(true);
+    // An older Mac app can't show a step or move a key.
+    expect(names(['computer', 'mac_apps']).filter((name) => apps.includes(name))).toEqual(apps.filter((name) => !/^app_(point|secret_)/.test(name)));
+    expect(systemPrompt(undefined, undefined, ['mac_apps', 'mac_point'])).toContain('app_point');
+    expect(systemPrompt(undefined, undefined, ['mac_apps'])).not.toContain('app_point');
     const ready = systemPrompt(undefined, undefined, ['computer', 'mac_apps']);
     const after = systemPrompt(undefined, undefined, ['computer', 'mac_apps', 'saw_app']);
     expect(ready).toContain('run_mac_command');

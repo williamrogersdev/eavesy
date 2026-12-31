@@ -73,6 +73,7 @@ describe('eavesy model', () => {
     const linear = { name: 'Linear', state: 'working' as const, doing: 'Press “Done”' };
     expect(workingLine([linear])).toBe('Linear: Press “Done”');
     expect(workingLine([linear, { name: 'Notes', state: 'asking', doing: '' }])).toBe('Asking you for Notes');
+    expect(workingLine([linear, { name: 'Safari', state: 'pointing', doing: 'Copy this key' }])).toBe('Safari: your turn. Copy this key');
     expect(peekLine({ busy: true, turns: [], apps: [linear] }, 0)).toEqual({ text: 'Linear: Press “Done”', waiting: 0 });
     expect(peekLine({ busy: true, turns: [], apps: [] }, 0)?.text).toBe('Eavesy is answering…');
   });

@@ -757,9 +757,9 @@ export interface AssistantThread {
   hearing?: string | null;
   /**
    * Your apps Eavesy is working in right now. `asking`: a card asks for the app; `waiting`: a card asks about one step;
-   * `ready`: it's deciding what's next. Missing from older builds.
+   * `pointing`: an arrow shows you a step that's yours, and `doing` says what; `ready`: it's deciding what's next. Missing from older builds.
    */
-  apps?: { name: string; state: 'asking' | 'opening' | 'working' | 'waiting' | 'ready'; doing: string }[];
+  apps?: { name: string; state: 'asking' | 'opening' | 'working' | 'waiting' | 'pointing' | 'ready'; doing: string }[];
   turns: {
     id: number;
     who: 'you' | 'eavesy';
@@ -1139,6 +1139,8 @@ export interface Settings {
   agent_messages?: boolean;
   /** Agents on your Eavesy connection can reach this computer. Absent means off. */
   cloud_access?: boolean;
+  /** Agents may ask to move a password or key between fields. Absent means on. */
+  agent_secrets?: boolean | null;
   /** Also say sessions that finished without needing you. Absent means off. */
   agent_speak_finished?: boolean;
   /** Absent means the default style. */
@@ -1701,6 +1703,11 @@ export function configureAgents(action: 'status' | 'enable' | 'remove', clients:
 
 export async function setWorkspaceStdio(enabled: boolean): Promise<void> {
   await invoke('set_workspace_stdio', { enabled });
+}
+
+/** Whether agents here may ask to move a password or key between fields. Off, they point and you do it. */
+export async function setAgentSecrets(enabled: boolean): Promise<void> {
+  await invoke('set_agent_secrets', { enabled });
 }
 
 export interface LocalMcpInfo {
