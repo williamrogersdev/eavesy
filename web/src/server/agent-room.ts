@@ -94,7 +94,7 @@ function named(recipient: string, agent: Pick<Presence, 'agent' | 'connection' |
 const addressed = { id: m.id, userId: m.userId, shared: m.shared, recipientUserId: m.recipientUserId, sender: m.sender, connectionId: m.connectionId, recipient: m.recipient, recipientKey: m.recipientKey, workspace: m.workspace, folderId: m.folderId };
 type Addressed = Pick<Mail, keyof typeof addressed>;
 
-/** A row says its computer only where its name does too, so a name with one is that agent on every connection. */
+/** A row says its computer only where its name does too (fullName, touch), so equal names mean equal computers: one agent, on any connection. */
 const isSender = (mail: Addressed, agent: Presence) =>
   sqlLower(mail.sender) === agent.agentKey && (mail.connectionId === agent.connectionId || (mail.connectionId !== null && mail.userId === agent.userId && agent.computer !== null));
 const sameAgent = (a: Presence, b: Presence) => a.userId === b.userId && a.agentKey === b.agentKey && (a.connectionId === b.connectionId || (a.computer !== null && b.computer !== null));
@@ -110,7 +110,10 @@ function oneEach(rows: Presence[]): Presence[] {
       continue;
     }
     const newer = agents[at];
-    const { workspace, folderId, shared } = newer.workspace || newer.folderId ? newer : row;
+    // A project named on one connection holds on the other, unless the agent has moved to other work since.
+    const moved = newer.folderId !== null || (newer.workspace !== null && (row.workspace === null || placeName(newer.workspace) !== placeName(row.workspace)));
+    const { folderId, shared } = moved ? newer : row;
+    const workspace = newer.workspace ?? (moved ? null : row.workspace);
     agents[at] = { ...newer, workspace, folderId, shared, doing: newer.doing ?? row.doing, readId: Math.max(newer.readId, row.readId), connectionIds: [...(newer.connectionIds ?? []), row.connectionId] };
   }
   return agents;
@@ -250,6 +253,8 @@ export interface CheckIn {
   waitSec?: number;
   /** Also what it was given before, for an agent that lost its context. */
   includeRead?: boolean;
+  /** Counts messages as read up to this one only, for a caller that says afterwards what it passed on. */
+  readTo?: number;
 }
 
 /** The computer belongs in the name: hosted assistants share one connection, so two called "Claude" would be one agent. */
@@ -292,9 +297,10 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
     ...(fresh.more ? { more_messages: true } : {}),
     ...(input.includeRead ? { earlier_messages: earlier } : {}),
   };
+  const upTo = fresh.rows.length && input.readTo !== undefined ? Math.min(input.readTo, fresh.upTo) : fresh.upTo;
   const read = () =>
-    fresh.upTo > me.readId
-      ? db.update(p).set({ readId: sql`max(${p.readId}, ${fresh.upTo})` }).where(and(eq(p.userId, userId), eq(p.agentKey, me.agentKey), me.computer ? or(eq(p.connectionId, me.connectionId), isNotNull(p.computer)) : eq(p.connectionId, me.connectionId)))
+    upTo > me.readId
+      ? db.update(p).set({ readId: sql`max(${p.readId}, ${upTo})` }).where(and(eq(p.userId, userId), eq(p.agentKey, me.agentKey), me.computer ? or(eq(p.connectionId, me.connectionId), isNotNull(p.computer)) : eq(p.connectionId, me.connectionId)))
       : undefined;
 
   if (waitSec) {

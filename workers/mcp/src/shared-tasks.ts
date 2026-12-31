@@ -326,6 +326,8 @@ async function run(context: Context, name: string, args: Record<string, unknown>
     return checkIn(db, userId, connection, {
       agent: agentName(args.agent), computer: args.computer, doing: args.doing, ...(await place()),
       waitSec: whole(args.wait_sec, 'wait_sec', 0), includeRead: flag(args.include_read, 'include_read'),
+      // Only in the REST API's reference: an agent reads what it is given.
+      readTo: whole(args.read_to, 'read_to', 0),
     });
   }
   if (name === 'message_agents') {
