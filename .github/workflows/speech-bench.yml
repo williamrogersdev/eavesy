@@ -10,8 +10,11 @@ on:
         description: Engines to compare (web/bench/engines/README.md)
         default: whisper,nova
       minutes:
-        description: Minutes of each recording
+        description: Minutes of each recording, up to 30 (cost grows with it)
         default: '10'
+      sets:
+        description: Recordings to use, fleurs (read sentences) and ami (meetings)
+        default: fleurs,ami
 
 permissions:
   contents: read
@@ -21,6 +24,8 @@ concurrency:
 
 jobs:
   bench:
+    # The token deploys production, so only reviewed code may use it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: production
@@ -38,7 +43,8 @@ jobs:
         working-directory: web
         env:
           MINUTES: ${{ inputs.minutes }}
-        run: bun bench/engines/public.ts "$RUNNER_TEMP/cases" --minutes "$MINUTES"
+          SETS: ${{ inputs.sets }}
+        run: bun bench/engines/public.ts "$RUNNER_TEMP/cases" --minutes "$MINUTES" --sets "$SETS"
       - name: Compare
         working-directory: web
         env:

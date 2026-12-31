@@ -328,11 +328,12 @@ async function measure(engine: Engine, c: Case): Promise<Row> {
       });
       renameSync(partial, file);
     }
-    const scored = (list: Turn[]) => withoutFillers(list.flatMap((turn) => words(turn.text)), c.language);
-    const ref = scored(c.reference);
-    const hyp = scored(turns);
+    const scored = (list: Turn[]) => list.map((turn) => ({ ...turn, text: withoutFillers(words(turn.text), c.language).join(' ') }));
+    const [reference, heard] = [scored(c.reference), scored(turns)];
+    const ref = reference.flatMap((turn) => words(turn.text));
+    const hyp = heard.flatMap((turn) => words(turn.text));
     const labelled = engine.speakers && c.reference.some((turn) => turn.speaker);
-    return { ...base, ms: saved.ms, wer: wordErrors(ref, hyp), ...(labelled ? { cp: cpErrors(c.reference, turns) } : {}) };
+    return { ...base, ms: saved.ms, wer: wordErrors(ref, hyp), ...(labelled ? { cp: cpErrors(reference, heard) } : {}) };
   } catch (error) {
     return { ...base, ms: saved.ms, wer: wordErrors([], []), error: error instanceof Error ? error.message : String(error) };
   }

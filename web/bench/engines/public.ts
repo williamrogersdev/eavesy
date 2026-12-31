@@ -5,7 +5,7 @@
  * microphone across the room, and FLEURS read sentences (CC BY 4.0) in
  * several languages. Needs ffmpeg and unzip.
  *
- *   bun bench/engines/public.ts <folder> [--minutes 10]
+ *   bun bench/engines/public.ts <folder> [--minutes 10] [--sets fleurs,ami]
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,14 +19,18 @@ const AMI = 'https://groups.inf.ed.ac.uk/ami';
 /** One meeting from each site of AMI's usual test set: Edinburgh, Idiap, TNO and an unscripted one. */
 const MEETINGS = ['ES2004a', 'IS1009a', 'TS3003a', 'EN2002a'];
 const MICS = { headsets: 'Mix-Headset', room: 'Array1-01' };
-const FLEURS = 'https://huggingface.co/datasets/google/fleurs/resolve/main/data';
+/** Google's own copy: one archive per language, about 2 GB, read as a stream and only its test part kept. */
+const FLEURS = 'https://storage.googleapis.com/xtreme_translations/FLEURS102';
+/** Every engine is paid by the minute. */
+const MAX_MINUTES = 30;
 const LANGUAGES = { en: 'en_us', es: 'es_419', fr: 'fr_fr', de: 'de_de', pt: 'pt_br' };
 const PAUSE = new Float32Array(RATE / 2);
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { minutes: { type: 'string', default: '10' } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { minutes: { type: 'string', default: '10' }, sets: { type: 'string', default: 'fleurs,ami' } } });
 const seconds = Number(values.minutes) * 60;
-if (!positionals[0] || !(seconds > 0)) {
-  console.error('Usage: bun bench/engines/public.ts <folder> [--minutes 10]');
+const sets = values.sets.split(',');
+if (!positionals[0] || !sets.every((set) => ['fleurs', 'ami'].includes(set)) || !(seconds > 0 && seconds <= MAX_MINUTES * 60)) {
+  console.error(`Usage: bun bench/engines/public.ts <folder> [--minutes 10] [--sets fleurs,ami], up to ${MAX_MINUTES} minutes`);
   process.exit(1);
 }
 const root = resolve(positionals[0]);
@@ -37,12 +41,13 @@ const run = (command: string, args: string[]) => execFileSync(command, args, { s
 /** Saves a URL to a file and returns the path. */
 function download(url: string): string {
   const file = join(temp, String(Bun.hash(url)));
-  if (!existsSync(file)) run('curl', ['-sSfL', '--retry', '4', '--max-time', '900', '-o', file, url]);
+  if (!existsSync(file)) run('curl', ['-sSf', '--proto', '=https', '--retry', '4', '--max-time', '900', '-o', file, url]);
   return file;
 }
 
 function save(name: string, language: string, reference: string, writeAudio: (path: string) => void) {
   const dir = join(root, name);
+  rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   writeAudio(join(dir, 'audio.wav'));
   writeFileSync(join(dir, 'reference.txt'), `${reference}\n`);
@@ -70,16 +75,15 @@ function ami() {
 /** Test sentences joined with half a second between them, up to the length asked for. */
 function fleurs() {
   for (const [language, config] of Object.entries(LANGUAGES)) {
-    const clips = join(temp, config);
-    mkdirSync(clips, { recursive: true });
-    run('tar', ['-xzf', download(`${FLEURS}/${config}/audio/test.tar.gz`), '-C', clips]);
+    const [tsv, clips] = [`${config}/test.tsv`, `${config}/audio/test`];
+    run('bash', ['-c', 'set -o pipefail; curl -sSf --proto =https --max-time 900 "$1" | tar -xz -C "$2" "$3" "$4"', 'fleurs', `${FLEURS}/${config}.tar.gz`, temp, tsv, clips]);
     const audio: Float32Array[] = [];
     const lines: string[] = [];
     let length = 0;
-    for (const row of fleursRows(readFileSync(download(`${FLEURS}/${config}/test.tsv`), 'utf8'))) {
+    for (const row of fleursRows(readFileSync(join(temp, tsv), 'utf8'))) {
       if (length >= seconds * RATE) break;
       const wav = join(temp, 'clip.wav');
-      run('ffmpeg', ['-v', 'error', '-y', '-i', join(clips, 'test', row.file), '-ac', '1', '-ar', String(RATE), '-sample_fmt', 's16', wav]);
+      run('ffmpeg', ['-v', 'error', '-y', '-i', join(temp, clips, row.file), '-ac', '1', '-ar', String(RATE), '-sample_fmt', 's16', wav]);
       const samples = Float32Array.from(readWav(readFileSync(wav)), (s) => s / 32768);
       audio.push(samples, PAUSE);
       lines.push(row.text);
@@ -96,8 +100,8 @@ function fleurs() {
 }
 
 try {
-  ami();
-  fleurs();
+  if (sets.includes('fleurs')) fleurs();
+  if (sets.includes('ami')) ami();
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

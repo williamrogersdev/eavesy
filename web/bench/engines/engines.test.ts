@@ -165,6 +165,7 @@ describe('public references', () => {
 
   test('drops hesitations in English only', () => {
     expect(withoutFillers(words('Um, mm-hmm, uh yes'), 'en')).toEqual(['yes']);
+    expect(withoutFillers(['um', 'hello'], 'en-GB')).toEqual(['hello']);
     expect(withoutFillers(words('um carro'), 'pt')).toEqual(['um', 'carro']);
   });
 });
