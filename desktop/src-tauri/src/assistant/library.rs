@@ -1,6 +1,7 @@
 //! Library and brief lookup tools for Eavesy's Mac assistant.
 //!
-//! All tools here are read-only (`Tier::Look`). They call Eavesy's cloud
+//! All tools here are read-only (`Tier::Look`), except `keep_note` (`Tier::Do`), which
+//! writes in the user's Eavesy vault. They call Eavesy's cloud
 //! (`/api/assistant/library`) for synced meetings, teammates' readable
 //! recordings, dictations, captures, action items, and projects, and merge in
 //! local `history.sqlite3` captures (with full offline fallback).
@@ -482,6 +483,33 @@ pub fn list_projects(app: &AppHandle) -> Result<Ran, String> {
     }
 }
 
+fn vault(app: &AppHandle, payload: serde_json::Value) -> Result<Ran, String> {
+    match call_cloud(app, payload) {
+        Ok(cloud) => Ok(Ran { summary: cloud.summary, detail: cloud.data }),
+        Err(CloudCallError::BadRequest(msg) | CloudCallError::Unavailable(msg)) => Err(msg),
+        Err(CloudCallError::NotFound) => Err("Could not reach the vault.".into()),
+    }
+}
+
+pub fn open_vault(app: &AppHandle, project: Option<&str>, query: Option<&str>) -> Result<Ran, String> {
+    vault(app, vault_payload("open_vault", &[("project", project), ("query", query)]))
+}
+
+pub fn keep_note(app: &AppHandle, title: &str, text: &str, project: Option<&str>) -> Result<Ran, String> {
+    vault(app, vault_payload("keep_note", &[("title", Some(title)), ("text", Some(text)), ("project", project)]))
+}
+
+/// What isn't given is left out: the server takes no nulls.
+fn vault_payload(action: &str, fields: &[(&str, Option<&str>)]) -> serde_json::Value {
+    let mut payload = serde_json::Map::from_iter([("action".to_string(), action.into())]);
+    for (name, value) in fields {
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            payload.insert((*name).to_string(), value.into());
+        }
+    }
+    payload.into()
+}
+
 #[derive(Serialize)]
 struct BriefHit {
     conversation_id: String,
@@ -541,6 +569,13 @@ mod tests {
         assert_eq!(parse_iso_ms("2026-12-03", true).unwrap(), 1796256000000 + 86_400_000 - 1);
         assert_eq!(parse_iso_ms("2026-12-03T10:00:00Z", false).unwrap(), 1796292000000);
         assert!(parse_iso_ms("yesterday", false).is_err());
+    }
+
+    #[test]
+    fn vault_payload_leaves_out_what_is_not_given() {
+        let payload = vault_payload("keep_note", &[("title", Some(" Launch ")), ("text", Some("a")), ("project", None)]);
+        assert_eq!(payload, serde_json::json!({ "action": "keep_note", "title": "Launch", "text": "a" }));
+        assert_eq!(vault_payload("open_vault", &[("project", Some(" "))]), serde_json::json!({ "action": "open_vault" }));
     }
 
     #[test]

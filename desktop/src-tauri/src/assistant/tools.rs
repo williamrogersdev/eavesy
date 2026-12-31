@@ -452,6 +452,24 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
             }))
         }
         "list_projects" => Ok(Box::new(ListProjects { app: app.clone() })),
+        "open_vault" => {
+            #[derive(Deserialize)]
+            struct Input {
+                #[serde(default)]
+                project: Option<String>,
+                #[serde(default)]
+                query: Option<String>,
+            }
+            let Input { project, query } = serde_json::from_value(input.clone()).map_err(|_| "open_vault takes an optional project and query.".to_string())?;
+            Ok(Box::new(OpenVault { app: app.clone(), project, query }))
+        }
+        "keep_note" => {
+            let note = parse_keep_note(input)?;
+            if super::thread::off_record(app) {
+                return Err("This conversation is off the record, so I'm not writing notes from it.".into());
+            }
+            Ok(Box::new(KeepNote { app: app.clone(), note }))
+        }
         "search_briefs" => {
             #[derive(Deserialize)]
             struct Input {
@@ -902,7 +920,7 @@ impl Action for MyCapabilities {
                 "my_capabilities", "activity_history", "search_captures", "read_capture", "workspace_context",
                 "machine_overview", "agent_sessions", "security_status", "security_fix",
                 "open_app", "open_path", "find_files", "spotlight_search", "read_local_file", "copy_or_paste",
-                "take_action_capture", "open_link", "run_mac_command", "clean_machine", "remember", "suggest_rule"
+                "take_action_capture", "open_vault", "keep_note", "open_link", "run_mac_command", "clean_machine", "remember", "suggest_rule"
             ],
         });
         #[cfg(target_os = "macos")]
@@ -1946,6 +1964,60 @@ impl Action for ListProjects {
     }
 }
 
+struct OpenVault {
+    app: AppHandle,
+    project: Option<String>,
+    query: Option<String>,
+}
+
+impl Action for OpenVault {
+    fn tool(&self) -> &'static str { "vault.open" }
+    fn facts(&self) -> Facts { facts(Tier::Look, 0) }
+    fn title(&self) -> String { "Look in your vault".into() }
+    fn rows(&self) -> Vec<Row> { Vec::new() }
+    fn run(&self, _: &[String]) -> Ran {
+        library_result(super::library::open_vault(&self.app, self.project.as_deref(), self.query.as_deref()))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NoteToKeep {
+    title: String,
+    text: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The server's own limits, so a note it would refuse never becomes a card.
+fn parse_keep_note(input: &serde_json::Value) -> Result<NoteToKeep, String> {
+    let note: NoteToKeep = serde_json::from_value(input.clone()).map_err(|_| "keep_note needs a title and text.".to_string())?;
+    if note.title.trim().is_empty() || note.text.trim().is_empty() {
+        return Err("keep_note needs a title and text.".into());
+    }
+    if note.title.encode_utf16().count() > 200 || note.text.encode_utf16().count() > 10_000 {
+        return Err("A title has up to 200 characters and one addition up to 10,000. Send it in parts.".into());
+    }
+    Ok(note)
+}
+
+struct KeepNote {
+    app: AppHandle,
+    note: NoteToKeep,
+}
+
+impl Action for KeepNote {
+    fn tool(&self) -> &'static str { "vault.note" }
+    fn facts(&self) -> Facts { facts(Tier::Do, 1) }
+    fn title(&self) -> String { format!("Write in your vault: {}", self.note.title.trim()) }
+    fn rows(&self) -> Vec<Row> { vec![Row { id: "note".into(), label: self.note.text.chars().take(120).collect() }] }
+    fn run(&self, rows: &[String]) -> Ran {
+        if rows.is_empty() {
+            return Ran { summary: "Nothing written".into(), detail: serde_json::Value::Null };
+        }
+        library_result(super::library::keep_note(&self.app, &self.note.title, &self.note.text, self.note.project.as_deref()))
+    }
+}
+
 struct SearchBriefs {
     app: AppHandle,
     query: String,
@@ -2084,6 +2156,18 @@ mod tests {
         let cut = clip(&long);
         assert!(cut.ends_with("… (cut)"));
         assert_eq!(cut.chars().count(), RESULT_CHARS + "… (cut)".chars().count());
+    }
+
+    #[test]
+    fn a_note_needs_a_title_and_text_the_server_takes() {
+        assert!(parse_keep_note(&serde_json::json!({ "title": "Launch", "text": "Ready." })).is_ok());
+        for bad in [
+            serde_json::json!({ "title": "Launch" }),
+            serde_json::json!({ "title": " ", "text": "a" }),
+            serde_json::json!({ "title": "Launch", "text": "a".repeat(10_001) }),
+        ] {
+            assert!(parse_keep_note(&bad).is_err());
+        }
     }
 
     #[test]
