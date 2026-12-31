@@ -8,7 +8,13 @@ Up to four workspaces can stay open. A separate inbox holds up to four pending p
 
 ## Ask Eavesy by voice or chat
 
-Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. Click Stop, or press the shortcut again, to send it. The mic next to it is dictation: it types what you say.
+Click **Do it** on the bar, or press the Talk to Eavesy shortcut (⌥⇧Space unless you changed it in Settings), and say what you want done. It starts on what's clear while you're still talking, and takes the rest as you say it, so you can change your mind mid-sentence. The mic stays open while it works, up to 30 seconds after your last word, so you can say “stop” or add something. It closes when the work is done, or when you press the shortcut again. To take your time, hold the shortcut down while you talk and let go when you're done.
+
+Once it's working, the bar has two buttons. **Stop**, or saying “stop”, ends what it's doing and keeps listening for a few seconds, so you can say what you want instead. **End** stops both. Either way, what it already did stays done.
+
+Before it has started, **Stop** sends what you've said and the cross throws it away.
+
+The mic next to it is dictation: it types what you say.
 
 On a Mac build with assistant workspaces, say or type “In a background browser, visit www.python.org then type asyncio into Search.” Open Do and check the steps labeled **Eavesy assistant**. Choose **Start in private browser** or decline. For a prepared virtual Mac, try “In the virtual Mac, calculate 24 times 7 then write the result into TextEdit.” Choose Send, then review and run inside the guest.
 
@@ -53,6 +59,8 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 
 ## Your own Mac apps
+
+Eavesy itself can work in your apps too. Click **Do it** on the bar and say something like “In Linear, open the issue about the login page and set it to In progress.” Naming the app stands in for the first card below, when a second check agrees you asked for it. Without a name, Eavesy asks for the app first. Steps in the table that need your yes still ask. While it works the bar says what it's doing, with **Stop**, which gives the app back. It can take several steps at once, such as filling a form and saving it. If one doesn't go as planned, or the control it meant isn't clearly the same one any more, the rest don't run and Eavesy looks again.
 
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A bar appears at the top of the screen without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 

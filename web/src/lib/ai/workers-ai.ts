@@ -21,21 +21,28 @@ export const WORKERS_AI_MODELS = {
    * (docs/ARCHITECTURE.md, "AI models").
    */
   text: '@cf/qwen/qwen3.8-27b',
-  /** Audits a drafted answer against its sources, and repairs transcript wording. */
-  audit: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  /** Audits a drafted answer against its sources. Needs the Workers Paid plan. */
+  audit: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
+  /** Audits instead when that one refuses: Cloudflare allows it 20 calls a minute per account. */
+  auditBackup: '@cf/google/gemma-4-26b-a4b-it',
+  /** Repairs transcript wording. Runs on every piece of a recording, so it can't have that limit. */
+  repair: '@cf/google/gemma-4-26b-a4b-it',
 } as const;
 
 export const TRANSCRIPTION_MODEL = WORKERS_AI_MODELS.transcription;
 export const SPEAKER_MODEL = WORKERS_AI_MODELS.speakers;
 export const LIBRARY_MODEL = WORKERS_AI_MODELS.text;
 export const LIBRARY_AUDIT_MODEL = WORKERS_AI_MODELS.audit;
-export const REPAIR_MODEL = WORKERS_AI_MODELS.audit;
+export const LIBRARY_AUDIT_BACKUP_MODEL = WORKERS_AI_MODELS.auditBackup;
+export const REPAIR_MODEL = WORKERS_AI_MODELS.repair;
 
 /**
- * Turns off the text model's reasoning, for translation and for answer drafts:
- * with it on, both are too slow to wait for (docs/ARCHITECTURE.md, "AI models").
+ * Turns off a model's reasoning: with it on, answers and translation are too
+ * slow to wait for (docs/ARCHITECTURE.md, "AI models").
  */
 export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } } as const;
+/** The same for DeepSeek, which has its own switch. */
+export const NO_REASONING = { reasoning_effort: 'none' } as const;
 
 /**
  * The text of a chat reply. Older Workers AI models put it in `response`

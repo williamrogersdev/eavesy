@@ -5,6 +5,7 @@ import { handler, insertUser, testEnv } from './support';
 import { worker as mcpWorker } from '../../../workers/mcp/src/index';
 import { Route as ComputersRoute } from '../../src/routes/api/computers/index';
 import { Route as LinkRoute } from '../../src/routes/api/computers/link';
+import { Route as TokensRoute } from '../../src/routes/api/mcp-tokens';
 import type { Computer } from '../../src/server/computers';
 
 const actor = vi.hoisted(() => ({ userId: null as string | null }));
@@ -59,6 +60,12 @@ async function call(key: string, name: string, args: Record<string, unknown> = {
 }
 
 describe('connecting a computer', () => {
+  it('names the computer on each of its sign-ins, so the app can tell when one connected', async () => {
+    await connect(crypto.randomUUID());
+    const listed = await (await handler(TokensRoute, 'GET')({ request: new Request(`${SITE}/api/mcp-tokens`), params: {} })).json<{ name: string; computer: string | null }[]>();
+    expect(listed.map((one) => [one.name, one.computer]).sort()).toEqual([['Claude Code on Mac mini', 'Mac mini'], ['Codex on Mac mini', 'Mac mini'], ['Eavesy command line on Mac mini', 'Mac mini']]);
+  });
+
   it('gives each agent its own key after one yes, once', async () => {
     const { link, secret, url } = await start(crypto.randomUUID());
     expect(url).toBe(`${SITE}/connect/computer?code=${link}`);

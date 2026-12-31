@@ -1231,6 +1231,7 @@ fn stream_events(
                     if ev.event == "level" {
                         let rms = ev.rms.unwrap_or(0.0);
                         captions.log.lock().unwrap_or_else(|e| e.into_inner()).note_level(rms);
+                        crate::assistant::listening::level(&session_id, rms);
                         // Only the control draws the level: ten a second
                         // is not worth waking every other window for.
                         let _ = app.emit_to(
@@ -1304,6 +1305,7 @@ fn stream_events(
                             eprintln!("live captions: storing is behind; dropping finals until it catches up");
                         }
                         crate::live_typing::caption(&caption);
+                        crate::assistant::listening::caption(&caption);
                         let _ = app.emit("recording:caption", &caption);
                         continue;
                     }
@@ -1578,6 +1580,7 @@ pub fn cancel_capture(
     crate::moments::end(&app, &session_id);
     crate::dictation::disarm(&session_id);
     crate::assistant::voice::take(&session_id);
+    crate::assistant::voice::thrown_away(&app, &session_id);
     crate::agents::take_answer(&session_id);
     if mode == "audio" {
         // Again, for segments the reader queued while the engine was dying.
@@ -2076,6 +2079,7 @@ pub(crate) fn paste_nothing(app: &AppHandle, session_id: &str, reason: &str) {
     eprintln!("dictation: nothing to paste ({reason})");
     crate::dictation::disarm(session_id);
     let for_eavesy = crate::assistant::voice::take(session_id);
+    crate::assistant::voice::heard_out(session_id);
     let failed = crate::hud::HudState {
         phase: crate::hud::Phase::Failed,
         session_id: Some(session_id.to_string()),

@@ -38,6 +38,8 @@ struct BridgeRequest: Decodable {
     let steps: String?
     let job: UUID?
     let assistant: Bool?
+    /// What your own words to Eavesy already gave it: look or use.
+    var grant: String?
     var revision: UUID?
     var index: Int?
     var value: String?
@@ -104,7 +106,8 @@ extension DoWindow {
         do { reply["result"] = try handle(request) }
         catch { reply["error"] = error.localizedDescription }
         if let data = try? JSONSerialization.data(withJSONObject: reply) {
-            FileHandle.standardOutput.write(data + Data([10]))
+            // Eavesy may have quit. This is on the way to exit too, so it mustn't throw.
+            try? FileHandle.standardOutput.write(contentsOf: data + Data([10]))
         }
     }
 

@@ -49,6 +49,7 @@ export const Route = createFileRoute('/api/mcp-tokens')({
             expiresAt: row.refreshExpiresAt ?? mcpTokenExpiresAt(row),
             scopes: parseMcpScopes(row.scopesJson),
             usesLegacyUrl: row.pathAuthUsedAt !== null,
+            computer: row.computerId ? row.computer : null,
           })),
         );
       },

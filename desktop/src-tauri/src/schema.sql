@@ -247,6 +247,8 @@ CREATE TABLE IF NOT EXISTS assistant_turns (
   notes TEXT NOT NULL DEFAULT '[]',
   failed INTEGER NOT NULL DEFAULT 0,
   unremembered INTEGER NOT NULL DEFAULT 0,
+  -- Eavesy had read one of your apps by this turn. Kept on each, as older turns are dropped.
+  saw_app INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (conversation_id, id)
 );
 
@@ -264,6 +266,8 @@ CREATE TABLE IF NOT EXISTS briefs (
   covers INTEGER NOT NULL DEFAULT 0,
   source_updated_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL,
+  -- Eavesy had read one of your apps in it, so what was on that screen could be in here.
+  saw_app INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (source_type, source_id)
 );
 CREATE INDEX IF NOT EXISTS idx_briefs_updated ON briefs(source_updated_ms DESC);
