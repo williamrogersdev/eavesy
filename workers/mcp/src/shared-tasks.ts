@@ -305,16 +305,19 @@ function flag(value: unknown, field: string): boolean {
 
 /**
  * What the library found on a topic, without the recordings that are only near it in meaning. The agent did not ask for
- * those, and they can be anyone's private talk. A recording stays when it names at least half of the topic's words.
+ * those, and they can be anyone's private talk. A recording stays when it has the topic as written, or at least half of its
+ * words ("release" also finds "released").
  */
 export function aboutTopic(topic: string, found: unknown): unknown {
   if (!found || typeof found !== 'object' || !('items' in found) || !Array.isArray(found.items)) return found;
-  const wordsIn = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}\p{M}]{3,}/gu) ?? []);
-  const words = [...wordsIn(topic)].filter((word) => !/^(the|and|for|with|from|our|this|that)$/.test(word));
+  const wordsIn = (value: string) => [...new Set(value.toLowerCase().match(/[\p{L}\p{N}\p{M}]{2,}/gu) ?? [])];
+  const words = wordsIn(topic).filter((word) => !/^(the|and|for|with|from|our|this|that|an|as|at|by|in|is|it|my|of|on|or|to|we)$/.test(word));
   const items = (found.items as { id: string; kind: string; title?: string | null; excerpt?: string | null }[]).filter((item) => {
     if (item.kind !== 'meeting' && item.kind !== 'dictation') return true;
-    const said = wordsIn(`${item.title ?? ''} ${item.excerpt ?? ''}`);
-    return words.length > 0 && words.filter((word) => said.has(word)).length >= (words.length <= 2 ? words.length : Math.ceil(words.length / 2));
+    const text = `${item.title ?? ''} ${item.excerpt ?? ''}`;
+    if (text.toLowerCase().includes(topic.toLowerCase())) return true;
+    const said = wordsIn(text);
+    return words.length > 0 && words.filter((word) => said.some((one) => one.startsWith(word))).length >= (words.length <= 2 ? words.length : Math.ceil(words.length / 2));
   });
   const kept = new Set(items.map((item) => item.id));
   const actions = 'actions' in found && Array.isArray(found.actions) ? { actions: (found.actions as { meeting_id: string }[]).filter((action) => kept.has(action.meeting_id)) } : {};

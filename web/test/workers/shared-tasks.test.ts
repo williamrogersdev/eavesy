@@ -638,7 +638,18 @@ describe('an agent whose context was reset', () => {
       actions: [{ meeting_id: 'a', text: 'Call home' }, { meeting_id: 'b', text: 'Ship it' }],
       note: 'Kept.',
     };
-    expect(aboutTopic('Mac app release', found)).toMatchObject({ items: [{ id: 'b' }, { id: 'c' }], actions: [{ meeting_id: 'b' }], note: 'Kept.' });
+    expect(aboutTopic('Mac app release', found)).toEqual({ items: found.items.slice(1), actions: [found.actions[1]], note: 'Kept.' });
+    expect(aboutTopic('payroll', found)).toMatchObject({ items: [{ id: 'c' }], actions: [] });
+    // Half of the words will do, one of four will not, and a dictation is held to the same.
+    const kept = (topic: string, excerpt: string, kind = 'meeting') => (aboutTopic(topic, { items: [{ ...talk('x', '', excerpt), kind }] }) as { items: unknown[] }).items.length === 1;
+    expect(kept('signing Mac app builds', 'The app is for Mac.')).toBe(true);
+    expect(kept('signing Mac app builds', 'He bought a Mac.')).toBe(false);
+    expect(kept('signing Mac app builds', 'He bought a Mac.', 'dictation')).toBe(false);
+    // A short topic, one in a script without spaces, and another form of the word.
+    expect(kept('AI', 'We compared AI models.')).toBe(true);
+    expect(kept('AI', 'We said hello.')).toBe(false);
+    expect(kept('発売', '来週に発売します')).toBe(true);
+    expect(kept('release', 'It was released on Friday.')).toBe(true);
   });
 
   it('can see how stale things are: a log that moved past the plan, a note edited since', async () => {
