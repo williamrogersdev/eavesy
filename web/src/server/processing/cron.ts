@@ -4,7 +4,7 @@ import { reportError } from '@/server/observability';
 import { pruneRateLimits } from '@/server/rate-limit-store';
 import { reconcileRecaps } from '@/server/email/recaps';
 import { requeueStaleCollections, retireRecallBots } from '@/server/meeting-bots/service';
-import { purgeDeleted, sweepOrphanedNoteObjects } from './cleanup';
+import { purgeDeleted, rehomeRecentNotes, sweepOrphanedNoteObjects } from './cleanup';
 import { sweepWebhookOutbox } from '@/server/webhooks';
 import { chunked, D1_IN_LIST_SIZE, sendAll, sendMessages } from './queue-batch';
 import { recoverStaleSegments, sealLegacyKeys } from './recovery';
@@ -48,6 +48,7 @@ export function hourlySweeps(env: ProcessingEnv, now: number): CronStep[] {
     ['purge deleted data', () => purgeDeleted(env, now)],
     ['queue webhook events left in the outbox', () => sweepWebhookOutbox(env, now)],
     ['delete note objects an edit left behind', () => sweepOrphanedNoteObjects(env, now)],
+    ['move the notes people left to a project', () => rehomeRecentNotes(env, now)],
     ['expire browser jobs', async () => { await env.DB.prepare('DELETE FROM browser_jobs WHERE expires_at<=?').bind(now).run(); }],
     ['prune rate limits', () => pruneRateLimits(env.DB, now)],
     ['stop stalled imports', () => stopStalledImports(env, now)],
