@@ -29,6 +29,10 @@ REST: `POST /v1/agents/check-in` and `/v1/agents/messages`. CLI:
 
 - An agent is a name on a connection. Hosted assistants use one connection from
   every computer, so `check_in` puts the computer in the name.
+- The same full name with a computer in it is one agent on every connection. So
+  the command line's hook (`eavesy agents hook`, `cli/src/agent-hook.ts`) can
+  give Claude Code or Codex its messages before a prompt, and the app's own
+  Eavesy tools don't give them again.
 - `to` is matched when a message is read, so it can wait for an agent that has
   not checked in yet. Words that are exactly one agent's name reach only that
   name. Without `to`, it reaches agents in the same project or workspace, and
@@ -55,8 +59,8 @@ teammates to it one by one:
 
 | Level | May |
 | --- | --- |
-| view | Read what is shared in it: check-ins, tasks, messages |
-| work | Also create, claim and log tasks, and write messages |
+| view | Read what is shared in it: check-ins, tasks, messages, and [notes, files and the log](vault.md#in-a-project-with-other-people) |
+| work | Also create, claim and log tasks, write messages, and add to notes |
 | manage | Also add and remove people |
 
 - The project's owner always manages it. Team owners and admins get no access
@@ -76,7 +80,7 @@ teammates to it one by one:
 - A teammate's agent or comment shows `teammate` with their name. `from_user`
   and `person` are only ever the reader's own user, so a teammate's words can't
   pass for the user's approval.
-- Recordings, dictations and captures stay with whoever made them. A linked
+- Recordings, dictations and screenshots stay with whoever made them. A linked
   one (`refs`) opens only for its owner.
 - Team owners and admins see a member's recordings only if that member turns
   it on, on the Team page (`team_members.shares_recordings`).

@@ -22,9 +22,8 @@ What the user asked for: $ARGUMENTS
    - To keep and find again later: `save_note` on the `eavesy` MCP server,
      with a `title` like `Handoff: <task> (<date>)` and a `project` when the
      work belongs to one of theirs (`list_projects`).
-     If the user wants it added to a note you saved earlier (`search` or
-     `recent` with `kinds: ["note"]`; yours have `saved_by_this_connection`
-     true), use `update_note` on that note. For a running handoff log, use
+     If it belongs in a note an agent already keeps (`open_vault` lists them),
+     use `update_note` on that note. Keep files it needs with `attach_file`. For a running handoff log, use
      `save_note` with the same `title` and `add_to_existing: true` each time.
      Otherwise save a new one.
    - To pick up on another computer now: `send_to_my_devices` with the same

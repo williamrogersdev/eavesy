@@ -238,6 +238,36 @@ export const BRIEF_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** The vault, offered to Macs with `vault`: where Eavesy keeps its own notes, next to those of the user's other agents. */
+export const VAULT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'open_vault',
+    description: 'Shows the vault the user\'s agents share: projects, their notes (titles, ids and excerpts) and the log of what was done. Name a project, or "General" for what has none, or leave it out for everything. Read a note with get_recording. Reads only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Optional project name, or "General".' },
+        query: { type: 'string', description: 'Optional words the notes must have.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'keep_note',
+    description: 'Writes in the Eavesy vault, where the user and their other agents find it. Text goes to the end of the note with that title in that project, or starts it. Keep one note per task or topic and use its title again.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'The task or topic, the same each time.' },
+        text: { type: 'string', description: 'Markdown to add. Never passwords, keys or other secrets.' },
+        project: { type: 'string', description: 'The project it belongs to. Leave it out when unsure: the note goes in General and is easy to move.' },
+      },
+      required: ['title', 'text'],
+      additionalProperties: false,
+    },
+  },
+];
+
 export const CLOUD_LIBRARY_TOOL_NAMES = new Set(LIBRARY_TOOLS.map((tool) => tool.name));
 
 /** Awareness and Mac control tools offered when the Mac build advertises `awareness` / `computer`. */
@@ -504,6 +534,8 @@ export function toolsFor(features: readonly string[] = []): Anthropic.Tool[] {
   if (hasLibrary) tools.push(...LIBRARY_TOOLS, ...BRIEF_TOOLS);
   // Read here, these don't pass the Mac's check that the user asked, so not once it has read an app.
   else if (hasCloudLibrary && !features.includes('saw_app')) tools.push(...LIBRARY_TOOLS);
+  // A note is read with a library tool.
+  if (hasLibrary && features.includes('vault')) tools.push(...VAULT_TOOLS);
   return tools;
 }
 
@@ -619,6 +651,8 @@ function clockSection(clock?: AssistantClock, device = 'Mac'): string {
   return `\n\nCurrent local time on this ${device}: ${day}, ${yyyy}-${mm}-${dd} ${hh}:${min}${zone}. Use this to resolve relative dates like "today", "yesterday", or "this week" when calling recording tools (compute ISO date/time ranges in the user's local offset).`;
 }
 
+const VAULT = `\n\nYour notes: the Eavesy vault is where you write things down, and where the user's other agents look. When the user asks you to note, write down, collect or keep track of something, or a task leaves findings worth keeping, use keep_note with one title per task. Never keep notes in TextEdit, Notes, a file or the clipboard unless the user asks for that place. For earlier work or what other agents did, open_vault first. Say which note you wrote in.`;
+
 const AWARENESS = `\n\nAwareness: You know what you can do, what tools ran, and what is active on this Mac. Use my_capabilities when asked what you can do or what permissions/mode are active; activity_history when asked about tool actions you took on this Mac or confirmation cards; search_captures and read_capture for local-only screenshots/videos when needed; and workspace_context to inspect the frontmost window, open apps, active agent sessions, dev ports, and clipboard. For any question about past conversations or meetings, use list_recordings, search_recordings, and get_recording first.`;
 
 const CLOUD_COMPUTER = `\n\nFor a request to research public sources in a spreadsheet or find potential freight or pallet buyers, prefer cloud_research_propose. For example, 50 potential pallet buyers in Dallas means city Dallas, state TX, category pallet. These are candidates from freight filings. Never claim a purchase is verified. For requested cloud documents use cloud_computer_propose. These jobs can continue after the Mac closes once approved. Explain that the user must click Open cloud computer to review the draft. Never approve, launch, or resubmit it yourself. For status report saved state and any failed sources. Withdrawal works only before approval. If the job already started, direct the user to the cloud computer. Keep IDs internal.`;
@@ -663,7 +697,7 @@ ${LIMITS}`;
   const nowLine = clockSection(clock);
   return `You are Eavesy, a voice and text assistant that lives on the user's Mac. ${CHARACTER[style.preset]}${WARMTH[style.warmth]}
 
-${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${features.includes('mac_apps') ? MAC_APPS : ''}${features.includes('workspaces') ? WORKSPACES : ''}${features.includes('workspaces') && features.includes('cloud_computer') ? CLOUD_COMPUTER : ''}${features.includes('listening') ? LISTENING : ''}${library}${nowLine}${instructionsSection(instructions)}
+${LENGTH[style.chattiness]} ${RULES}${security}${awareness}${computer}${hasLibrary && features.includes('vault') ? VAULT : ''}${features.includes('mac_apps') ? MAC_APPS : ''}${features.includes('workspaces') ? WORKSPACES : ''}${features.includes('workspaces') && features.includes('cloud_computer') ? CLOUD_COMPUTER : ''}${features.includes('listening') ? LISTENING : ''}${library}${nowLine}${instructionsSection(instructions)}
 
 ${LIMITS}`;
 }

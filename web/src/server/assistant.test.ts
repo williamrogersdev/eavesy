@@ -605,6 +605,15 @@ describe('memory', () => {
     expect(full.indexOf('<standing_instructions>')).toBeGreaterThan(full.indexOf('run_mac_command'));
   });
 
+  test('the vault tools go to a Mac that takes them, with where notes belong', () => {
+    const names = (features: string[]) => toolsFor(features).map((tool) => tool.name);
+    expect(names(['library'])).not.toContain('keep_note');
+    expect(names(['vault'])).not.toContain('keep_note');
+    expect(names(['library', 'vault'])).toEqual(expect.arrayContaining(['open_vault', 'keep_note', 'get_recording']));
+    expect(systemPrompt(DEFAULT_STYLE, [], ['library'])).not.toContain('TextEdit');
+    expect(systemPrompt(DEFAULT_STYLE, [], ['library', 'vault'])).toContain('Never keep notes in TextEdit');
+  });
+
   test('the iPhone app gets the library tools and a prompt with nothing of the Mac in it', () => {
     const names = toolsFor(['phone', 'cloud_library']).map((tool) => tool.name);
     expect(names).toEqual(['search_recordings', 'list_recordings', 'get_recording', 'list_action_items', 'list_projects']);

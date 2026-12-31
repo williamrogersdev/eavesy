@@ -5,6 +5,7 @@ import { Bubble, Button, Chip, Mascot, Menu } from '@/components/launcher/ui';
 import { KindIcon, kindOf } from '@/components/library/kind';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
+import { KeepNotes } from '@/components/vault/keep-notes';
 import { NoteComposer } from '@/components/notes/note-composer';
 import { type LibItem, type LibVariant, refreshLibrary, useLibraryItems } from '@/lib/api/use-library';
 import { useProjects } from '@/lib/api/use-projects';
@@ -103,6 +104,8 @@ function LibraryPage() {
           </Link>
         </div>
       </header>
+
+      <KeepNotes once />
 
       {composing ? (
         <NoteComposer

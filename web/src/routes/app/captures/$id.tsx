@@ -2,10 +2,12 @@ import { createFileRoute } from '@tanstack/react-router';
 import { ArrowLeft, Check, Copy, Download, ExternalLink, Loader2, Monitor, Trash2 } from 'lucide-react';
 import { Link } from '@/components/ui/app-link';
 import { useRouter } from '@/lib/next-compat/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TranscriptPanel } from '@/components/transcript/transcript-panel';
 import { NotePanel } from '@/components/notes/note-panel';
-import { useCapture } from '@/lib/api/use-captures';
+import { NoteLinks } from '@/components/notes/note-markdown';
+import { NoteAroundPanel, useNoteAround } from '@/components/vault/note-around';
+import { shareNote, useCapture } from '@/lib/api/use-captures';
 import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
@@ -15,11 +17,16 @@ import { ProjectPicker } from '@/components/meeting/project-picker';
 import { setCaptureProject } from '@/lib/api/projects';
 
 export const Route = createFileRoute('/app/captures/$id')({
-  component: CaptureDetailPage,
+  component: CapturePage,
 });
 
-function CaptureDetailPage() {
+/** Following a link from one note to another starts the page over: nothing of the last note stays on it. */
+function CapturePage() {
   const { id } = Route.useParams();
+  return <CaptureDetailPage key={id} id={id} />;
+}
+
+function CaptureDetailPage({ id }: { id: string }) {
   const router = useRouter();
   const { data: loaded, loading, error, reload } = useCapture(id);
   // What the note's editor last saved, shown only over the copy that was on the page when it saved: once
@@ -28,11 +35,17 @@ function CaptureDetailPage() {
   const data = loaded && noteEdit && noteEdit.over === loaded
     ? { ...loaded, transcript: noteEdit.text, updatedAt: noteEdit.updatedAt ?? loaded.updatedAt }
     : loaded;
+  const isNote = data?.kind === 'note' && data.captureMode === 'note';
+  const kept = useNoteAround(id, isNote, data?.updatedAt);
+  const noteLinks = useMemo(() => new Map((kept.around?.links ?? []).flatMap((link) => (link.id ? [[link.title.toLowerCase(), link.id], [link.id.toLowerCase(), link.id]] : []) as [string, string][])), [kept.around]);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [copiedAgent, setCopiedAgent] = useState(false);
   // undefined: as loaded; otherwise what the picker last saved.
+  const [sharing, setSharing] = useState<'busy' | 'failed' | null>(null);
+  const mine = !data?.teammate;
+  const canEdit = data?.canEdit !== false;
   const [projectOverride, setProjectOverride] = useState<string | null | undefined>(undefined);
   const projectId = projectOverride !== undefined ? projectOverride : data?.folderId ?? null;
 
@@ -61,6 +74,13 @@ function CaptureDetailPage() {
     }
   }
 
+  async function handleShare(shared: boolean) {
+    setSharing('busy');
+    const done = await shareNote(id, shared);
+    setSharing(done ? null : 'failed');
+    if (done) { setNoteEdit(null); reload(); }
+  }
+
   async function handleDelete() {
     setDeleting(true);
     setDeleteError(null);
@@ -78,11 +98,11 @@ function CaptureDetailPage() {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href={data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
+        href={isNote ? '/app/vault' : data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        Library
+        {isNote ? 'Vault' : 'Library'}
       </Link>
 
       {error ? (
@@ -101,6 +121,7 @@ function CaptureDetailPage() {
                 {data.durationSec ? ` · ${formatDuration(data.durationSec * 1000)}` : ''}
                 {data.width && data.height ? ` · ${data.width}×${data.height}` : ''}
                 {data.kind === 'note' && data.source === 'web' && data.appName ? ` · Saved by ${data.appName}` : ''}
+                {data.teammate ? ` · ${data.teammate}’s note` : ''}
                 {/* Saved before Eavesy recorded who saves a web note: you or an assistant, and it does not guess. */}
                 {data.authorRecorded === false ? ' · Author not recorded' : ''}
                 {/* A note can be added to later, by its assistant or by hand: say when it last changed. */}
@@ -109,7 +130,7 @@ function CaptureDetailPage() {
                   : ''}
               </p>
               <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ev-ink-2">
-                <ProjectPicker
+                {mine ? <ProjectPicker
                   meetingId={id}
                   projectId={projectId}
                   assign={setCaptureProject}
@@ -119,7 +140,16 @@ function CaptureDetailPage() {
                     // Filing moves the note's change time: the editor starts from the new one.
                     if (data.kind === 'note') { setNoteEdit(null); reload(); }
                   }}
-                />
+                /> : null}
+                {data.readers ? (
+                  <span>{data.readers.shared ? `Everyone in ${data.readers.project} (${data.readers.people} people) can read this.` : `Only you can read this, not the others in ${data.readers.project}.`}</span>
+                ) : null}
+                {mine && data.readers && (data.readers.shared || data.readers.role !== 'view') ? (
+                  <button type="button" className={appButton('ghost', 'sm')} disabled={sharing === 'busy'} onClick={() => void handleShare(!data.readers?.shared)}>
+                    {data.readers.shared ? 'Make it private' : 'Share it with them'}
+                  </button>
+                ) : null}
+                {sharing === 'failed' ? <span role="alert" className="text-ev-warn-ink">That could not be changed. Try again.</span> : null}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -133,7 +163,7 @@ function CaptureDetailPage() {
                   {copiedAgent ? 'Copied' : 'Copy for Agent'}
                 </button>
               ) : null}
-              <a
+              {mine ? <><a
                 href={data.url}
                 download
                 className={appButton('secondary', 'sm')}
@@ -151,7 +181,7 @@ function CaptureDetailPage() {
                 className={cn(appButton('ghost', 'sm'), 'hover:text-ev-warn-ink')}
               >
                 {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-              </button>
+              </button></> : null}
             </div>
           </div>
 
@@ -239,9 +269,10 @@ function CaptureDetailPage() {
           )}
 
           {data.kind === 'note' && data.captureMode !== 'context_snapshot' && data.transcript?.trim() ? (
-            <NotePanel
+            <NoteLinks.Provider value={noteLinks}><NotePanel
               id={id}
               text={data.transcript}
+              readOnly={!canEdit}
               updatedAt={data.updatedAt ?? null}
               onSaved={(text, updatedAt) => {
                 setNoteEdit({ over: loaded, text, updatedAt });
@@ -250,13 +281,14 @@ function CaptureDetailPage() {
                 reload();
               }}
               onReload={() => { setNoteEdit(null); reload(); }}
-            />
+            /></NoteLinks.Provider>
           ) : <TranscriptPanel
             title={data.kind === 'image' ? 'Extracted text' : data.kind === 'note' ? (data.captureMode === 'context_snapshot' ? 'Context Markdown' : 'Note') : 'Transcript'}
             status={data.transcriptStatus}
             transcript={data.transcript}
             error={data.transcriptError}
           />}
+          {isNote ? <NoteLinks.Provider value={noteLinks}><NoteAroundPanel id={id} updatedAt={data.updatedAt ?? null} canEdit={canEdit} mine={mine} {...kept} onRestored={() => { setNoteEdit(null); refreshLibrary(); reload(); }} /></NoteLinks.Provider> : null}
         </>
       )}
     </AppPage>

@@ -4,7 +4,7 @@ Search your local [Eavesy](https://eavesy.com) captures (meetings, clipboard
 notes, pasted images, screenshots) from the terminal or from any MCP client.
 It reads the Recordings folder the Mac app writes, so it can reach captures that
 never upload. The search, get, recent and `mcp` commands only read: nothing is sent anywhere
-and no credentials are used. The `note` and `agents` commands are separate and opt-in: they
+and no credentials are used. The `note`, `vault` and `agents` commands are separate and opt-in: they
 talk to the Eavesy API with a key you supply.
 
 It isn't published to npm or bundled in the Mac app yet. Run it from a checkout:
@@ -27,7 +27,7 @@ web app) in `EAVESY_API_KEY`. The key is sent only to `eavesy.com` (or to
 
 ```bash
 eavesy note save "Checkout audit done, two issues left"   # or: git log -5 | eavesy note save
-eavesy note add cap_01ABC "Fixed the first issue"         # only a note this key saved
+eavesy note add cap_01ABC "Fixed the first issue"         # a note an agent saved
 eavesy note show cap_01ABC
 eavesy note list --mine
 ```
@@ -37,7 +37,27 @@ eavesy note list --mine
   filed only when exactly one of your projects matches that word (its match
   words, or its name); otherwise it is saved unfiled and the output says so.
   `--no-context` skips this.
-- `add` cannot change a note you wrote yourself or one another key saved.
+- `save --title "Checkout audit" --running` adds to the note already kept under that
+  title, or starts it, so a script needs no id.
+- `add` cannot change a note you wrote yourself.
+
+## The vault
+
+`eavesy vault` is the terminal's way into what your agents share: each project's
+notes, files and log. It uses the same `EAVESY_API_KEY`.
+
+```bash
+eavesy vault                          # every project, the latest notes and log
+eavesy vault Acme --query stripe      # one project's notes with a word
+eavesy vault did "Released 1.2" --as "Deploy script"
+eavesy vault log Acme                 # what was done, newest first
+eavesy vault history cap_01ABC        # a note's changes; add a number for its earlier text
+eavesy vault attach cap_01ABC report.pdf
+eavesy vault fetch file_01ABC         # into this folder, never over a file that is there
+```
+
+Files are up to 25 MB. A project called `log`, `did` or another command's name:
+`eavesy vault --project log`.
 
 ## Your other agents
 
@@ -53,6 +73,13 @@ eavesy agents check-in --wait 50     # wait for an answer
 
 `--as` (or `EAVESY_AGENT`) names the agent, and the host name is added to it.
 Messages that `check-in` or `send` prints count as read.
+
+`eavesy agents hook claude` and `eavesy agents hook codex` are for those apps to
+run as a hook on `SessionStart` and `UserPromptSubmit`. The hook checks the agent
+in and adds the messages waiting for it to what it reads, before Eavesy's own
+tools have loaded. It waits at most 2 seconds before a prompt (4 when a session
+starts), and prints nothing when there is no key, no answer or no message.
+It sends the folder's name and its `owner/repo`, never the prompt.
 
 ## MCP
 

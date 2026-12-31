@@ -1,5 +1,6 @@
 // `eavesy agents …`: the check-in and messages the user's agents share (docs/shared-tasks.md), for an
 // agent or script that has a shell and no MCP connection. Uses the same API key as `eavesy note`.
+import { runHook } from './agent-hook';
 import { client, flag, type Flags, folderContext, newRequestId, NoteError, type NoteIo, textFrom } from './notes';
 
 /** The API's own limits on a name and a computer. */
@@ -66,6 +67,8 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
   const inbox = (messages: Message[]) => messages.map((message) => `[${message.id}] ${by(message.from, message.teammate)}, ${time(message.at)}\n${message.text.trimEnd()}\n`).join('\n');
 
   switch (action) {
+    case 'hook':
+      return runHook(rest[0], io);
     case 'check-in': {
       const seen = await checkIn(api(), whole(flags, 'wait'));
       if (json) {
@@ -107,6 +110,6 @@ export async function runAgents(args: string[], flags: Flags, io: NoteIo): Promi
       return 0;
     }
     default:
-      throw new NoteError('agents needs one of: check-in, send', 2);
+      throw new NoteError('agents needs one of: check-in, send, hook', 2);
   }
 }

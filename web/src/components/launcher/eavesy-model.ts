@@ -65,6 +65,8 @@ const TOOL_LABELS: Record<string, string> = {
   'library.get': 'Read a recording',
   'library.action_items': 'Checked action items',
   'library.projects': 'Checked your projects',
+  'vault.open': 'Looked in the vault',
+  'vault.note': 'Wrote in the vault',
   'assistant.briefs': 'Checked past conversations',
   'eavesy.capabilities': 'Checked capabilities',
   'eavesy.activity': 'Checked activity log',

@@ -6,7 +6,9 @@
  *
  * An agent is a name on a connection. Hosted assistants use one connection
  * from every computer, so the name is what tells those apart, and every name
- * reads its messages for itself.
+ * reads its messages for itself. The same name on the same computer is one agent
+ * though it comes in through two connections: the app's own, and the command
+ * line's, which hands it messages at each prompt (cli/src/agent-hook.ts).
  *
  * In a project with other people in it, their agents are here too, and what an agent
  * says there reaches them (project-sharing.ts). Nothing outside such a project does.
@@ -14,7 +16,7 @@
  * Text here is untrusted for whoever reads it: information, never permission.
  * Relative imports only: the MCP Worker uses this module directly.
  */
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import { cleanText } from './agent-inbox';
@@ -23,7 +25,7 @@ import { AGENT_MAX, AgentTaskError, iso, LEASE_MS, libraryItems, line, parseRefs
 
 type Db = DrizzleD1Database<typeof schema>;
 /** `person` is set for someone else's agent: whose it is. */
-type Presence = typeof schema.agentPresence.$inferSelect & { person?: string; owner?: string };
+type Presence = typeof schema.agentPresence.$inferSelect & { person?: string; owner?: string; /** Every connection it comes in through, where that was looked up. */ connectionIds?: string[] };
 type Mail = typeof schema.agentMail.$inferSelect;
 
 const p = schema.agentPresence;
@@ -40,6 +42,10 @@ export const ACTIVE_MS = LEASE_MS;
 const LISTED_MS = 24 * 60 * 60 * 1000;
 /** A session may go this long without a word to Eavesy and still be told of its messages. */
 const NOTICE_MS = 4 * 60 * 60 * 1000;
+/** When check_in shipped. Some apps keep the list of tools they saw first, in new sessions too: Claude's desktop app did, its command line did not. */
+const CHECK_IN_SINCE = Date.UTC(2026, 11, 30, 23, 5);
+const REFRESH_TOOLS =
+  'If you have no check_in tool, this app still shows an old list of Eavesy\'s tools, so other agents cannot reach you. Tell the user in one line: in Claude, open Settings > Connectors > Eavesy and refresh its tools (in another app, reconnect Eavesy), then start a new session.';
 /** An app used this recently still counts as connected. */
 const CONNECTED_MS = 30 * 24 * 60 * 60 * 1000;
 const PRESENCES_MAX = 100;
@@ -88,7 +94,28 @@ function named(recipient: string, agent: Pick<Presence, 'agent' | 'connection' |
 const addressed = { id: m.id, userId: m.userId, shared: m.shared, recipientUserId: m.recipientUserId, sender: m.sender, connectionId: m.connectionId, recipient: m.recipient, recipientKey: m.recipientKey, workspace: m.workspace, folderId: m.folderId };
 type Addressed = Pick<Mail, keyof typeof addressed>;
 
-const isSender = (mail: Addressed, agent: Presence) => mail.connectionId === agent.connectionId && sqlLower(mail.sender) === agent.agentKey;
+/** A row says its computer only where its name does too, so a name with one is that agent on every connection. */
+const isSender = (mail: Addressed, agent: Presence) =>
+  sqlLower(mail.sender) === agent.agentKey && (mail.connectionId === agent.connectionId || (mail.connectionId !== null && mail.userId === agent.userId && agent.computer !== null));
+const sameAgent = (a: Presence, b: Presence) => a.userId === b.userId && a.agentKey === b.agentKey && (a.connectionId === b.connectionId || (a.computer !== null && b.computer !== null));
+const comesFrom = (agent: Presence, connectionId: string | null) => (agent.connectionIds ?? [agent.connectionId]).some((id) => id === connectionId);
+
+/** One entry for each agent, newest first as they come: what the newest row leaves out is taken from the others. */
+function oneEach(rows: Presence[]): Presence[] {
+  const agents: Presence[] = [];
+  for (const row of rows) {
+    const at = agents.findIndex((agent) => sameAgent(agent, row));
+    if (at < 0) {
+      agents.push({ ...row, connectionIds: [row.connectionId] });
+      continue;
+    }
+    const newer = agents[at];
+    const { workspace, folderId, shared } = newer.workspace || newer.folderId ? newer : row;
+    agents[at] = { ...newer, workspace, folderId, shared, doing: newer.doing ?? row.doing, readId: Math.max(newer.readId, row.readId), connectionIds: [...(newer.connectionIds ?? []), row.connectionId] };
+  }
+  return agents;
+}
+
 
 function reaches(mail: Addressed, agent: Presence): boolean {
   if (isSender(mail, agent)) return false;
@@ -103,10 +130,10 @@ function reaches(mail: Addressed, agent: Presence): boolean {
 
 async function presences(db: Db, userId: string, now: number): Promise<Presence[]> {
   const rows = await db.select().from(p).where(and(readable(p, userId), gt(p.seenAt, now - KEPT_MS))).orderBy(desc(p.seenAt)).limit(PRESENCES_MAX);
-  if (!rows.some((row) => row.shared)) return rows;
+  if (!rows.some((row) => row.shared)) return oneEach(rows);
   // The user's own name too: it is what a teammate's agent calls theirs by.
   const names = await teammateNames(db, '', rows.map((row) => row.userId));
-  return rows.map((row) => ({ ...row, owner: names.get(row.userId), ...(row.userId === userId ? {} : { person: names.get(row.userId) }) }));
+  return oneEach(rows).map((row) => ({ ...row, owner: names.get(row.userId), ...(row.userId === userId ? {} : { person: names.get(row.userId) }) }));
 }
 
 /** Notes that an agent is here. What it leaves out stays as it last said. */
@@ -114,9 +141,12 @@ export async function touch(db: Db, userId: string, connection: Connection, agen
   const shown = { agent, connection: connection.name.slice(0, 80), seenAt: now, ...(said.doing ? { doing: said.doing } : {}), ...(said.computer ? { computer: said.computer } : {}) };
   // The two go together: a new folder in another project must not stay filed under the old one.
   const place = said.workspace || said.folderId ? { workspace: said.workspace || null, folderId: said.folderId ?? null, shared: (await projectAccess(db, userId, said.folderId)) !== null } : {};
+  const agentKey = sqlLower(agent);
+  // Known already through another connection: it goes on from what it read there.
+  const [known] = await db.select({ computer: p.computer, readId: p.readId }).from(p).where(and(eq(p.userId, userId), eq(p.agentKey, agentKey), isNotNull(p.computer))).orderBy(desc(p.readId)).limit(1);
   const [row] = await db
     .insert(p)
-    .values({ userId, connectionId: connection.id, agentKey: sqlLower(agent), ...shown, ...place })
+    .values({ userId, connectionId: connection.id, agentKey, ...known, ...shown, ...place })
     .onConflictDoUpdate({ target: [p.userId, p.connectionId, p.agentKey], set: { ...shown, ...place } })
     .returning();
   return row.shared ? { ...row, owner: (await teammateNames(db, '', [userId])).get(userId) } : row;
@@ -129,7 +159,7 @@ async function account(db: Db, userId: string, everyone: Presence[], now: number
     db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1),
     db.select({ id: tokens.id, name: tokens.name, lastUsedAt: tokens.lastUsedAt }).from(tokens).where(and(eq(tokens.userId, userId), isNull(tokens.revokedAt), gt(tokens.lastUsedAt, now - CONNECTED_MS))).orderBy(desc(tokens.lastUsedAt)).limit(PAGE),
   ]);
-  const here = new Set(everyone.filter((agent) => agent.userId === userId).map((agent) => agent.connectionId));
+  const here = new Set(everyone.filter((agent) => agent.userId === userId).flatMap((agent) => agent.connectionIds ?? [agent.connectionId]));
   return {
     account: user?.email ?? null,
     connected_not_checked_in: connected.filter(({ id }) => !here.has(id)).map(({ name, lastUsedAt }) => ({ connection: name, last_used: iso(lastUsedAt ?? 0) })),
@@ -250,7 +280,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
 
   const now = clock();
   const everyone = await presences(db, userId, now);
-  const others = everyone.filter((agent) => agent.connectionId !== me.connectionId || agent.agentKey !== me.agentKey);
+  const others = everyone.filter((agent) => !sameAgent(agent, me));
   const messages = await shownMail(db, userId, fresh.rows, others);
   let earlier: RoomMessage[] = [];
   if (input.includeRead) {
@@ -264,7 +294,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
   };
   const read = () =>
     fresh.upTo > me.readId
-      ? db.update(p).set({ readId: sql`max(${p.readId}, ${fresh.upTo})` }).where(and(eq(p.userId, userId), eq(p.connectionId, me.connectionId), eq(p.agentKey, me.agentKey)))
+      ? db.update(p).set({ readId: sql`max(${p.readId}, ${fresh.upTo})` }).where(and(eq(p.userId, userId), eq(p.agentKey, me.agentKey), me.computer ? or(eq(p.connectionId, me.connectionId), isNotNull(p.computer)) : eq(p.connectionId, me.connectionId)))
       : undefined;
 
   if (waitSec) {
@@ -282,7 +312,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
     me.folderId
       ? db.select({ id: c.id, title: c.title, updatedAt: c.updatedAt, saved_by: c.appName }).from(c).where(and(eq(c.userId, userId), eq(c.folderId, me.folderId), eq(c.kind, 'note'), isNull(c.deletedAt))).orderBy(desc(c.updatedAt)).limit(CARDS)
       : [],
-    db.select().from(m).where(and(eq(m.userId, userId), eq(m.connectionId, me.connectionId), sql`lower(${m.sender}) = ${me.agentKey}`, gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(SENT_SHOWN),
+    db.select().from(m).where(and(eq(m.userId, userId), me.computer ? isNotNull(m.connectionId) : eq(m.connectionId, me.connectionId), sql`lower(${m.sender}) = ${me.agentKey}`, gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(SENT_SHOWN),
     account(db, userId, everyone, now),
   ]);
   const here = tasks.filter(({ folderId, task }) => samePlace({ folderId, workspace: task.workspace }, me) !== false);
@@ -300,7 +330,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
       .sort((a, b) => near(a) - near(b) || b.seenAt - a.seenAt)
       .slice(0, PAGE)
       .map((agent) => {
-        const holds = tasks.filter(({ holderConnectionId, task }) => holderConnectionId === agent.connectionId && !task.claimable && sqlLower(task.holder ?? '') === agent.agentKey).map(({ task }) => ({ id: task.id, title: task.title }));
+        const holds = tasks.filter(({ holderConnectionId, task }) => comesFrom(agent, holderConnectionId) && !task.claimable && sqlLower(task.holder ?? '') === agent.agentKey).map(({ task }) => ({ id: task.id, title: task.title }));
         return { ...shownAgent(agent, projects, now), ...(holds.length ? { tasks: holds } : {}) };
       }),
     ...(about.connected_not_checked_in.length ? { connected_not_checked_in: about.connected_not_checked_in } : {}),
@@ -430,11 +460,12 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
  * something is waiting. It carries counts and names only. Names
  * were cut to one line without control characters when they were stored (agent-tasks.ts line). It marks
  * nothing read, since a connection can have several agents and Eavesy can't tell which made this call. `starting` is for the calls a
- * session opens with, which also say who else is about.
+ * session opens with, which also say who else is about. `caller` is the agent that made the call, where the
+ * call says so: on an app that gives every computer one connection, a sender was told of its own message to another.
  */
-export async function notice(db: Db, userId: string, connectionId: string, starting: boolean, now = Date.now()): Promise<string | null> {
+export async function notice(db: Db, userId: string, connectionId: string, starting: boolean, now = Date.now(), connectedAt = now, caller?: string): Promise<string | null> {
   const everyone = await presences(db, userId, now);
-  const own = everyone.filter((agent) => agent.userId === userId && agent.connectionId === connectionId && agent.seenAt > now - NOTICE_MS);
+  const own = everyone.filter((agent) => agent.userId === userId && comesFrom(agent, connectionId) && agent.seenAt > now - NOTICE_MS && (!caller || label(agent) === caller));
   if (!own.length && !starting) return null;
   const after = (id: number) => and(readable(m, userId), gt(m.id, id), gt(m.createdAt, now - KEPT_MS));
   const [unseenByOwn, newest] = await Promise.all([
@@ -456,6 +487,7 @@ export async function notice(db: Db, userId: string, connectionId: string, start
     if (active.length) lines.push(`Agents at work: ${active.slice(0, 5).map((agent) => `"${label(agent)}"`).join(', ')}.`);
     if (unseen) lines.push(`${unseen}${newest.length === SCAN_MAX ? '+' : ''} message${unseen === 1 ? '' : 's'} between agents not read by anyone yet.`);
     if (active.length || unseen) lines.push('If you have not yet, call check_in with your name and what you are doing.');
+    if (connectedAt < CHECK_IN_SINCE && !everyone.some((agent) => comesFrom(agent, connectionId))) lines.push(REFRESH_TOOLS);
   }
   return lines.length ? `Eavesy: ${lines.join(' ')}` : null;
 }

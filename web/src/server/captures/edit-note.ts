@@ -24,6 +24,7 @@ export type EditNoteResult =
  * Macs are told so they bring the edit in.
  */
 export async function editNote(args: {
+  /** Who edits: the note's owner, or a teammate who may (server/vault.ts `mayChange`). */
   userId: string;
   note: Capture;
   text: string;
@@ -45,7 +46,7 @@ export async function editNote(args: {
   if (overQuota) return { ok: false, reason: 'quota', response: overQuota };
 
   const db = getDb();
-  const r2Key = captureKey({ userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
+  const r2Key = captureKey({ userId: note.userId, captureId: `${note.id}-${pid('v')}`, ext: 'md' });
   const discard = async () => {
     await deleteObject(r2Key).catch((cause: unknown) => console.warn('[captures] orphan cleanup failed', r2Key, cause));
     await refundUserQuota(userId, 'capture-sync', chargedAt);
@@ -56,9 +57,10 @@ export async function editNote(args: {
   try {
     await putObject(r2Key, body, 'text/markdown');
     for (let attempt = 0; attempt < 3; attempt++) {
+      const change = await capturesRepo.personEdit(db, userId, note.id, current.r2Key);
       const updatedAt = await capturesRepo.replaceNote(db, {
         captureId: note.id,
-        userId,
+        userId: note.userId,
         text,
         bytes: body.byteLength,
         r2Key,
@@ -66,14 +68,15 @@ export async function editNote(args: {
         ifNotUpdatedAfter: ifUpdatedAt,
         // A title that was only ever the first line follows it; one someone chose is kept.
         title: noteTitleAfterEdit({ current: note.title, before: note.transcript, after: text }),
+        change,
       });
       if (updatedAt !== null) {
         const replaced = current.r2Key;
-        await publishSync(userId, null);
-        await deleteObject(replaced).catch((cause: unknown) => console.error('[captures] replaced note object left behind', replaced, cause));
+        await publishSync(note.userId, null);
+        if (!change) await deleteObject(replaced).catch((cause: unknown) => console.error('[captures] replaced note object left behind', replaced, cause));
         return { ok: true, updatedAt };
       }
-      const now = await capturesRepo.get(db, { captureId: note.id, userId });
+      const now = await capturesRepo.get(db, { captureId: note.id, userId: note.userId });
       if (!now || now.kind !== 'note') {
         await discard();
         return { ok: false, reason: 'not_found' };
