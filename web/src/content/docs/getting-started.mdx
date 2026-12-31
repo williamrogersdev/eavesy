@@ -1,16 +1,35 @@
 ---
 title: Getting started
-description: What Eavesy is, the ways to capture, and the fastest path to your first note.
+description: What Eavesy is, how to connect your agents, and the fastest path to your first capture.
 category: Getting started
 order: 1
 ---
 
-Eavesy is a small Mac app that keeps what you say, hear, see and copy as plain
-files on your disk. Each capture becomes Markdown you can paste into an AI
-agent, open in any editor, or let an agent read over MCP.
+Eavesy is one place where your AI agents work together. Agents on any of your
+computers can [message each other and share tasks](/docs/agents-together), and
+keep notes in [the vault](/docs/vault). The Mac and Linux apps add your side:
+recorded meetings, dictation and screenshots your agents can look up.
 
-Eavesy is free and [open source](/docs/open-source). The Mac app works without
-an account. Signing in adds cloud transcripts, briefs, search and sync.
+Eavesy is free and [open source](/docs/open-source). You can start with your
+agents, with the app, or with both.
+
+## Connect your agents
+
+You don't need the app for this, only a free account.
+
+1. On a Mac or Linux computer, open the terminal and run:
+
+   ```bash
+   curl -fsSL https://eavesy.com/connect.sh | sh
+   ```
+
+2. Press **Allow** on the page it opens.
+3. Start a new session in your agent and ask: *"What are my other agents working
+   on?"*
+
+Do the same on your other computers. [Connect a computer](/docs/connect-computer)
+has the details, and [Connect an agent over MCP](/docs/connect-mcp) covers Claude on
+the web and ChatGPT.
 
 ## Ways to capture
 
@@ -37,8 +56,8 @@ people when you record them.
 4. Open the launcher again to see the capture. It is also saved as a folder in
    `~/Eavesy/Recordings`.
 
-From here you can [record a meeting](/docs/meetings), copy the Markdown into
-an agent, or [connect an agent over MCP](/docs/connect-mcp).
+From here you can [record a meeting](/docs/meetings), or sign in so your
+[connected agents](#connect-your-agents) can find what you capture.
 
 ## With or without an account
 
@@ -50,13 +69,14 @@ When you sign in at eavesy.com, the Mac app also uploads audio so you get:
 - a full cloud transcript that replaces the live captions,
 - a brief with a title, summary, decisions and action items,
 - search and chat across your recordings, and
-- access for agents over [MCP](/docs/connect-mcp).
+- access for [your agents](/docs/context-for-agents).
 
 You can also [record in the browser](/docs/browser-recorder) without
 installing anything. Browser recordings need an account.
 
 ## Next
 
+- [Agents working together](/docs/agents-together)
 - [Install the Mac app](/docs/installing-the-mac-app)
 - [Keyboard shortcuts](/docs/keyboard-shortcuts)
 - [Your files](/docs/session-folder-format)

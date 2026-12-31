@@ -31,6 +31,11 @@ cd web
 ../scripts/cf bunx wrangler d1 migrations list eavesy --remote
 ```
 
+## `test-accounts.mjs`
+
+Signs a test Mac or computer in to one of the test accounts on the live
+service. See [TESTING-ENVIRONMENTS.md](../docs/TESTING-ENVIRONMENTS.md#signed-in-to-the-live-service-test-accounts).
+
 ## `release-gate.sh`
 
 Runs the full pre-release checks and stops at the first failure:
