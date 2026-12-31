@@ -32,7 +32,7 @@ export function CopyCommand({ text, label }: { text: string; label: string }) {
         aria-label={label}
       >
         {state === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Selected' : 'Copy'}
+        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Try again' : 'Copy'}
       </button>
       <span role="status" className="sr-only">
         {state === 'copied' ? 'Copied' : state === 'failed' ? 'Could not copy by itself. The command is selected, so press the copy keys.' : ''}
