@@ -73,5 +73,6 @@ describe('Scribe transcript', () => {
     const args = { audio: new Uint8Array(1) };
     expect((await withFallback(broken, backup).transcribe(args)).text).toBe('whisper');
     expect((await withFallback(working, backup).transcribe(args)).text).toBe('scribe');
+    expect((await withFallback(working, backup).transcribe({ ...args, vadFilter: false })).text).toBe('whisper');
   });
 });

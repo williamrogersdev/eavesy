@@ -19,6 +19,15 @@ describe('Workers AI file transcription', () => {
     expect(asked).toEqual(['auto', 'es']);
   });
 
+  test('gets Whisper’s opinion when the other engine heard nothing worth keeping', async () => {
+    const ai = { run: async () => ({ text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }) };
+    const hears = (text: string) => ({ transcribe: async () => ({ text, segments: text ? [{ startMs: 0, endMs: 1000, text, isFinal: true }] : [] }) });
+    const run = (text: string, more: object = {}) => transcribeAudioFile({ audio: new Uint8Array(1), voiceNote: true, ai, primary: hears(text), ...more });
+    expect((await run('')).text).toBe('whisper');
+    expect((await run('Thank you.')).text).toBe('Thank you.');
+    expect((await run('Thank you.', { heardOnDevice: false })).text).toBe('whisper');
+  });
+
   test('asks the other engine first, and Whisper only when it fails', async () => {
     let whisper = 0;
     const ai = { run: async () => { whisper += 1; return { text: 'whisper', segments: [{ start: 0, end: 1, text: 'whisper' }] }; } };

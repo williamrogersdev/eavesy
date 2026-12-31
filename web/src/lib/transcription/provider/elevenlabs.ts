@@ -170,6 +170,14 @@ export async function tryTranscribe(
   }
 }
 
-export function withFallback(primary: SegmentTranscriber, backup: SegmentTranscriber): SegmentTranscriber {
-  return { transcribe: async (args) => (await tryTranscribe(primary, args)) ?? backup.transcribe(args) };
+/**
+ * `primary`, with Whisper behind it. A pass without the voice-activity filter
+ * goes straight to Whisper: it is asked for after hearing nothing, and Scribe
+ * has no such filter, so it would charge again for the same answer.
+ */
+export function withFallback(primary: SegmentTranscriber, whisper: SegmentTranscriber): SegmentTranscriber {
+  return {
+    transcribe: async (args) =>
+      (args.vadFilter === false ? null : await tryTranscribe(primary, args)) ?? whisper.transcribe(args),
+  };
 }
