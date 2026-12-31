@@ -125,6 +125,8 @@ pub struct Thread {
     more: Vec<String>,
     /// Notes waiting for your next turn.
     notes: Vec<String>,
+    /// How the cards you decided since your last words ended, for the panel to show.
+    settled: Vec<String>,
     /// Off the record (H3): memory is neither sent nor written until the thread is cleared,
     /// and the conversation is neither saved nor briefed.
     off_record: bool,
@@ -146,6 +148,8 @@ pub struct View {
     pub turns: Vec<TurnView>,
     /// The recording you're still talking in, once Eavesy has started on its words.
     pub hearing: Option<String>,
+    /// How the cards you decided since your last words ended, oldest first.
+    pub settled: Vec<String>,
     /// Your apps it's working in right now.
     #[cfg(target_os = "macos")]
     pub apps: Vec<AppView>,
@@ -310,7 +314,7 @@ fn view(thread: &Thread) -> View {
             }
         }
     }
-    View { busy: thread.busy, off_record: thread.off_record, turns, hearing: None, #[cfg(target_os = "macos")] apps: thread.apps.views() }
+    View { busy: thread.busy, off_record: thread.off_record, turns, hearing: None, settled: thread.settled.clone(), #[cfg(target_os = "macos")] apps: thread.apps.views() }
 }
 
 /// The note and its file from a `remember` result's first line.
@@ -514,7 +518,12 @@ fn record(app: &AppHandle, message: Message, spoken: bool, failed: bool) {
     {
         let state = app.state::<Mutex<Thread>>();
         let mut thread = state.lock().unwrap();
-        let notes = if is_your_words(&message) { std::mem::take(&mut thread.notes) } else { Vec::new() };
+        let notes = if is_your_words(&message) {
+            thread.settled.clear();
+            std::mem::take(&mut thread.notes)
+        } else {
+            Vec::new()
+        };
         let id = thread.next_id;
         thread.next_id += 1;
         if thread.conversation.is_empty() {
@@ -1056,6 +1065,20 @@ pub fn note(app: &AppHandle, text: String) {
     }
 }
 
+/// Shows under the conversation how a card of yours ended: the answer above it was
+/// written while the card was still waiting.
+pub(super) fn settle(app: &AppHandle, line: String) {
+    {
+        let state = app.state::<Mutex<Thread>>();
+        let mut thread = state.lock().unwrap();
+        if thread.turns.is_empty() {
+            return;
+        }
+        thread.settled.push(line);
+    }
+    emit(app);
+}
+
 #[tauri::command]
 pub fn assistant_thread(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
     super::from_conversation(&window)?;
@@ -1364,6 +1387,7 @@ pub fn assistant_clear(app: AppHandle, window: WebviewWindow, forget: Option<boo
             thread.apps = Apps::default();
         }
         thread.notes.clear();
+        thread.settled.clear();
         // A new conversation is on the record again.
         thread.off_record = false;
         persist(&app, |conn| {
@@ -1408,6 +1432,12 @@ mod tests {
         for text in ["", "stop the server", "cancel my 3 PM", "don't stop", "wait for the page"] {
             assert!(!says_stop(text), "{text}");
         }
+    }
+
+    #[test]
+    fn the_panel_shows_how_a_card_ended() {
+        let thread = Thread { settled: vec!["Ran: Create two reminders".into()], ..Thread::default() };
+        assert_eq!(view(&thread).settled, ["Ran: Create two reminders"]);
     }
 
     #[test]
