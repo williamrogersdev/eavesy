@@ -160,6 +160,7 @@ pub fn run() {
             agents::connect::claude_code_status,
             agents::connect::connect_claude_code,
             agents::connect::sign_in_claude_code,
+            agents::connect::connect_computer,
             agents::agents_send,
             agents::agents_decide,
             agents::agents_later,

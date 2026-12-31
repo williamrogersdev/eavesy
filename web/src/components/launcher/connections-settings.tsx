@@ -23,6 +23,7 @@ import { listMcpTokens, revokeMcpToken } from '@/lib/api/mcp-tokens';
 import {
   claudeCodeStatus,
   connectClaudeCode,
+  connectThisComputer,
   copyText,
   errMsg,
   isDesktop,
@@ -168,6 +169,8 @@ function syncedLine(upcoming: number, calendars: CalendarChoice[] | null = null)
 
 const WAIT_POLL_MS = 3000;
 const WAIT_LIMIT_MS = 5 * 60 * 1000;
+/** How far this computer's clock may be ahead of eavesy.com's. */
+const CLOCK_SLACK_MS = 2 * 60 * 1000;
 /** Longer than the app's own 10s limit on asking Claude Code. */
 const ASK_LIMIT_MS = 20_000;
 
@@ -657,6 +660,51 @@ function ConnectedApps({
   );
 }
 
+/** Every agent on this Mac at once: Terminal runs the connect script, and one Allow in the browser does the rest. */
+function ThisMac({ tokens, onConnected }: { tokens: McpToken[] | null; onConnected: () => void }) {
+  /** When Terminal opened, and the sign-ins from before that if they had loaded. */
+  const [waiting, setWaiting] = useState<{ since: number; before: Set<string> | null } | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    // Only connect.sh makes sign-ins with a computer, and all of them at once, so the first one ends the wait.
+    const made = (token: McpToken) => token.computer !== undefined
+      && (waiting.before ? !waiting.before.has(token.id) : token.createdAt > waiting.since - CLOCK_SLACK_MS);
+    if (tokens?.some(made)) {
+      setWaiting(null);
+      setConnected(true);
+      return;
+    }
+    const timer = setInterval(() => {
+      if (Date.now() - waiting.since > WAIT_LIMIT_MS) setWaiting(null);
+      else onConnected();
+    }, WAIT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [waiting, tokens, onConnected]);
+  const connect = () => {
+    setError(null);
+    setConnected(false);
+    const before = tokens && new Set(tokens.map((token) => token.id));
+    void connectThisComputer().then(() => setWaiting({ since: Date.now(), before })).catch((e: unknown) => setError(errMsg(e, 'Couldn’t open Terminal.')));
+  };
+  return (
+    <>
+      <AppRow
+        mark={<Glyph icon={Terminal} />}
+        name="Connect your agents at once"
+        detail={connected
+          ? 'Connected. Start a new session in each agent to use Eavesy.'
+          : waiting
+          ? 'Terminal is open. Press Allow when your browser asks. Each agent then appears under Connected apps.'
+          : 'Claude Code, Codex, Gemini CLI and Cursor can then use your library and message your agents on other computers.'}
+        action={<Button variant={waiting || connected ? 'outline' : 'primary'} size="sm" onClick={connect}>{waiting ? 'Open Terminal again' : connected ? 'Connect again' : 'Connect this Mac'}</Button>}
+      />
+      {error && <p role="alert" className="ev-set-hint ev-conn-warn">{error}</p>}
+    </>
+  );
+}
+
 type ClaudeMethod = 'app' | 'agent' | 'terminal';
 
 /** Have an agent do it: one prompt to paste, and the one part it hands back to you. */
@@ -985,6 +1033,11 @@ export function ConnectionsSettings({ signedIn, active }: { signedIn: boolean; a
   const showClaudeCode = !connected || open === 'claude-code';
   return (
     <>
+      {claude.desktop && (
+        <Card title="Library and messages">
+          <ThisMac tokens={mcp.tokens} onConnected={mcp.load} />
+        </Card>
+      )}
       <Card title="Connected apps">
         <ConnectedApps signedIn={signedIn} mcp={mcp} claudeLocal={stage === 'connected'} onClaudeSetup={() => setOpen('claude-code')} />
       </Card>
