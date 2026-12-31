@@ -61,10 +61,10 @@ const nextOwner = (userId: string, folder: SQL) => sql`(SELECT pm.user_id FROM p
  * What the note said before it was shared keeps their id, so it stays unread. The bytes follow in
  * `rehomeNotes` (server/processing/cleanup.ts).
  */
-export function handOverNotes(db: AppDb, userId: string, folderId?: string, now = Date.now()) {
+export function handOverNotes(db: AppDb, userId: string, folderId?: string, now = Date.now(), only: SQL = sql`1`) {
   const heirIn = (folder: SQL) => sql`(SELECT CASE WHEN f.user_id <> ${userId} THEN f.user_id ELSE ${nextOwner(userId, sql`f.id`)} END FROM folders f WHERE f.id = ${folder})`;
   const heir = heirIn(sql`c.folder_id`);
-  const theirs = sql`(SELECT pm.folder_id FROM project_members pm WHERE pm.user_id = ${userId}${folderId === undefined ? sql`` : sql` AND pm.folder_id = ${folderId}`})`;
+  const theirs = sql`(SELECT pm.folder_id FROM project_members pm WHERE pm.user_id = ${userId}${folderId === undefined ? sql`` : sql` AND pm.folder_id = ${folderId}`} AND ${only})`;
   const kept = sql`c.user_id = ${userId} AND c.kind = 'note' AND c.shared = 1 AND c.deleted_at IS NULL
     AND c.folder_id IN ${theirs} AND ${heir} IS NOT NULL`;
   const keptIds = sql`(SELECT c.id FROM captures c WHERE ${kept})`;
@@ -116,9 +116,48 @@ export async function set(db: AppDb, args: { folderId: string; actorId: string; 
     db.insert(projectMembers).values({ folderId: args.folderId, userId: mine.ownerId, teamId: team.teamId, role: 'manage', createdAt: now })
       .onConflictDoUpdate({ target: [projectMembers.folderId, projectMembers.userId], set: { teamId: team.teamId, role: 'manage' } }),
     db.insert(projectMembers).values({ folderId: args.folderId, userId: args.userId, teamId: team.teamId, role: args.role, createdAt: now })
-      .onConflictDoUpdate({ target: [projectMembers.folderId, projectMembers.userId], set: { teamId: team.teamId, role: args.role } }),
+      .onConflictDoUpdate({ target: [projectMembers.folderId, projectMembers.userId], set: { teamId: team.teamId, role: args.role, viaTeam: false } }),
   ]);
   return 'ok';
+}
+
+/** A place for team members in the team's projects. Its owner manages a project, and so do the team's owners and admins. */
+const teamPlaces = (db: AppDb, where: SQL, now: number) =>
+  db.insert(projectMembers)
+    .select(sql`SELECT f.id, tm.user_id, tm.team_id,
+        CASE WHEN f.user_id = tm.user_id OR tm.role IN ('owner', 'admin') THEN 'manage' ELSE 'work' END,
+        f.user_id <> tm.user_id, ${now}
+      FROM folders f INNER JOIN team_members tm ON tm.team_id = f.team_id WHERE ${where}`)
+    // Someone added by name keeps the level they were given.
+    .onConflictDoNothing();
+
+/** Brings what a team's people may do in its projects in line with their place in the team. Run it after a role changes. */
+export const syncTeamRoles = (db: AppDb, teamId: string | SQL) =>
+  db.update(projectMembers)
+    .set({ role: sql`CASE WHEN EXISTS (SELECT 1 FROM folders f WHERE f.id = project_members.folder_id AND f.user_id = project_members.user_id)
+        OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = project_members.team_id AND tm.user_id = project_members.user_id AND tm.role IN ('owner', 'admin'))
+      THEN 'manage' ELSE 'work' END` })
+    .where(and(sql`${projectMembers.teamId} = ${teamId}`, eq(projectMembers.viaTeam, true)));
+
+/** Everyone in the team works in a project shared with it. Run it after the write that shares the project. */
+export const openToTeam = (db: AppDb, folderId: string, now = Date.now()) => teamPlaces(db, sql`f.id = ${folderId}`, now);
+
+/** Someone who joins a team works in every project shared with it. Run it after the write that adds them. */
+export const joinTeamProjects = (db: AppDb, userId: string, now = Date.now()) => teamPlaces(db, sql`tm.user_id = ${userId}`, now);
+
+/**
+ * The writes, in order, for a project that stops being the whole team's: people who were in it only for that leave,
+ * and what they shared stays with `ownerId`. They do nothing unless `closed`, which is read when they run.
+ */
+export async function closeToTeam(db: AppDb, args: { folderId: string; ownerId: string; closed: SQL }, now = Date.now()) {
+  const leaving = await db.select({ userId: projectMembers.userId }).from(projectMembers)
+    .where(and(eq(projectMembers.folderId, args.folderId), eq(projectMembers.viaTeam, true), ne(projectMembers.userId, args.ownerId)));
+  const here = and(eq(projectMembers.folderId, args.folderId), args.closed);
+  return [
+    ...leaving.flatMap((person) => handOverNotes(db, person.userId, args.folderId, now, args.closed)),
+    db.delete(projectMembers).where(and(here, eq(projectMembers.viaTeam, true), ne(projectMembers.userId, args.ownerId))),
+    db.update(projectMembers).set({ role: 'manage', viaTeam: false }).where(and(here, eq(projectMembers.userId, args.ownerId))),
+  ];
 }
 
 /**

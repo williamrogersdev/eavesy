@@ -1,7 +1,8 @@
 /**
  * Who reads and works on what in a project with other people in it (docs/shared-tasks.md, "Working with other people").
  *
- * Being in a team gives nobody anything here. Someone with `manage` adds teammates to a project one by one:
+ * A project shared with the team has everyone in it, those who join later too. Any other shows a team nothing:
+ * someone with `manage` adds teammates to it one by one.
  * - `view` reads what is shared in it.
  * - `work` also files, claims, writes messages and logs.
  * - `manage` also adds and removes people.

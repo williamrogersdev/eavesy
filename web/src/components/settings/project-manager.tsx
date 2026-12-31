@@ -141,8 +141,8 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
     const shared = !project.shared;
     setItems((current) => current.map((item) => (item.id === project.id ? { ...item, shared } : item)));
     setError(null);
-    toast.show(shared ? 'Your team can use it' : 'Your team no longer uses it');
-    void updateProject(project.id, { shared })
+    toast.show(shared ? 'Your whole team can work in it' : 'No longer the whole team’s');
+    return updateProject(project.id, { shared })
       .then((after) => {
         // Unsharing a teammate's project hands it back to them: it leaves this list.
         if (!after) setItems((current) => current.filter((item) => item.id !== project.id));
@@ -311,7 +311,7 @@ function ProjectRow({
           {project.shared ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ev-coat-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-coat">
               <Users className="h-3 w-3" />
-              {readOnly ? 'Your team’s' : 'Used by team'}
+              {readOnly ? 'Your team’s' : 'Whole team'}
             </span>
           ) : null}
           {project.access ? (

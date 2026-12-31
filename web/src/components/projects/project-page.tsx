@@ -91,7 +91,7 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
       {open === 'people' && project ? (
         <ProjectPeople
           project={project}
-          onTeamUse={() => void save({ shared: !project.shared })}
+          onTeamUse={() => save({ shared: !project.shared })}
           onDone={() => { setOpen(null); void projectList.refresh(); void reload(); }}
           onLeft={() => { void projectList.refresh(); void navigate({ to: '/app/projects' }); }}
         />
@@ -227,7 +227,7 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
         </ul>
       ) : project.access ? (
         <p className="text-sm text-ev-ink-2">{failed ? 'Other people are in this project. Their names could not be loaded.' : 'Loading…'}</p>
-      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Your team can file into it. Only you see what you file here.' : 'Only you. Nobody else sees anything here.'}</p>}
+      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Everyone in your team.' : 'Only you. Nobody else sees anything here.'}</p>}
     </section>
   );
 }

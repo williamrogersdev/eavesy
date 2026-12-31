@@ -2,6 +2,7 @@ import { and, asc, desc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { pid } from '../ids';
 import { captures, folders, meetingBots, meetings, summaries } from '../schema';
+import { closeToTeam, openToTeam } from './project-people';
 import { contextFor, membershipOf } from './teams';
 import { cleanList, parseStringList, PROJECT_LIMITS, type Project, type TeamContext } from '@/lib/projects';
 import { joinedProjects, type ProjectRole } from '@/server/project-sharing';
@@ -13,8 +14,8 @@ type FolderRow = typeof folders.$inferSelect;
  * Who sees and uses a project, and who changes it.
  *
  * A project is its creator's (`user_id`) until they share it with their team
- * (`team_id`). Then every member of that team sees it, files their own
- * recordings into it, and their transcripts and notes use its context. Its
+ * (`team_id`). Then every member of that team works in it (./project-people),
+ * files their own recordings into it, and their transcripts and notes use its context. Its
  * creator and the team's owners and admins edit, unshare and delete it.
  * A shared project is the team's: a creator who leaves the team loses it with
  * the team's other projects, and the team keeps it.
@@ -221,10 +222,13 @@ export async function update(db: AppDb, args: { id: string; userId: string } & P
     const stranger = (table: typeof meetings | typeof captures | typeof meetingBots) => sql`${table.userId} NOT IN (SELECT pm.user_id FROM project_members pm WHERE pm.folder_id = ${id})`;
     await db.batch([
       ...writes,
+      ...(await closeToTeam(db, { folderId: id, ownerId, closed: unshared })),
       db.update(meetings).set({ folderId: null }).where(and(eq(meetings.folderId, id), ne(meetings.userId, ownerId), unshared, stranger(meetings))),
       db.update(captures).set({ folderId: null }).where(and(eq(captures.folderId, id), ne(captures.userId, ownerId), unshared, stranger(captures))),
       db.update(meetingBots).set({ folderId: null }).where(and(eq(meetingBots.folderId, id), ne(meetingBots.userId, ownerId), unshared, stranger(meetingBots))),
     ]);
+  } else if (teamId) {
+    await db.batch([...writes, openToTeam(db, id)]);
   } else {
     await db.batch(writes);
   }

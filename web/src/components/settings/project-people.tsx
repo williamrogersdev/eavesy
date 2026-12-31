@@ -27,7 +27,7 @@ const LEVELS: { value: Role | ''; label: string }[] = [
 const labelOf = (role: Role | null) => LEVELS.find((level) => level.value === (role ?? ''))?.label;
 
 /** Who is in a project and what each may do there. */
-export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project: ProjectSummary; onDone: () => void; onTeamUse: () => void; onLeft: () => void }) {
+export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project: ProjectSummary; onDone: () => void; onTeamUse: () => Promise<unknown>; onLeft: () => void }) {
   const url = `/api/projects/${encodeURIComponent(project.id)}/people`;
   const [state, setState] = useState<People | null>(null);
   const [error, setError] = useState('');
@@ -112,8 +112,8 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
               </p>
               {project.canEdit !== false ? (
                 <label className="flex items-start gap-2 text-[13px] text-ev-ink">
-                  <input type="checkbox" checked={project.shared === true} onChange={onTeamUse} className="mt-0.5" />
-                  <span>Let the whole team use this project’s name, words and context for their own recordings, whatever is chosen above. This shows them nothing else.</span>
+                  <input type="checkbox" checked={project.shared === true} disabled={busy} onChange={() => { setBusy(true); void onTeamUse().finally(() => { setBusy(false); setAttempt((n) => n + 1); }); }} className="mt-0.5" />
+                  <span>Everyone in my team can work here</span>
                 </label>
               ) : null}
             </>

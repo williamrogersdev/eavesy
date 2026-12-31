@@ -2,7 +2,7 @@ import { and, asc, eq, gt, lte, sql, type SQL } from 'drizzle-orm';
 import type { AppDb } from '../client';
 import { cleanList, parseStringList, PROJECT_LIMITS, type TeamContext } from '@/lib/projects';
 import { pid } from '../ids';
-import { handOverNotes, leaveQueries } from './project-people';
+import { handOverNotes, joinTeamProjects, leaveQueries, syncTeamRoles } from './project-people';
 import { captures, folders, meetingBots, meetings, projectMembers, teamInvites, teamMembers, teams, users } from '../schema';
 
 export type TeamRole = (typeof teamMembers.$inferSelect)['role'];
@@ -171,6 +171,7 @@ export async function acceptInvite(db: AppDb, args: { id: string; userId: string
   try {
     await db.batch([
       db.insert(teamMembers).values({ teamId: found.teamId, userId: args.userId, role: found.role, createdAt: now }),
+      joinTeamProjects(db, args.userId, now),
       db.delete(teamInvites).where(eq(teamInvites.id, found.id)),
     ]);
   } catch (error) {
@@ -201,7 +202,7 @@ const anotherOwner = (teamId: string) =>
 /** Changes someone's role. Only an owner does this, and the last owner can't be demoted. */
 export async function setRole(db: AppDb, args: { teamId: string; actorRole: TeamRole; userId: string; role: TeamRole }) {
   if (args.actorRole !== 'owner') throw new TeamError('forbidden');
-  const changed = await db
+  const change = db
     .update(teamMembers)
     .set({ role: args.role })
     .where(
@@ -212,6 +213,7 @@ export async function setRole(db: AppDb, args: { teamId: string; actorRole: Team
       ),
     )
     .returning({ userId: teamMembers.userId });
+  const [changed] = await db.batch([change, syncTeamRoles(db, args.teamId)]);
   if (changed[0]) return;
   throw new TeamError((await roleIn(db, args.teamId, args.userId)) ? 'last_owner' : 'not_found');
 }
@@ -281,6 +283,7 @@ export function departQueries(db: AppDb, userId: string) {
       ORDER BY (next.role = 'admin') DESC, next.created_at ASC, next.user_id ASC
       LIMIT 1
     )`),
+    syncTeamRoles(db, sql`(SELECT team_id FROM team_members WHERE user_id = ${userId})`),
     db.delete(teamMembers).where(eq(teamMembers.userId, userId)),
     db.delete(teamInvites).where(sql`team_id ${noMembersLeft}`),
     // A team left with nobody: its shared projects go back to whoever made them, out of anyone else's recordings.

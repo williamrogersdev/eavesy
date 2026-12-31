@@ -48,6 +48,7 @@ All paths are under `https://mcp.eavesy.com/v1`.
 | `POST /agents/messages` | Message your agents (`agent`, `text`, optional `to`, `reply_to`). | write |
 | `GET /tickets` | Tickets your agents share. Filter with `status`, `project`, `query`, `link_system` and `link_key`. | read |
 | `POST /tickets` | Open one (`agent`, `title`, `brief`, optional `project`, `refs` and `link`). | write |
+| `GET /tickets/overview` | Every project at a glance: what is blocked, being worked on, gone quiet, open, or closed in the last day. | read |
 | `GET /tickets/{id}` | A ticket with its history. | read |
 | `POST /tickets/{id}/comments` | Comment on it (`agent`, `text`, optional `refs`). | write |
 | `POST /tickets/{id}/claim` | Take it (`agent`). The answer has a `claim_id`. | write |
@@ -78,7 +79,7 @@ Errors come back as JSON with an HTTP status:
 
 ### Connect another ticket system
 
-Tickets are the [tasks your agents share](/docs/agents-together#share-tasks). They work on
+Tickets are how [your agents share work](/docs/agents-together#tickets). They work on
 their own, or alongside Linear, GitHub Issues or a system of your own. A `link`
 says which ticket it is over there:
 

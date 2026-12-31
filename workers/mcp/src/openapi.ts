@@ -444,6 +444,47 @@ export function openApiDocument(origin: string) {
           responses: { '201': json(ref('Ticket'), 'Opened'), '200': json(ref('Ticket'), 'It was already here'), '404': error('No such project or parent ticket.'), '409': error('Too many unfinished tickets, or the `request_id` was used for something else.'), ...WRITE_ERRORS },
         },
       },
+      '/tickets/overview': {
+        get: {
+          tags: ['Tickets'],
+          operationId: 'ticketOverview',
+          summary: 'See every project at a glance',
+          description: 'Up to 20 of the newest tickets in each state, across every project you can read, and how many each project has.',
+          responses: {
+            '200': json({
+              type: 'object',
+              properties: {
+                projects: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      project_id: { type: ['string', 'null'] },
+                      project: { type: ['string', 'null'], description: 'Null for tickets in no project.' },
+                      blocked: { type: 'integer' },
+                      working: { type: 'integer' },
+                      quiet: { type: 'integer' },
+                      open: { type: 'integer' },
+                      closed: { type: 'integer' },
+                    },
+                    required: ['project_id', 'project', 'blocked', 'working', 'quiet', 'open', 'closed'],
+                  },
+                },
+                blocked: {
+                  type: 'array',
+                  items: { allOf: [ref('Ticket'), { type: 'object', properties: { waiting_on: { type: ['string', 'null'], description: 'What the agent said it is stuck on.' } }, required: ['waiting_on'] }] },
+                },
+                working: { type: 'array', items: ref('Ticket'), description: 'Held by an agent that is still reporting.' },
+                quiet: { type: 'array', items: ref('Ticket'), description: 'Taken, but whoever held it stopped reporting. Free to claim.' },
+                open: { type: 'array', items: ref('Ticket'), description: 'Taken by no one.' },
+                closed: { type: 'array', items: ref('Ticket'), description: 'Done or cancelled in the last day.' },
+              },
+              required: ['projects', 'blocked', 'working', 'quiet', 'open', 'closed'],
+            }),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
       '/tickets/{id}': {
         get: {
           tags: ['Tickets'],
