@@ -103,6 +103,7 @@ export function openApiDocument(origin: string) {
               name: { type: 'string', maxLength: 80 },
               about: { type: 'string', maxLength: 600 },
               match: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 12, description: 'Words that show something belongs here, such as a repository’s name.' },
+              agent: { type: 'string', maxLength: 60, description: 'The agent’s own name, for the log.' },
             },
             required: ['name'],
           }),
@@ -168,6 +169,7 @@ export function openApiDocument(origin: string) {
             properties: {
               title: { type: 'string', minLength: 1, maxLength: 200 },
               project: { type: ['string', 'null'], description: 'A project name, or null to take the item out of its project.' },
+              agent: { type: 'string', maxLength: 60, description: 'The agent’s own name, for the log.' },
             },
           }),
           responses: {

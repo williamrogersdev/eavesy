@@ -121,10 +121,11 @@ describe('finding the way around', () => {
       { who: 'Codex', did: 'renamed', text: 'It was "Idea".', note: { title: 'Plan' } },
       { who: 'Codex', did: 'moved', text: 'From General to Acme.' },
       { who: 'Claude', did: 'created' },
+      { who: 'Claude', did: 'logged', text: 'Made this project.' },
     ]);
-    await codex.call('set_project', { id: note.id, project: 'General' });
+    await codex.call('set_project', { id: note.id, project: 'General', agent: 'Codex · Mini' });
     expect((await codex.open({ project: 'General' })).notes).toHaveLength(1);
-    expect((await codex.log({ project: 'Acme' })).entries).toEqual([]);
+    expect((await codex.log({ project: 'Acme' })).entries).toMatchObject([{ who: 'Codex · Mini', did: 'logged', text: 'Moved the note "Plan" out of this project.' }, { text: 'Made this project.' }]);
   });
 
   it('makes a project once, however many agents ask', async () => {
@@ -225,7 +226,7 @@ describe('the log', () => {
     expect(await claude.call('log_work', line)).toMatchObject({ replayed: true });
     await expect(claude.call('log_work', { ...line, text: 'Other' })).rejects.toThrow('already used for a different line');
     await expect(claude.call('log_work', { agent: 'Claude', text: ' ' })).rejects.toThrow('text is required');
-    expect((await claude.log({ project: 'Acme' })).entries).toHaveLength(1);
+    expect((await claude.log({ project: 'Acme' })).entries).toHaveLength(2); // The other is the project being made.
   });
 });
 

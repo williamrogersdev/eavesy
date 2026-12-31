@@ -1288,7 +1288,8 @@ const TOOL_DEFS: ToolDef[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
-        project: { type: ['string', 'null'], description: 'A project name from list_projects, or null for no project.' },
+        project: { type: ['string', 'null'], description: 'A project name from list_projects, or null (or "General") for no project.' },
+        agent: agentArg,
       },
       required: ['id', 'project'],
     },
@@ -1304,6 +1305,7 @@ const TOOL_DEFS: ToolDef[] = [
       properties: {
         id: { type: 'string', description: 'An id from search, recent or get.' },
         title: { type: 'string', minLength: 1, maxLength: TITLE_MAX_CHARS, description: 'The new title.' },
+        agent: agentArg,
       },
       required: ['id', 'title'],
     },
@@ -2219,6 +2221,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     case 'set_project': {
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
+      const by = authorOf(args, token);
       if (args.project !== null && !stringArg(args.project)) throw new UserFacingError('project must be a project name, or null to take it out of one');
       const { project } = args.project === null || isGeneral(args.project) ? { project: undefined } : await projectArg(db, userId, args.project);
       const folderId = project?.id ?? null;
@@ -2243,7 +2246,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
           const access = await projectAccess(db, userId, folderId);
           const shared = (access?.shares ?? false) && (agentKept(before) || (before.shared && before.folderId === folderId));
           if (!(await capturesRepo.setProject(db, { captureId: id, userId, folderId, shared }))) continue;
-          await noteFiled(db, authorOf(args, token), before, { folderId });
+          await noteFiled(db, by, before, { folderId });
           const after = before.kind === 'note' && before.captureMode === 'note' ? await captureNow(id) : undefined;
           return {
             id, kind: before.kind, project: project?.name ?? null,
@@ -2258,6 +2261,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
     case 'rename': {
       const id = stringArg(args.id);
       if (!id) throw new UserFacingError('id is required');
+      const by = authorOf(args, token);
       const title = titleArg(args.title);
       if (!title) throw new UserFacingError('title is required');
       const now = Date.now();
@@ -2288,7 +2292,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
             .where(and(eq(schema.captures.id, id), eq(schema.captures.userId, before?.userId ?? userId), isNull(schema.captures.deletedAt)))
             .returning({ kind: schema.captures.kind });
           if (!renamed[0]) continue;
-          if (before) await noteFiled(db, authorOf(args, token), before, { title });
+          if (before) await noteFiled(db, by, before, { title });
           return { id, kind: renamed[0].kind, title };
         }
       }
