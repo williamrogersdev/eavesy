@@ -3,7 +3,8 @@
 What Eavesy uses to turn audio into text and notes, why, and what the next
 step up would be. Written 2026-12-06; prices and benchmark figures are from
 the vendors' own pages and the Artificial Analysis speech-to-text leaderboard
-as read that day, so check them again before acting on them.
+as read that day, so check them again before acting on them. The ElevenLabs
+facts and the comparison under "Where step 2 stands" are from 2026-12-31.
 
 ## What runs today
 
@@ -127,7 +128,8 @@ What to know about the vendor (their pages, read 2026-12-31):
   So Eavesy deletes each transcript as soon as it has the words. Their page
   says that removes audio and text from the database at once, that backups last
   up to 30 days, and that debugging and moderation logs may keep related data.
-  A call that times out leaves no id to delete by. Failed deletes are logged as
+  A call that times out, or whose reply can't be read, leaves no id to delete
+  by; it is logged as "transcription fell back to Whisper". Failed deletes are logged as
   "ElevenLabs kept a transcript".
 
 #### The comparison, 2026-12-31

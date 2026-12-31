@@ -10,7 +10,9 @@ export const SCRIBE_URL = 'https://api.elevenlabs.io/v1/speech-to-text';
 /** Scribe runs about 60 times faster than real time, so this covers hours of audio. */
 const TIMEOUT_MS = 4 * 60 * 1_000;
 const DELETE_ATTEMPTS = 3;
-const DELETE_TIMEOUT_MS = 10 * 1_000;
+const DELETE_RETRY_MS = 250;
+/** For every attempt together: the transcript waits for this. */
+const DELETE_BUDGET_MS = 10 * 1_000;
 /** Past 100 key terms every request is billed as at least 20 seconds. */
 const MAX_KEY_TERMS = 100;
 /** Scribe's own limits on one key term. */
@@ -47,21 +49,25 @@ export function scribeSender(apiKey: string): ScribeSender {
 /**
  * ElevenLabs keeps the audio and its transcript until told otherwise, so each
  * is deleted as soon as the words are here. A failed delete is logged and
- * never costs the transcript.
+ * never costs the transcript. A call that fails before its reply can be read
+ * gives no id, so nothing can be deleted; `tryTranscribe` logs those.
  */
 async function deleteFromScribe(apiKey: string, transcriptionId: string | undefined): Promise<void> {
   let error = 'the reply named no transcript';
-  for (let attempt = 0; transcriptionId && attempt < DELETE_ATTEMPTS; attempt += 1) {
+  const signal = AbortSignal.timeout(DELETE_BUDGET_MS);
+  for (let attempt = 0; transcriptionId && attempt < DELETE_ATTEMPTS && !signal.aborted; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, DELETE_RETRY_MS * attempt));
     try {
       const response = await fetch(`${SCRIBE_URL}/transcripts/${encodeURIComponent(transcriptionId)}`, {
         method: 'DELETE',
         headers: { 'xi-api-key': apiKey },
-        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+        signal,
       });
       await response.body?.cancel();
       // 404: an earlier attempt got through and only its answer was lost.
       if (response.ok || response.status === 404) return;
       error = `answered ${response.status}`;
+      if (response.status < 500 && response.status !== 429) break;
     } catch (cause) {
       error = cause instanceof Error ? cause.name : 'unknown';
     }
