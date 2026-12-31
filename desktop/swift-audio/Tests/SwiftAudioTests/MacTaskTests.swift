@@ -88,9 +88,10 @@ final class MacTaskTests: XCTestCase {
     func testAnAddressIsReplacedWithoutAskingAndYourWordsAreNot() {
         XCTAssertTrue(MacPolicy.isAddressBar(identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: "") && MacPolicy.isAddressBar(identifier: "", label: "Address and search bar"))
         XCTAssertFalse(MacPolicy.isAddressBar(identifier: "", label: "Bookmark address"))
-        for address in ["https://example.com/a?b=c", "example.com", "www.example.com"] { XCTAssertTrue(MacPolicy.isAddress(address, on: "example.com"), address) }
-        for words in ["my half written question", "cats", "notes.txt", "mypass.word", "v1.2", "other.com", "example.com cats"] { XCTAssertFalse(MacPolicy.isAddress(words, on: "example.com"), words) }
-        XCTAssertFalse(MacPolicy.isAddress("example.com", on: ""))
+        let page = URL(string: "https://www.example.com/a?b=c")
+        for address in ["https://www.example.com/a?b=c", "example.com/a?b=c", "example.com", "www.example.com/"] { XCTAssertTrue(MacPolicy.isAddress(address, of: page), address) }
+        for words in ["", "my half written question", "cats", "notes.txt", "v1.2", "other.com", "example.com cats", "example.com/b", "example.com/a"] { XCTAssertFalse(MacPolicy.isAddress(words, of: page), words) }
+        XCTAssertFalse(MacPolicy.isAddress("example.com", of: nil))
         var bar = field("Address and search bar", value: "example.com")
         XCTAssertEqual(MacPolicy.step(bar), .ask)
         bar.showsAddress = true
@@ -104,9 +105,11 @@ final class MacTaskTests: XCTestCase {
         XCTAssertEqual(MacPolicy.step(stamps), .ask)
         XCTAssertNil(MacStanding(stamps))
         for role in ["AXCheckBox", "AXCell", "AXButton"] { XCTAssertEqual(MacPolicy.step(press("Pay now", role: role)), .never, role) }
-        var link = press("Buy now", role: "AXLink", to: "https://example.com/page")
-        link.jotted = true
-        XCTAssertEqual(MacPolicy.step(link), .never)
+        for role in ["AXLink", "AXButton"] {
+            var buy = press("Buy now", role: role, to: "https://example.com/page")
+            buy.jotted = true
+            XCTAssertEqual(MacPolicy.step(buy), .never, role)
+        }
     }
 
     func testOnlyAChangeOfStyleNeedsItsAppInFront() {

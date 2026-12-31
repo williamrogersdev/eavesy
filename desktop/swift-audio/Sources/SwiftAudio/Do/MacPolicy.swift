@@ -77,8 +77,8 @@ enum MacPolicy {
     }
 
     static func step(_ control: MacControl) -> MacStep {
-        // Nothing in Reminders or Notes pays, except where a link may lead.
-        if namesPaying(control.label), !control.jotted || control.role == "AXLink" { return .never }
+        // In Reminders and Notes a row, or a key pressed in one, goes by what you wrote there.
+        if namesPaying(control.label), !control.jotted || !["AXCell", "AXCheckBox", "key", "spot"].contains(control.role) { return .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
             return control.value.isEmpty || control.ownText || control.showsAddress || control.subrole == "AXSearchField" ? .run : .ask
@@ -107,11 +107,16 @@ enum MacPolicy {
         identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar"
     }
 
-    /// Whether this is an address on the site the window shows. Anything else in an address bar may be yours.
-    static func isAddress(_ held: String, on site: String) -> Bool {
-        guard !site.isEmpty, !held.contains(where: \.isWhitespace), let host = URL(string: held.contains("://") ? held : "https://" + held)?.host?.lowercased() else { return false }
-        func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
-        return bare(host) == bare(site.lowercased())
+    /// Whether this is the address of the page the window shows, whole or only its site, as
+    /// browsers shorten it. Anything else in an address bar may be yours.
+    static func isAddress(_ held: String, of page: URL?) -> Bool {
+        guard let page, ["http", "https"].contains(page.scheme?.lowercased() ?? ""), let site = page.host else { return false }
+        func bare(_ address: String) -> String {
+            var text = Substring(address)
+            for start in ["https://", "http://", "www."] where text.lowercased().hasPrefix(start) { text = text.dropFirst(start.count) }
+            return String(text.hasSuffix("/") ? text.dropLast() : text)
+        }
+        return !held.isEmpty && [page.absoluteString, site].contains { bare($0) == bare(held) }
     }
 
     static let calculator = "com.apple.calculator"

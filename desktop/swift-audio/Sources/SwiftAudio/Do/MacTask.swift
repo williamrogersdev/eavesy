@@ -750,17 +750,17 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     private var jots: Bool { MacPolicy.jotters.contains(bundle.lowercased()) }
 
-    /// The site of the page a browser's window shows, or empty.
-    private static func shownSite(in window: AXUIElement) -> String {
+    /// The address of the page a browser's window shows.
+    private static func shownPage(in window: AXUIElement) -> URL? {
         var queue = [window]
         var seen = 0
         while seen < queue.count, seen < 400 {
             let here = queue[seen]
             seen += 1
-            if string(here, "AXRole") == "AXWebArea" { return site(attribute(here, "AXURL") as? URL) }
+            if string(here, "AXRole") == "AXWebArea" { return attribute(here, "AXURL") as? URL }
             queue.append(contentsOf: attribute(here, "AXChildren") as? [AXUIElement] ?? [])
         }
-        return ""
+        return nil
     }
 
     /// Adds what only this task can tell about a control.
@@ -769,7 +769,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         control.jotted = jots
         guard control.kind == .fill, !control.value.isEmpty else { return }
         if opensPages, control.role == "AXTextField", MacPolicy.isAddressBar(identifier: string(node, "AXIdentifier"), label: control.label), !Self.isInPage(node) {
-            control.showsAddress = MacPolicy.isAddress(Self.text(node), on: element(node, "AXWindow").map(Self.shownSite) ?? "")
+            control.showsAddress = MacPolicy.isAddress(Self.text(node), of: element(node, "AXWindow").flatMap(Self.shownPage))
         }
         guard let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
         control.ownText = MacField.holds(mine.text, Self.text(node))
