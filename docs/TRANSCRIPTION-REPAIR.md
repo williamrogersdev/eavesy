@@ -37,7 +37,7 @@ connect; the correction editor offers **Retry dictionary learning**.
 
 Whisper voice activity detection is enabled and previous-text conditioning is
 disabled. The repair step uses the existing Cloudflare AI runner (including its
-configured credit routing) and Llama 3.3 JSON mode. An Anthropic implementation
+configured credit routing) and Gemma 4 in JSON mode, with its reasoning off. An Anthropic implementation
 remains available for callers that do not supply a Workers AI runner.
 
 The model proposes small exact substring edits rather than a rewritten

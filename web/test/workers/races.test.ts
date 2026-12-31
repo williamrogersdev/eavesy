@@ -95,7 +95,7 @@ describe('concurrent transcribe jobs', () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     const ai = {
       run: vi.fn(async (model: string) => {
-        if (model.includes("llama")) return { response: { edits: [] } };
+        if (model.includes("gemma")) return { response: { edits: [] } };
         await gate;
         return { text: 'hello', segments: [{ start: 0, end: 1, text: 'hello' }] };
       }),
@@ -137,7 +137,7 @@ describe('concurrent transcribe jobs', () => {
       .bind(Date.now() - 60 * 60 * 1000, 'mseg_stale')
       .run();
 
-    const ai = { run: vi.fn(async (model: string) => model.includes('llama') ? { response: { edits: [] } } : { text: 'back', segments: [{ start: 0, end: 1, text: 'back' }] }) };
+    const ai = { run: vi.fn(async (model: string) => model.includes('gemma') ? { response: { edits: [] } } : { text: 'back', segments: [{ start: 0, end: 1, text: 'back' }] }) };
     const batch = createMessageBatch<ProcessingMessage>('eavesy-processing', [
       { id: 'redelivered', timestamp: new Date(), attempts: 2, body: { kind: 'transcribe-segment', meetingId: 'meet_stale', idx: 0 } },
     ]);
