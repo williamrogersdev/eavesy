@@ -6,6 +6,21 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+After updating, restart Claude Code, Codex and any other agent connected to Eavesy, so that they see the new tools.
+
+### Added
+
+- Mac app: say what you want done and Eavesy does it in your own Mac apps, starting while you're still talking. Click **Do it** on the bar or press ⌥⇧Space. **Stop** ends what it's doing and keeps listening; **End** ends both. It asks before anything that sends, saves, deletes or replaces, and never pays ([#654](https://github.com/williamrogersdev/eavesy/pull/654), [#652](https://github.com/williamrogersdev/eavesy/pull/652), [#676](https://github.com/williamrogersdev/eavesy/pull/676), [#684](https://github.com/williamrogersdev/eavesy/pull/684), [#687](https://github.com/williamrogersdev/eavesy/pull/687))
+- Mac app: when a step is yours, such as a sign-in or a code from your phone, an arrow shows the exact spot, and Eavesy carries on once you've done it ([#653](https://github.com/williamrogersdev/eavesy/pull/653))
+- Mac app: Eavesy and your agents can move a password or key from one app to another without seeing it, after you say yes ([#653](https://github.com/williamrogersdev/eavesy/pull/653))
+- Mac app: **Connect this Mac** in Settings connects every agent on this Mac at once ([#669](https://github.com/williamrogersdev/eavesy/pull/669))
+- Mac app: Eavesy can read and write your projects' notes and log ([#668](https://github.com/williamrogersdev/eavesy/pull/668))
+- Mac app: agents on different computers can find and message each other ([#651](https://github.com/williamrogersdev/eavesy/pull/651))
+
+### Fixed
+
+- Mac app: a long note now says where it was cut, so an agent reads on ([#670](https://github.com/williamrogersdev/eavesy/pull/670))
+
 ## [0.27.2] - 2026-12-27 - desktop
 
 ### Added

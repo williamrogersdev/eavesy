@@ -21,6 +21,6 @@
     <string>Eavesy reads files you drop or paste into it, and watches for screenshots if macOS saves them here.</string>
 
     <key>NSAppleEventsUsageDescription</key>
-    <string>Eavesy pastes your transcript into the app you're using.</string>
+    <string>Eavesy pastes your words into the app you're using, and works in other apps when you ask it to.</string>
 </dict>
 </plist>

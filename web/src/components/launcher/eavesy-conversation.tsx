@@ -213,6 +213,9 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
               </span>
             </li>
           )}
+          {thread.settled?.map((line, i) => (
+            <li key={`settled-${i}`} className="ev-turn" data-who="eavesy"><span className="ev-turn-step">{line}</span></li>
+          ))}
         </ol>
         {rulesWaitingLine(rulesWaiting) && (
           <p className="ev-turn-step ev-rules-waiting">
