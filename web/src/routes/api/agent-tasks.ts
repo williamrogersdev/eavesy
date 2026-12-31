@@ -5,6 +5,7 @@ import * as usersRepo from '@/db/repo/users';
 import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, updateTask } from '@/server/agent-tasks';
 import { resolveActor } from '@/server/auth';
 import { placeParam } from '@/server/place-param';
+import { flushOutboxEvent, webhookEnv } from '@/server/webhooks';
 
 const id = z.string().min(1).max(64);
 const input = z.discriminatedUnion('action', [
@@ -56,6 +57,7 @@ export const Route = createFileRoute('/api/agent-tasks')({
         const user = actor.user ?? (await usersRepo.getById(db, actor.userId));
         const person: Actor = { kind: 'person', name: user?.displayName?.trim().slice(0, 60) || 'You' };
         const change = parsed.data;
+        const events = { notify: (event: Parameters<typeof flushOutboxEvent>[1]) => flushOutboxEvent(webhookEnv(), event) };
         try {
           if (change.action === 'delete') {
             await deleteTask(db, actor.userId, change.id);
@@ -65,9 +67,9 @@ export const Route = createFileRoute('/api/agent-tasks')({
             const { project, ...task } = change;
             const place = await placeParam(actor.userId, project);
             if (!place) return Response.json({ error: 'That project is no longer there.' }, { status: 404 });
-            return Response.json(await createTask(db, actor.userId, person, { ...task, folderId: place.folderId ?? undefined }), { status: 201 });
+            return Response.json(await createTask(db, actor.userId, person, { ...task, folderId: place.folderId ?? undefined }, events), { status: 201 });
           }
-          return Response.json(await updateTask(db, actor.userId, person, change.id, change));
+          return Response.json(await updateTask(db, actor.userId, person, change.id, change, events));
         } catch (error) {
           return failed(error);
         }

@@ -8,6 +8,10 @@ const EVENTS = [
   { id: 'recording.completed', label: 'Recording finished' },
   { id: 'dictation.created', label: 'Dictation saved' },
   { id: 'capture.created', label: 'Note or capture saved' },
+  { id: 'ticket.opened', label: 'Ticket opened' },
+  { id: 'ticket.commented', label: 'Ticket commented on' },
+  { id: 'ticket.updated', label: 'Ticket claimed, blocked or handed on' },
+  { id: 'ticket.closed', label: 'Ticket closed' },
 ] as const;
 
 interface Webhook {

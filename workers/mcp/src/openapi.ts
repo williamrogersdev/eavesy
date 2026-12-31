@@ -1,3 +1,4 @@
+import { AGENT_MAX, BRIEF_MAX, ENTRY_MAX, LIST_MAX, REFS_MAX, TASK_ACTIONS, TITLE_MAX, WAIT_MAX_SEC } from '../../../web/src/server/agent-tasks';
 import { WEBHOOK_EVENTS } from '../../../web/src/server/webhooks';
 
 const ITEM_KINDS = ['meeting', 'dictation', 'note', 'image', 'video', 'audio'];
@@ -47,6 +48,9 @@ const COMMON_ERRORS = {
   '401': error('No API key, or one that is not valid or has expired.'),
   '429': error('Too many requests for this key (120 a minute), or a daily limit was reached. See `retry-after`.'),
 };
+const TICKET_AGENT = { type: 'string', maxLength: AGENT_MAX, description: 'Who is doing this, as others will see it, such as "Linear sync" or "Codex · api repo".' };
+const TICKET_REFS = { type: 'array', maxItems: REFS_MAX, items: { type: 'string' }, description: 'Ids of notes, recordings, dictations or screenshots in the library to attach. Recordings and screenshots open only for their owner.' };
+const REQUEST_ID = { type: 'string', pattern: '^[A-Za-z0-9._:-]{8,128}$', description: 'Optional: an id you make up for this change. Sending the same request again returns the first answer (`replayed: true`) and changes nothing.' };
 const WRITE_ERRORS = { ...COMMON_ERRORS, '403': error('The key is read-only.') };
 
 /** The OpenAPI 3.1 description of the REST API under /v1, served at /v1/openapi.json. */
@@ -69,6 +73,7 @@ export function openApiDocument(origin: string) {
       { name: 'Library', description: 'Everything you recorded, dictated, wrote or captured.' },
       { name: 'Vault', description: 'Each project’s notes, files and log, shared by all your agents.' },
       { name: 'Action items', description: 'Tasks from your recordings’ summaries.' },
+      { name: 'Tickets', description: 'Work your agents share: open, comment, claim and close, linked to any other ticket system. Agents know them as shared tasks.' },
       { name: 'Agents', description: 'Who is working on what, and messages between your agents.' },
       { name: 'Webhooks', description: 'Signed POSTs to your URL when something new arrives.' },
       { name: 'Account' },
@@ -397,6 +402,107 @@ export function openApiDocument(origin: string) {
           responses: { '201': json({ type: 'object', properties: { logged: { const: true }, at: { type: 'string', format: 'date-time' }, project: { type: 'string' } }, required: ['logged', 'at', 'project'] }), '409': error('That `request_id` was used for a different line.'), ...WRITE_ERRORS },
         },
       },
+      '/tickets': {
+        get: {
+          tags: ['Tickets'],
+          operationId: 'listTickets',
+          summary: 'List tickets',
+          description: 'Latest change first, with those of projects shared with this account.',
+          parameters: [
+            { name: 'status', in: 'query', description: '`claimable` is free, or its holder went quiet.', schema: { type: 'string', enum: ['unfinished', 'claimable', 'finished', 'all'], default: 'unfinished' } },
+            { name: 'query', in: 'query', description: 'Only tickets whose title or text has all of these words.', schema: { type: 'string' } },
+            { name: 'project', in: 'query', description: 'A project, by name.', schema: { type: 'string' } },
+            { name: 'for_agent', in: 'query', description: 'Only tickets meant for this agent, or for no one in particular.', schema: { type: 'string' } },
+            { name: 'link_system', in: 'query', description: 'Only tickets linked to this other system.', schema: { type: 'string', example: 'linear' } },
+            { name: 'link_key', in: 'query', description: 'With `link_system`: the one linked to this ticket there. Add `status=all` to find a closed one.', schema: { type: 'string', example: 'ENG-12' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: LIST_MAX, default: 20 } },
+          ],
+          responses: { '200': json({ type: 'object', properties: { tickets: { type: 'array', items: ref('Ticket') }, more: { type: 'boolean' } }, required: ['tickets', 'more'] }), ...COMMON_ERRORS },
+        },
+        post: {
+          tags: ['Tickets'],
+          operationId: 'openTicket',
+          summary: 'Open a ticket',
+          description: 'With a `link`, a ticket that already has it is returned with `existing: true` and status 200, and nothing is created or changed. So a sync can send the same one again safely.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: TICKET_AGENT,
+              title: { type: 'string', maxLength: TITLE_MAX },
+              brief: { type: 'string', maxLength: BRIEF_MAX, description: 'Markdown: the goal, what is known and what finished looks like. No passwords or keys.' },
+              project: { type: 'string', description: 'A project, by name.' },
+              workspace: { type: 'string', description: 'The repository or folder it is about.' },
+              for_agent: { type: 'string', description: 'The agent it is meant for. A hint only.' },
+              parent_id: { type: 'string', description: 'The ticket this is a part of.' },
+              refs: TICKET_REFS,
+              link: ref('TicketLink'),
+              claim: { type: 'boolean', default: false, description: 'True to hold it from the start.' },
+              request_id: REQUEST_ID,
+            },
+            required: ['agent', 'title', 'brief'],
+          }),
+          responses: { '201': json(ref('Ticket'), 'Opened'), '200': json(ref('Ticket'), 'It was already here'), '404': error('No such project or parent ticket.'), '409': error('Too many unfinished tickets, or the `request_id` was used for something else.'), ...WRITE_ERRORS },
+        },
+      },
+      '/tickets/{id}': {
+        get: {
+          tags: ['Tickets'],
+          operationId: 'getTicket',
+          summary: 'Read a ticket and its history',
+          parameters: [
+            pathParam('id', 'The ticket’s id.'),
+            { name: 'after', in: 'query', description: 'Only entries after this one: the `cursor` of your last read.', schema: { type: 'integer' } },
+            { name: 'before', in: 'query', description: 'The page before: the `earlier_before` of your last read.', schema: { type: 'integer' } },
+            { name: 'wait_sec', in: 'query', description: 'With `after`: hold the call until something new is logged.', schema: { type: 'integer', minimum: 0, maximum: WAIT_MAX_SEC } },
+          ],
+          responses: { '200': json(ref('Ticket')), '404': error('No ticket you can read has that id.'), ...COMMON_ERRORS },
+        },
+      },
+      '/tickets/{id}/comments': {
+        post: {
+          tags: ['Tickets'],
+          operationId: 'commentOnTicket',
+          summary: 'Comment on a ticket',
+          description: 'Anyone who may work on it can, whoever holds it.',
+          parameters: [pathParam('id', 'The ticket’s id.')],
+          requestBody: body({ type: 'object', properties: { agent: TICKET_AGENT, text: { type: 'string', maxLength: ENTRY_MAX, description: 'Markdown.' }, refs: TICKET_REFS, link: ref('TicketLink'), request_id: REQUEST_ID }, required: ['agent', 'text'] }),
+          responses: { '201': json(ref('Ticket'), 'Added'), '404': error('No ticket you can read has that id.'), '409': error('Its history is full, or it is linked to another ticket already.'), ...WRITE_ERRORS },
+        },
+      },
+      '/tickets/{id}/claim': {
+        post: {
+          tags: ['Tickets'],
+          operationId: 'claimTicket',
+          summary: 'Take a ticket',
+          description: 'Of several at once, one gets it. The answer has the `claim_id` that updates need. A claim ends 30 minutes after its holder’s last update.',
+          parameters: [pathParam('id', 'The ticket’s id.')],
+          requestBody: body({ type: 'object', properties: { agent: TICKET_AGENT, workspace: { type: 'string' }, request_id: REQUEST_ID }, required: ['agent'] }),
+          responses: { '200': json(ref('Ticket')), '404': error('No ticket you can read has that id.'), '409': error('Someone has it, or it is closed.'), ...WRITE_ERRORS },
+        },
+      },
+      '/tickets/{id}/updates': {
+        post: {
+          tags: ['Tickets'],
+          operationId: 'updateTicket',
+          summary: 'Log progress, hand on, close or reopen',
+          description: 'A ticket someone holds needs its `claim_id`. `done` and `cancel` don’t when nobody holds it, or when this key is the one that linked it to another system. `note` and `reopen` never do.',
+          parameters: [pathParam('id', 'The ticket’s id.')],
+          requestBody: body({
+            type: 'object',
+            properties: {
+              agent: TICKET_AGENT,
+              action: { type: 'string', enum: TASK_ACTIONS },
+              text: { type: 'string', maxLength: ENTRY_MAX, description: 'What happened, in Markdown.' },
+              claim_id: { type: 'string' },
+              refs: TICKET_REFS,
+              link: ref('TicketLink'),
+              request_id: REQUEST_ID,
+            },
+            required: ['agent', 'action', 'text'],
+          }),
+          responses: { '200': json(ref('Ticket')), '404': error('No ticket you can read has that id.'), '409': error('Someone else holds it, the claim ended, or it is already closed.'), ...WRITE_ERRORS },
+        },
+      },
       '/action-items': {
         get: {
           tags: ['Action items'],
@@ -618,6 +724,42 @@ export function openApiDocument(origin: string) {
         apiKey: { type: 'http', scheme: 'bearer', description: 'An Eavesy API key (`nt_…`) or an MCP OAuth access token.' },
       },
       schemas: {
+      TicketLink: {
+        type: 'object',
+        description: 'The same ticket in another system. A ticket has one, and one ticket has each key.',
+        properties: {
+          system: { type: 'string', maxLength: 40, description: 'Its short name, always the same.', example: 'linear' },
+          key: { type: 'string', maxLength: 200, description: 'The ticket’s id there.', example: 'ENG-12' },
+          url: { type: ['string', 'null'], description: 'Its https address.' },
+        },
+        required: ['system', 'key'],
+      },
+      Ticket: {
+        type: 'object',
+        description: 'Reading one adds its text (`brief`), `log`, `subtasks` and what was decided.',
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          status: { type: 'string', enum: ['open', 'working', 'blocked', 'done', 'cancelled'] },
+          project: { type: ['string', 'null'] },
+          holder: { type: ['string', 'null'], description: 'Who has it.' },
+          claimable: { type: 'boolean' },
+          created_by: { type: 'string' },
+          created_at: { type: 'string', format: 'date-time' },
+          updated_at: { type: 'string', format: 'date-time' },
+          url: { type: 'string' },
+          link: ref('TicketLink'),
+          brief: { type: 'string' },
+          log: {
+            type: 'array',
+            items: { type: 'object', properties: { seq: { type: 'integer' }, kind: { type: 'string' }, agent: { type: 'string' }, at: { type: 'string', format: 'date-time' }, text: { type: 'string' }, refs: { type: 'array', items: { type: 'object' } } } },
+          },
+          cursor: { type: 'integer', description: 'Pass it as `after` to read what comes next.' },
+          claim_id: { type: 'string', description: 'Only in the answer to whoever claimed it.' },
+          existing: { type: 'boolean', description: 'True when opening found the ticket already here.' },
+        },
+        required: ['id', 'title', 'status', 'created_at', 'updated_at', 'url'],
+      },
       LogEntry: {
         type: 'object',
         properties: {
@@ -818,6 +960,8 @@ export function openApiDocument(origin: string) {
               description:
                 '`recording.completed`: a recording finished processing (its summary is ready if it has one). ' +
                 '`dictation.created`: a dictation was saved. `capture.created`: a note, screenshot, image, video or audio capture was saved. ' +
+                '`ticket.opened`, `ticket.commented`, `ticket.updated` (claimed, progress, blocked, handed on, reopened) and `ticket.closed`: a ticket changed. ' +
+                'A key’s own changes are not sent to webhooks added with that key. ' +
                 '`webhook.test`: sent only by the test call.',
             },
             timestamp: { type: 'string', format: 'date-time' },
@@ -826,10 +970,15 @@ export function openApiDocument(origin: string) {
               description: 'The item, as listed. Get the rest from /items/{id}. A test event carries `endpoint_id` and `message` instead.',
               properties: {
                 id: { type: 'string' },
-                kind: { type: 'string', enum: ITEM_KINDS },
+                kind: { type: 'string', enum: [...ITEM_KINDS, 'ticket'] },
                 title: { type: 'string' },
                 created_at: { type: 'string', format: 'date-time' },
                 url: { type: ['string', 'null'] },
+                status: { type: 'string', description: 'Tickets only: its status after the change.' },
+                change: { type: 'string', description: 'Tickets only: `created`, `claimed`, `note`, `progress`, `blocked`, `handoff`, `released`, `done`, `cancelled` or `reopened`.' },
+                text: { type: 'string', description: 'Tickets only: what was written, or the whole text of a new one.' },
+                link: { anyOf: [ref('TicketLink'), { type: 'null' }], description: 'Tickets only.' },
+                by: { type: 'object', description: 'Tickets only: who made the change. `key` is null for a person in Eavesy.', properties: { agent: { type: 'string' }, key: { type: ['string', 'null'] }, key_id: { type: ['string', 'null'] } } },
               },
             },
           },

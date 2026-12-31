@@ -3,7 +3,7 @@
 import { ArrowLeft, ChevronRight, ChevronsUpDown, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseProject, type ProjectFields, type ProjectSummary } from '@/lib/api/projects';
-import { accountCall, errMsg } from '@/lib/desktop/bridge';
+import { accountCall, errMsg, openWebApp } from '@/lib/desktop/bridge';
 import {
   ASSISTANT_EFFORTS,
   ASSISTANT_MODEL_CATALOG,
@@ -786,6 +786,11 @@ export function ProjectsSettings({ account, state, open, onOpen, onOpenDictation
   onOpenDictation: () => void;
 }) {
   const { projects, error, loadFailed, reload, change, remove } = state;
+  const [openError, setOpenError] = useState<string | null>(null);
+  const openPage = (path: string) => {
+    setOpenError(null);
+    void openWebApp(path).catch((cause: unknown) => setOpenError(errMsg(cause, 'Couldn’t open eavesy.com')));
+  };
   const create = (name: string) => { void state.create(name).then((project) => { if (project) onOpen(project.id); }); };
 
   const current = projects?.find((p) => p.id === open);
@@ -842,6 +847,13 @@ export function ProjectsSettings({ account, state, open, onOpen, onOpenDictation
         )}
         <NewProjectRow label="New project" disabled={projects === null} onCreate={create} />
         {!(projects === null && loadFailed) && <Status error={error} />}
+      </Card>
+      <Card title="Team">
+        <div className="flex items-center gap-2 py-3">
+          <Button variant="outline" size="sm" onClick={() => openPage('/team')}>Open Team</Button>
+          <Button variant="outline" size="sm" onClick={() => openPage('/projects')}>Share a project</Button>
+        </div>
+        <Status error={openError} />
       </Card>
     </>
   );

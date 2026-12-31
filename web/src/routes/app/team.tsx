@@ -4,7 +4,6 @@ import { Link } from '@/components/ui/app-link';
 import { formatDuration } from '@/lib/utils';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
-import { SettingsTabs } from '@/components/settings/settings-tabs';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, AppSection, appButton, appInput } from '@/components/ui/app-page';
 
 export const Route = createFileRoute('/app/team')({ component: TeamPage });
@@ -106,7 +105,6 @@ function TeamPage() {
 
   return (
     <AppPage width="reading">
-      <SettingsTabs />
       <AppPageHeader title="Team" description={state?.team ? undefined : 'One account for your company or team.'} />
       {error ? <AppAlert>{error}</AppAlert> : null}
       {!state ? (
