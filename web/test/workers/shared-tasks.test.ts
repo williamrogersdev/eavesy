@@ -647,7 +647,10 @@ describe('an agent whose context was reset', () => {
     expect(kept('signing Mac app builds', 'He bought a Mac.', 'dictation')).toBe(false);
     // A short topic, one in a script without spaces, and another form of the word.
     expect(kept('AI', 'We compared AI models.')).toBe(true);
-    expect(kept('AI', 'We said hello.')).toBe(false);
+    expect(kept('AI', 'They said we aim for the airport.')).toBe(false);
+    expect(kept('car', 'We take care.')).toBe(false);
+    // Of a shape it does not know, nothing goes through.
+    expect(aboutTopic('AI', { results: found.items })).toEqual({});
     expect(kept('発売', '来週に発売します')).toBe(true);
     expect(kept('release', 'It was released on Friday.')).toBe(true);
   });

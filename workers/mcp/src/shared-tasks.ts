@@ -306,10 +306,10 @@ function flag(value: unknown, field: string): boolean {
 /**
  * What the library found on a topic, without the recordings that are only near it in meaning. The agent did not ask for
  * those, and they can be anyone's private talk. A recording stays when it has at least half of the topic's
- * words ("release" also finds "released").
+ * words (a long one also in another form: "release" finds "released", but "car" not "care").
  */
 export function aboutTopic(topic: string, found: unknown): unknown {
-  if (!found || typeof found !== 'object' || !('items' in found) || !Array.isArray(found.items)) return found;
+  if (!found || typeof found !== 'object' || !('items' in found) || !Array.isArray(found.items)) return {};
   const wordsIn = (value: string) => [...new Set(value.toLowerCase().match(/[\p{L}\p{N}\p{M}]{2,}/gu) ?? [])];
   const words = wordsIn(topic).filter((word) => !/^(the|and|for|with|from|our|this|that|an|as|at|by|in|is|it|my|of|on|or|to|we)$/.test(word));
   const items = (found.items as { id: string; kind: string; title?: string | null; excerpt?: string | null }[]).filter((item) => {
@@ -318,7 +318,7 @@ export function aboutTopic(topic: string, found: unknown): unknown {
     // Some scripts have no spaces between words. In one that has, "AI" would be found in "said".
     if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(topic) && text.toLowerCase().includes(topic.toLowerCase())) return true;
     const said = wordsIn(text);
-    return words.length > 0 && words.filter((word) => said.some((one) => one.startsWith(word))).length >= (words.length <= 2 ? words.length : Math.ceil(words.length / 2));
+    return words.length > 0 && words.filter((word) => said.some((one) => one === word || (word.length > 4 && one.startsWith(word)))).length >= (words.length <= 2 ? words.length : Math.ceil(words.length / 2));
   });
   const kept = new Set(items.map((item) => item.id));
   const actions = 'actions' in found && Array.isArray(found.actions) ? { actions: (found.actions as { meeting_id: string }[]).filter((action) => kept.has(action.meeting_id)) } : {};
