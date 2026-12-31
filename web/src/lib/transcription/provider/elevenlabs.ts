@@ -9,6 +9,8 @@ export const SCRIBE_URL = 'https://api.elevenlabs.io/v1/speech-to-text';
 
 /** Scribe runs about 60 times faster than real time, so this covers hours of audio. */
 const TIMEOUT_MS = 4 * 60 * 1_000;
+const DELETE_ATTEMPTS = 3;
+const DELETE_TIMEOUT_MS = 10 * 1_000;
 /** Past 100 key terms every request is billed as at least 20 seconds. */
 const MAX_KEY_TERMS = 100;
 /** Scribe's own limits on one key term. */
@@ -36,8 +38,35 @@ export function scribeSender(apiKey: string): ScribeSender {
       await response.body?.cancel();
       throw new Error(`ElevenLabs speech to text answered ${response.status}`);
     }
-    return response.json();
+    const reply: unknown = await response.json();
+    await deleteFromScribe(apiKey, isRecord(reply) ? optionalString(reply.transcription_id) : undefined);
+    return reply;
   };
+}
+
+/**
+ * ElevenLabs keeps the audio and its transcript until told otherwise, so each
+ * is deleted as soon as the words are here. A failed delete is logged and
+ * never costs the transcript.
+ */
+async function deleteFromScribe(apiKey: string, transcriptionId: string | undefined): Promise<void> {
+  let error = 'the reply named no transcript';
+  for (let attempt = 0; transcriptionId && attempt < DELETE_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(`${SCRIBE_URL}/transcripts/${encodeURIComponent(transcriptionId)}`, {
+        method: 'DELETE',
+        headers: { 'xi-api-key': apiKey },
+        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+      });
+      await response.body?.cancel();
+      // 404: an earlier attempt got through and only its answer was lost.
+      if (response.ok || response.status === 404) return;
+      error = `answered ${response.status}`;
+    } catch (cause) {
+      error = cause instanceof Error ? cause.name : 'unknown';
+    }
+  }
+  console.error(JSON.stringify({ message: 'ElevenLabs kept a transcript: delete failed', transcriptionId, error }));
 }
 
 /** The user's words Scribe accepts as key terms. */

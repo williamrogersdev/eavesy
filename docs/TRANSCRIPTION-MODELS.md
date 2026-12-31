@@ -121,14 +121,58 @@ What to know about the vendor (their pages, read 2026-12-31):
   month and includes 30 hours.
 - They [may train on what is sent](https://help.elevenlabs.io/hc/en-us/articles/29952728805393-Is-my-data-used-to-improve-ElevenLabs-AI-models) unless the account turns that off, under
   Terms and privacy > Data use. It is not retroactive, so do it first.
-- They keep requests and transcripts by default. Zero retention
+- They keep audio and transcripts by default. Zero retention
   (`enable_logging=false`) is for
   [enterprise customers only](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
+  So Eavesy deletes each transcript as soon as it has the words. Their page
+  says that removes audio and text from the database at once, that backups last
+  up to 30 days, and that debugging and moderation logs may keep related data.
+  A call that times out leaves no id to delete by. Failed deletes are logged as
+  "ElevenLabs kept a transcript".
+
+#### The comparison, 2026-12-31
+
+`web/bench/engines` on public audio: ten minutes each of four AMI meetings,
+from the headsets and from the room microphone, and ten minutes of FLEURS in
+each of five languages. Word error rate, lower is better:
+
+| Recording | Scribe v3 | Nova-3 | Whisper (today) |
+|---|---|---|---|
+| ES2004a headsets | 16.2% | 18.9% | 26.4% |
+| ES2004a room | 29.4% | 65.4% | 43.3% |
+| IS1009a headsets | 20.8% | 20.3% | 22.0% |
+| IS1009a room | 22.4% | 22.3% | 26.6% |
+| TS3003a headsets | 12.5% | 10.3% | 16.5% |
+| TS3003a room | 17.5% | 45.7% | 51.2% |
+| EN2002a headsets | 26.0% | 23.0% | 34.7% |
+| EN2002a room | 26.9% | 33.5% | 35.9% |
+| FLEURS English | 3.5% | 5.6% | 27.2% |
+| FLEURS Spanish | 1.8% | 4.1% | 2.9% |
+| FLEURS French | 4.1% | 9.5% | 12.7% |
+| FLEURS German | 3.3% | 8.6% | 10.2% |
+| FLEURS Portuguese | 3.0% | 8.4% | 5.4% |
+| **All** | **15.4%** | **21.3%** | **25.1%** |
+
+Most of Whisper's errors are missing words: it leaves out whole passages. Its
+settings explain only a little of that, over the same recordings:
+
+| Whisper with | All |
+|---|---|
+| today's settings | 25.1% |
+| `vad_filter=false` and no `initial_prompt` | 22.7% |
+| `vad_filter=false` | 22.8% |
+| `condition_on_previous_text=true` | 23.4% |
+| no `initial_prompt` | 24.7% |
+| one-minute pieces | 25.1% |
+
+None helps on every recording (`vad_filter=false` makes French and EN2002a
+worse), and the voice filter is there to stop invented text in silence, which
+these recordings don't test. So production keeps its settings. This is public
+audio, not Eavesy's own recordings, and it doesn't score speaker labels.
 
 To switch it on, in this order:
 
-1. Run the comparison on real recordings with hand-checked references, and
-   stop here if Scribe is not clearly better.
+1. Get the owner's decision. The comparison is above.
 2. Name ElevenLabs, and what it keeps, on the privacy page and its
    subprocessor list, and deploy that.
 3. Set both on the processing Worker:
