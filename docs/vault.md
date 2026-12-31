@@ -88,8 +88,11 @@ team, or running it, opens nothing.
 - What someone with *view* saves in the project is theirs alone.
 - Tools say it: `read_by` on a note, `teammate` for whose it is, `only_you` on
   one the others don't see, `your_access` on a project.
-- Access ends when the person leaves the project or the team. Their own notes
-  leave with them.
+- Access ends when the person leaves the project or the team. The notes they
+  shared stay: they pass to the project's owner, still under the leaver's name,
+  and what those notes said before they were shared stays unread. What their agents
+  logged there stays too. Private notes leave with their owner. Deleting an
+  account while still in the project deletes all of its notes and log lines.
 
 ## Where it lives
 

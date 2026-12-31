@@ -70,8 +70,8 @@ export interface Author {
 
 /** The one rule for which notes someone reads here. */
 export const readableNote = (userId: string): SQL => and(readableCaptures(userId), eq(c.kind, 'note'), eq(c.captureMode, 'note'))!;
-/** Of a teammate's note, only what happened while it was shared. */
-const readableEntry = (userId: string): SQL => or(eq(c.userId, userId), eq(v.shared, true))!;
+/** Of a teammate's note, or one a teammate left to the project, only what happened while it was shared. */
+const readableEntry = (userId: string): SQL => or(eq(v.userId, userId), eq(v.shared, true))!;
 
 export async function readNote(db: Db, userId: string, id: string): Promise<Note> {
   const [note] = await db.select().from(c).where(and(eq(c.id, id), readableNote(userId))).limit(1);
@@ -336,7 +336,7 @@ export type VaultLogPage = Awaited<ReturnType<typeof vaultLog>>;
 /** A note's text as it was before one of its rewrites. */
 export async function earlierVersion(db: Db, bucket: R2Bucket, userId: string, noteId: string, version: number) {
   const note = await readNote(db, userId, noteId);
-  const [row] = await db.select().from(v).where(and(eq(v.id, version), eq(v.captureId, note.id), note.userId === userId ? undefined : eq(v.shared, true))).limit(1);
+  const [row] = await db.select().from(v).where(and(eq(v.id, version), eq(v.captureId, note.id), readableEntry(userId))).limit(1);
   const object = row?.r2Key ? await bucket.get(row.r2Key) : null;
   if (!row || !object) throw new VaultError(`That earlier version of "${note.title}" is not kept. vault_log with note_id shows the ones that are, as earlier_version.`, 404);
   return { id: note.id, title: note.title, version, until: iso(row.createdAt), text: await object.text() };
