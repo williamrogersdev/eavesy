@@ -127,7 +127,10 @@ export function installDevMock(): void {
     // Allow is pressed 4s later.
     connect_computer: () => {
       if (params.has('noterminal')) throw new Error('macOS couldn\'t open Terminal.');
-      setTimeout(() => { mcpTokens.unshift({ id: 'mcp-3', name: 'Codex', createdAt: Date.now(), lastUsedAt: null, expiresAt: Date.now() + 86_400_000 * 90, scopes: ['read', 'write'], usesLegacyUrl: false }); }, 4000);
+      setTimeout(() => {
+        mcpTokens = [...['Claude Code', 'Codex', 'Gemini CLI', 'Cursor'].map((app, i) => (
+          { id: `mcp-new-${i}`, name: `${app} on Studio`, createdAt: Date.now(), lastUsedAt: null, expiresAt: Date.now() + 86_400_000 * 90, scopes: ['read', 'write'], usesLegacyUrl: false, computer: 'Studio' })), ...mcpTokens];
+      }, 4000);
       return null;
     },
     account_info: params.has('signedout') ? null : { name: 'Robin Avery', email: 'robin@example.com' },
@@ -720,7 +723,7 @@ function assistantMock(empty: boolean, emit: (event: string, payload: unknown) =
     },
     spotlight_search_files: () => [],
     spotlight_snapshot: () => ({
-      apps: ['Safari', 'Slack', 'Mail', 'Figma', 'Terminal', 'Notes'].map((name, i) => ({
+      apps: ['Safari', 'Slack', 'Mail', 'Figma', 'Terminal', 'Notes'].map((app, i) => ({
         id: `app:/Applications/${name}.app`, name, path: `/Applications/${name}.app`, bundleId: null, category: null, iconPath: null, isRunning: i < 3, isActive: false, pid: null,
         lastUsedMs: now - i * 60_000, useCount: 50 - i, launchCount: 5, frecency: 5, isFavorite: i === 0, favoriteOrder: i === 0 ? 0 : null, queryAffinities: {}, smartScore: 100 - i,
       })),
