@@ -15,7 +15,13 @@ For a visual problem, supply the screenshot separately and ask the agent to insp
 
 ## Connect synced account recordings
 
-For hosted MCP, run:
+To connect Claude Code together with the other agents on a computer, run this and choose **Allow** on the page it opens. See [Connect a computer](/docs/connect-computer).
+
+```bash
+curl -fsSL https://eavesy.com/connect.sh | sh
+```
+
+To add only the hosted MCP server to Claude Code, run:
 
 ```bash
 claude mcp add --scope user --transport http eavesy https://mcp.eavesy.com

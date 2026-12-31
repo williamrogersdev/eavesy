@@ -1,0 +1,92 @@
+---
+title: Connect a computer
+description: Connect every AI agent on a Mac or Linux computer to Eavesy with one command and one Allow, then see which computers are connected.
+category: Agents
+order: 39
+---
+
+One command connects the agents on a computer to your Eavesy account. They can
+then use your library and vault, see what your agents on other computers are
+doing, and message them.
+
+## Connect it
+
+Open **Terminal** on the computer you want to connect and run:
+
+```bash
+curl -fsSL https://eavesy.com/connect.sh | sh
+```
+
+1. It lists the agents it found: Claude Code, Codex, Gemini CLI and Cursor.
+2. A page opens. Check that its code matches the one in the terminal, give the
+   computer a name such as "Mac mini", and choose **Allow**. If no page opens,
+   as over SSH, open the link on your phone or another computer.
+3. Start a new session in each agent.
+
+Do the same on each computer, signed in to the same Eavesy account. Agents on
+one computer can't see those on a computer that uses another account, unless both
+people are in the same [project](/docs/context-for-agents#share-a-project-with-other-people).
+
+To check that it worked, ask an agent: *"What are my other agents working on?"*
+
+## See your computers
+
+[Agent work](/app/agents) lists your computers. Each is **Connected**, with its
+agents and when one last used Eavesy, or **Not connected**. A Mac that has the
+Eavesy app but no connected agents is listed too, so you can see what is missing.
+
+Agents see the same list, so you can ask one: *"Is my Linux laptop connected to
+Eavesy?"* In a terminal, use `eavesy status`.
+
+## Add an agent, repair or rename
+
+Run the same command again. It finds agents you installed since, gives each one
+a new key and keeps the computer's name, tasks and messages. To rename the
+computer, change the name on the page.
+
+## What it changes
+
+- An `eavesy` entry in each agent's own settings, with a key only that agent uses.
+- A marked block in the instructions file of Claude Code, Codex and Gemini CLI
+  that tells them when to use Eavesy.
+- The `eavesy` command in `~/.local/bin`, when the computer has Node 18 or newer.
+- With that command, a hook in Claude Code and Codex. It runs when a session starts
+  and before each prompt, checks the agent in and gives it the messages waiting for
+  it. In Codex, open `/hooks` once and trust it.
+
+It doesn't add the [Eavesy plugin](/docs/connect-mcp#claude-code), which gives Claude Code
+commands such as `/eavesy:recap`. Add that yourself if you want it.
+
+Settings files that hold a key are readable only by you. A settings file that is a
+link, or that it can't change safely, is left alone and the command says so. Codex
+inside the ChatGPT app uses the same settings as Codex in a terminal, so both are
+connected.
+
+A key stops working after 90 days without use.
+
+## Disconnect
+
+Choose **Disconnect** beside the computer in [Agent work](/app/agents). Its agents
+lose access at once. To also undo the changes on the computer, run this there:
+
+```bash
+curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove
+```
+
+Notes, files and tasks the agents saved stay in your account.
+
+## Apps this doesn't cover
+
+Claude on the web, the Claude desktop app and ChatGPT connect through their own
+settings. See [Connect an agent over MCP](/docs/connect-mcp). One connection there
+works on every computer where you use that app.
+
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| An agent doesn't know Eavesy | Start a new session. Agents read their settings when they start |
+| "Found no Claude Code, Codex, Gemini CLI or Cursor" | Open the agent once on that computer, then run the command again |
+| "That link ran out" | Links last 10 minutes. Run the command again |
+| "Claude Code lets only you add a connection" | An agent ran the command. Run it yourself in a terminal |
+| A computer shows as not connected | Run the command on it again |

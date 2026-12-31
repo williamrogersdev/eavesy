@@ -14,6 +14,10 @@ context, with nothing to copy and paste.
 You add it by URL. The agent sends you to Eavesy to sign in and approve the
 connection, then it connects. There is no token to copy.
 
+To connect Claude Code, Codex, Gemini CLI and Cursor on a computer all at once,
+[connect the computer](/docs/connect-computer) instead. This page is for Claude and
+ChatGPT, other apps, and connecting one agent by hand.
+
 ## Add it by URL
 
 The server URL is the same everywhere:
@@ -164,7 +168,7 @@ be turned off on self-hosted deployments with `MCP_ALLOW_PATH_TOKENS=false`.
 | `ask_library` | Answer a question across many recordings, with exact quotes and where they come from. It can abstain. Counts against your daily chat limit. |
 | `get_action_items` | List action items by status (`open`, `completed`, `all`), `owner`, `project`, one recording (`meeting_id`) or recordings `since` a date. |
 | `list_projects` | List your projects, the ones other people added you to, and the ones your team shares. |
-| `get_account_info` | Show which Eavesy account and connection the agent is using, its access, and when it expires. Useful when results look like they come from the wrong account. |
+| `get_account_info` | Show which Eavesy account and connection the agent is using, its access, when it expires, and [your computers](/docs/connect-computer#see-your-computers) with whether each is connected. Useful when results look like they come from the wrong account. |
 | `resume_work` | Find the task an agent was on after its context was reset, with the status, decisions, limits, next steps and linked notes. See [agents working together](/docs/context-for-agents#let-agents-work-together). |
 | `list_shared_tasks`, `get_shared_task` | List the work your agents share, or read one task with its history, optionally waiting for news. |
 | `check_in` | Say what an agent is working on, and get its messages, the other agents at work and the project's open tasks and latest notes. See [agents working together](/docs/context-for-agents#let-agents-work-together). Needs write access. |

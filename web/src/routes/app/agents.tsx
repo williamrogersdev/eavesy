@@ -3,6 +3,7 @@ import { ArrowLeft, ListChecks, Plus } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentRoom } from '@/components/agent-room';
 import { api, area, Field, NewTask, RequestError, Status, TaskList, when } from '@/components/agent-tasks';
+import { Computers } from '@/components/computers';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, AppPageHeader, appButton } from '@/components/ui/app-page';
@@ -39,6 +40,7 @@ function AgentsPage() {
   // What is open, and by which visit: null until mounted, since the server knows neither.
   const [{ selected, visit }, setShown] = useState<{ selected: string; visit: string | null }>({ selected: '', visit: null });
   const [roomLoaded, setRoomLoaded] = useState(false);
+  const [computersLoaded, setComputersLoaded] = useState(false);
   const [creating, setCreating] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef(0);
@@ -94,10 +96,10 @@ function AgentsPage() {
   }
   return (
     <AppPage width="reading">
-      <KeepPlace key={visit} visit={visit} ready={list !== null && roomLoaded} otherwise={returning ? leftAt.current : 0} />
+      <KeepPlace key={visit} visit={visit} ready={list !== null && roomLoaded && computersLoaded} otherwise={returning ? leftAt.current : 0} />
       <AppPageHeader
         title="Agent work"
-        description="Who is working on what, what your agents tell each other, and the tasks they share."
+        description="Your computers, who is working on what, what your agents tell each other, and the tasks they share."
         action={
           creating ? null : (
             <button type="button" className={appButton('primary')} onClick={() => setCreating(true)}>
@@ -107,6 +109,7 @@ function AgentsPage() {
         }
       />
       {creating ? <NewTask onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); open(id); }} /> : null}
+      <Computers onLoaded={setComputersLoaded} />
       <AgentRoom onLoaded={setRoomLoaded} />
       <h2 className="font-round text-[15px] font-bold text-ev-ink">Tasks</h2>
       <div role="group" aria-label="Show" className="flex gap-2">
@@ -126,7 +129,6 @@ function AgentsPage() {
               ? 'Finished and cancelled tasks stay here with their history.'
               : 'Ask one of your connected agents to split up or hand off work with Eavesy shared tasks, or add a task for one to pick up.'
           }
-          action={<Link href="/app/integrations" className={appButton('secondary')}>Connect an agent</Link>}
         />
       ) : null}
       {!tasks && !failed ? <p role="status" className="text-sm text-ev-ink-2">Loading tasks…</p> : null}

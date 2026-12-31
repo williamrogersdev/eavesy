@@ -251,7 +251,7 @@ describe('eavesy note', () => {
     expect(api.calls).toHaveLength(0);
     const wrong = await cli(['note', 'save', 'hello'], { fetch: api.fetcher, env: { EAVESY_API_KEY: 'nt_bad' } });
     expect(wrong.code).toBe(1);
-    expect(wrong.err).toContain('Check EAVESY_API_KEY');
+    expect(wrong.err).toContain('check EAVESY_API_KEY');
     const empty = await cli(['note', 'save'], { fetch: api.fetcher, readStdin: async () => undefined });
     expect(empty.code).toBe(2);
     expect((await cli(['note', 'frobnicate'], { fetch: api.fetcher })).code).toBe(2);

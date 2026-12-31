@@ -93,7 +93,7 @@ export function client(io: NoteIo, purpose = 'Saving a note', lookup?: string) {
   const key = io.env.EAVESY_API_KEY?.trim();
   if (!key) {
     throw new NoteError(
-      `${purpose} needs an API key with write access. Make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.`,
+      `${purpose} needs this computer to be connected: run \`eavesy connect\`. Or use an API key with write access: make one in the Eavesy web app under Settings → AI apps and API keys, then set EAVESY_API_KEY for this shell.`,
       2,
     );
   }
@@ -125,7 +125,7 @@ export function client(io: NoteIo, purpose = 'Saving a note', lookup?: string) {
       const message = parsed?.error?.message ?? `the request failed (${response.status})`;
       const hint =
         response.status === 401
-          ? ' Check EAVESY_API_KEY.'
+          ? '. Run `eavesy connect` to connect this computer again, or check EAVESY_API_KEY.'
           : response.status === 403 && /read-only|write access/i.test(message)
             ? ' The key needs write access.'
             : // A write sent again after a dropped connection: the first one may have landed.
