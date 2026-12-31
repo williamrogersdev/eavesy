@@ -102,6 +102,17 @@ test('signed-out connect/mac strips Clerk handshake parameters from redirect_url
   expect(page.url()).not.toContain('__clerk_handshake_nonce');
 });
 
+test('the connect command is selected in full when the browser refuses to copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } });
+  });
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Copy the command that connects your agents' }).click();
+  await expect(page.getByRole('status')).toContainText('The command is selected');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('curl -fsSL https://eavesy.com/connect.sh | sh');
+});
+
 test.describe('on a Mac', () => {
   test.use({ userAgent: MAC });
 

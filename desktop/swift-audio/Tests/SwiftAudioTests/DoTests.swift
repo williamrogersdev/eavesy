@@ -82,6 +82,8 @@ extension DoTests {
         XCTAssertThrowsError(try DoWorkflow.parse("Visit example.org then type \"go then click Delete into Search"))
         XCTAssertThrowsError(try DoWorkflow.parse("Visit example.org then open Calculator then type text into Search"))
         XCTAssertThrowsError(try DoWorkflow.parse(Array(repeating: "Calculate 12345 plus 12345", count: 4).joined(separator: " then ")))
+        let article = try DoWorkflow.parse("Visit en.wikipedia.org then type Eiffel Tower into Search then open the Eiffel Tower article")
+        guard case .click("Eiffel Tower") = article.steps.last else { return XCTFail() }
         let search = try DoWorkflow.parse("Search Wikipedia for maps & trees")
         guard case .visit(let url) = search.steps.first else { return XCTFail() }
         XCTAssertEqual(url.query, "search=maps%20%26%20trees")
