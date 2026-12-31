@@ -116,7 +116,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     env:
-      COMPUTER: Test Mac ${{ github.run_id }}
+      COMPUTER: Test Mac ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Install the agents
         run: |
@@ -125,7 +125,7 @@ jobs:
       - name: Run the command, and wait to be allowed
         run: |
           curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "$COMPUTER" > "$RUNNER_TEMP/out.txt" 2>&1 || failed=1
-          cat "$RUNNER_TEMP/out.txt"
+          sed 's/[A-Z0-9]\{4\}-[A-Z0-9]\{4\}/<code>/g' "$RUNNER_TEMP/out.txt"
           [ -z "${failed:-}" ]
           for app in 'Claude Code' 'Codex' 'Gemini CLI' 'The eavesy command'; do grep -q "✓ $app" "$RUNNER_TEMP/out.txt"; done
       - name: Claude Code and Codex have it

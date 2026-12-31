@@ -124,15 +124,13 @@ export async function testAccounts(cloudflare, accountId, argv) {
     const name = /^name=(.+)$/.exec(rest[0] ?? '')?.[1];
     const which = name ?? (await hash(plainCode(rest[0])));
     const user = await existing(rest[1] ?? 'solo');
-    if (name && (await sql(`SELECT 1 FROM computer_links WHERE name = ? AND status = 'waiting' AND expires_at > ?`, name, now)).length > 1) {
-      throw new Error('More than one computer waits under that name.');
-    }
     const [link] = await sql(
       `UPDATE computer_links SET user_id = ?, status = 'allowed', scopes_json = ?, agent_mode = ?
-       WHERE ${name ? 'name' : 'code_hash'} = ? AND status = 'waiting' AND expires_at > ? RETURNING name`,
-      user, ...grants[access], which, now,
+       WHERE ${name ? 'name' : 'code_hash'} = ? AND status = 'waiting' AND expires_at > ?
+       AND (SELECT count(*) FROM computer_links other WHERE other.name = computer_links.name AND other.status = 'waiting' AND other.expires_at > ?) ${name ? '= 1' : '> 0'} RETURNING name`,
+      user, ...grants[access], which, now, now,
     );
-    if (!link) throw new Error('That code ran out or was answered. Run the connect command again for a new one.');
+    if (!link) throw new Error(`That ${name ? 'name has no computer waiting, or more than one' : 'code ran out or was answered'}. Run the connect command again for a new one.`);
     return { approved: link.name, account: user, access };
   }
 
@@ -153,7 +151,7 @@ export async function testAccounts(cloudflare, accountId, argv) {
     return { account: user, macs: macs.length, agents: agents.length };
   }
 
-  throw new Error('Commands: setup, approve-mac <code> [account], approve-computer <code> [account] [access], list, sign-out <account>.');
+  throw new Error('Commands: setup, approve-mac <code> [account], approve-computer <code | name=…> [account] [access], list, sign-out <account>.');
 }
 
 async function main() {
