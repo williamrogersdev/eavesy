@@ -33,6 +33,47 @@ describe('Scribe request', () => {
     globalThis.fetch = (async () => new Response('private words', { status: 401 })) as unknown as typeof fetch;
     await expect(scribeSender('k')(new FormData())).rejects.toThrow(/^ElevenLabs speech to text answered 401$/);
   });
+
+  test('deletes the audio and transcript at ElevenLabs once the words are here', async () => {
+    const calls: string[] = [];
+    const answer = (deletes: (number | 'offline')[]) => {
+      calls.length = 0;
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        calls.push(`${init.method} ${url}`);
+        if (init.method === 'POST') return Response.json({ text: 'hi', transcription_id: 'a/b' });
+        const status = deletes.shift();
+        if (typeof status !== 'number') throw new Error('offline');
+        return new Response(null, { status });
+      }) as unknown as typeof fetch;
+    };
+    const url = 'https://api.elevenlabs.io/v1/speech-to-text';
+    const realError = console.error;
+    const logged: string[] = [];
+    console.error = (line: string) => logged.push(line);
+    try {
+      answer([500, 200]);
+      expect(await scribeSender('k')(new FormData())).toMatchObject({ text: 'hi' });
+      expect(calls).toEqual([`POST ${url}`, `DELETE ${url}/transcripts/a%2Fb`, `DELETE ${url}/transcripts/a%2Fb`]);
+      answer(['offline', 404]);
+      await scribeSender('k')(new FormData());
+      expect(calls).toHaveLength(3);
+      expect(logged).toEqual([]);
+
+      answer([500, 500, 500]);
+      expect(await scribeSender('k')(new FormData())).toMatchObject({ text: 'hi' });
+      expect(calls).toHaveLength(4);
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain('answered 500');
+      expect(logged[0]).not.toContain('hi"');
+
+      answer([403]);
+      await scribeSender('k')(new FormData());
+      expect(calls).toHaveLength(2);
+      expect(logged[1]).toContain('answered 403');
+    } finally {
+      console.error = realError;
+    }
+  });
 });
 
 describe('Scribe transcript', () => {
