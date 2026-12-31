@@ -238,21 +238,18 @@ pub(in crate::assistant) fn interrupt(app: &AppHandle) {
         apps.given.clear();
         apps.held.clone()
     });
-    release(app, held);
+    // The Stop button's command runs on the async runtime, where `call` can't block.
+    let app = app.clone();
+    std::thread::spawn(move || release(&app, held));
 }
 
+/// Blocking.
 fn release(app: &AppHandle, held: Vec<Held>) {
-    if held.is_empty() || !desktop_control::running() {
-        return;
-    }
-    // On a thread of its own: the Stop button's command runs on the async runtime, where
-    // `call` can't block.
-    let app = app.clone();
-    std::thread::spawn(move || {
+    if !held.is_empty() && desktop_control::running() {
         for one in held {
-            let _ = call(&app, "mac_stop", json!({"job": one.job}));
+            let _ = call(app, "mac_stop", json!({"job": one.job}));
         }
-    });
+    }
 }
 
 fn call(app: &AppHandle, name: &str, args: Value) -> Result<Value, String> {
