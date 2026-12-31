@@ -458,7 +458,7 @@ pub fn build(app: &AppHandle, name: &str, input: &serde_json::Value, said_by_you
         "keep_note" => {
             let note = parse_keep_note(input)?;
             if super::thread::off_record(app) {
-                return Err("This conversation is off the record, so I'm not writing notes from it.".into());
+                return Err(OFF_RECORD.into());
             }
             Ok(Box::new(KeepNote { app: app.clone(), note }))
         }
@@ -1990,6 +1990,10 @@ impl Action for KeepNote {
         if rows.is_empty() {
             return Ran { summary: "Nothing written".into(), detail: serde_json::Value::Null };
         }
+        // It may have gone off the record while the card waited.
+        if super::thread::off_record(&self.app) {
+            return Ran { summary: "Nothing written: this conversation is off the record".into(), detail: serde_json::Value::Null };
+        }
         library_result(super::library::keep_note(&self.app, &self.note.title, &self.note.text, self.note.project.as_deref()))
     }
 }
@@ -2140,6 +2144,7 @@ mod tests {
         for bad in [
             serde_json::json!({ "title": "Launch" }),
             serde_json::json!({ "title": " ", "text": "a" }),
+            serde_json::json!({ "title": "a".repeat(201), "text": "a" }),
             serde_json::json!({ "title": "Launch", "text": "a".repeat(10_001) }),
         ] {
             assert!(parse_keep_note(&bad).is_err());
