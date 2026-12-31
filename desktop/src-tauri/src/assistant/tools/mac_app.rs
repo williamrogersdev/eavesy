@@ -290,6 +290,24 @@ fn named(message: &str, app: &str) -> bool {
     }
 }
 
+fn is_browser(app: &str) -> bool {
+    ["safari", "google chrome", "chrome", "firefox", "microsoft edge", "arc", "brave browser"].contains(&app.to_lowercase().as_str())
+}
+
+/// Whether you asked for something on the web, which a browser is for whether or not you
+/// name one. The check still has to agree.
+fn on_the_web(message: &str) -> bool {
+    let said = super::typed(message);
+    if said.chars().count() > ASKED_CHARS {
+        return false;
+    }
+    said.to_lowercase().split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        matches!(word, "web" | "website" | "webpage" | "online" | "internet" | "browser" | "wikipedia" | "google" | "youtube")
+            || word.split('/').next().and_then(|host| host.rsplit_once('.')).is_some_and(|(name, end)| !name.is_empty() && ["com", "org", "net", "io", "dev", "ai", "gov", "edu"].contains(&end))
+    })
+}
+
 /// Apps whose whole name is an ordinary word.
 const ORDINARY: [&str; 52] = [
     "access", "arc", "bear", "books", "calculator", "calendar", "chess", "clock", "contacts", "craft", "cursor", "dictionary", "drafts", "edge", "excel", "files", "games", "home",
@@ -462,7 +480,7 @@ impl UseApp {
     /// Your own words can be the yes: they name the app, or go on with one you already
     /// gave it, and the check agrees they ask for this much. Anything less is a card.
     fn granted(&self, had: bool) -> bool {
-        (had || named(&self.message, &self.wanted)) && crate::assistant::check::run(&self.app, super::typed(&self.message).trim(), self) == Check::Pass
+        (had || named(&self.message, &self.wanted) || is_browser(&self.wanted) && on_the_web(&self.message)) && crate::assistant::check::run(&self.app, super::typed(&self.message).trim(), self) == Check::Pass
     }
 
     fn ask(&self) -> Result<String, String> {
@@ -910,6 +928,17 @@ mod tests {
         for (message, app) in [("put this in Notes", "Notes"), ("open the notes app", "Notes"), ("What do my Numbers sheets say?", "Numbers"), ("find it in Word.", "Microsoft Word"), ("close it in Linear", "Linear"), ("find it in chrome", "Google Chrome"), ("reply to Dana in Slack", "Slack"), ("open the zoom app", "Zoom"), ("actually open reminders instead", "Reminders"), ("open notes and add milk", "Notes"), ("go to calendar.", "Calendar"), ("open notes. add milk", "Notes")] {
             assert!(named(message, app), "{message}");
         }
+    }
+
+    #[test]
+    fn a_question_about_the_web_is_one_for_a_browser() {
+        for words in ["find when the Eiffel Tower opened on Wikipedia", "go to python.org and find the newest version", "look it up online"] {
+            assert!(on_the_web(words), "{words}");
+        }
+        for words in ["add milk to my list", "The page says \"go online\"", "open report.pdf", "what's 2.5 times 3"] {
+            assert!(!on_the_web(words), "{words}");
+        }
+        assert!(is_browser("Safari") && !is_browser("Notes"));
     }
 
     #[test]

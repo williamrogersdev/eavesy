@@ -60,7 +60,7 @@ See the [Python and TypeScript SDKs](../plugins/workspaces/README.md) for routin
 
 ## Your own Mac apps
 
-Eavesy itself can work in your apps too. Click **Do it** on the bar and say something like “In Linear, open the issue about the login page and set it to In progress.” Naming the app stands in for the first card below, when a second check agrees you asked for it. Without a name, Eavesy asks for the app first. Steps in the table that need your yes still ask. While it works the bar says what it's doing, with **Stop**, which gives the app back. It can take several steps at once, such as filling a form and saving it. If one doesn't go as planned, or the control it meant isn't clearly the same one any more, the rest don't run and Eavesy looks again.
+Eavesy itself can work in your apps too. Click **Do it** on the bar and say something like “In Linear, open the issue about the login page and set it to In progress.” Naming the app, or asking for something on the web when it wants your browser, stands in for the first card below, when a second check agrees you asked for it. Without a name, Eavesy asks for the app first. Steps in the table that need your yes still ask. While it works the bar says what it's doing, with **Stop**, which gives the app back. It can take several steps at once, such as filling a form and saving it. If one doesn't go as planned, or the control it meant isn't clearly the same one any more, the rest don't run and Eavesy looks again.
 
 An agent can ask to use one of your real apps, including your browser with your sign-ins, when a private browser won't do. A bar appears at the top of the screen without taking your keyboard. It names the app, which agent is asking and in which folder (read from its process, not from what it says), and what it says it needs.
 
@@ -72,7 +72,9 @@ Your choice covers that app and that task. It ends when the agent finishes or qu
 
 | Step | What happens |
 | --- | --- |
-| Follow a link to another page, switch tabs, open a menu, go back, type in an empty field | It goes ahead |
+| Follow a link to another page, switch tabs, open a menu, go back, type in an empty field, add to the end of a field's text or replace what it typed itself | It goes ahead |
+| Press a Calculator key, open a new note, tab or window, or turn on bold, a heading or a list | It goes ahead |
+| Press Return in a search field, or in a browser's address bar for a search or a Wikipedia page; Tab, Page Up and Page Down | It goes ahead |
 | Any other button, a link that acts as one or goes to an address such as `/logout` or `/checkout`, or replacing text that's already there | You say yes to that one step |
 | Send, save, delete, share, log out, allow and the like, wherever they appear | You say yes to that one step |
 | A control that says pay, buy or check out | Never. You do it yourself |

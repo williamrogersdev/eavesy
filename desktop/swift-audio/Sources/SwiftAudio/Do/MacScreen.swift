@@ -96,6 +96,9 @@ enum MacKey: String, CaseIterable {
         }
     }
 
+    /// Goes from one place to another in a window and sets nothing off.
+    var onlyMoves: Bool { self == .tab || self == .pageUp || self == .pageDown }
+
     var name: String {
         switch self {
         case .enter: return "Return key"

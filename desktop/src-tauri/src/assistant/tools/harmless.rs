@@ -5,11 +5,14 @@
 /// Everything the shell would read as more than plain words is out, but for `|` between
 /// commands and `*` in a name. So are quotes that hold anything else.
 fn stages(command: &str) -> Option<Vec<Vec<String>>> {
+    // Leaves out complaints about folders it can't open.
+    let command = command.split(' ').filter(|word| *word != "2>/dev/null").collect::<Vec<_>>().join(" ");
     let plain = |c: char| c.is_alphanumeric() || "_./~:,+@%-".contains(c);
     let mut stages = vec![Vec::new()];
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
-    for c in command.chars() {
+    let mut rest = command.chars().peekable();
+    while let Some(c) = rest.next() {
         match (quote, c) {
             (Some(open), _) if c == open => quote = None,
             (Some(_), _) if plain(c) || matches!(c, ' ' | '*' | '&' | '(' | ')') => word.get_or_insert_default().push(c),
@@ -18,6 +21,9 @@ fn stages(command: &str) -> Option<Vec<Vec<String>>> {
                 word.get_or_insert_default();
             }
             (None, ' ') => stages.last_mut()?.extend(word.take()),
+            // Where `find -exec` puts a name, and what ends it.
+            (None, '{') if word.is_none() && rest.next_if_eq(&'}').is_some() => word = Some("{}".into()),
+            (None, '\\') if word.is_none() && rest.next_if_eq(&';').is_some() => word = Some(";".into()),
             (None, '|') => {
                 stages.last_mut()?.extend(word.take());
                 stages.push(Vec::new());
@@ -43,7 +49,7 @@ fn number(arg: &str) -> bool {
 }
 
 fn lists(program: &str, args: &[String]) -> bool {
-    let options_and_paths = |allowed: &str| args.iter().all(|arg| !arg.starts_with('-') || letters(arg, allowed));
+    let options_and_paths = |allowed: &str| args.iter().all(|arg| if arg.starts_with('-') { letters(arg, allowed) } else { !matches!(arg.as_str(), "{}" | ";") });
     match program {
         "ls" => options_and_paths("1ACFGRSTUacdfghiklmnopqrstuw"),
         // -d takes a depth, on its own or right after.
@@ -53,12 +59,20 @@ fn lists(program: &str, args: &[String]) -> bool {
             let mut args = args.iter();
             while let Some(arg) = args.next() {
                 match arg.as_str() {
-                    "-name" | "-iname" | "-type" | "-size" | "-mtime" | "-mmin" | "-maxdepth" | "-mindepth" => {
+                    "-name" | "-iname" | "-type" | "-size" | "-mtime" | "-mmin" | "-maxdepth" | "-mindepth" | "-path" => {
                         if args.next().is_none() {
                             return false;
                         }
                     }
-                    "-print" | "-ls" | "-empty" | "-not" => {}
+                    "-print" | "-print0" | "-ls" | "-empty" | "-not" | "-o" | "-prune" => {}
+                    // Sizes and dates of what it found.
+                    "-exec" => {
+                        let run = args.by_ref().take_while(|arg| !matches!(arg.as_str(), ";" | "+")).cloned().collect::<Vec<_>>();
+                        match run.split_last() {
+                            Some((name, run)) if name == "{}" && sizes(run) => {}
+                            _ => return false,
+                        }
+                    }
                     path if path.starts_with('-') => return false,
                     _ => {}
                 }
@@ -79,6 +93,11 @@ fn lists(program: &str, args: &[String]) -> bool {
     }
 }
 
+/// `du` or `ls` with nothing but options, for names something else hands it.
+fn sizes(run: &[String]) -> bool {
+    matches!(run.split_first(), Some((program, options)) if matches!(program.as_str(), "du" | "ls") && options.iter().all(|arg| arg.starts_with('-')) && lists(program, options))
+}
+
 /// What can come after a `|`: it only trims or orders what the first one listed, and names no file.
 fn trims(program: &str, args: &[String]) -> bool {
     match program {
@@ -89,6 +108,7 @@ fn trims(program: &str, args: &[String]) -> bool {
             _ => false,
         },
         "sort" => args.iter().all(|arg| letters(arg, "bdfghnruk0123456789,.")),
+        "xargs" => sizes(args.strip_prefix(&["-0".to_string()]).unwrap_or(args)),
         "uniq" => args.iter().all(|arg| letters(arg, "cdiu")),
         "wc" => args.iter().all(|arg| letters(arg, "clmw")),
         "grep" => {
@@ -123,6 +143,9 @@ mod tests {
             "du -d1 ~/Movies | sort -nrk1 | tail -n3",
             "find ~/Downloads -maxdepth 1 -type f -size +100M",
             "find . -name '*.key' -mtime -7 | grep -i deck",
+            "find ~/Downloads -type f -exec du -h {} + | sort -rh | head -n 5",
+            "find ~/Downloads -type f -exec du -k {} \\; 2>/dev/null | sort -nr | head -5",
+            "find ~/Downloads -type f -print0 | xargs -0 du -h 2>/dev/null | sort -rh | head -5",
             "lsof -nP -iTCP:3000 -sTCP:LISTEN",
             "lsof -i :3000 -n | grep LISTEN",
             "date +%Y-%m-%d",
@@ -173,6 +196,16 @@ mod tests {
             "find . -delete",
             "find . -exec rm x",
             "find . -fprint x",
+            "find . -exec rm {} \\;",
+            "find . -exec du -h {} \\; -delete",
+            "find . -exec du {} x \\;",
+            "find . -exec sh -c du {} +",
+            "ls | xargs -0 rm",
+            "ls | xargs",
+            "ls | xargs -I x du",
+            "ls 2>x",
+            "ls {}",
+            "ls>/dev/null",
             "find . -name",
             "find . -name x -delete",
             "date 0101000026",

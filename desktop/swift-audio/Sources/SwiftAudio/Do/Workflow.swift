@@ -101,7 +101,13 @@ struct DoWorkflow {
                         steps[steps.count - 1] = .native(plan)
                     } else { steps.append(.native(Plan(app: app, clicks: [name]))) }
                 } else { throw DoError("Name the application or website first.") }
+            } else if onWeb, !available(after(5)), let match = part.wholeMatch(of: #/(?i)open (?:the )?(.{1,100}?) (?:article|page|link|result|section)/#) {
+                // On a site already, so it's something on the page and not an app.
+                steps.append(.click(unquote(String(match.1))))
             } else if let plan = try Plan.parse(part) {
+                guard !onWeb || available(plan.app) else {
+                    throw DoError("No app is called \(plan.app). To follow a link on the page, say: click \(plan.app).")
+                }
                 app = plan.app
                 onWeb = false
                 steps.append(.native(plan))

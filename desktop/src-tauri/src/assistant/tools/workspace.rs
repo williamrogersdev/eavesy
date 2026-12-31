@@ -352,6 +352,17 @@ fn report(mut reply: Value) -> Ran {
     }
 }
 
+/// Do says why it turned a request down, and then nothing of it has run. Only when it
+/// didn't answer is it unclear.
+fn unfinished(error: &str) -> String {
+    let error = error.trim();
+    if ["uncertain", "timed out", "Do input unavailable", "channel closed"].iter().any(|words| error.contains(words)) {
+        "Workspace request unconfirmed. Check Do before retrying.".into()
+    } else {
+        format!("Nothing was started: {error}")
+    }
+}
+
 impl Action for Workspace {
     fn tool(&self) -> &'static str {
         self.name
@@ -397,7 +408,7 @@ impl Action for Workspace {
         )) {
             Ok(reply) => report(reply),
             Err(error) => Ran {
-                summary: "Workspace request unconfirmed. Check Do before retrying.".into(),
+                summary: unfinished(&error),
                 detail: json!({"error":error}),
             },
         }
@@ -407,6 +418,14 @@ impl Action for Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_do_turned_down_can_be_tried_again() {
+        assert_eq!(unfinished("Use 1–12 steps."), "Nothing was started: Use 1–12 steps.");
+        for error in ["Submission uncertain. Do not resubmit.", "Do timed out. Check browser_status before retrying.", "Do input unavailable. Check the Do menu before retrying."] {
+            assert!(unfinished(error).contains("unconfirmed"), "{error}");
+        }
+    }
 
     fn direct(text: &str, jobs: &Jobs) -> Option<Direct> {
         super::direct(text, jobs, false)
