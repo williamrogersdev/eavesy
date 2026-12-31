@@ -23,17 +23,23 @@ on:
   schedule:
     - cron: '17 9 * * *'
   workflow_dispatch:
+    inputs:
+      live:
+        description: 'Connect a clean Mac to the live eavesy.com instead, for a test account (docs/connect-computer.md)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: connect-test-${{ github.ref }}
+  group: connect-test-${{ github.ref }}-${{ inputs.live }}
   cancel-in-progress: true
 
 jobs:
   connect:
     name: Connect on ${{ matrix.os }}
+    if: ${{ !inputs.live }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +71,7 @@ jobs:
 
   app:
     name: Connect this Mac, from the app
+    if: ${{ !inputs.live }}
     runs-on: macos-26
     timeout-minutes: 50
     steps:
@@ -100,3 +107,43 @@ jobs:
         with:
           name: connect-test-app
           path: ${{ runner.temp }}/connect-test
+
+  # Someone with access to the test accounts allows it by its name within 10 minutes. The link is never
+  # shown while it works, since anyone can read this repository's runs.
+  live:
+    name: Connect to the live site
+    if: ${{ inputs.live }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      COMPUTER: Test Mac ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Install the agents
+        run: |
+          npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+          npm ls -g --depth 0
+      - name: Run the command, and wait to be allowed
+        run: |
+          curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "$COMPUTER" > "$RUNNER_TEMP/out.txt" 2>&1 || failed=1
+          sed 's/[A-Z0-9]\{4\}-[A-Z0-9]\{4\}/<code>/g' "$RUNNER_TEMP/out.txt"
+          [ -z "${failed:-}" ]
+          for app in 'Claude Code' 'Codex' 'Gemini CLI' 'The eavesy command'; do grep -q "✓ $app" "$RUNNER_TEMP/out.txt"; done
+      - name: Claude Code and Codex have it
+        run: |
+          claude mcp get eavesy | tee "$RUNNER_TEMP/claude.txt"
+          grep -q Connected "$RUNNER_TEMP/claude.txt"
+          codex mcp list | grep eavesy
+      - name: A message arrives with the next prompt
+        run: |
+          eavesy="$HOME/.local/bin/eavesy"
+          hook() { printf '{"hook_event_name":"%s","session_id":"test","cwd":"%s"}' "$2" "$HOME" | "$eavesy" agents hook "$1" --computer "$COMPUTER"; }
+          for app in claude codex; do
+            hook "$app" SessionStart
+            [ "$app" = claude ] && to='Claude Code' || to=Codex
+            "$eavesy" agents send --as Tester --to "$to" "The word is orchid-$app"
+            hook "$app" UserPromptSubmit | tee "$RUNNER_TEMP/hook.txt"
+            grep -q "orchid-$app" "$RUNNER_TEMP/hook.txt"
+          done
+      - name: Take it off again
+        if: always()
+        run: curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove

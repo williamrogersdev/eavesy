@@ -9,7 +9,8 @@
 //
 //   setup                                       make the accounts, their team and shared project (safe to repeat)
 //   approve-mac <code> [account]                approve the Mac app's sign-in (/connect/mac?code=…)
-//   approve-computer <code> [account] [access]  allow a `connect.sh` request (/connect/computer?code=…)
+//   approve-computer <code> [account] [access]  allow a `connect.sh` request (/connect/computer?code=…);
+//                                               name=<computer's name> works in place of the code
 //   list                                        what is signed in to each account
 //   sign-out <account>                          end every sign-in, key and uncollected approval of one account
 import { pathToFileURL } from 'node:url';
@@ -119,14 +120,17 @@ export async function testAccounts(cloudflare, accountId, argv) {
     const access = rest[2] ?? 'notes';
     const grants = { notes: ['["read","write"]', 'remember'], write: ['["read","write"]', 'recall'], read: ['["read"]', 'recall'] };
     if (!Object.hasOwn(grants, access)) throw new Error('Access is notes, write or read.');
-    const codeHash = await hash(plainCode(rest[0]));
+    // By name for a computer whose link nobody can see, as in connect-test.yml. The name must be its own.
+    const name = /^name=(.+)$/.exec(rest[0] ?? '')?.[1];
+    const which = name ?? (await hash(plainCode(rest[0])));
     const user = await existing(rest[1] ?? 'solo');
     const [link] = await sql(
       `UPDATE computer_links SET user_id = ?, status = 'allowed', scopes_json = ?, agent_mode = ?
-       WHERE code_hash = ? AND status = 'waiting' AND expires_at > ? RETURNING name`,
-      user, ...grants[access], codeHash, now,
+       WHERE ${name ? 'name' : 'code_hash'} = ? AND status = 'waiting' AND expires_at > ?
+       AND (SELECT count(*) FROM computer_links other WHERE other.name = computer_links.name AND other.status = 'waiting' AND other.expires_at > ?) ${name ? '= 1' : '> 0'} RETURNING name`,
+      user, ...grants[access], which, now, now,
     );
-    if (!link) throw new Error('That code ran out or was answered. Run the connect command again for a new one.');
+    if (!link) throw new Error(`That ${name ? 'name has no computer waiting, or more than one' : 'code ran out or was answered'}. Run the connect command again for a new one.`);
     return { approved: link.name, account: user, access };
   }
 
@@ -147,7 +151,7 @@ export async function testAccounts(cloudflare, accountId, argv) {
     return { account: user, macs: macs.length, agents: agents.length };
   }
 
-  throw new Error('Commands: setup, approve-mac <code> [account], approve-computer <code> [account] [access], list, sign-out <account>.');
+  throw new Error('Commands: setup, approve-mac <code> [account], approve-computer <code | name=…> [account] [access], list, sign-out <account>.');
 }
 
 async function main() {
