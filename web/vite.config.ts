@@ -62,6 +62,8 @@ export default defineConfig(({ command }) => ({
     cloudflare({
       viteEnvironment: { name: "ssr" },
       remoteBindings: !useLocalTestBindings,
+      // A test's own database, apart from the one you develop with.
+      ...(useLocalTestBindings && process.env.EAVESY_LOCAL_STATE ? { persistState: { path: process.env.EAVESY_LOCAL_STATE } } : {}),
       ...(useLocalTestBindings
         ? {
             config: (config) => {
