@@ -64,15 +64,15 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
               </div>
             </AppAlert>
           ) : !emailsInvites ? (
-            <p className="text-[13px] text-ev-ink-2">Eavesy can’t send email yet. You’ll get a link to pass on.</p>
+            <p className="text-[13px] text-ev-ink-2">No email goes out. You’ll get a link to send.</p>
           ) : null}
         </>
       ) : null}
-      <ul className="divide-y divide-ev-line rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
+      <ul className="divide-y divide-ev-line border-y border-ev-line">
         {members.map((member) => (
-          <li key={member.userId} className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <li key={member.userId} className="flex items-center justify-between gap-3 py-2.5">
             <div className="min-w-0">
-              <p className="truncate font-round text-sm font-bold text-ev-ink">
+              <p className="truncate text-sm text-ev-ink">
                 {member.name || member.email || 'Someone'}
                 {member.userId === me ? <span className="ml-1.5 font-sans text-xs font-normal text-ev-ink-2">you</span> : null}
               </p>
@@ -104,10 +104,10 @@ export function TeamPeople({ state, busy, change }: { state: InTeam; busy: boole
           </li>
         ))}
         {invites.map((pending) => (
-          <li key={pending.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5">
+          <li key={pending.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5">
             <div className="min-w-0">
               <p className="truncate text-sm text-ev-ink">{pending.email}</p>
-              <p className="text-[13px] text-ev-ink-2">Invited{pending.role === 'admin' ? ' as admin' : ''}, hasn’t joined yet</p>
+              <p className="text-[13px] text-ev-ink-2">Invited{pending.role === 'admin' ? ' as admin' : ''}</p>
             </div>
             <span className="flex shrink-0 items-center gap-2">
               <CopyLink id={pending.id} to={pending.email} />

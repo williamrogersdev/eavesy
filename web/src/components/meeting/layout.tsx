@@ -27,7 +27,7 @@ export function Section({
       )}
     >
       <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-2', flush ? 'px-4 pb-1 pt-4' : 'mb-3')}>
-        <h2 className="flex items-center gap-2 font-round text-[15px] font-extrabold text-ev-ink">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ev-ink">
           {icon}
           {title}
         </h2>
@@ -39,7 +39,7 @@ export function Section({
 }
 
 export function SubHeading({ children }: { children: React.ReactNode }) {
-  return <h3 className="mb-1.5 font-round text-[13px] font-bold text-ev-ink-2">{children}</h3>;
+  return <h3 className="mb-1.5 text-[13px] font-semibold text-ev-ink-2">{children}</h3>;
 }
 
 export function Centered({ children }: { children: React.ReactNode }) {

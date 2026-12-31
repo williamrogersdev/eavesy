@@ -103,8 +103,8 @@ function Loaded({
     <AppPage width="wide" className="gap-6">
       <div>
         <Link
-          href="/app"
-          className="inline-flex items-center gap-1 rounded-full py-1 pr-2 font-round text-[13px] font-semibold text-ev-ink-2 hover:text-ev-ink"
+          href="/app/library"
+          className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[13px] font-semibold text-ev-ink-2 hover:text-ev-ink"
         >
           <ChevronLeft className="h-4 w-4" /> Library
         </Link>
@@ -115,11 +115,11 @@ function Loaded({
             </span>
             <div className="min-w-0 flex-1">
               {teamView ? (
-                <h1 className="min-w-0 break-words font-round text-2xl font-extrabold leading-tight text-ev-ink">{meeting.title}</h1>
+                <h1 className="min-w-0 break-words text-2xl font-semibold leading-tight text-ev-ink">{meeting.title}</h1>
               ) : (
                 <EditableTitle meetingId={meetingId} initial={meeting.title} onSaved={onSaved} />
               )}
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-round text-[12.5px] font-semibold text-ev-ink-2">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-ev-ink-2">
                 <MetaChip>{call ?? kind.label}</MetaChip>
                 {Number.isFinite(started.getTime()) ? (
                 <MetaChip>

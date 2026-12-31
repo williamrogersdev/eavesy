@@ -368,7 +368,7 @@ export function MemoryDashboard() {
           disabled={!shared.length || data?.more}
           onClick={() => void download(shared).catch(() => setMessage('Export failed.'))}
         >
-          Export shared Markdown
+          Export
         </button>
       </div>
       {data?.more && (
@@ -386,8 +386,7 @@ export function MemoryDashboard() {
       )}
       <Connections tokens={tokens} />
       <AppSection
-        title="Archivist"
-        description="Review explicit decisions, preferences and handoffs from library notes, transcripts and meeting summaries. Starts with the last seven days, then checks changes."
+        title="Find new memories"
       >
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <button className={small} onClick={() => void run({ op: 'review' })}>
@@ -399,7 +398,7 @@ export function MemoryDashboard() {
               checked={enabled}
               onChange={() => void run({ op: 'nightly', enabled: !enabled })}
             />{' '}
-            Review nightly at 02:00 UTC
+            Every night
           </label>
         </div>
         {data?.review?.reviewed && <p className={muted}>Last reviewed {date(data.review.reviewed)}</p>}
@@ -453,8 +452,7 @@ export function MemoryDashboard() {
               max)
             </label>
             <p className={muted}>
-              Send only excerpts you can share with Eavesy. Up to 12 suggestions are kept per import. Leave
-              out sensitive information.
+              Leave out anything sensitive. Up to 12 suggestions are kept.
             </p>
             <button className={small}>Create proposals</button>
           </form>
@@ -462,7 +460,7 @@ export function MemoryDashboard() {
       </AppSection>
       <AppSection
         title="Memories"
-        description="Shared entries are available to connected library readers. Private entries and proposals stay here. Changing visibility cannot retract copies or hide original library sources."
+        description="Your assistants can read shared ones."
       >
         <div className="flex flex-wrap gap-2">
           <input
@@ -492,7 +490,7 @@ export function MemoryDashboard() {
         {!list.length && (
           <p className={muted}>
             {data
-              ? 'No matching memories. Review your library or import a handoff.'
+              ? 'No memories.'
               : loading
                 ? 'Loading…'
                 : 'Refresh to load memories.'}

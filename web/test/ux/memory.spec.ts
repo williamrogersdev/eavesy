@@ -21,7 +21,7 @@ test('review, share, export, restrict and forget a conversation handoff', async 
   await expect(card).toContainText('shared');
   await page.reload({ waitUntil: 'networkidle' });
   const pending = page.waitForEvent('download');
-  await page.getByText('Export shared Markdown').click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
   const zip = await JSZip.loadAsync(await readFile(await (await pending).path()));
   expect(await zip.file('Projects/Memory.md')?.async('text')).toContain(key);
   await card.getByText('Edit or forget').click();
@@ -62,7 +62,7 @@ test('large vault pauses after four pages and never exports a partial archive', 
     });
   });
   await page.goto('/app/memory');
-  const exportButton = page.getByText('Export shared Markdown');
+  const exportButton = page.getByRole('button', { name: 'Export', exact: true });
   const more = page.getByRole('button', { name: 'Load next batch' });
   await expect(more).toBeEnabled();
   await expect(exportButton).toBeDisabled();
@@ -70,7 +70,7 @@ test('large vault pauses after four pages and never exports a partial archive', 
   await expect(exportButton).toBeEnabled();
   await expect(page.getByText('Fixture 6', { exact: true })).toBeVisible();
   await expect(page.getByText('Fixture 1', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).first().click();
   await expect(page.getByRole('status').filter({ hasText: 'Refreshed.' })).toBeVisible();
   await expect(exportButton).toBeEnabled();
   await expect(page.getByText('Fixture 6', { exact: true })).toBeVisible();

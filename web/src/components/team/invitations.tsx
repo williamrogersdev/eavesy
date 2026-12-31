@@ -36,9 +36,9 @@ export function Invitations({ state, busy, change }: { state: TeamState; busy: b
       ) : null}
       {invitations.length > 0 ? (
         <AppSection title="Invitations" className="max-w-2xl">
-          <ul className="flex flex-col gap-2">
+          <ul className="divide-y divide-ev-line border-y border-ev-line">
             {invitations.map((invitation) => (
-              <li key={invitation.id} className="rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3">
+              <li key={invitation.id} className="py-3">
                 <InvitationRow invitation={invitation} busy={busy} inTeam={state.team !== null} onAnswer={(accept) => void change(() => answerInvitation(invitation.id, accept))} />
               </li>
             ))}

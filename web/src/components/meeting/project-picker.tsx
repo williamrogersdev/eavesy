@@ -80,7 +80,7 @@ export function ProjectPicker({
             })
             .catch(() => setError('Could not change the project.'));
         }}
-        className="max-w-[12rem] cursor-pointer truncate rounded bg-transparent font-round text-[12.5px] font-semibold text-ev-ink-2 outline-none hover:text-ev-ink focus-visible:shadow-[var(--ev-focus)]"
+        className="max-w-[12rem] cursor-pointer truncate rounded bg-transparent text-[12.5px] font-semibold text-ev-ink-2 outline-none hover:text-ev-ink focus-visible:shadow-[var(--ev-focus)]"
       >
         {projectOptions(state.projects, projectId).map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>

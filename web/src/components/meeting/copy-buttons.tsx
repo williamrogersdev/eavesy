@@ -39,7 +39,7 @@ export function CopyContextButton({ data }: { data: MeetingData }) {
           .catch(() => setFailed(true));
       }}
       className={cn(
-        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 font-round text-[13px] font-bold transition',
+        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition',
         failed
           ? 'bg-ev-warn-soft text-ev-warn-ink'
           : 'bg-ev-brand text-ev-on-brand shadow-[var(--ev-e-2)] hover:bg-ev-brand-hover disabled:cursor-not-allowed disabled:bg-ev-well disabled:text-ev-ink-3 disabled:shadow-none',
@@ -89,7 +89,7 @@ export function CopyButton({
           })
           .catch(() => setFailed(true));
       }}
-      className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 font-round text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
+      className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
     >
       {copied ? <Check className="h-3 w-3" /> : <Clipboard className="h-3 w-3" />}
       {failed ? 'Copy failed' : copied ? 'Copied' : label}

@@ -134,7 +134,7 @@ export function BriefControls({
             setConfirmReplace(false);
           }}
           aria-label="Brief format"
-          className="h-8 rounded-full bg-ev-well px-3 font-round text-[13px] font-semibold text-ev-ink outline-none focus-visible:shadow-[var(--ev-focus)]"
+          className="h-8 rounded-full bg-ev-well px-3 text-[13px] font-semibold text-ev-ink outline-none focus-visible:shadow-[var(--ev-focus)]"
         >
           {BRIEF_FORMATS.map((format) => <option key={format.id} value={format.id}>{format.name}</option>)}
           {templates.length ? <optgroup label="My templates">

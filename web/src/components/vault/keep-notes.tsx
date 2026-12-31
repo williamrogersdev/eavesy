@@ -51,15 +51,15 @@ export function KeepNotes({ once }: { once?: boolean }) {
 
   if (!waiting.length && !readers.length && !message) return null;
   return (
-    <section aria-label="Agents that wait to be asked" className="flex flex-col gap-2 rounded-[var(--ev-r-panel)] bg-ev-well p-4 text-sm">
+    <section aria-label="Agents that wait to be asked" className="flex flex-col gap-2 rounded-[var(--ev-r-ctl)] border border-ev-line-strong px-3 py-2.5 text-[13px]">
       {waiting.length ? (
         <>
-          <p className="text-ev-ink"><strong className="font-semibold">Let your agents take notes?</strong> These write only when you ask. They can keep notes and a log in your vault as they work, and update the notes your other agents keep, so the next agent knows what happened.</p>
+          <p className="text-ev-ink">Let these agents keep notes as they work?</p>
           <ul className="flex flex-col gap-1.5">
             {waiting.map((one) => (
               <li key={one.id} className="flex items-center justify-between gap-3">
                 <span className="min-w-0 truncate text-ev-ink">{one.name} <span className="text-xs text-ev-ink-2">added {new Date(one.createdAt).toLocaleDateString()}</span></span>
-                <button type="button" disabled={busy} className={appButton('secondary', 'sm')} onClick={() => void allow(one)}>Let it keep notes</button>
+                <button type="button" disabled={busy} className={appButton('secondary', 'sm')} onClick={() => void allow(one)}>Allow</button>
               </li>
             ))}
           </ul>
@@ -67,7 +67,7 @@ export function KeepNotes({ once }: { once?: boolean }) {
       ) : null}
       {readers.length ? (
         <p className="break-words text-ev-ink-2">
-          {readers.map((one) => one.name).join(', ')} can only read. To let {readers.length === 1 ? 'it' : 'them'} take notes, sign in to Eavesy again from {readers.length === 1 ? 'that app' : 'those apps'} and pick “Read, and take notes as it works”.{' '}
+          {readers.map((one) => one.name).join(', ')} can only read. Sign in again from there to allow notes.{' '}
           <Link href="/app/integrations" className="font-semibold text-ev-coat hover:text-ev-coat-hover">See connections</Link>
         </p>
       ) : null}

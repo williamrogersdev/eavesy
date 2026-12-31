@@ -57,7 +57,7 @@ function AppNotFound() {
       <p className="text-sm font-medium uppercase tracking-wider text-muted-foreground">404</p>
       <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
       <Link href="/app" className="text-accent underline-offset-4 hover:underline">
-        Back to Library
+        Back to Home
       </Link>
     </div>
   );

@@ -19,7 +19,7 @@ import { copyDropText, downloadUrl, isPreviewableImage, relativeTime } from '@/l
 import { cn, formatBytes } from '@/lib/utils';
 
 export function DropButton() {
-  const { unseen, live, panelOpen, setPanelOpen } = useDrops();
+  const { unseen, panelOpen, setPanelOpen } = useDrops();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -50,9 +50,9 @@ export function DropButton() {
         onClick={() => setPanelOpen(!panelOpen)}
         aria-expanded={panelOpen}
         aria-haspopup="dialog"
-        title="Drop — send text or files to your other devices (or just paste anywhere)"
+        title="Send text or files to your other devices"
         className={cn(
-          'relative flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--ev-r-pop)] px-2.5 text-xs font-medium transition',
+          'relative flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] transition',
           panelOpen ? 'bg-ev-well text-ev-ink' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink',
         )}
       >
@@ -63,13 +63,6 @@ export function DropButton() {
             {unseen > 9 ? '9+' : unseen}
           </span>
         ) : null}
-        <span
-          aria-hidden
-          className={cn(
-            'h-1.5 w-1.5 rounded-full',
-            live === 'live' ? 'bg-emerald-500' : live === 'connecting' ? 'bg-amber-400' : 'bg-ev-well-foreground/40',
-          )}
-        />
       </button>
       {panelOpen ? <DropPanel /> : null}
     </div>
@@ -130,7 +123,7 @@ function DropPanel() {
             type="button"
             onClick={submit}
             disabled={!draft.trim()}
-            className="flex h-8 items-center gap-1.5 rounded-full bg-action font-round font-bold px-3 text-[13px] text-ev-on-brand hover:bg-action-hover disabled:opacity-50"
+            className="flex h-8 items-center gap-1.5 rounded-[var(--ev-r-ctl)] bg-action font-medium px-3 text-[13px] text-ev-on-brand hover:bg-action-hover disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" /> Send
           </button>
@@ -161,7 +154,7 @@ function DropPanel() {
       <ul className="min-h-0 flex-1 divide-y divide-ev-line overflow-y-auto">
         {items.length === 0 ? (
           <li className="px-3 py-8 text-center text-xs text-ev-ink-2">
-            Nothing yet. Anything you send shows up on every device you’re signed in on, for 7 days.
+            Nothing sent in the last 7 days.
           </li>
         ) : (
           items.map((drop) => <DropRow key={drop.id} drop={drop} />)
@@ -255,7 +248,7 @@ function DropRow({ drop }: { drop: LocalDrop }) {
           <a
             href={downloadUrl(drop)}
             download={drop.filename ?? true}
-            className="flex h-7 items-center gap-1 rounded-full bg-action font-round font-bold px-2 text-xs text-ev-on-brand hover:bg-action-hover"
+            className="flex h-7 items-center gap-1 rounded-[var(--ev-r-ctl)] bg-action font-medium px-2 text-xs text-ev-on-brand hover:bg-action-hover"
           >
             <Download className="h-3.5 w-3.5" /> Download
           </a>

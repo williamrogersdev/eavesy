@@ -30,7 +30,7 @@ test('connecting an agent asks what it may do, starts at taking notes, and sends
   ]);
 });
 
-test('the Library asks once about an agent that waits to be asked', async ({ context, baseURL, page }) => {
+test('Home asks once about an agent that waits to be asked', async ({ context, baseURL, page }) => {
   await context.addCookies([{ name: 'eavesy_local_test', value: '1', url: baseURL! }]);
   const token = { id: 'mcp_a', name: 'Codex', createdAt: 1, lastUsedAt: null, expiresAt: null, scopes: ['read', 'write'] };
   let mode = 'recall';
@@ -42,7 +42,7 @@ test('the Library asks once about an agent that waits to be asked', async ({ con
     return route.fulfill({ json: [{ ...token, mode }, { ...token, id: 'mcp_b', name: 'Gemini', mode: 'recall', scopes: ['read'] }] });
   });
   await page.goto('/app', { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Let it keep notes' }).click();
+  await page.getByRole('button', { name: 'Allow' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Codex keeps notes' })).toBeVisible();
   expect(mode).toBe('remember');
   await expect(page.getByText('Gemini can only read')).toBeVisible();
