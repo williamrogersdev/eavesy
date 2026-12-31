@@ -64,6 +64,7 @@ export function refusalFallback(model: string): Partial<typeof REFUSAL_FALLBACK>
 export function replyText(response: { stop_reason: string | null; content: { type: string; text?: string }[] }, what: string): string {
   if (response.stop_reason === 'refusal') throw new Error(`${what} refused by the model`);
   if (response.stop_reason === 'max_tokens') throw new Error(`${what} truncated at max_tokens`);
+  if (response.stop_reason === 'schema_enforcement_failed') throw new Error(`${what} did not match its schema`);
   return response.content.map((block) => (block.type === 'text' ? block.text ?? '' : '')).join('');
 }
 
@@ -96,6 +97,6 @@ export const MODELS = {
   assistantCheck: 'claude-haiku-5-5',
   /** The brief of a conversation, written after it goes quiet (macro-awareness.md P4). */
   assistantBrief: 'claude-haiku-5-5',
-  vision: 'claude-sonnet-5-5',
+  vision: 'claude-sonnet-5-6',
   embed: 'voyage-3',
 } as const;

@@ -118,6 +118,20 @@ installed Mac app without touching your own desktop, use a throwaway VM:
 `desktop/scripts/vm-test.sh smoke`. See
 [docs/TESTING-ENVIRONMENTS.md](docs/TESTING-ENVIRONMENTS.md).
 
+## Updating the AI models
+
+`.github/workflows/model-freshness.yml` checks every Monday whether a model
+Eavesy uses has a successor or is being retired, and opens the issue "AI models
+to update". To run the same check yourself: `cd web && bun scripts/check-models.ts`.
+
+1. Read each vendor's own model page for ids, prices and changed parameters.
+2. Update `web/src/lib/ai/model-choice.ts`. Add every id you replace to
+   `REPLACED_MODELS`, so people who chose it move to its successor.
+3. Update `MODELS` in `web/src/lib/ai/client.ts` and `OPENROUTER_MODELS` in
+   `web/src/lib/providers/openrouter-chat.ts`.
+4. Set `MODELS_CHECKED_ON` in `web/src/lib/ai/model-freshness.ts` to today, even
+   if you decided to change nothing. That closes the issue at the next check.
+
 ## Pull requests and review
 
 - Open an issue first for larger changes; small fixes can go straight to a PR.

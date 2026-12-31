@@ -151,7 +151,7 @@ describe('regenerate', () => {
       // transcript rebuilt, as after the pipeline's own brief.
       expect(queued.messages.filter((m) => m.meetingId === id).map((m) => m.kind)).toEqual(['embed', 'agent-transcript']);
       expect(await row('SELECT generated_by_model, template_id FROM summaries WHERE meeting_id = ?', id)).toEqual({
-        generated_by_model: 'claude-sonnet-5-5',
+        generated_by_model: 'claude-sonnet-5-6',
         template_id: 'standard',
       });
     }
@@ -242,7 +242,7 @@ describe('search', () => {
 
     await insertMeeting({ id: 'meet_decision', userId: USER, status: 'complete' });
     await testEnv.DB.prepare(
-      "INSERT INTO summaries (id, meeting_id, tldr, decisions_json, topics_json, generated_by_model, generated_at) VALUES ('sum_dec', 'meet_decision', 'Short sync', ?, ?, 'claude-sonnet-5-5', ?)",
+      "INSERT INTO summaries (id, meeting_id, tldr, decisions_json, topics_json, generated_by_model, generated_at) VALUES ('sum_dec', 'meet_decision', 'Short sync', ?, ?, 'claude-sonnet-5-6', ?)",
     ).bind(JSON.stringify([{ text: 'Adopt GraphQL federation for leads' }]), JSON.stringify(['leads-federation']), Date.now()).run();
     const decRes = await call(SearchRoute, 'GET', `/api/search?q=${encodeURIComponent('GraphQL federation')}&limit=5`);
     expect(decRes.status).toBe(200);

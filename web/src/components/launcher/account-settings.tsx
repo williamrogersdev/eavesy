@@ -15,7 +15,8 @@ import {
   hasProviderKeyForModel,
   isAssistantEffort,
   isAssistantModelId,
-  isModelChoice,
+  storedAssistantModel,
+  storedNotesModel,
   modelNote,
   modelOptions,
   type AssistantEffort,
@@ -113,8 +114,8 @@ function parseAccountPrefs(me: unknown): AccountPrefs | null {
     style: dictationStyle(me.dictationStyle),
     forAgents: me.dictationForAgents === true,
     attachTranscript: me.dictationAttachTranscript === true,
-    notesModel: isModelChoice(me.notesModel) ? me.notesModel : null,
-    assistantModel: isAssistantModelId(me.assistantModel) ? me.assistantModel : null,
+    notesModel: storedNotesModel(me.notesModel),
+    assistantModel: storedAssistantModel(me.assistantModel),
     assistantEffort: isAssistantEffort(me.assistantEffort) ? me.assistantEffort : null,
     hasAnthropicKey: me.hasAnthropicKey === true,
     anthropicKeyHint: nullableString(me.anthropicKeyHint),
@@ -505,7 +506,7 @@ export function ModelsCard({ account, only }: { account: AccountPrefsState; only
               {...AS_TYPED}
               type="text"
               aria-label="Custom OpenRouter model ID"
-              placeholder="Custom OpenRouter model (e.g. anthropic/claude-opus-4.6)"
+              placeholder="Custom OpenRouter model (e.g. anthropic/claude-opus-5.6)"
               value={customOpenRouter}
               onChange={(e) => setCustomOpenRouter(e.target.value)}
               className="ev-field-input flex-1"
