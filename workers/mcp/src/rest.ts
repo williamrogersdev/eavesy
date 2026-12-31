@@ -263,11 +263,10 @@ export const API_ROUTES: ApiRoute[] = [
     path: '/tickets',
     scope: 'read',
     handle: async ({ ctx, query }) => {
-      const { tasks, more } = (await ctx.call('list_shared_tasks', {
+      return ctx.call('find_tickets', {
         ...textParams(query, { status: 'status', query: 'query', project: 'project', for_agent: 'for_agent', link_system: 'link_system', link_key: 'link_key' }),
         limit: parseLimit(query, TASKS_PAGE_MAX),
-      })) as { tasks: unknown[]; more: boolean };
-      return { tickets: tasks, more };
+      });
     },
   },
   {
@@ -275,7 +274,7 @@ export const API_ROUTES: ApiRoute[] = [
     path: '/tickets',
     scope: 'write',
     handle: async ({ ctx, body }) => {
-      const ticket = (await ctx.call('create_shared_task', await body())) as { existing?: true };
+      const ticket = (await ctx.call('open_ticket', await body())) as { existing?: true };
       return apiJson(ticket, ticket.existing ? 200 : 201);
     },
   },
@@ -290,25 +289,25 @@ export const API_ROUTES: ApiRoute[] = [
     path: '/tickets/{id}',
     scope: 'read',
     handle: ({ ctx, params, query }) =>
-      ctx.call('get_shared_task', { id: params.id, ...Object.fromEntries(['after', 'before', 'wait_sec'].flatMap((name) => (query.get(name) ? [[name, Number(query.get(name))]] : []))) }),
+      ctx.call('get_ticket', { id: params.id, ...Object.fromEntries(['after', 'before', 'wait_sec'].flatMap((name) => (query.get(name) ? [[name, Number(query.get(name))]] : []))) }),
   },
   {
     method: 'POST',
     path: '/tickets/{id}/comments',
     scope: 'write',
-    handle: async ({ ctx, params, body }) => apiJson(await ctx.call('update_shared_task', { ...(await body()), id: params.id, action: 'note' }), 201),
+    handle: async ({ ctx, params, body }) => apiJson(await ctx.call('update_ticket', { ...(await body()), id: params.id, action: 'note' }), 201),
   },
   {
     method: 'POST',
     path: '/tickets/{id}/claim',
     scope: 'write',
-    handle: async ({ ctx, params, body }) => ctx.call('claim_shared_task', { ...(await body()), id: params.id }),
+    handle: async ({ ctx, params, body }) => ctx.call('claim_ticket', { ...(await body()), id: params.id }),
   },
   {
     method: 'POST',
     path: '/tickets/{id}/updates',
     scope: 'write',
-    handle: async ({ ctx, params, body }) => ctx.call('update_shared_task', { ...(await body()), id: params.id }),
+    handle: async ({ ctx, params, body }) => ctx.call('update_ticket', { ...(await body()), id: params.id }),
   },
   {
     method: 'GET',

@@ -11,7 +11,9 @@ What the user asked for, if anything: $ARGUMENTS
 ## Which to use
 
 - **Message** (`message_agents`): another agent needs to know something now.
-- **Shared task**: work that needs an owner and a state.
+- **Ticket** (`open_ticket`): work that needs an owner and a state, a problem you
+  found, or something to settle. Look with `find_tickets` first. Any agent can
+  comment on one with `update_ticket` and `note`, without claiming it.
 - **Note** (`save_note`): knowledge worth keeping. Never use one to tell another
   agent something: nothing tells it to look.
 
@@ -47,9 +49,10 @@ A message can link both, with `task_id` and `refs`.
 
 ## Working on a task
 
-- `claim_shared_task` before you start, and keep its `claim_id`. If another
+- `claim_ticket` before you start, and keep its `claim_id`. `related` lists
+  things the user already has on it: open one that looks useful. If another
   agent has the task, leave the work to it.
-- Log with `update_shared_task` as you go, at least every 30 minutes, or the
+- Log with `update_ticket` as you go, at least every 30 minutes, or the
   claim lapses. Put what must not be lost in `decisions`, `constraints` and
   `next_steps`: a reset agent gets those, not your conversation. Say when the
   user decided. `retire` what no longer holds.
@@ -62,9 +65,9 @@ A message can link both, with `task_id` and `refs`.
 
 ## Giving work out
 
-`create_shared_task` for each part that can be done on its own, with the goal,
+`open_ticket` for each part that can be done on its own, with the goal,
 what is known and what finished means in the brief, and `parent_id` when the
-parts belong together. `get_shared_task` with `after` and `wait_sec` on the
+parts belong together. `get_ticket` with `after` and `wait_sec` on the
 parent waits for news of all of them. Agents do not start by themselves: tell
 the user which agent to ask.
 
