@@ -1,5 +1,6 @@
 import { escapeHtml } from './recaps';
-import { appUrl, EmailError, sendEmail, type EmailEnv } from './resend';
+import { teamInvitePath } from '@/lib/team-invite';
+import { appUrl, EmailError, sendEmail, sendingConfigured, type EmailEnv } from './resend';
 
 export interface TeamInviteContent {
   inviterName: string;
@@ -63,7 +64,7 @@ export async function sendTeamInvite(
   env: EmailEnv,
   invite: TeamInviteContent & { id: string; email: string; sentAt: number },
 ): Promise<InviteEmailResult> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return 'off';
+  if (!sendingConfigured(env)) return 'off';
   try {
     await sendEmail(
       { RESEND_API_KEY: env.RESEND_API_KEY, EMAIL_FROM: env.EMAIL_FROM },
@@ -84,6 +85,6 @@ export async function sendTeamInvite(
 }
 
 /** Where the invitation link points: the Team page, which shows open invitations for the signed-in address. */
-export function teamInviteLink(env: EmailEnv) {
-  return `${appUrl(env)}/app/team`;
+export function teamInviteLink(env: EmailEnv, id: string) {
+  return `${appUrl(env)}${teamInvitePath(id)}`;
 }

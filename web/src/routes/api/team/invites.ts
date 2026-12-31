@@ -3,7 +3,7 @@ import { z } from 'zod';
 import * as teamsRepo from '@/db/repo/teams';
 import * as usersRepo from '@/db/repo/users';
 import { getCloudflareContext } from '@/server/cloudflare-context';
-import type { EmailEnv } from '@/server/email/resend';
+import { type EmailEnv, sendingConfigured } from '@/server/email/resend';
 import { sendTeamInvite, teamInviteLink } from '@/server/email/team-invite';
 import { guardBurst, guardUserQuota } from '@/server/rate-limit';
 import { asCaller, requireManager } from '@/server/team-api';
@@ -25,7 +25,7 @@ export const Route = createFileRoute('/api/team/invites')({
           const env = getCloudflareContext<EmailEnv>().env;
           // Each invitation emails an address outside the account.
           // Without email set up nothing goes out, and the team's seat limit bounds the rows.
-          if (env.RESEND_API_KEY && env.EMAIL_FROM) {
+          if (sendingConfigured(env)) {
             const limited = await guardBurst(userId, 'team-invite') ?? await guardUserQuota(userId, 'team-invite');
             if (limited) return limited;
           }
@@ -40,7 +40,7 @@ export const Route = createFileRoute('/api/team/invites')({
             inviterEmail: inviter?.email ?? null,
             teamName: membership.name,
             role: parsed.data.role,
-            link: teamInviteLink(env),
+            link: teamInviteLink(env, id),
             expiresAt: now + teamsRepo.INVITE_TTL_MS,
             sentAt: now,
           });
