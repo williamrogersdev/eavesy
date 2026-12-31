@@ -1,6 +1,6 @@
 name: Model freshness
 
-# Compares the AI models Eavesy offers with the ones the vendors sell now, and
+# Compares the AI models Eavesy uses with the ones the vendors and Cloudflare offer now, and
 # keeps one issue open while the list is behind.
 
 on:

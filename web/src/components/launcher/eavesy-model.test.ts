@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantCard } from '@/lib/desktop/bridge';
-import { ASK_LIMIT, ASK_QUESTION_ROOM, acceptLabel, activityLine, askMessage, latestExchange, modeIsLoud, modeLabel, peekLine, ruleChangeLine, rulesWaitingLine, secondsLeft, sortVoices, splitAsk, toolLabel, waitingLabel } from './eavesy-model';
+import { ASK_LIMIT, ASK_QUESTION_ROOM, acceptLabel, activityLine, askMessage, foldAppWork, latestExchange, modeIsLoud, modeLabel, peekLine, ruleChangeLine, rulesWaitingLine, secondsLeft, sortVoices, splitAsk, toolLabel, waitingLabel, workingLine, workLabel } from './eavesy-model';
 
 const card = (rows: string[]): AssistantCard => ({
   id: 'c', requester: 'You', tool: 'machine.clean', title: 'Remove 2 worktrees', warning: null, expires_ms: 60_000,
@@ -35,6 +35,46 @@ describe('eavesy model', () => {
     expect(acceptLabel(card(['a']), new Set(['a']))).toBe('Allow');
     expect(secondsLeft(two, 59_000)).toBe(1);
     expect(secondsLeft(two, 70_000)).toBe(0);
+  });
+
+  test('steps in your apps fold into one line above the answer', () => {
+    const step = (tool: string, app: string | undefined, line: string | null, ok = true) => ({ tool, app, line, ok });
+    const turn = (id: number, who: 'you' | 'eavesy', text: string, steps: ReturnType<typeof step>[] = []) => ({ id, who, text, steps, spoken: false, at_ms: 0 });
+    const turns = [
+      turn(0, 'you', 'Close the login bug in Linear and note it'),
+      turn(1, 'eavesy', '', [step('use_app', 'Linear', 'Using Linear')]),
+      turn(2, 'eavesy', 'It is ENG-12.', [step('app_act', 'Linear', 'Pressed “Done”'), step('use_app', 'Notes', 'The user said no to Notes', false)]),
+      turn(3, 'eavesy', 'Closed ENG-12.'),
+      turn(4, 'eavesy', '', [step('machine_overview', undefined, 'Fine')]),
+      turn(5, 'eavesy', '', [step('app_look', 'Linear', null)]),
+    ];
+    const items = foldAppWork(turns);
+    expect(items.map((item) => item.turn?.id ?? `work ${item.work?.id}`)).toEqual([0, 'work 1', 3, 4, 'work 5']);
+    const work = items[1].work!;
+    expect(workLabel(work)).toBe('Worked in Linear and Notes · 3 steps');
+    expect(work.lines).toEqual([
+      { text: 'Using Linear', ok: true },
+      { text: 'It is ENG-12.', ok: true },
+      { text: 'Pressed “Done”', ok: true },
+      { text: 'The user said no to Notes', ok: false },
+    ]);
+    expect(workLabel(items[4].work!)).toBe('Worked in Linear · 1 step');
+    expect(items[4].work!.lines).toEqual([{ text: 'Looked…', ok: true }]);
+
+    // Nothing came after these steps, so what it last wrote stays in view.
+    const ended = foldAppWork([...turns.slice(0, 3), turn(6, 'you', 'Thanks')]);
+    expect(ended.map((item) => item.turn?.text ?? 'work')).toEqual(['Close the login bug in Linear and note it', 'work', 'It is ENG-12.', 'Thanks']);
+    expect(ended[1].work!.lines.map((line) => line.text)).not.toContain('It is ENG-12.');
+  });
+
+  test('says what it is doing in your apps, and first what needs you', () => {
+    expect(workingLine(undefined)).toBeNull();
+    expect(workingLine([])).toBeNull();
+    const linear = { name: 'Linear', state: 'working' as const, doing: 'Press “Done”' };
+    expect(workingLine([linear])).toBe('Linear: Press “Done”');
+    expect(workingLine([linear, { name: 'Notes', state: 'asking', doing: '' }])).toBe('Asking you for Notes');
+    expect(peekLine({ busy: true, turns: [], apps: [linear] }, 0)).toEqual({ text: 'Linear: Press “Done”', waiting: 0 });
+    expect(peekLine({ busy: true, turns: [], apps: [] }, 0)?.text).toBe('Eavesy is answering…');
   });
 
   test('tools get plain names', () => {

@@ -194,6 +194,7 @@ pub fn run() {
             assistant::assistant_activity,
             assistant::thread::assistant_thread,
             assistant::thread::assistant_send,
+            assistant::thread::assistant_stop,
             assistant::thread::assistant_repeat,
             assistant::style::set_assistant_style,
             assistant::style::set_assistant_voice,

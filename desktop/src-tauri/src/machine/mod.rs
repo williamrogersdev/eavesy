@@ -676,6 +676,9 @@ impl assistant::Action for Clean {
             items: self.worktrees.len() + self.processes.len(),
             always_allowed: false,
             you_only: false,
+            saw_app: false,
+            own_words: true,
+            commands: false,
         }
     }
 

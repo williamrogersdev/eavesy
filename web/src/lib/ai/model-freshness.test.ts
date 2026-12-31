@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { checkModels, modelsInUse, openRouterId, parseModelList, reportIssue } from './model-freshness';
+import { LIBRARY_MODEL } from './workers-ai';
+import { checkModels, checkWorkersAi, modelsInUse, openRouterId, parseModelList, parseWorkersAiChangelog, parseWorkersAiIndex, reportIssue } from './model-freshness';
 
 const row = (id: string, day: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -41,6 +42,27 @@ describe('model freshness', () => {
       added: [{ id: 'openai/gpt-7', on: '2027-01-25' }, { id: 'anthropic/claude-sonnet-5.7', on: '2027-01-20' }],
     });
     expect(reportIssue(report, '2026-12-30')).toContain('`anthropic/claude-sonnet-5.7` (2027-01-20)');
+  });
+
+  test('reports Cloudflare models that are gone, and news about its models', () => {
+    const index = parseWorkersAiIndex('[a](/workers-ai/models/qwen3.8-27b/) [b](https://developers.cloudflare.com/workers-ai/models/nova-3/) [c](/workers-ai/models/)');
+    expect(index).toEqual(['qwen3.8-27b', 'nova-3']);
+    const item = (title: string, day: string, body: string) =>
+      `<item><title>${title}</title><link>https://developers.cloudflare.com/changelog/post/x/</link><description>${body}</description><pubDate>${new Date(`${day}T00:00:00Z`).toUTCString()}</pubDate></item>`;
+    const posts = parseWorkersAiChangelog([
+      item('Workers AI - Cloudflare&apos;s planned deprecations', '2027-01-08', '&lt;code&gt;@cf/deepgram/nova-3&lt;/code&gt;'),
+      item('Workers AI - Dashboard changes', '2027-01-07', 'Nothing about models'),
+      item('Workers AI - Old news', '2026-12-14', '@cf/qwen/qwen3.8-27b'),
+    ].join(''));
+    const cloudflare = checkWorkersAi(index, posts, '2026-12-30', ['@cf/qwen/qwen3.8-27b', '@cf/deepgram/nova-3', '@cf/openai/whisper']);
+    expect(cloudflare.missing).toEqual(['@cf/openai/whisper']);
+    expect(cloudflare.posts.map((post) => post.title)).toEqual(["Workers AI - Cloudflare's planned deprecations"]);
+    const none = { missing: [], expiring: [], added: [] };
+    expect(reportIssue(none, '2026-12-30', cloudflare)).toContain("- [Workers AI - Cloudflare's planned deprecations](https://developers.cloudflare.com/changelog/post/x/) (2027-01-08)");
+    expect(reportIssue(none, '2026-12-30', { missing: [], posts: [] })).toBeNull();
+    expect(reportIssue(none, '2026-12-30', { missing: [], posts: [], failed: 'it answered 503' })).toContain("- Cloudflare's models: it answered 503");
+    // By default it checks the models Eavesy runs on.
+    expect(checkWorkersAi([], [], '2026-12-30').missing).toContain(LIBRARY_MODEL);
   });
 
   test('says nothing when everything is current', () => {
