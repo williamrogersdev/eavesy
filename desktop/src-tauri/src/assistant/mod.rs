@@ -403,12 +403,18 @@ pub async fn assistant_card_decide(app: AppHandle, window: WebviewWindow, card_i
             Ok((card, _, rows)) if rows.is_empty() => {
                 log(&card.requester, &card.tool, &card.title, "declined", None);
                 thread::note(&app, format!("the user declined the card \"{}\"", card.title));
+                if card.requester == "You" {
+                    thread::settle(&app, format!("Not done: {}", card.title));
+                }
                 Ok(None)
             }
             Ok((card, action, rows)) => {
                 let ran = action.run(&rows);
                 log(&card.requester, &card.tool, &card.title, "accepted", Some(ran.summary.clone()));
                 thread::note(&app, format!("the user accepted {} of {} rows on the card \"{}\": {}", rows.len(), card.rows.len(), card.title, ran.summary));
+                if card.requester == "You" {
+                    thread::settle(&app, ran.summary.clone());
+                }
                 Ok(Some(ran))
             }
         };

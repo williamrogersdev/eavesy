@@ -14,6 +14,8 @@ use super::Action;
 struct Request<'a> {
     request: &'a str,
     action: ActionText,
+    /// So that "tomorrow" can be compared with a date.
+    clock: super::thread::Clock,
 }
 
 #[derive(Serialize)]
@@ -34,6 +36,7 @@ pub fn run(app: &AppHandle, request: &str, action: &dyn Action) -> Check {
     let body = Request {
         request,
         action: ActionText { tool: action.tool(), title: action.title(), rows: action.rows().into_iter().map(|row| row.label).collect() },
+        clock: super::thread::Clock::now(),
     };
     tauri::async_runtime::block_on(ask(app, &body)).unwrap_or(Check::Failed)
 }

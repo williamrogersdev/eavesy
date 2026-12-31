@@ -110,6 +110,7 @@ export function SpotlightAnswer({ thread, cards, reload, listeningTo, writing, f
               {turn.text && <p className="sp-said">{turn.text}</p>}
             </div>
           ))}
+          {thread.settled?.map((line, i) => <p key={`settled-${i}`} className="sp-step">{line}</p>)}
           {thread.busy && <span className="ev-turn-thinking" role="img" aria-label="Eavesy is working on it"><i /><i /><i /></span>}
         </div>
         {last && !thread.busy && (

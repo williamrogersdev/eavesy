@@ -1496,7 +1496,9 @@ impl Action for RunMacCommand {
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
         }
-        match run_with_timeout(cmd, Duration::from_secs(20)) {
+        // One you allowed can stop for macOS's own questions, which you still have to answer.
+        let limit = if harmless::only_looks(&self.command) { 20 } else { 120 };
+        match run_with_timeout(cmd, Duration::from_secs(limit)) {
             Ok(out) => {
                 let code = out.status.code().unwrap_or(-1);
                 let stdout = String::from_utf8_lossy(&out.stdout);
