@@ -221,7 +221,10 @@ async function throughApp(path: string) {
     check(`"${label}" can be pressed`, pressed.code === 0, pressed.all);
   }
 
-  const terminal = async () => (await sh(`osascript -e 'tell application "Terminal" to get history of selected tab of front window'`, 20)).all;
+  const terminal = async () => {
+    const window = (await sh('pgrep -x Terminal | head -1')).out.trim();
+    return window ? (await run([press, window, '--text'], { seconds: 20 })).all : 'Terminal is not open.';
+  };
   const shows = async (what: RegExp, seconds: number) => {
     let text = '';
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(1000)) {
@@ -234,7 +237,7 @@ async function throughApp(path: string) {
   check('Terminal opens and shows the page to approve on', link.ok, link.text);
   if (!link.ok) return;
   // Terminal may break the link over two lines.
-  await allow(LINK.exec(link.text.replace(/(\S)\n(?=\S)/g, '$1'))?.[0] ?? LINK.exec(link.text)![0], 'Test Mac');
+  await allow(/https?:\/\/\S+\/connect\/computer\?code=[A-Z0-9]{4}-?[A-Z0-9]{4}/.exec(link.text.replaceAll('\n', ''))![0], 'Test Mac');
   const ended = await shows(/You can close this window/, 90);
   check('Terminal says it is done', ended.ok, ended.text);
   for (const name of ['Claude Code', 'Codex', 'Gemini CLI', 'The eavesy command']) check(`${name} is set up from the app`, ended.text.includes(`✓ ${name}`), ended.text);

@@ -1,6 +1,7 @@
 // Presses the first thing in an app with this label, as VoiceOver would, waiting for it to appear:
 //   press <process id> <label> [seconds]
-// Prints what the app shows if it never does.
+// Prints what the app shows if it never does. With --text for a label, prints the text areas instead:
+// Terminal's is what its window says.
 import ApplicationServices
 import Foundation
 
@@ -16,6 +17,13 @@ func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(element, name as CFString, &found) == .success ? found : nil
 }
 func text(_ element: AXUIElement, _ name: String) -> String { (value(element, name) as? String) ?? "" }
+
+func readText(_ element: AXUIElement, _ depth: Int = 0) {
+    if text(element, kAXRoleAttribute) == "AXTextArea" { print(text(element, kAXValueAttribute)) }
+    guard depth < 60 else { return }
+    for child in (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { readText(child, depth + 1) }
+}
+if label == "--text" { readText(app); exit(0) }
 
 var seen: [String] = []
 func find(_ element: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
