@@ -35,7 +35,7 @@ function check(what: string, ok: boolean, seen = '') {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (ok) return;
   failures.push(what);
-  if (seen) console.log(seen.trim().split('\n').slice(-40).map((line) => `     ${line.slice(0, 1500)}`).join('\n'));
+  if (seen) console.log(seen.trim().split('\n').slice(-150).map((line) => `     ${line.slice(0, 600)}`).join('\n'));
 }
 
 async function run(command: string[], options: { cwd?: string; env?: Record<string, string>; stdin?: string; seconds?: number } = {}) {
@@ -224,6 +224,7 @@ async function throughApp(path: string) {
   };
   const link = await shows(/code=\S+/, 60);
   check('Terminal opens and shows the page to approve on', link.ok, link.text);
+  if (!link.ok) return;
   // Terminal may break the link over two lines.
   await allow(LINK.exec(link.text.replace(/(\S)\n(?=\S)/g, '$1'))?.[0] ?? LINK.exec(link.text)![0], 'Test Mac');
   const ended = await shows(/You can close this window/, 90);

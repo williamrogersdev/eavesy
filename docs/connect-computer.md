@@ -43,7 +43,16 @@ Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `comput
 - `web/vite.config.ts` builds the `eavesy` command into `public/cli/eavesy.js`, so the script always installs the
   version that was deployed.
 
-## Trying it locally
+## Testing it
 
-Run the site with `EAVESY_LOCAL_TEST=1` and `workers/mcp` with `wrangler dev --persist-to ../../web/.wrangler/state`, then run
-the script with a throwaway `HOME`, `EAVESY_SITE_URL` and `EAVESY_MCP_URL`.
+`bun scripts/connect-test/run.ts` does it all by itself, on a throwaway home folder and database. It installs today's
+Claude Code, Codex and Gemini CLI, runs the command, presses Allow, sends a message from a second computer, and checks
+that it reaches Claude Code and Codex with their next prompt. `model.ts` plays the Claude and OpenAI models, so there is
+no account or key. Run inside Claude Code it leaves out Claude Code, which takes no connection from its own session.
+
+`.github/workflows/connect-test.yml` runs it on a clean Mac and a clean Linux computer, and presses **Connect this Mac**
+in the real app there: on pull requests that touch this, every day, and by hand.
+
+The live site: start that workflow by hand with `live` on. It connects a clean Mac to eavesy.com and posts the link
+as the commit status `connect-test/link`. Approve it within 10 minutes for a test account
+(`scripts/test-accounts.mjs approve-computer`), never a person's own: the repo is public, and so is the link. The Mac then tries its agents and takes the connection off.

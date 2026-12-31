@@ -21,7 +21,7 @@ var seen: [String] = []
 func find(_ element: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
     let role = text(element, kAXRoleAttribute)
     let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].map { text(element, $0) }
-    if labels.contains(where: { !$0.isEmpty }) { seen.append("\(role) \(labels.filter { !$0.isEmpty }.joined(separator: " | "))") }
+    if !role.hasPrefix("AXMenu"), labels.contains(where: { !$0.isEmpty }) { seen.append("\(role) \(labels.filter { !$0.isEmpty }.joined(separator: " | "))") }
     if pressable.contains(role), labels.contains(where: { $0 == label || $0.hasPrefix(label + ",") }) { return element }
     guard depth < 60 else { return nil }
     for child in (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
@@ -36,5 +36,5 @@ repeat {
     if let found = find(app), AXUIElementPerformAction(found, kAXPressAction as CFString) == .success { print("Pressed \(label)"); exit(0) }
     Thread.sleep(forTimeInterval: 1)
 } while Date() < end
-print("Not found: \(label). The app shows:\n\(seen.suffix(150).joined(separator: "\n"))")
+print("Not found: \(label). The app shows:\n\(seen.prefix(150).joined(separator: "\n"))")
 exit(1)

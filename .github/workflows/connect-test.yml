@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       live:
-        description: 'Try the live eavesy.com on a Mac instead. Someone must approve the link it uploads within 10 minutes, for a test account (docs/connect-computer.md)'
+        description: 'Try the live eavesy.com on a Mac instead. Someone must approve the link it posts within 10 minutes, for a test account (docs/connect-computer.md)'
         type: boolean
         default: false
 
@@ -105,6 +105,8 @@ jobs:
   live:
     name: Connect to the live site
     if: ${{ inputs.live }}
+    permissions:
+      statuses: write
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -112,20 +114,19 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
       - name: Run the command
         run: |
-          mkdir -p "$RUNNER_TEMP/link"
           nohup sh -c 'curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "Test Mac"; echo "ended: $?"' > "$RUNNER_TEMP/out.txt" 2>&1 < /dev/null &
           for _ in $(seq 30); do
-            grep -oE 'https://\S+/connect/computer\?code=\S+' "$RUNNER_TEMP/out.txt" > "$RUNNER_TEMP/link/link.txt" && exit 0
+            grep -oE 'https://\S+/connect/computer\?code=\S+' "$RUNNER_TEMP/out.txt" > "$RUNNER_TEMP/link.txt" && exit 0
             sleep 1
           done
           cat "$RUNNER_TEMP/out.txt"; exit 1
-      # Logs can't be read until a job ends; this can.
+      # A job's log can't be read until it ends. A commit status can.
       - name: The link to approve
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: link
-          path: ${{ runner.temp }}/link
-          retention-days: 1
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=connect-test/link \
+            -f description='Approve for a test account within 10 minutes' -f target_url="$(cat "$RUNNER_TEMP/link.txt")"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Wait for the approval
         run: |
           for _ in $(seq 300); do grep -q '^ended:' "$RUNNER_TEMP/out.txt" && break; sleep 2; done
