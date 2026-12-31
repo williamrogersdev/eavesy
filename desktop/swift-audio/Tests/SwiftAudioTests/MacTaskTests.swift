@@ -86,10 +86,11 @@ final class MacTaskTests: XCTestCase {
     }
 
     func testAnAddressIsReplacedWithoutAskingAndYourWordsAreNot() {
-        XCTAssertTrue(MacPolicy.isAddress("https://example.com/a", identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: ""))
-        XCTAssertTrue(MacPolicy.isAddress("example.com", identifier: "", label: "Address and search bar"))
-        for words in ["my half written question", "cats"] { XCTAssertFalse(MacPolicy.isAddress(words, identifier: "", label: "Address and search bar"), words) }
-        XCTAssertFalse(MacPolicy.isAddress("https://example.com", identifier: "", label: "Bookmark address"))
+        XCTAssertTrue(MacPolicy.isAddressBar(identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: "") && MacPolicy.isAddressBar(identifier: "", label: "Address and search bar"))
+        XCTAssertFalse(MacPolicy.isAddressBar(identifier: "", label: "Bookmark address"))
+        for address in ["https://example.com/a?b=c", "example.com", "www.example.com"] { XCTAssertTrue(MacPolicy.isAddress(address, on: "example.com"), address) }
+        for words in ["my half written question", "cats", "notes.txt", "mypass.word", "v1.2", "other.com", "example.com cats"] { XCTAssertFalse(MacPolicy.isAddress(words, on: "example.com"), words) }
+        XCTAssertFalse(MacPolicy.isAddress("example.com", on: ""))
         var bar = field("Address and search bar", value: "example.com")
         XCTAssertEqual(MacPolicy.step(bar), .ask)
         bar.showsAddress = true

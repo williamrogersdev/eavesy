@@ -103,10 +103,15 @@ enum MacPolicy {
         control.kind == .press && ["bold", "italic", "underline"].contains(control.label.lowercased())
     }
 
-    /// Whether a browser's own field, by its identifier or name, is the address bar, and
-    /// holds an address and not words you typed.
-    static func isAddress(_ held: String, identifier: String, label: String) -> Bool {
-        (identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar") && held.contains(".") && !held.contains(where: \.isWhitespace)
+    static func isAddressBar(identifier: String, label: String) -> Bool {
+        identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar"
+    }
+
+    /// Whether this is an address on the site the window shows. Anything else in an address bar may be yours.
+    static func isAddress(_ held: String, on site: String) -> Bool {
+        guard !site.isEmpty, !held.contains(where: \.isWhitespace), let host = URL(string: held.contains("://") ? held : "https://" + held)?.host?.lowercased() else { return false }
+        func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        return bare(host) == bare(site.lowercased())
     }
 
     static let calculator = "com.apple.calculator"
