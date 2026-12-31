@@ -170,3 +170,16 @@ it('gives an overview of every project over the API', async () => {
   expect(seen.body.projects).toEqual([{ project_id: 'site', project: 'Website', blocked: 0, working: 0, quiet: 0, open: 1, closed: 0 }]);
   expect(seen.body.open).toHaveLength(1);
 });
+
+it('gives one outside ticket to one of two updates at once, and says a saved change was saved when sending fails', async () => {
+  const ana = await key('ana', 'Script');
+  const [one, two] = [await ana.open(), await ana.open({ title: 'Other' })];
+  const both = await Promise.all([one, two].map((ticket) => ana.call('POST', `/tickets/${ticket.body.id}/updates`, { action: 'note', text: 'Linked.', link: LINK })));
+  expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+
+  const { createTask } = await import('../../src/server/agent-tasks');
+  await hook('ana-hook', 'ana');
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const made = await createTask(db, 'ana', { kind: 'agent', name: 'A', connection: 'A', connectionId: ana.id }, { title: 'Saved', brief: 'b' }, { notify: () => Promise.reject(new Error('down')) });
+  expect(made.title).toBe('Saved');
+});

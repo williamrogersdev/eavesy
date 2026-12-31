@@ -131,6 +131,14 @@ const teamPlaces = (db: AppDb, where: SQL, now: number) =>
     // Someone added by name keeps the level they were given.
     .onConflictDoNothing();
 
+/** Brings what a team's people may do in its projects in line with their place in the team. Run it after a role changes. */
+export const syncTeamRoles = (db: AppDb, teamId: string | SQL) =>
+  db.update(projectMembers)
+    .set({ role: sql`CASE WHEN EXISTS (SELECT 1 FROM folders f WHERE f.id = project_members.folder_id AND f.user_id = project_members.user_id)
+        OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = project_members.team_id AND tm.user_id = project_members.user_id AND tm.role IN ('owner', 'admin'))
+      THEN 'manage' ELSE 'work' END` })
+    .where(and(sql`${projectMembers.teamId} = ${teamId}`, eq(projectMembers.viaTeam, true)));
+
 /** Everyone in the team works in a project shared with it. Run it after the write that shares the project. */
 export const openToTeam = (db: AppDb, folderId: string, now = Date.now()) => teamPlaces(db, sql`f.id = ${folderId}`, now);
 

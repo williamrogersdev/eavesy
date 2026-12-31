@@ -209,4 +209,18 @@ describe('a project with other people', () => {
     expect((await taskOverview(db, ADA)).projects.map((one) => one.project)).toEqual(['Launch', 'Secret']);
     expect((await taskOverview(db, DI)).projects).toEqual([]);
   });
+
+  it('follows a team role that changes, but not a level someone chose', async () => {
+    await projects.update(db, { id: project, userId: ADA, shared: true });
+    const teamId = (await teams.membershipOf(db, ADA))!.teamId;
+    const level = async (id: string) => (await people.list(db, { folderId: project, userId: ADA }))?.people.find((one) => one.userId === id)?.role;
+    await teams.setRole(db, { teamId, actorRole: 'owner', userId: CY, role: 'member' });
+    await teams.setRole(db, { teamId, actorRole: 'owner', userId: BO, role: 'admin' });
+    expect([await level(CY), await level(BO), await level(ADA)]).toEqual(['work', 'manage', 'manage']);
+    // Demoted, Cy can no longer take anyone out.
+    expect(await set(CY, BO, null)).toBe('forbidden');
+    await set(ADA, BO, 'view');
+    await teams.setRole(db, { teamId, actorRole: 'owner', userId: BO, role: 'member' });
+    expect(await level(BO)).toBe('view');
+  });
 });

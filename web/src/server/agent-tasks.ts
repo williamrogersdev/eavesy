@@ -26,6 +26,7 @@ import { pid } from '../db/ids';
 import * as schema from '../db/schema';
 import { sha256Hex } from '../lib/sha256';
 import { cleanText } from './agent-inbox';
+import { reportError } from './observability';
 import { circle, projectAccess, readable, teammateNames, VIEW_ONLY } from './project-sharing';
 import { linkOf, ticketEvent, ticketUrl, type TicketEventRow, type TicketLink } from './ticket-events';
 
@@ -814,7 +815,12 @@ function logStatement(db: Db, taskId: string, entry: Omit<Entry, 'actor'> & { ag
 /** Sends what a change wrote for other systems, now that it landed. */
 async function tell(event: ReturnType<typeof ticketEvent>, { notify }: Request) {
   if (!notify) return;
-  for (const row of await event.sent()) await notify(row);
+  try {
+    for (const row of await event.sent()) await notify(row);
+  } catch (error) {
+    // The change is saved, so the caller must not hear that it failed. The hourly sweep sends what is left.
+    reportError('ticket events not sent', error);
+  }
 }
 
 const byline = (actor: Actor, authorId: string) =>
@@ -1111,10 +1117,12 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
     if (link && row.linkKey && (row.linkSystem !== link.system || row.linkKey !== link.key)) {
       throw new AgentTaskError(`This task is already linked to ${row.linkSystem} ${row.linkKey}. Nothing was changed.`, 409);
     }
-    if (link) {
+    const refuseTwin = async () => {
+      if (!link) return;
       const [twin] = await db.select({ id: t.id }).from(t).where(and(or(eq(t.userId, row.userId), readable(t, userId)), eq(t.linkSystem, link.system), eq(t.linkKey, link.key), ne(t.id, id))).limit(1);
       if (twin) throw new AgentTaskError(`${link.system} ${link.key} is already linked to the task ${twin.id}. Nothing was changed.`, 409);
-    }
+    };
+    await refuseTwin();
     // The system a ticket came from runs it, so its word ends the work here too.
     const runsIt = actor.kind === 'agent' && row.linkConnectionId === actor.connectionId && (action === 'done' || action === 'cancel');
     if (row.seq >= ENTRIES_HARD_MAX && action !== 'done' && action !== 'cancel') throw new AgentTaskError(FULL, 409);
@@ -1164,6 +1172,11 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
       .returning({ id: t.id });
     const log = logStatement(db, id, entry, now);
     const told = row.parentId ? TOLD_TO_PARENT[rule.kind] : undefined;
+    // The same link put on two tickets at once: the index lets one through, and the other is told so.
+    const orTwin = async (error: unknown): Promise<never> => {
+      await refuseTwin();
+      throw error;
+    };
     let changed: { id: string }[];
     if (row.parentId && told) {
       const parentEntry = pid('tse', now);
@@ -1178,9 +1191,9 @@ export async function updateTask(db: Db, userId: string, actor: Actor, id: strin
           // Only if the change above landed.
           .where(and(eq(t.id, row.parentId), readable(t, userId), lt(t.seq, ENTRIES_HARD_MAX), sql`EXISTS (SELECT 1 FROM agent_task_entries WHERE id = ${entryId})`)),
         logStatement(db, row.parentId, { ...entry, facts: null, id: parentEntry, kind: 'subtask', text: `${actor.name} ${told} "${row.title}" (${row.id}): ${excerpt}`, request: null, argsHash: null }, now),
-      ]);
+      ]).catch(orTwin);
     } else {
-      [changed] = await db.batch([change, log, event.insert]);
+      [changed] = await db.batch([change, log, event.insert]).catch(orTwin);
     }
     if (!changed.length) await refuse(db, userId, id, action, claimId, seenHolder);
     await tell(event, request);
