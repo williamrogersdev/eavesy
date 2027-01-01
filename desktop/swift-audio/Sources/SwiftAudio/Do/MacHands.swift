@@ -86,8 +86,8 @@ struct MacShortcut: Equatable {
             throw DoError("A shortcut's key is one letter, digit or sign, or return or delete.")
         }
         self.key = key.lowercased()
-        // These hide the app or leave it, whatever a menu calls them.
-        guard !["q", "h", "m"].contains(self.key) else { throw DoError("Quitting, hiding and minimizing stay with the person.") }
+        // These hide the app or leave it, or can lose what isn't saved, whatever a menu calls them.
+        guard !["q", "w", "h", "m"].contains(self.key) else { throw DoError("No shortcut quits, closes, hides or minimizes. To close a tab or window, press its own button.") }
     }
 
     /// As Apple writes it, such as ⇧⌘K.

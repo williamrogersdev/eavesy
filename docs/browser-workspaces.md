@@ -118,7 +118,7 @@ Charts, canvases and some apps say nothing through accessibility. For those an a
 - If the spot has a named control, Eavesy presses that by name under the rules above. If not, the card shows you the spot with a ring around it and asks, every time if it has no name at all.
 - A click like that, or a key, needs the app in front. Eavesy waits until you stop typing or moving the pointer, brings the app forward for that one step, then puts your app and pointer back.
 - Double-clicks, right-clicks and drags follow the same rules, and a yes to one kind of click isn't a yes to another. Choosing from a right-click menu asks by the item's name. Typing at a spot shows you the text and the spot each time.
-- A shortcut runs the command in the app's menus that has it, by name, so it can't reach another app, macOS or a shortcut of yours. ⌘B, ⌘I, ⌘U, ⌘K and ⌘Return also work where no menu lists them. Quitting, hiding and minimizing stay with you.
+- A shortcut runs the command in the app's menus that has it, by name, so it can't reach another app, macOS or a shortcut of yours. ⌘B, ⌘I, ⌘U, ⌘K and ⌘Return also work where no menu lists them. No shortcut quits, closes, hides or minimizes.
 - Before the Return key or a click on a spot that isn't a control, Eavesy checks the whole window, not just the part the agent read. If something there pays, that step stays with you. If something is about a payment, bill or order, it asks each time.
 
 ## Compatibility research, December 2026

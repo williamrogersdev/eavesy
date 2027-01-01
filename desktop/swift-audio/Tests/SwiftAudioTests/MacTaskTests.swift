@@ -228,12 +228,12 @@ final class MacTaskTests: XCTestCase {
     }
 
     func testShortcutsThatLeaveTheAppAreRefused() {
-        for key in ["q", "Q", "h", "m", "tab", "space", " ", "escape", "f3", "é", "", "ab"] { XCTAssertThrowsError(try MacShortcut(key: key, with: ["command"]), key) }
+        for key in ["q", "Q", "w", "h", "m", "tab", "space", " ", "escape", "f3", "é", "", "ab"] { XCTAssertThrowsError(try MacShortcut(key: key, with: ["command"]), key) }
         for with in [[], ["shift"], ["option"], ["shift", "option"], ["fn", "command"], ["command", "command"]] { XCTAssertThrowsError(try MacShortcut(key: "k", with: with), with.joined()) }
         XCTAssertThrowsError(try MacShortcut(key: nil, with: ["command"]))
         // Only these are ever pressed as keys, and only with Command alone.
         for key in ["b", "i", "u", "k", "return"] { XCTAssertTrue(try MacShortcut(key: key, with: ["command"]).worksInPages, key) }
-        for (key, with) in [("a", ["command"]), ("v", ["command"]), ("w", ["command"]), ("delete", ["command"]), ("4", ["shift", "command"]), ("k", ["shift", "command"]), ("return", ["control"])] {
+        for (key, with) in [("a", ["command"]), ("v", ["command"]), ("delete", ["command"]), ("4", ["shift", "command"]), ("k", ["shift", "command"]), ("return", ["control"])] {
             XCTAssertFalse(try MacShortcut(key: key, with: with).worksInPages, key)
         }
     }
