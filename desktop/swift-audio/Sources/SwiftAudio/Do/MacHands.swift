@@ -50,11 +50,12 @@ enum MacGesture: Equatable {
     }
 
     /// One event holds 20 UTF-16 units. A character stays whole unless it's longer than that.
-    static func chunks(_ line: some StringProtocol) -> [String] {
+    /// With `joined` false each gets its own, as some editors and games read single keys.
+    static func chunks(_ line: some StringProtocol, joined: Bool = true) -> [String] {
         var parts: [String] = []
         for character in line {
             for piece in character.utf16.count <= 20 ? [String(character)] : character.unicodeScalars.map(String.init) {
-                if let last = parts.last, last.utf16.count + piece.utf16.count <= 20 {
+                if joined, let last = parts.last, last.utf16.count + piece.utf16.count <= 20 {
                     parts[parts.count - 1] += piece
                 } else {
                     parts.append(piece)

@@ -1348,7 +1348,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             guard let holder = Self.window(of: end.node), CFEqual(holder, front) else { throw DoError("Both ends of a drag have to be in the window in the picture.") }
         }
         let near = try await nearPaying(in: front, "a drag")
-        let named = !from.name.isEmpty && !onto.name.isEmpty
+        // Within one thing, such as a text, each drag selects or moves something else.
+        let named = !from.name.isEmpty && !onto.name.isEmpty && !CFEqual(from.node, onto.node)
         var asked = MacControl(kind: .press, role: "drag", subrole: "", label: "\(from.name) → \(onto.name)", value: "")
         // Between two sites, a yes to one can't speak for the other.
         asked.place = from.place == onto.place ? from.place : MacStanding.unknownPlace
@@ -1385,11 +1386,31 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// take without a menu are pressed as keys, and only go to this app.
     private func press(_ shortcut: MacShortcut) async throws {
         if let (control, node) = try await command(shortcut) { return try await perform(control, node, value: nil) }
-        guard shortcut.worksInPages else { throw DoError("No menu in \(name) has \(shortcut.name), so nothing was pressed. Use a control or a menu command instead.") }
         guard let app, let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        guard let cursor = element(root, "AXFocusedUIElement") else { throw DoError("Eavesy can't tell where the cursor is, so nothing was pressed. Click there first.") }
+        var cursor = shortcut.worksInPages ? element(root, "AXFocusedUIElement") : nil
+        if cursor == nil {
+            // Behind another app, commands such as Undo say they're off, and some apps
+            // don't say what has their cursor. Both can take a moment in front.
+            var found: (MacControl, AXUIElement)?
+            try await MacFront.glance(app, front, spare: try await spareField(in: front)) {
+                for _ in 0..<5 {
+                    found = try await self.command(shortcut)
+                    if shortcut.worksInPages { cursor = element(root, "AXFocusedUIElement") }
+                    if found != nil || cursor != nil { return }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            if let (shown, node) = found {
+                var control = shown
+                control.place = Self.site(of: node)
+                mark(&control, node)
+                return try await command(control, node, in: app, front)
+            }
+        }
+        guard shortcut.worksInPages else { throw DoError("No menu command in \(name) has \(shortcut.name) and works right now, so nothing was pressed. Use a control or a menu command instead.") }
+        guard let cursor else { throw DoError("Eavesy can't tell where the cursor is, so nothing was pressed. Click there first.") }
         guard !Self.isSecretField(cursor) else { throw DoError("The cursor is in a field for a secret. Use mac_point so the person can do this.") }
         var control = MacControl(kind: .press, role: "key", subrole: "", label: shortcut.name, value: "")
         control.place = Self.site(of: cursor)
@@ -1404,12 +1425,48 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         try await readBefore()
         try await MacFront.press(shortcut, app: app, window: front, spare: try await spareField(in: front)) {
-            guard CFEqual(try self.currentWindow(), front), let now = element(root, "AXFocusedUIElement"), CFEqual(now, cursor), Self.site(of: now) == control.place else {
+            var now = element(root, "AXFocusedUIElement")
+            for _ in 0..<5 where now == nil {
+                try await Task.sleep(for: .milliseconds(100))
+                now = element(root, "AXFocusedUIElement")
+            }
+            guard CFEqual(try self.currentWindow(), front), let now, CFEqual(now, cursor), Self.site(of: now) == control.place else {
                 throw DoError("The cursor moved, so nothing was pressed. Look at the new view.")
             }
         }
         wentWell = true
         note = "Pressed \(shortcut.name). Check the view for what it did."
+        log("pressed")
+        try await lookOnceSettled(within: .milliseconds(700))
+    }
+
+    /// Runs a menu command that only works with its app in front.
+    private func command(_ control: MacControl, _ node: AXUIElement, in app: NSRunningApplication, _ front: AXUIElement) async throws {
+        guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
+        if MacPolicy.step(control) == .ask, !MacStanding.covers(control, in: allowed) {
+            let standing = MacStanding(control)
+            let step = "Press “\(control.name)”\(Self.on(control.place)). \(name) comes to the front for a moment."
+            if try await approve(step, every: standing.map { $0.phrase + Self.on(control.place) }) == .task, let standing { allowed.insert(standing) }
+        }
+        try await readBefore()
+        let status = try await MacFront.press(node, app: app, window: front, spare: try await spareField(in: front)) {
+            // It takes a moment to say that it works, and its name has to be the one you saw.
+            for _ in 0..<5 {
+                guard CFEqual(try self.currentWindow(), front) else { break }
+                if var now = Self.control(node, role: "AXMenuItem") {
+                    now.place = control.place
+                    now.menu = control.menu
+                    self.mark(&now, node)
+                    if now == control { return }
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw DoError("The menu changed, so nothing was pressed. Look at the new view.")
+        }
+        // A press that opens a dialog can answer late.
+        guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
+        wentWell = status == .success
+        note = wentWell ? "Pressed “\(control.name)”. Check the view for what it did." : "Pressed “\(control.name)”, but \(name) didn't confirm it. Check the view and don't repeat it."
         log("pressed")
         try await lookOnceSettled(within: .milliseconds(700))
     }

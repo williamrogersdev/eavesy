@@ -266,7 +266,7 @@ enum MacKey: String, CaseIterable {
                     try check()
                     try key(MacKey.enter.code, to: app)
                 }
-                for part in MacGesture.chunks(line) {
+                for part in MacGesture.chunks(line, joined: text.count > 200) {
                     try check()
                     try key(0, typing: part, to: app)
                     try await Task.sleep(for: .milliseconds(10))
@@ -288,14 +288,20 @@ enum MacKey: String, CaseIterable {
         }
     }
 
-    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () throws -> Void) async throws {
+    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () async throws -> Void) async throws {
         guard shortcut.worksInPages, let code = code(for: shortcut.key) else { throw DoError("That shortcut isn't available here.") }
         try await with(app, window, spare: spare) {
             guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
-            guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
-            try still()
+            try await still()
+            guard app.isActive, !IsSecureEventInputEnabled() else { throw DoError("Another app came forward, so no key was pressed.") }
             try key(code, holding: .maskCommand, to: app)
         }
+    }
+
+    /// Reads what an app only tells while it's in front: what has its cursor, and which
+    /// of its menu commands work now.
+    static func glance(_ app: NSRunningApplication, _ window: AXUIElement, spare: AXUIElement?, _ read: () async throws -> Void) async throws {
+        try await with(app, window, spare: spare, read)
     }
 
     /// Where a letter is on your keyboard while Command is down. It moves between layouts.
@@ -316,9 +322,13 @@ enum MacKey: String, CaseIterable {
     }
 
     /// Presses a control with its app in front, for one that does nothing behind others.
-    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?) async throws -> AXError {
+    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () async throws -> Void = {}) async throws -> AXError {
         var status = AXError.failure
-        try await with(app, window, spare: spare) { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
+        try await with(app, window, spare: spare) {
+            try await still()
+            guard app.isActive else { throw DoError("Another app came forward, so nothing was pressed.") }
+            status = AXUIElementPerformAction(node, kAXPressAction as CFString)
+        }
         return status
     }
 
