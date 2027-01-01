@@ -194,6 +194,8 @@ it('puts a person’s own items on a ticket, from the website or from their Mac,
   const made = (await (await mac({ action: 'create', title: 'Fix login', brief: 'Fix login', project: launch, refs: [shot.id] })).json()) as { id: string };
   expect((await mac({ action: 'note', id: made.id, text: 'Attached.', refs: [theirs.id] })).status).toBe(404);
   expect((await mac({ action: 'cancel', id: made.id })).status).toBe(403);
+  expect((await mac({ action: 'create', title: 'No', brief: 'No', kind: 'decision' })).status).toBe(403);
+  expect((await mac({ action: 'create', title: 'No', brief: 'No', replaces: made.id })).status).toBe(403);
   expect((await mac({ action: 'delete', id: made.id })).status).toBe(403);
   expect((await mac({ action: 'note', id: made.id, text: 'x' }, 'wrong')).status).toBe(401);
 

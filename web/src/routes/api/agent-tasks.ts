@@ -59,8 +59,9 @@ export const Route = createFileRoute('/api/agent-tasks')({
         }
         const parsed = input.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
-        // It adds to tickets. Ending or clearing one is done on the website.
-        if (device && parsed.data.action !== 'create' && parsed.data.action !== 'note') return Response.json({ error: 'forbidden' }, { status: 403 });
+        // It adds to tickets. Ending or clearing one, or deciding something, is done on the website.
+        const adds = parsed.data.action === 'note' || (parsed.data.action === 'create' && !parsed.data.replaces && (parsed.data.kind ?? 'work') === 'work');
+        if (device && !adds) return Response.json({ error: 'forbidden' }, { status: 403 });
         const db = getDb();
         const user = actor.user ?? (await usersRepo.getById(db, actor.userId));
         const person: Actor = { kind: 'person', name: user?.displayName?.trim().slice(0, 60) || 'You' };

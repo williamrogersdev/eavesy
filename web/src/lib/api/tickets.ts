@@ -58,7 +58,8 @@ export function useTicketPick(item: AttachItem, onAdded: (ticket: Ticket) => voi
   const choices = useMemo(() => ticketChoices(tickets ?? [], typed), [tickets, typed]);
 
   async function pick(choice: TicketChoice) {
-    if (busy) return;
+    // Until the open tickets are in, Enter would make a new one beside the one that was meant.
+    if (busy || tickets === null) return;
     setBusy(true);
     setError(null);
     try {
