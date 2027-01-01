@@ -21,7 +21,7 @@ test('review, share, export, restrict and forget a conversation handoff', async 
   await expect(card).toContainText('shared');
   await page.reload({ waitUntil: 'networkidle' });
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export shared', exact: true }).click();
   const zip = await JSZip.loadAsync(await readFile(await (await pending).path()));
   expect(await zip.file('Projects/Memory.md')?.async('text')).toContain(key);
   await card.getByText('Edit or forget').click();
@@ -62,7 +62,7 @@ test('large vault pauses after four pages and never exports a partial archive', 
     });
   });
   await page.goto('/app/memory');
-  const exportButton = page.getByRole('button', { name: 'Export', exact: true });
+  const exportButton = page.getByRole('button', { name: 'Export shared', exact: true });
   const more = page.getByRole('button', { name: 'Load next batch' });
   await expect(more).toBeEnabled();
   await expect(exportButton).toBeDisabled();
