@@ -130,6 +130,9 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                     Some(with) => with.as_array().and_then(|with| with.iter().map(|one| one.as_str().filter(|s| MODIFIERS.contains(s))).collect()).ok_or("with takes command, shift, option and control.")?,
                     None => Vec::new(),
                 };
+                if with.iter().enumerate().any(|(i, one)| with[..i].contains(one)) {
+                    return Err("with takes each key once.".into());
+                }
                 let sign = |s: &str| s.len() == 1 && s.bytes().all(|b| b.is_ascii_graphic());
                 message["key"] = json!(args["key"].as_str().filter(|s| KEYS.contains(s) || (!with.is_empty() && sign(s))).ok_or("Unknown key.")?);
                 if !with.is_empty() {
@@ -570,7 +573,7 @@ mod tests {
         let shortcut = json!({"job":id,"revision":id,"key":"k","with":["command","shift"]});
         let message: Value = serde_json::from_str(&request("mac_key", &shortcut, id, false, None).unwrap()).unwrap();
         assert_eq!((&message["key"], &message["with"]), (&json!("k"), &json!(["command","shift"])));
-        for bad in [json!({"key":"k"}), json!({"key":"k","with":[]}), json!({"key":"k","with":["fn"]}), json!({"key":"k","with":"command"}), json!({"key":"kk","with":["command"]}), json!({"key":" ","with":["command"]})] {
+        for bad in [json!({"key":"k"}), json!({"key":"k","with":[]}), json!({"key":"k","with":["fn"]}), json!({"key":"k","with":["command","command"]}), json!({"key":"k","with":"command"}), json!({"key":"kk","with":["command"]}), json!({"key":" ","with":["command"]})] {
             let mut args = json!({"job":id,"revision":id});
             args.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
             assert!(request("mac_key", &args, id, false, None).is_err(), "{args}");

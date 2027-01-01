@@ -1388,7 +1388,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Presses the menu command a shortcut stands for, by its name. The few that pages
     /// take without a menu are pressed as keys, and only go to this app.
     private func press(_ shortcut: MacShortcut) async throws {
-        if let (control, node) = try await command(shortcut) { return try await perform(control, node, value: nil) }
+        let behind = try await command(shortcut)
+        if let (control, node) = behind.command { return try await perform(control, node, value: nil) }
         guard let app, let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
@@ -1396,13 +1397,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         // such as in the list of notes. Going to a one-line field would select all of it.
         let chosen = selected.flatMap { shortcut.worksInPages && $0.step == steps - 1 && string($0.node, "AXRole") == "AXTextArea" ? $0 : nil }
         var cursor = chosen?.node ?? (shortcut.worksInPages ? element(root, "AXFocusedUIElement") : nil)
-        if cursor == nil {
+        if cursor == nil, shortcut.worksInPages || behind.isOff {
             // Behind another app, commands such as Undo say they're off, and some apps
             // don't say what has their cursor. In front it takes up to a second or so.
             var found: (MacControl, AXUIElement)?
             try await MacFront.glance(app, front, spare: try await spareField(in: front)) {
                 for _ in 0..<15 {
-                    found = try await self.command(shortcut)
+                    found = try await self.command(shortcut).command
                     if shortcut.worksInPages { cursor = element(root, "AXFocusedUIElement") }
                     if found != nil || cursor != nil { return }
                     try await Task.sleep(for: .milliseconds(100))
@@ -1430,13 +1431,18 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if sends { _ = try await nearPaying(in: front, shortcut.name) }
         }
         try await readBefore()
+        func stillSelected() throws {
+            guard let chosen, string(chosen.node, "AXSelectedText") != chosen.text else { return }
+            throw DoError("The text isn't selected any more, so nothing was pressed. Select it again.")
+        }
+        try stillSelected()
         try await MacFront.press(shortcut, app: app, window: front, spare: try await spareField(in: front), focusing: chosen?.node) {
             var now = element(root, "AXFocusedUIElement")
             for _ in 0..<5 where now == nil || (chosen != nil && !CFEqual(now, cursor)) {
                 try await Task.sleep(for: .milliseconds(100))
                 now = element(root, "AXFocusedUIElement")
             }
-            if let chosen, string(chosen.node, "AXSelectedText") != chosen.text { throw DoError("The text isn't selected any more, so nothing was pressed. Select it again.") }
+            try stillSelected()
             guard CFEqual(try self.currentWindow(), front), let now, CFEqual(now, cursor), Self.site(of: now) == control.place else {
                 throw DoError("The cursor moved, so nothing was pressed. Look at the new view.")
             }
@@ -1478,28 +1484,31 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         try await lookOnceSettled(within: .milliseconds(700))
     }
 
-    /// The menu command with this shortcut. The Apple menu and the app's own come first
-    /// and are left out: they quit, hide and run other apps' services. So is the one
-    /// that lists windows.
-    private func command(_ shortcut: MacShortcut) async throws -> (MacControl, AXUIElement)? {
+    /// The menu command with this shortcut, or whether there is one that's off now. The
+    /// Apple menu and the app's own come first and are left out: they quit, hide and run
+    /// other apps' services. So is the one that lists windows.
+    private func command(_ shortcut: MacShortcut) async throws -> (command: (MacControl, AXUIElement)?, isOff: Bool) {
         guard let app, !app.isTerminated else { throw DoError("\(name) quit.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        guard let bar = element(root, "AXMenuBar"), let menus = attribute(bar, "AXChildren") as? [AXUIElement] else { return nil }
+        guard let bar = element(root, "AXMenuBar"), let menus = attribute(bar, "AXChildren") as? [AXUIElement] else { return (nil, false) }
         var stack = menus.dropFirst(2).reversed().compactMap { menu -> (node: AXUIElement, path: String)? in
             let title = MacPolicy.plain(string(menu, "AXTitle"), limit: 60)
             return title.isEmpty || Self.listsWindows(title) ? nil : (menu, title)
         }
         var seen = 0
+        var isOff = false
         while let (node, path) = stack.popLast() {
             seen += 1
             if seen % 8 == 0 { await Task.yield(); try Task.checkCancellation() }
             guard seen <= 3000 else { break }
             if string(node, "AXRole") == "AXMenuItem", let modifiers = attribute(node, "AXMenuItemCmdModifiers") as? Int,
-               shortcut.matches(character: string(node, "AXMenuItemCmdChar"), code: attribute(node, "AXMenuItemCmdVirtualKey") as? Int, modifiers: modifiers),
-               var control = Self.control(node, role: "AXMenuItem") {
-                control.menu = path
-                return (control, node)
+               shortcut.matches(character: string(node, "AXMenuItemCmdChar"), code: attribute(node, "AXMenuItemCmdVirtualKey") as? Int, modifiers: modifiers) {
+                if var control = Self.control(node, role: "AXMenuItem") {
+                    control.menu = path
+                    return ((control, node), false)
+                }
+                isOff = true
             }
             for child in (attribute(node, "AXChildren") as? [AXUIElement] ?? []).reversed() {
                 // A menu inside this one is named by the item that opens it.
@@ -1507,7 +1516,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 stack.append((child, title.isEmpty ? path : path + " → " + title))
             }
         }
-        return nil
+        return (nil, isOff)
     }
 
     private func press(_ key: MacKey, in field: (control: MacControl, node: AXUIElement)?, sites: [String]) async throws {
