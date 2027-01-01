@@ -1,8 +1,8 @@
 import type { AnyRouter } from '@tanstack/react-router';
 
 /**
- * Where each visit to the Agents page was left. The router does this for the other pages (see router.tsx), but
- * restores a page as soon as it has rendered, and this one loads its tasks after that.
+ * Where each visit to Home and to the Agents page was left. The router does this for the other pages (see router.tsx), but
+ * restores a page as soon as it has rendered, and these load what they show after that.
  */
 const SAVED = 'eavesy-scroll-places';
 const SAVED_MAX = 200;
@@ -12,7 +12,7 @@ type Visit = { href: string; state: { __TSR_key?: string } };
 export const visitKey = (visit: Visit) => visit.state.__TSR_key ?? visit.href;
 /** The app scrolls inside its shell, not the window. */
 export const appContent = () => document.getElementById('app-content');
-export const restoresItself = (visit: { pathname: string }) => /^\/app\/agents\/?$/.test(visit.pathname);
+export const restoresItself = (visit: { pathname: string }) => /^\/app(\/agents)?\/?$/.test(visit.pathname);
 
 let places = new Map<string, number>();
 /**

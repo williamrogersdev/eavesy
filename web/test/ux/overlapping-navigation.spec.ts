@@ -17,7 +17,7 @@ for (const gapMs of [0, 100, 400]) {
   test(`a link followed ${gapMs} ms after a Library filter opens its page`, async ({ page }) => {
     const runtimeErrors: string[] = [];
     page.on('pageerror', (error) => runtimeErrors.push(String(error)));
-    await page.goto('/app', { waitUntil: 'networkidle' });
+    await page.goto('/app/library', { waitUntil: 'networkidle' });
 
     let delayed = 0;
     await page.route('**/_serverFn/**', async (route) => {

@@ -1,14 +1,15 @@
 'use client';
 
-import { FolderOpen, Inbox, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { MoreHorizontal, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Menu } from '@/components/launcher/ui';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppPageHeader, appButton } from '@/components/ui/app-page';
 import { SaveToast, useSaveToast } from '@/components/ui/save-toast';
 import { createProject, deleteProject, listProjects, updateProject, type ProjectSummary } from '@/lib/api/projects';
 import { projectList } from '@/lib/api/use-projects';
-import { vaultWhen } from '@/lib/api/vault';
+import { ago } from '@/lib/ago';
 import { GENERAL } from '@/lib/projects';
 import { cn } from '@/lib/utils';
 import { FirstProject } from './first-project';
@@ -25,11 +26,11 @@ function plural(count: number, word: string) {
 }
 
 /** Every project and General, each opening its page. `search` goes above the list, and `hideList` puts its results in the list's place. */
-export function ProjectManager({ search, hideList }: { search?: ReactNode; hideList?: boolean }) {
+export function ProjectManager({ search, hideList, creating, onCreating }: { search?: ReactNode; hideList?: boolean; /** Whether the address asks for the form that makes one. */ creating?: boolean; onCreating: (creating: boolean) => void }) {
   const overview = useOverview();
   const navigate = useNavigate();
   const [items, setItemsState] = useState<ProjectSummary[] | null>(cache);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(creating ? 'new' : null);
   const [peopleOf, setPeopleOf] = useState<string | null>(null);
   const [retry, setRetry] = useState<ProjectSummary | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -80,14 +81,17 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
     void projectList.refresh();
   }, []);
 
-  const startNew = () => {
+  // The sidebar's New project is a link here, also from this very page.
+  useEffect(() => {
+    if (!creating) return;
     setError(null);
     setRetry(null);
     setConfirming(null);
     setEditing('new');
-  };
+  }, [creating]);
 
   const close = () => {
+    onCreating(false);
     setEditing(null);
     setRetry(null);
   };
@@ -183,9 +187,8 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
     <>
       <AppPageHeader
         title="Projects"
-        description="Your agents’ vault. Open a project for its notes, files, tasks, messages, people and log. Anything without a project is in General."
         action={items && items.length > 0 && editing !== 'new' ? (
-          <button type="button" onClick={startNew} className={appButton('primary')}>
+          <button type="button" onClick={() => { onCreating(true); setEditing('new'); }} className={appButton('secondary')}>
             <Plus className="h-4 w-4" /> New project
           </button>
         ) : null}
@@ -211,16 +214,14 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
         />
       ) : null}
 
-      {hideList ? null : <PlaceRow id={GENERAL} name="General" about="What has no project yet" place={overview?.[GENERAL]} />}
-
       {hideList ? null : items === null ? (
         <ul aria-busy="true" aria-label="Loading projects" className="flex flex-col gap-2">
           {[0, 1, 2].map((row) => (
-            <li key={row} className="h-[68px] animate-pulse rounded-[var(--ev-r-panel)] bg-ev-well" />
+            <li key={row} className="h-10 animate-pulse rounded-[var(--ev-r-ctl)] bg-ev-well" />
           ))}
         </ul>
-      ) : items.length === 0 ? null : (
-        <ul className="flex flex-col gap-2">
+      ) : (
+        <ul className="divide-y divide-ev-line border-y border-ev-line">
           {items.map((project) =>
             editing === project.id ? (
               <li key={project.id}>
@@ -259,6 +260,7 @@ export function ProjectManager({ search, hideList }: { search?: ReactNode; hideL
               />
             ),
           )}
+          <GeneralRow place={overview?.[GENERAL]} />
         </ul>
       )}
 
@@ -287,72 +289,71 @@ function ProjectRow({
   const pending = project.id.startsWith(PENDING);
   // A teammate's shared project: you file into it, but only its creator and the team's owners and admins change it.
   const readOnly = project.canEdit === false;
-  const people = (
-    <button type="button" onClick={onPeople} disabled={pending} aria-label={`People in ${project.name}`} title="Who can see and work in this project" className={cn(appButton('ghost', 'sm'), project.access && 'text-ev-leaf')}>
-      <Users className="h-3.5 w-3.5" />
-    </button>
-  );
+  const menu = [
+    ...(readOnly && !project.access ? [] : [{ label: 'People', icon: Users, onSelect: onPeople }]),
+    ...(readOnly ? [] : [{ label: 'Edit', icon: Pencil, onSelect: onEdit }, 'separator' as const, { label: 'Delete', icon: Trash2, onSelect: onDelete, tone: 'warn' as const }]),
+  ];
+  const sharing = project.access === 'view' ? 'View only' : project.shared ? 'Team' : project.access ? 'Shared' : null;
   return (
-    <li
-      className={cn(
-        'group flex items-start gap-3 rounded-[var(--ev-r-panel)] bg-ev-raised p-3.5 shadow-[0_0_0_0.5px_var(--ev-line-strong)] transition',
-        pending && 'opacity-70',
-      )}
-    >
-      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ev-manila-soft text-ev-manila-ink">
-        <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
-      </span>
-      <Link href={`/app/projects/${encodeURIComponent(project.id)}`} className={cn('min-w-0 flex-1', pending && 'pointer-events-none')}>
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="max-w-full truncate font-round text-[15px] font-bold text-ev-ink">{project.name}</span>
-          <span className="shrink-0 text-xs text-ev-ink-2">
-            {[place?.notes ? plural(place.notes, 'note') : null, place?.tasks ? plural(place.tasks, 'open task') : null, project.recordingCount ? plural(project.recordingCount, 'recording') : null].filter(Boolean).join(' · ') || 'Nothing here yet'}
-          </span>
-          {project.shared ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ev-coat-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-coat">
-              <Users className="h-3 w-3" />
-              {readOnly ? 'Your team’s' : 'Whole team'}
-            </span>
-          ) : null}
-          {project.access ? (
-            <span className="shrink-0 rounded-full bg-ev-leaf-soft px-2 py-0.5 text-[11.5px] font-semibold text-ev-leaf">
-              {project.access === 'view' ? 'With others · you can view' : 'With others'}
-            </span>
-          ) : null}
+    <li className={cn('flex min-h-12 items-center gap-2', pending && 'opacity-70')}>
+      <Link href={`/app/projects/${encodeURIComponent(project.id)}`} className={cn(row, pending && 'pointer-events-none')}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-ev-ink">{project.name}</span>
+          {project.about ? <span className="block truncate text-[13px] text-ev-ink-2">{project.about}</span> : null}
         </span>
-        {project.about ? <span className="mt-0.5 block truncate text-[13px] text-ev-ink-2">{project.about}</span> : null}
-        <Activity place={place} />
+        {sharing ? <span className="shrink-0 text-[13px] text-ev-ink-2">{sharing}</span> : null}
+        <Counts place={place} recordings={project.recordingCount} />
       </Link>
-      <div className="flex shrink-0 items-center gap-0.5">
-        {confirming ? (
-          <>
-            <button type="button" onClick={onCancelDelete} className={appButton('ghost', 'sm')}>
-              Keep
+      {confirming ? (
+        <span className="flex shrink-0 gap-1">
+          <button type="button" onClick={onCancelDelete} className={appButton('ghost', 'sm')}>Keep</button>
+          <button type="button" onClick={onDelete} className={appButton('danger', 'sm')}>Delete</button>
+        </span>
+      ) : menu.length ? (
+        <Menu
+          trigger={
+            <button type="button" disabled={pending} aria-label={`Options for ${project.name}`} className={cn(appButton('ghost', 'sm'), 'w-7 px-0')}>
+              <MoreHorizontal className="h-4 w-4" />
             </button>
-            <button type="button" onClick={onDelete} className={appButton('danger', 'sm')}>
-              Delete
-            </button>
-          </>
-        ) : readOnly ? (project.access ? people : null) : (
-          <>
-            {people}
-            <button type="button" onClick={onEdit} disabled={pending} aria-label={`Edit ${project.name}`} className={appButton('ghost', 'sm')}>
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
-              disabled={pending}
-              aria-label={`Delete ${project.name}`}
-              title="Recordings stay in your library"
-              className={cn(appButton('ghost', 'sm'), 'hover:text-ev-warn-ink')}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </>
-        )}
-      </div>
+          }
+          items={menu}
+        />
+      ) : <span className="w-7 shrink-0" />}
     </li>
+  );
+}
+
+const row = '-ml-2 flex min-w-0 flex-1 items-center gap-4 rounded-[var(--ev-r-ctl)] px-2 py-2 hover:bg-[var(--ev-hover)]';
+
+/** What has no project: always last, and never edited or deleted. */
+function GeneralRow({ place }: { place: PlaceOverview | undefined }) {
+  return (
+    <li className="flex min-h-12 items-center gap-2">
+      <Link href={`/app/projects/${GENERAL}`} className={row}>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-ev-ink">General</span>
+          <span className="block text-[13px] text-ev-ink-2">No project</span>
+        </span>
+        <Counts place={place} />
+      </Link>
+      <span className="w-7 shrink-0" />
+    </li>
+  );
+}
+
+function Counts({ place, recordings }: { place: PlaceOverview | undefined; recordings?: number }) {
+  const counts = [place?.tasks ? plural(place.tasks, 'ticket') : null, place?.notes ? plural(place.notes, 'note') : null, recordings ? plural(recordings, 'recording') : null].filter(Boolean).join(' · ');
+  return (
+    <span className="hidden shrink-0 items-center gap-4 text-[13px] text-ev-ink-2 sm:flex">
+      {place?.agents.length ? (
+        <span className="flex max-w-40 items-center gap-1.5 text-ev-ink" title={`${place.agents.join(', ')} at work`}>
+          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-ev-leaf" />
+          <span className="truncate">{place.agents.length === 1 ? place.agents[0] : `${place.agents.length} agents`}</span>
+        </span>
+      ) : null}
+      {counts ? <span>{counts}</span> : null}
+      <span className="w-12 text-right tabular-nums text-ev-ink-3">{place?.changed ? ago(place.changed) : ''}</span>
+    </span>
   );
 }
 
@@ -367,31 +368,4 @@ function useOverview(): Record<string, PlaceOverview> | null {
     return () => controller.abort();
   }, []);
   return places;
-}
-
-function Activity({ place }: { place: PlaceOverview | undefined }) {
-  if (!place) return null;
-  const { agents, changed } = place;
-  return (
-    <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ev-ink-2">
-      {agents.length ? <span className="max-w-full truncate rounded-full bg-ev-leaf-soft px-2 py-0.5 font-semibold text-ev-leaf">{agents.slice(0, 2).join(', ')}{agents.length > 2 ? ` and ${agents.length - 2} more` : ''} at work</span> : null}
-      {changed ? <span>Last change {vaultWhen(new Date(changed).toISOString())}</span> : null}
-    </span>
-  );
-}
-
-function PlaceRow({ id, name, about, place }: { id: string; name: string; about: string; place: PlaceOverview | undefined }) {
-  return (
-    <Link href={`/app/projects/${id}`} className="flex items-start gap-3 rounded-[var(--ev-r-panel)] bg-ev-well p-3.5">
-      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ev-raised text-ev-ink-2"><Inbox className="h-4 w-4" strokeWidth={1.75} /></span>
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-round text-[15px] font-bold text-ev-ink">{name}</span>
-          <span className="text-xs text-ev-ink-2">{place ? [plural(place.notes, 'note'), place.tasks ? plural(place.tasks, 'open task') : null].filter(Boolean).join(' · ') : ''}</span>
-        </span>
-        <span className="mt-0.5 block text-[13px] text-ev-ink-2">{about}</span>
-        <Activity place={place} />
-      </span>
-    </Link>
-  );
 }

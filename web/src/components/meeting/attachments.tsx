@@ -36,7 +36,7 @@ export function AttachmentFigure({
         type="button"
         onClick={onPlay}
         disabled={!onPlay}
-        className="self-start pt-0.5 text-left font-round text-xs tabular-nums text-ev-ink-3 enabled:hover:text-ev-coat"
+        className="self-start pt-0.5 text-left text-xs tabular-nums text-ev-ink-3 enabled:hover:text-ev-coat"
         title={onPlay ? 'Play from here' : undefined}
       >
         {clock(attachment.offsetMs)}
@@ -57,7 +57,7 @@ export function AttachmentFigure({
             className="h-auto max-h-56 w-auto max-w-full rounded-[calc(var(--ev-r-ctl)-4px)] object-contain"
           />
         </button>
-        <figcaption className="mt-1 flex items-center gap-1.5 font-round text-[12px] font-semibold text-ev-manila-ink">
+        <figcaption className="mt-1 flex items-center gap-1.5 text-[12px] font-semibold text-ev-manila-ink">
           <Icon className="h-3.5 w-3.5" aria-hidden />
           {label}
           {attachment.caption ? <span className="font-normal text-ev-ink-2">· {attachment.caption}</span> : null}

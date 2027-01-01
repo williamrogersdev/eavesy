@@ -2,15 +2,13 @@ import { Link as RouterLink } from '@tanstack/react-router';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Link } from '@/components/ui/app-link';
-import { AppAlert, appButton, appInput } from '@/components/ui/app-page';
+import { AppAlert, appButton, appHeading as heading, appInput, appList as panel } from '@/components/ui/app-page';
 import { cn } from '@/lib/utils';
 import type { Room, RoomAgent, RoomMessage } from '@/server/agent-room';
 
 const REFRESH_MS = 5_000;
 const FEW = 5;
 const URL = '/api/agent-room';
-const heading = 'font-round text-[15px] font-bold text-ev-ink';
-const panel = 'divide-y divide-ev-line overflow-hidden rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]';
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -60,7 +58,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
   if (!room) return failed ? <AppAlert>Could not load your agents. Trying again.</AppAlert> : null;
   return (
     <>
-      <RoomAgents agents={room.agents} empty="No agent has checked in this week. Connected agents with write access do it when they start work, or ask one to “check in with Eavesy”." />
+      <RoomAgents agents={room.agents} empty="No agent has checked in this week." />
       <RoomMessages room={room} refresh={refresh} />
     </>
   );
@@ -70,8 +68,7 @@ export function AgentRoom({ onLoaded }: { onLoaded: (loaded: boolean) => void })
 export function RoomAgents({ agents, empty, beside }: { agents: RoomAgent[]; empty: string; beside?: boolean }) {
   return (
     <section className="grid gap-2">
-      {/* On the Agents page the title already says Agents. */}
-      <h2 className={heading}>{beside ? 'Agents' : 'Checked in'}</h2>
+      <h2 className={heading}>{beside ? 'Agents' : 'This week'}</h2>
       {agents.length ? (
         <ul aria-label="Agents" className={panel}>{agents.map((agent) => <Agent key={`${agent.teammate ?? ''}/${agent.connection}/${agent.agent}`} agent={agent} beside={beside} />)}</ul>
       ) : (
@@ -98,17 +95,17 @@ export function RoomMessages({ room, refresh, project, readers }: { room: Room; 
       {messages.length ? (
         <ul aria-label="Messages" className={panel}>
           {messages.map((message) => (
-            <li key={message.id} className="grid gap-1 px-4 py-3 text-sm">
+            <li key={message.id} className="group grid gap-1 py-3 text-sm">
               <p className="break-words text-ev-ink-2">
-                <strong className="text-ev-ink">{message.from}</strong>
+                <strong className="font-medium text-ev-ink">{message.from}</strong>
                 {'from_user' in message ? ' (you)' : 'teammate' in message && message.teammate !== message.from ? ` (${message.teammate})` : ''} to {message.to} · {when(message.at)}
               </p>
               <div className="break-words text-ev-ink"><NoteMarkdown text={message.text} /></div>
               {message.task || message.refs ? (
                 <p className="flex flex-wrap gap-x-3 gap-y-1">
-                  {message.task ? <RouterLink to="/app/agents" hash={message.task.id} className="underline">Task: {message.task.title}</RouterLink> : null}
+                  {message.task ? <RouterLink to="/app/agents" hash={message.task.id} className="underline underline-offset-2">{message.task.title}</RouterLink> : null}
                   {message.refs?.map((ref) => ref.title === null ? null : (
-                    <Link key={ref.id} href={ref.kind === 'dictation' ? '/app/dictation' : `/app/${ref.kind === 'meeting' ? 'meetings' : 'captures'}/${encodeURIComponent(ref.id)}`} className="underline">{ref.title}</Link>
+                    <Link key={ref.id} href={ref.kind === 'dictation' ? '/app/dictation' : `/app/${ref.kind === 'meeting' ? 'meetings' : 'captures'}/${encodeURIComponent(ref.id)}`} className="underline underline-offset-2">{ref.title}</Link>
                   ))}
                 </p>
               ) : null}
@@ -131,13 +128,14 @@ export function RoomMessages({ room, refresh, project, readers }: { room: Room; 
 function Agent({ agent, beside }: { agent: RoomAgent; beside?: boolean }) {
   const place = [agent.computer && !agent.agent.toLowerCase().includes(agent.computer.toLowerCase()) ? agent.computer : null, beside ? agent.workspace : (agent.project ?? agent.workspace)].filter(Boolean).join(' · ');
   return (
-    <li className={cn('flex flex-col items-start gap-1.5 px-4 py-3', !beside && 'sm:flex-row sm:items-center sm:justify-between sm:gap-4')}>
+    <li className={cn('flex flex-col items-start gap-0.5 py-2.5', !beside && 'sm:flex-row sm:items-center sm:justify-between sm:gap-4')}>
       <span className="min-w-0 max-w-full">
-        <span className="block truncate font-round text-[15px] font-bold text-ev-ink">{agent.agent}{agent.teammate ? ` · ${agent.teammate}` : ''}</span>
-        <span className="block break-words text-[13px] text-ev-ink-2">{[agent.doing, place].filter(Boolean).join(' · ') || 'Did not say what it is doing'}</span>
+        <span className="block truncate text-sm text-ev-ink">{agent.agent}{agent.teammate ? ` · ${agent.teammate}` : ''}</span>
+        <span className="block break-words text-[13px] text-ev-ink-2">{[agent.doing, place].filter(Boolean).join(' · ') || 'No details'}</span>
       </span>
-      <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold', agent.active ? 'bg-ev-leaf-soft text-ev-leaf' : 'bg-ev-well text-ev-ink-2')}>
-        {agent.active ? 'At work' : `Last seen ${when(agent.last_seen)}`}
+      <span className={cn('flex shrink-0 items-center gap-1.5 text-[13px]', agent.active ? 'text-ev-leaf' : 'text-ev-ink-3')}>
+        {agent.active ? <span aria-hidden className="h-2 w-2 rounded-full bg-ev-leaf" /> : null}
+        {agent.active ? 'At work' : when(agent.last_seen)}
       </span>
     </li>
   );
@@ -164,10 +162,10 @@ function Compose({ agents, answering, project, readers, onDone }: { agents: Room
   const names = [...new Set(agents.map((agent) => agent.agent))];
   return (
     <form onSubmit={(event) => void submit(event)} className="grid gap-3">
-      <label className="grid gap-1 text-sm font-bold text-ev-ink">
+      <label className="grid gap-1 text-[13px] font-medium text-ev-ink">
         {answering ? `Reply to ${answering.from}` : everyone ? 'Message your agents' : 'Message the agents here'}
-        <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={4_000} autoFocus={answering !== null} className={cn(appInput, 'h-auto min-h-20 py-2 font-normal')} />
-        <span className="text-xs font-normal text-ev-ink-2">An agent is told the next time it uses Eavesy. Messages are kept for 7 days.{readers ? ` ${readers}` : ''}</span>
+        <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={4_000} autoFocus={answering !== null} className={cn(appInput, 'h-auto min-h-16 py-2 font-normal')} />
+        {readers ? <span className="text-xs font-normal text-ev-ink-2">{readers}</span> : null}
       </label>
       <div className="flex flex-wrap items-center gap-2">
         {answering ? (
@@ -178,7 +176,7 @@ function Compose({ agents, answering, project, readers, onDone }: { agents: Room
             {names.map((name) => <option key={name}>{name}</option>)}
           </select>
         )}
-        <button type="submit" disabled={busy || !text.trim()} className={appButton('primary')}>{busy ? 'Sending…' : 'Send'}</button>
+        <button type="submit" disabled={busy || !text.trim()} className={appButton('secondary')}>{busy ? 'Sending…' : 'Send'}</button>
       </div>
       {error ? <AppAlert>{error}</AppAlert> : null}
     </form>

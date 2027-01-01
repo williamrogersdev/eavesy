@@ -146,7 +146,7 @@ function SearchPage() {
           }
           items={WHEN_SCOPES.map((w) => ({ id: w.value, label: w.label, onSelect: () => setScope({ project, type, when: w.value }) }))}
         />
-        {project && type === 'all' ? <span className="text-xs text-ev-ink-3">Dictations aren’t filed under projects, so they’re left out.</span> : null}
+        {project && type === 'all' ? <span className="text-xs text-ev-ink-3">Dictations not included</span> : null}
       </div>
 
       {error ? <AppAlert>{error}</AppAlert> : null}
@@ -154,9 +154,7 @@ function SearchPage() {
 
       {!loading && hasSearched && !error && items.length === 0 ? (
         <AppEmptyState
-          icon={<Search />}
-          title="No matching context"
-          description="Try a broader topic, a person's name, or a phrase that describes the decision you remember."
+          title="No results"
         />
       ) : null}
 

@@ -117,7 +117,6 @@ function DictationPage() {
     <AppPage width="compact">
       <AppPageHeader
         title="Dictation"
-        description="Speak a rough thought and get clean text to paste. ⌘/Ctrl ⇧ D starts and stops; Esc cancels."
       />
 
       {error ? <AppAlert>{error}</AppAlert> : null}
@@ -134,7 +133,7 @@ function DictationPage() {
           </button>
           <div>
             <p className="text-sm font-medium">Start dictation</p>
-            <p className="text-xs text-ev-ink-2">Your browser will ask to use the microphone.</p>
+            <p className="text-xs text-ev-ink-2">⌘/Ctrl ⇧ D starts and stops, Esc cancels</p>
           </div>
         </div>
       )}
@@ -142,7 +141,7 @@ function DictationPage() {
       {phase === 'recording' && (
         <div className={panel}>
           <span className="h-2.5 w-2.5 shrink-0 animate-recording-pulse rounded-full bg-danger" />
-          <span className="font-round text-sm tabular-nums">{formatDuration(elapsed)}</span>
+          <span className="text-sm tabular-nums">{formatDuration(elapsed)}</span>
           <span className="text-xs text-ev-ink-2">Listening</span>
           <span className="ml-auto flex gap-2">
             <button type="button" onClick={() => void stop(true)} className={appButton('ghost', 'sm')}>

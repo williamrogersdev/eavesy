@@ -1,10 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { Bot, CalendarDays } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { z } from 'zod';
 import { Link } from '@/components/ui/app-link';
-import { SettingsTabs } from '@/components/settings/settings-tabs';
-import { AppAlert, AppEmptyState, AppPage, AppPageHeader, AppSection, appButton } from '@/components/ui/app-page';
+import { SettingsLayout } from '@/components/settings/settings-tabs';
+import { AppAlert, AppEmptyState, AppSection, appButton, appInput as field, appList } from '@/components/ui/app-page';
 import { getMeetingCapture, getUpcomingMeetings, setCaptureMode, type UpcomingMeeting } from '@/lib/api/calendar';
 import { notetakerToggle, wantsNotetaker, type CaptureDefault } from '@/lib/meetings/capture-plan';
 
@@ -65,8 +64,7 @@ async function messageOf(response: Response) {
   return parsed.success ? parsed.data : {};
 }
 
-const field = 'h-10 w-full rounded-[var(--ev-r-ctl)] border border-ev-line bg-ev-paper px-3 text-sm text-ev-ink outline-none transition-colors placeholder:text-ev-ink-3 focus:border-ev-coat';
-const label = 'font-round text-[13px] font-bold text-ev-ink';
+const label = 'text-[13px] font-medium text-ev-ink';
 
 function when(bot: MeetingBot) {
   const at = new Date(bot.joinAt ?? bot.createdAt);
@@ -182,24 +180,18 @@ function NotetakerPage() {
   }
 
   return (
-    <AppPage width="reading">
-      <SettingsTabs />
-      <AppPageHeader
-        title="Notetaker"
-        description="A bot that joins a Google Meet or Teams call for you and takes the notes."
-      />
+    <SettingsLayout>
       {error ? <AppAlert>{error}</AppAlert> : null}
       {notice ? <AppAlert tone="success">{notice}</AppAlert> : null}
 
       {available === false ? (
         <AppEmptyState
-          icon={<Bot />}
-          title="Notetaker isn't set up here"
-          description="This Eavesy server doesn't run the meeting bot. Record calls with the Mac app instead."
+          title="The notetaker isn’t available here"
+          description="Record calls with the Mac app instead."
         />
       ) : (
         <>
-        <AppSection title="Your next meetings">
+        <AppSection title="Next meetings">
           {upcoming === null ? (
             <p role="status" className="text-sm text-ev-ink-2">Loading your calendar…</p>
           ) : upcoming === 'error' ? (
@@ -208,23 +200,20 @@ function NotetakerPage() {
               <button type="button" onClick={() => { setUpcoming(null); void loadUpcoming(); }} className={appButton('secondary', 'sm')}>Try again</button>
             </div>
           ) : upcoming === false ? (
-            <div className="flex items-center justify-between gap-3 rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3">
-              <p className="flex min-w-0 items-center gap-2.5 text-sm text-ev-ink-2">
-                <CalendarDays className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                Connect your calendar to send the notetaker with one click.
-              </p>
-              <Link href="/app/integrations" className={appButton('primary', 'sm')}>Connect</Link>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-ev-ink-2">No calendar connected</p>
+              <Link href="/app/integrations" className={appButton('secondary', 'sm')}>Connect</Link>
             </div>
           ) : upcoming.length === 0 ? (
             <p className="text-sm text-ev-ink-2">Nothing on your calendar in the next day.</p>
           ) : (
-            <ul className="flex flex-col gap-2">
+            <ul className={appList}>
               {upcoming.map((meeting) => {
                 const going = wantsNotetaker(meeting.mode);
                 return (
-                  <li key={meeting.id} className="flex items-center justify-between gap-3 rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3">
+                  <li key={meeting.id} className="flex items-center justify-between gap-3 py-2.5">
                     <div className="min-w-0">
-                      <p className="truncate font-round text-sm font-bold text-ev-ink">{meeting.title}</p>
+                      <p className="truncate text-sm text-ev-ink">{meeting.title}</p>
                       <p className="text-[13px] text-ev-ink-2">
                         {new Date(meeting.startsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
                         {meeting.notetakerCanJoin ? (going ? ' · Notetaker will join' : '') : ' · Not a Meet or Teams call'}
@@ -248,7 +237,7 @@ function NotetakerPage() {
           )}
         </AppSection>
 
-        <AppSection title="Or paste a meeting link">
+        <AppSection title="Send to a meeting">
         <form onSubmit={(event) => void send(event)} className="flex flex-col gap-3">
           <label className="flex flex-col gap-1.5" htmlFor={`${ids}-url`}>
             <span className={label}>Meeting link</span>
@@ -258,7 +247,7 @@ function NotetakerPage() {
               required
               value={meetingUrl}
               onChange={(event) => setMeetingUrl(event.target.value)}
-              placeholder="https://meet.google.com/abc-defg-hij  or a Teams link"
+              placeholder="Google Meet or Teams link"
               autoComplete="off"
               className={field}
             />
@@ -290,13 +279,9 @@ function NotetakerPage() {
               />
             </label>
           </div>
-          <p className="text-[13px] text-ev-ink-2">
-            Everyone in the call sees the notetaker join. Let them know it records.
-          </p>
           <div>
             <button type="submit" disabled={busy || available === null} className={appButton('primary')}>
-              <Bot className="h-4 w-4" strokeWidth={2} />
-              {busy ? 'Sending…' : startAt ? 'Schedule notetaker' : 'Send notetaker now'}
+              {busy ? 'Sending…' : startAt ? 'Schedule notetaker' : 'Send notetaker'}
             </button>
           </div>
         </form>
@@ -306,11 +291,11 @@ function NotetakerPage() {
 
       {bots.length > 0 ? (
         <AppSection title="Sent">
-          <ul className="flex flex-col gap-2">
+          <ul className={appList}>
             {bots.map((bot) => (
-              <li key={bot.id} className="flex flex-col gap-1 rounded-[var(--ev-r-panel)] bg-ev-well px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <li key={bot.id} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
-                  <p className="truncate font-round text-sm font-bold text-ev-ink">
+                  <p className="truncate text-sm text-ev-ink">
                     {bot.title || `${PLATFORM[bot.platform]} meeting`}
                   </p>
                   <p className="text-[13px] text-ev-ink-2">
@@ -333,6 +318,6 @@ function NotetakerPage() {
           </ul>
         </AppSection>
       ) : null}
-    </AppPage>
+    </SettingsLayout>
   );
 }

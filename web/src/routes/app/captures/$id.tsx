@@ -94,7 +94,7 @@ function CaptureDetailPage({ id }: { id: string }) {
       const res = await fetch(`/api/captures/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
       refreshLibrary();
-      await router.push(data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens');
+      await router.push(data?.kind === 'note' ? '/app/library?filter=note' : '/app/library?filter=screens');
     } catch (err) {
       setDeleting(false);
       setDeleteError(err instanceof Error ? err.message : 'delete failed');
@@ -104,7 +104,7 @@ function CaptureDetailPage({ id }: { id: string }) {
   return (
     <AppPage width="reading" className="gap-4">
       <Link
-        href={isNote ? `/app/projects/${encodeURIComponent(home?.id ?? GENERAL)}` : data?.kind === 'note' ? '/app?filter=note' : '/app?filter=screens'}
+        href={isNote ? `/app/projects/${encodeURIComponent(home?.id ?? GENERAL)}` : data?.kind === 'note' ? '/app/library?filter=note' : '/app/library?filter=screens'}
         className="inline-flex w-fit items-center gap-1 text-xs text-ev-ink-2 hover:text-ev-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" />

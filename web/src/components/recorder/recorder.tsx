@@ -224,7 +224,7 @@ export function Recorder({ onSaved, captureSystemAudio: defaultCaptureSystemAudi
       <span
         className={cn('h-2.5 w-2.5 shrink-0 rounded-full bg-danger', state === 'recording' ? 'animate-recording-pulse' : 'opacity-40')}
       />
-      <span className="font-round text-sm tabular-nums">{formatDuration(elapsed)}</span>
+      <span className="text-sm tabular-nums">{formatDuration(elapsed)}</span>
       <span className="text-xs text-ev-ink-2">{state === 'paused' ? 'Paused' : 'Recording'}</span>
       <span className="hidden items-center gap-3 sm:flex">
         <LevelMeter label="mic" level={micLevel} />

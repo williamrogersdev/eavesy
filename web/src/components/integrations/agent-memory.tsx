@@ -27,14 +27,12 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
       await load();
     } catch { setError('Could not save this setting. Refresh to check the connection.'); setBusy(false); }
   }
-  return <IntegrationCard icon={<Brain />} name="Shared agent memory"
-    blurb="Let assistants pick up previous work from your library."
+  return <IntegrationCard icon={<Brain />} name="Memory"
+    blurb="What each assistant may recall and save"
     action={<button type="button" disabled={busy} className={appButton('secondary','sm')} onClick={()=>void load()}>Refresh</button>}>
     <div className="grid gap-3 text-sm">
-      <p>Recall uses relevant notes, meetings, saved captures and tasks. Remember also lets this agent keep notes and a log in your vault as it works, and save decisions, preferences and handoffs, without asking each time. Everyone with access to your library through your account can read them.</p>
       <div className="flex flex-wrap items-center gap-3">
-        <a href="/app/projects" className="underline">Open the vault</a>
-        <a href="/app/memory" className="underline">Review memories and assistant activity</a>
+        <a href="/app/memory" className="underline">See what they remember</a>
         {instructions}
       </div>
       {connections.map(c=>{
@@ -43,8 +41,8 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><strong>{c.name}</strong><p className="text-xs text-ev-ink-2">{expired?'Expired':c.workspaceOnly?'Cloud workspace only':c.canWrite?'Read and write':'Read only'}{c.canReachMac?', can reach your Mac':''} · Added {new Date(c.createdAt).toLocaleDateString()} · {c.id.slice(-6)}</p></div>
             {!expired && !c.workspaceOnly && <select aria-label={'Memory for '+c.name+' '+c.id.slice(-6)} disabled={busy} className={appInput+' max-w-full sm:w-auto'} value={c.mode === 'remember' && !c.canWrite ? 'recall' : c.mode ?? 'manual'} onChange={e=>void change(c.id,e.target.value)}>
-              <option value="manual">Only when asked</option><option value="recall">Recall automatically</option>
-              {c.canWrite && <option value="remember">Recall and remember</option>}
+              <option value="manual">Only when asked</option><option value="recall">Reads by itself</option>
+              {c.canWrite && <option value="remember">Reads and saves by itself</option>}
             </select>}
           </div>
           <details className="mt-2 text-xs text-ev-ink-2"><summary className="cursor-pointer">Recent tool calls ({c.activity?.length ?? 0})</summary>
@@ -54,9 +52,9 @@ export function AgentMemory({ instructions }: { instructions?: React.ReactNode }
           </details>
         </div>;
       })}
-      {!connections.length && !busy && !error && <p>Connect an assistant above to choose what it remembers.</p>}
+      {!connections.length && !busy && !error && <p className="text-ev-ink-2">No assistant connected yet.</p>}
       {error && <p role="alert">{error}</p>}
-      <p className="text-xs text-ev-ink-2">Restart the agent session after changing modes. These preferences guide automatic behavior. Existing library permissions still apply. Revoke the connection to block access. The last 30 calls show tool names, times, outcomes and random check-in IDs.</p>
+      <p className="text-xs text-ev-ink-2">Changes apply from its next session. To block access, revoke the connection under API keys.</p>
     </div>
   </IntegrationCard>;
 }

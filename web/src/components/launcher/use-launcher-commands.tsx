@@ -89,7 +89,7 @@ export function useLauncherCommands({
         subtitle: 'All recordings on the web',
         icon: <Globe className="h-4 w-4" />,
         keywords: 'dashboard web app open all',
-        run: go('/app'),
+        run: go('/app/library'),
       },
       {
         kind: 'command',

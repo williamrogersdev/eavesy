@@ -4,11 +4,11 @@ import {
   Apple,
   Bot,
   ChevronsUpDown,
-  FolderOpen,
-  LayoutGrid,
+  House,
+  LibraryBig,
   LogOut,
   Menu,
-  Mic,
+  Plus,
   Search,
   Settings,
   Users,
@@ -24,12 +24,12 @@ import { CaptureBar } from '@/components/recorder/capture-bar';
 import { KindIcon } from '@/components/library/kind';
 import { SETTINGS_PAGES } from '@/components/settings/settings-tabs';
 import { WaitingInvites } from '@/components/team/waiting-invites';
-import { appButton } from '@/components/ui/app-page';
 import { Link } from '@/components/ui/app-link';
-import { type LibItem, useLibraryItems } from '@/lib/api/use-library';
+import { useLibraryItems } from '@/lib/api/use-library';
 import { appContent } from '@/lib/scroll-places';
 import { useMe } from '@/lib/api/use-me';
 import { useProjects } from '@/lib/api/use-projects';
+import { ticketOverview } from '@/lib/api/use-ticket-overview';
 import { isDesktop } from '@/lib/desktop/bridge';
 import { usePathname, useRouter } from '@/lib/next-compat/navigation';
 import { useSignOut } from '@/lib/use-sign-out';
@@ -37,12 +37,16 @@ import { siteConfig } from '@/lib/site';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
-  { href: '/app/projects', label: 'Projects', icon: FolderOpen },
-  { href: '/app', label: 'Library', icon: LayoutGrid },
+  { href: '/app', label: 'Home', icon: House },
+  { href: '/app/library', label: 'Library', icon: LibraryBig },
   { href: '/app/agents', label: 'Agents', icon: Bot },
   { href: '/app/team', label: 'Team', icon: Users },
   { href: '/app/settings', label: 'Settings', icon: Settings },
 ] as const;
+
+const navRow = 'flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] transition-colors';
+const navState = (active: boolean) =>
+  active ? 'bg-[var(--ev-press)] font-medium text-ev-ink' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -91,7 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <DropsProvider>
-      <div className="flex h-dvh min-h-[560px] w-full overflow-hidden bg-ev-paper">
+      <div className="ev-app flex h-dvh min-h-[560px] w-full overflow-hidden bg-ev-paper">
         <a
           href="#app-content"
           onClick={(event) => {
@@ -99,12 +103,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             event.preventDefault();
             appContent()?.focus();
           }}
-          className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-full bg-ev-brand px-3 py-2 font-round text-sm font-bold text-ev-on-brand transition focus:translate-y-0"
+          className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-[var(--ev-r-ctl)] bg-ev-brand px-3 py-2 text-sm font-medium text-ev-on-brand transition focus:translate-y-0"
         >
           Skip to content
         </a>
 
-        <div className="hidden h-full w-[232px] shrink-0 lg:block">
+        <div className="hidden h-full w-[224px] shrink-0 lg:block">
           <Sidebar />
         </div>
 
@@ -138,12 +142,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <MobileHeader menuButtonRef={menuButtonRef} onMenu={() => setMobileNavOpen(true)} />
-          <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-ev-line bg-ev-paper px-3 sm:px-5">
+          <header className="relative flex h-12 shrink-0 items-center gap-2 border-b border-ev-line bg-ev-paper px-3 sm:px-4">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--ev-r-ctl)] text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink lg:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <TopSearch />
             <DropButton />
-            {/* Finding on the left, making on the right: the rule keeps the two from reading as one strip. */}
-            <span aria-hidden className="hidden h-5 w-px shrink-0 bg-ev-line-strong sm:block" />
             <CaptureBar />
           </header>
           <main id="app-content" tabIndex={-1} className="min-h-0 outline-none flex-1 overflow-y-auto overscroll-contain">
@@ -156,146 +166,35 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function MobileHeader({
-  menuButtonRef,
-  onMenu,
-}: {
-  menuButtonRef: React.RefObject<HTMLButtonElement | null>;
-  onMenu: () => void;
-}) {
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-ev-line px-3 lg:hidden">
-      <button
-        ref={menuButtonRef}
-        type="button"
-        onClick={onMenu}
-        aria-label="Open navigation"
-        className="grid h-9 w-9 place-items-center rounded-full text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-      >
-        <Menu className="h-5 w-5" />
-      </button>
-      <Link href="/app" className="flex items-center gap-2 font-round text-[15px] font-extrabold text-ev-ink">
-        <BrandMark size={28} />
+    <aside className="flex h-full w-full flex-col overflow-hidden border-r border-ev-line bg-ev-well">
+      <Link href="/app" onClick={onNavigate} className="flex h-12 w-fit shrink-0 items-center gap-2 px-4 text-sm font-semibold text-ev-ink">
+        <BrandMark size={22} />
         Eavesy
       </Link>
-      <Link
-        href="/app/record"
-        aria-label="New recording"
-        className="grid h-9 w-9 place-items-center rounded-full bg-ev-brand text-ev-on-brand hover:bg-ev-brand-hover"
-      >
-        <Mic className="h-4 w-4" />
-      </Link>
-    </header>
-  );
-}
-
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const desktop = isDesktop();
-  const { items, loading } = useLibraryItems();
-  const recent = items.slice(0, 6);
-
-  return (
-    <aside className="flex h-full w-full flex-col overflow-hidden border-r border-ev-line bg-ev-well shadow-[var(--ev-e-3)] lg:shadow-none">
-      <div className="px-4 py-4">
-        <Link
-          href="/app"
-          onClick={onNavigate}
-          className="flex w-fit items-center gap-2 font-round text-[16px] font-extrabold text-ev-ink"
-        >
-          <BrandMark size={30} />
-          <span>Eavesy</span>
-        </Link>
-      </div>
-
-      <div className="px-3">
-        <Link
-          href="/app/record"
-          onClick={onNavigate}
-          className={cn(appButton('primary'), 'w-full')}
-        >
-          <Mic className="h-4 w-4" strokeWidth={2} />
-          New recording
-        </Link>
-      </div>
 
       {/* In a short window this part scrolls, so the account below stays in reach. */}
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-3 pt-1">
         <PrimaryNavigation onNavigate={onNavigate} />
-
         <SidebarProjects onNavigate={onNavigate} />
-
-        <div className="mt-3 pt-1">
-          <div className="flex items-center justify-between px-4 pb-1.5">
-            <span className="font-round text-xs font-bold text-ev-ink-2">Recent</span>
-            <Link
-              href="/app"
-              onClick={onNavigate}
-              className="rounded-full px-2 py-0.5 font-round text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-            >
-              View all
-            </Link>
-          </div>
-          <nav aria-label="Recent recordings" className="px-2 pb-2">
-            {loading && recent.length === 0 ? (
-              <div className="space-y-1 px-1 py-1" aria-label="Loading recent items">
-                {Array.from({ length: 5 }).map((_, index) => (
-                  <div key={index} className="h-8 animate-pulse rounded-[var(--ev-r-ctl)] bg-ev-paper/70" />
-                ))}
-              </div>
-            ) : recent.length === 0 ? (
-              <p className="px-2 py-2 text-xs leading-relaxed text-ev-ink-2">
-                Your newest recordings and captures will appear here.
-              </p>
-            ) : (
-              recent.map((item) => (
-                <RecentRow key={`${item.kind}-${item.id}`} item={item} onNavigate={onNavigate} />
-              ))
-            )}
-          </nav>
-        </div>
       </div>
 
-      <div className="border-t border-ev-line py-1.5">
-        {!desktop ? <DownloadCard onNavigate={onNavigate} /> : null}
-        <a
-          href={siteConfig.github}
-          target="_blank"
-          rel="noreferrer"
-          className="mx-2 flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 font-round text-[13px] font-semibold text-ev-ink-2 transition hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-        >
-          <GithubMark className="h-3.5 w-3.5" />
-          Open source on GitHub
-        </a>
-      </div>
       <AccountFooter onNavigate={onNavigate} />
     </aside>
   );
 }
 
 function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, '');
   return (
-    <nav aria-label="Workspace" className="space-y-0.5 px-2">
-      {NAV_ITEMS.map((item) => {
-        const Icon = item.icon;
-        const active = item.href === '/app'
-          ? pathname === '/app' || pathname === '/app/'
-          : pathname === item.href || pathname.startsWith(`${item.href}/`) || (item.href === '/app/projects' && pathname === '/app/memory') || (item.href === '/app/settings' && SETTINGS_PAGES.includes(pathname));
+    <nav aria-label="Workspace" className="space-y-px px-2">
+      {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+        const active = pathname === href || (href !== '/app' && pathname.startsWith(`${href}/`)) || (href === '/app/settings' && SETTINGS_PAGES.includes(pathname));
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            aria-current={active ? 'page' : undefined}
-            className={cn(
-              'flex h-9 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 font-round text-[14px] font-semibold transition',
-              active
-                ? 'bg-ev-coat-soft text-ev-coat'
-                : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink',
-            )}
-          >
-            <Icon className="h-4 w-4" strokeWidth={1.75} />
-            {item.label}
+          <Link key={href} href={href} onClick={onNavigate} aria-current={active ? 'page' : undefined} className={cn(navRow, navState(active))}>
+            <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            {label}
           </Link>
         );
       })}
@@ -303,86 +202,36 @@ function PrimaryNavigation({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-/** Each project opens its page, with everything in it. */
+/** Each project opens its page, and says how many of its tickets wait on someone. */
 function SidebarProjects({ onNavigate }: { onNavigate?: () => void }) {
   const { data: projects } = useProjects();
+  const { data: overview } = ticketOverview.use();
   const pathname = usePathname();
-  if (!projects || projects.length === 0) return null;
   return (
-    <div className="mt-4 pt-1">
-      <div className="flex items-center justify-between px-4 pb-1.5">
-        <span className="font-round text-xs font-bold text-ev-ink-2">Projects</span>
-        <Link
-          href="/app/projects"
-          onClick={onNavigate}
-          className="rounded-full px-2 py-0.5 font-round text-xs font-semibold text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-        >
-          All
+    <div className="mt-5">
+      <div className="flex items-center justify-between pl-[18px] pr-2">
+        <Link href="/app/projects" onClick={onNavigate} aria-current={/^\/app\/(projects|memory)\/?$/.test(pathname) ? 'page' : undefined} className="text-xs font-medium text-ev-ink-3 hover:text-ev-ink aria-[current=page]:text-ev-ink">
+          Projects
+        </Link>
+        <Link href="/app/projects?new=project" onClick={onNavigate} aria-label="New project" title="New project" className="grid h-7 w-7 place-items-center rounded-[var(--ev-r-ctl)] text-ev-ink-3 hover:bg-[var(--ev-hover)] hover:text-ev-ink">
+          <Plus className="h-3.5 w-3.5" />
         </Link>
       </div>
-      <nav aria-label="Projects" className="max-h-[168px] overflow-y-auto px-2">
-        {projects.map((project) => {
+      <nav aria-label="Projects" className="space-y-px px-2">
+        {(projects ?? []).map((project) => {
           const href = `/app/projects/${encodeURIComponent(project.id)}`;
           const current = pathname === href;
+          const counts = overview?.projects.find((one) => one.project_id === project.id);
+          const stuck = [counts?.needs_you ? `${counts.needs_you} waiting for you` : null, counts?.blocked ? `${counts.blocked} blocked` : null].filter(Boolean).join(', ');
           return (
-            <Link
-              key={project.id}
-              href={href}
-              onClick={onNavigate}
-              title={project.name}
-              aria-current={current ? 'page' : undefined}
-              className={cn(
-                'flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] transition',
-                current ? 'bg-ev-raised text-ev-ink shadow-[var(--ev-e-2)]' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink',
-              )}
-            >
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ev-ink-3" strokeWidth={1.75} />
+            <Link key={project.id} href={href} onClick={onNavigate} title={project.name} aria-current={current ? 'page' : undefined} className={cn(navRow, navState(current))}>
               <span className="min-w-0 flex-1 truncate">{project.name}</span>
+              {counts && stuck ? <span title={stuck} className="shrink-0 text-xs font-medium tabular-nums text-ev-warn-ink"><span aria-hidden>{counts.needs_you + counts.blocked}</span><span className="sr-only">{stuck}</span></span> : null}
             </Link>
           );
         })}
       </nav>
     </div>
-  );
-}
-
-function RecentRow({ item, onNavigate }: { item: LibItem; onNavigate?: () => void }) {
-  const pathname = usePathname();
-  const active = pathname === item.href;
-  return (
-    <Link
-      href={item.href}
-      onClick={onNavigate}
-      title={item.title}
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'group flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] transition',
-        active
-          ? 'bg-ev-raised text-ev-ink shadow-[var(--ev-e-2)]'
-          : 'text-ev-ink-2 hover:bg-[var(--ev-hover)] hover:text-ev-ink',
-      )}
-    >
-      <KindIcon item={item} size={14} className="shrink-0 text-ev-ink-3 group-hover:text-ev-coat" />
-      <span className="min-w-0 flex-1 truncate">{item.title}</span>
-      {item.kind === 'meeting' && item.status && item.status !== 'complete' ? (
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ev-coat" title="Writing it down…" />
-      ) : null}
-    </Link>
-  );
-}
-
-function DownloadCard({ onNavigate }: { onNavigate?: () => void }) {
-  const { data: me } = useMe();
-  if (!me || me.hasMac) return null;
-  return (
-    <Link
-      href="/download/mac"
-      onClick={onNavigate}
-      className="mx-2 mb-1 flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 font-round text-[13px] font-semibold text-ev-ink-2 transition hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-    >
-      <Apple className="h-3.5 w-3.5" />
-      Get the Mac app
-    </Link>
   );
 }
 
@@ -397,7 +246,7 @@ function TopSearch() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [shortcut, setShortcut] = useState('');
   const pathname = usePathname();
-  const onLibrary = pathname === '/app' || pathname === '/app/';
+  const onLibrary = /^\/app\/library\/?$/.test(pathname);
   const libraryProject = useLocation({ select: (location) => (location.search as { project?: string }).project });
   const { data: projects } = useProjects();
 
@@ -467,7 +316,7 @@ function TopSearch() {
   const transcriptSearch = `/app/search?q=${encodeURIComponent(query.trim())}${scopedProject ? `&project=${encodeURIComponent(scopedProject)}` : ''}`;
   return (
     <div className="min-w-0 flex-1">
-      <div ref={ref} className="relative w-full max-w-xl">
+      <div ref={ref} className="relative w-full max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ev-ink-3" strokeWidth={1.75} />
         <input
           ref={inputRef}
@@ -484,15 +333,15 @@ function TopSearch() {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder={scopedName ? `Search in ${scopedName}` : 'Search everything you’ve said, written and captured'}
+          placeholder={scopedName ? `Search in ${scopedName}` : 'Search'}
           aria-label="Search your library"
           aria-expanded={open && Boolean(query.trim())}
           aria-controls={listId}
           aria-activedescendant={open && query.trim() ? `${listId}-${Math.min(active, results.length)}` : undefined}
-          className="h-9 w-full rounded-[var(--ev-r-ctl)] bg-ev-well pl-9 pr-12 font-round text-[13.5px] text-ev-ink outline-none transition placeholder:text-ev-ink-3 focus:bg-ev-raised focus:shadow-[var(--ev-focus)]"
+          className="h-8 w-full rounded-[var(--ev-r-ctl)] bg-ev-well pl-9 pr-12 text-[13px] text-ev-ink outline-none transition placeholder:text-ev-ink-3 focus:bg-ev-raised focus:shadow-[var(--ev-focus)]"
         />
         {shortcut && !query ? (
-          <kbd aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded-[6px] bg-ev-paper px-1.5 py-0.5 font-round text-[11px] font-bold text-ev-ink-3 sm:block">
+          <kbd aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 text-[11px] text-ev-ink-3 sm:block">
             {shortcut}
           </kbd>
         ) : null}
@@ -520,7 +369,7 @@ function TopSearch() {
                   onClick={() => go(item.href)}
                   className={cn(
                     'flex h-9 w-full items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-left text-sm',
-                    index === active ? 'bg-ev-coat-soft text-ev-coat' : 'hover:bg-[var(--ev-hover)]',
+                    index === active ? 'bg-[var(--ev-hover)] text-ev-ink' : 'hover:bg-[var(--ev-hover)]',
                   )}
                 >
                   <KindIcon item={item} size={14} className="shrink-0 text-ev-ink-2" />
@@ -540,7 +389,7 @@ function TopSearch() {
               onClick={() => go(transcriptSearch)}
               className={cn(
                 'flex h-9 w-full items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-left text-sm',
-                active === results.length ? 'bg-ev-coat-soft text-ev-coat' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)]',
+                active === results.length ? 'bg-[var(--ev-hover)] text-ev-ink' : 'text-ev-ink-2 hover:bg-[var(--ev-hover)]',
               )}
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
@@ -555,7 +404,10 @@ function TopSearch() {
   );
 }
 
+const menuRow = 'flex h-8 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-[13px] text-ev-ink hover:bg-[var(--ev-hover)]';
+
 function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
+  const desktop = isDesktop();
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -585,20 +437,30 @@ function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
     .join('');
 
   return (
-    <div ref={ref} className="relative border-t border-ev-line p-3">
+    <div ref={ref} className="relative border-t border-ev-line p-2">
       {open ? (
-        <div className="absolute bottom-[calc(100%-0.25rem)] left-3 right-3 z-50 overflow-hidden rounded-[var(--ev-r-pop)] bg-ev-raised p-1 shadow-[0_0_0_0.5px_var(--ev-line-strong),var(--ev-e-2)]">
+        <div className="absolute bottom-[calc(100%-0.25rem)] left-2 right-2 z-50 overflow-hidden rounded-[var(--ev-r-pop)] bg-ev-raised p-1 shadow-[0_0_0_0.5px_var(--ev-line-strong),var(--ev-e-2)]">
           <Link
             href="/app/settings"
             onClick={() => {
               setOpen(false);
               onNavigate?.();
             }}
-            className="flex h-9 items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 font-round text-[13.5px] font-semibold hover:bg-[var(--ev-hover)]"
+            className={menuRow}
           >
             <Settings className="h-4 w-4 text-ev-ink-2" strokeWidth={1.75} />
             Account settings
           </Link>
+          {!desktop && me && !me.hasMac ? (
+            <Link href="/download/mac" onClick={onNavigate} className={menuRow}>
+              <Apple className="h-4 w-4 text-ev-ink-2" strokeWidth={1.75} />
+              Get the Mac app
+            </Link>
+          ) : null}
+          <a href={siteConfig.github} target="_blank" rel="noreferrer" className={menuRow}>
+            <GithubMark className="h-4 w-4 text-ev-ink-2" />
+            Open source on GitHub
+          </a>
           <SignOut />
         </div>
       ) : null}
@@ -607,15 +469,12 @@ function AccountFooter({ onNavigate }: { onNavigate?: () => void }) {
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex h-11 w-full items-center gap-2.5 rounded-[var(--ev-r-pop)] px-1.5 text-left transition hover:bg-[var(--ev-hover)]"
+        className="flex h-9 w-full items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2 text-left transition hover:bg-[var(--ev-hover)]"
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ev-manila-soft font-round text-xs font-extrabold text-ev-manila-ink">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--ev-press)] text-[10px] font-semibold text-ev-ink-2">
           {initials || '?'}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-round text-sm font-bold text-ev-ink">{name}</span>
-          <span className="block truncate text-xs text-ev-ink-2">{me?.email ?? 'Signed in'}</span>
-        </span>
+        <span title={me?.email} className="min-w-0 flex-1 truncate text-[13px] text-ev-ink">{name}</span>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-ev-ink-3" strokeWidth={1.75} />
       </button>
     </div>
@@ -639,9 +498,9 @@ function SignOut() {
         });
       }}
       disabled={signingOut}
-      className="flex h-9 w-full items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-left font-round text-[13.5px] font-semibold text-ev-warn-ink hover:bg-ev-warn-soft disabled:cursor-wait disabled:opacity-60"
+      className="flex h-8 w-full items-center gap-2.5 rounded-[var(--ev-r-ctl)] px-2.5 text-left text-[13px] text-ev-ink hover:bg-[var(--ev-hover)] disabled:cursor-wait disabled:opacity-60"
     >
-      <LogOut className="h-4 w-4" />
+      <LogOut className="h-4 w-4 text-ev-ink-2" strokeWidth={1.75} />
       {failed ? 'Sign out failed · Try again' : signingOut ? 'Signing out…' : 'Sign out'}
     </button>
   );

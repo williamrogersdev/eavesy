@@ -105,13 +105,13 @@ function BrowserPage() {
   }
 
   return <AppPage width="reading">
-    <AppPageHeader title="Cloud browser" description="Read public pages while your Mac is closed. Review every address before starting." />
+    <AppPageHeader title="Cloud browser" />
     <BrowserAgentSetup />
-    <section className="grid gap-3 rounded-2xl border border-ev-line p-5">
+    <section className="grid gap-3 rounded-[var(--ev-r-panel)] border border-ev-line p-5">
       <label className="text-sm font-semibold" htmlFor="pages">Public HTTPS addresses · one per line, up to 50</label>
       <textarea id="pages" rows={3} className={appInput} value={pages} disabled={busy}
         placeholder="https://www.python.org/" onChange={(event) => setPages(event.target.value)} />
-      <p className="text-sm text-ev-ink-2">Use public links without private codes or query strings. Pages load without sign-ins or JavaScript. Results expire after 24 hours.</p>
+      <p className="text-sm text-ev-ink-2">Public pages only, without sign-in. Results are kept for 24 hours.</p>
       <div className="flex flex-wrap gap-2">
         <button className={appButton('primary')} disabled={busy || !pages.trim()} onClick={() => void submit('prepare')}>Review pages</button>
         <button className={appButton('secondary')} disabled={busy || !pages.trim()}
@@ -126,7 +126,7 @@ function BrowserPage() {
     {jobs === null ? <p>Loading jobs…</p> : !jobs.length ? <p>No recent jobs.</p> : null}
     {jobs?.map((job) => {
       const active = ['review', 'running', 'queued', 'paused'].includes(job.state);
-      return <section key={job.id} id={job.id} className="grid gap-3 rounded-2xl border border-ev-line p-5">
+      return <section key={job.id} id={job.id} className="grid gap-3 rounded-[var(--ev-r-panel)] border border-ev-line p-5">
         <div className="flex flex-wrap justify-between gap-2 text-sm">
           <strong>{job.connection ? <>Agent · <bdi>{job.connection}</bdi></> : 'Your request'} · {job.id.slice(0, 8)}</strong>
           <span>{job.state === 'review' ? 'Awaiting review' : job.state} · {job.completed}/{job.urls.length}</span>

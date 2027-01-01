@@ -44,7 +44,7 @@ export function ProjectEditor({
   };
 
   const field = 'h-10 w-full rounded-[var(--ev-r-ctl)] border border-ev-line bg-ev-paper px-3 text-sm text-ev-ink outline-none transition-colors placeholder:text-ev-ink-3 focus:border-ev-coat';
-  const label = 'font-round text-[13px] font-bold text-ev-ink';
+  const label = 'text-[13px] font-semibold text-ev-ink';
 
   return (
     <form
@@ -100,7 +100,7 @@ export function ProjectEditor({
           max={PROJECT_LIMITS.vocabulary}
           maxLength={PROJECT_LIMITS.term}
           placeholder="Names, people, products, jargon…"
-          hint="Spelled exactly like this in transcripts. Press Enter or comma after each, or paste a list."
+          hint="Press Enter after each, or paste a list."
           suggestions={suggestions}
           suggestionsLabel="From recent recordings:"
         />
@@ -153,7 +153,7 @@ export function ProjectEditor({
             <option value="off">Off</option>
           </select>
         </div>
-        <p className="text-xs text-ev-ink-2 sm:col-span-2">Used for dictations in a window that picks this project, instead of your account’s setting.</p>
+        <p className="text-xs text-ev-ink-2 sm:col-span-2">Instead of your account’s setting.</p>
       </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">
