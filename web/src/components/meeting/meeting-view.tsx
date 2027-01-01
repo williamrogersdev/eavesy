@@ -11,6 +11,7 @@ import { CALL_PLATFORMS, SOURCE_LABELS } from '@/lib/api/use-library';
 import { Link } from '@/components/ui/app-link';
 import { Mascot } from '@/components/launcher/ui';
 import { kindOf } from '@/components/library/kind';
+import { AddToTicket } from '@/components/add-to-ticket';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
 import { TranscriptPlayer } from './transcript-player';
@@ -131,6 +132,7 @@ function Loaded({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:pt-1">
+            {teamView ? null : <AddToTicket itemId={meetingId} title={meeting.title} projectId={meeting.folderId} />}
             {offerShare ? (
               <Link
                 href={`/app/meetings/${encodeURIComponent(meeting.id)}/share-notes`}

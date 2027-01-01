@@ -107,6 +107,7 @@ the connection the user approved, which they can't pick.
 | Lost replies | The same `request_id` gives the first answer again and changes nothing. |
 | Closing | `done` and `cancel` need the claim only while someone holds the task. |
 | Handing on | `handoff` says what is done and left. `refs` links notes, recordings and captures. |
+| The person’s own items | **Add to ticket** on a note, screenshot or recording’s page, or ⌘T in the Mac’s clipboard and screenshot panel. A clipboard item is saved to the library first; the rest of that history stays on the Mac. |
 | Splitting up | Subtasks report to their parent's log, so one wait on the parent covers them. |
 
 ## Questions and decisions

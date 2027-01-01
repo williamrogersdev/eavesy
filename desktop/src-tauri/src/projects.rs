@@ -59,6 +59,8 @@ fn account_call_allowed(method: &str, path: &str) -> bool {
         // What agents reported over MCP: listed, dismissed, applied to a prompt or merged into one rewrite.
         ("GET" | "PATCH", Some("agent-feedback")) => true,
         ("POST", Some("agent-feedback/apply" | "agent-feedback/merge")) => true,
+        // The open tickets, to attach something from this Mac to one.
+        ("GET" | "POST", Some("agent-tasks")) => true,
         ("GET" | "DELETE", Some("mcp-tokens" | "calendar-connections")) => true,
         ("GET", Some("calendar-events")) => true,
         ("PATCH", Some(rest)) if rest.starts_with("calendar-events/") => {
@@ -526,6 +528,9 @@ mod tests {
         assert_eq!(account_timeout("/api/agent-feedback/merge"), MODEL_CALL_TIMEOUT);
         assert_eq!(account_timeout("/api/prompts"), ACCOUNT_TIMEOUT);
         assert!(!account_call_allowed("POST", "/api/prompts/suggestions"));
+        assert!(account_call_allowed("GET", "/api/agent-tasks"));
+        assert!(account_call_allowed("POST", "/api/agent-tasks"));
+        assert!(!account_call_allowed("DELETE", "/api/agent-tasks"));
         assert!(account_call_allowed("GET", "/api/mcp-tokens"));
         assert!(account_call_allowed("DELETE", "/api/mcp-tokens"));
         assert!(!account_call_allowed("POST", "/api/mcp-tokens"));

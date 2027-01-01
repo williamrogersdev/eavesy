@@ -18,7 +18,7 @@ import { Route as VaultRoute } from '../../src/routes/api/vault/index';
 import { Route as NoteRoute } from '../../src/routes/api/vault/notes/$id';
 import { checkIn } from '../../src/server/agent-room';
 import { createNote } from '../../src/server/captures/create-note';
-import { handler, insertUser, resetTables } from './support';
+import { handler, insertDeviceActor, insertUser, resetTables } from './support';
 
 const testEnv = env as unknown as { DB: D1Database; TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
 const actor = vi.hoisted(() => ({ userId: null as string | null }));
@@ -62,7 +62,7 @@ async function note(userId: string, title: string, folderId: string | null) {
 
 beforeAll(async () => applyD1Migrations(testEnv.DB, testEnv.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await resetTables('agent_mail', 'agent_presence', 'vault_log', 'note_files', 'webhook_outbox', 'captures', 'rate_limits', 'agent_task_entries', 'agent_tasks', 'project_members', 'folders', 'team_invites', 'team_members', 'teams', 'users');
+  await resetTables('device_tokens', 'devices', 'agent_mail', 'agent_presence', 'vault_log', 'note_files', 'webhook_outbox', 'captures', 'rate_limits', 'agent_task_entries', 'agent_tasks', 'project_members', 'folders', 'team_invites', 'team_members', 'teams', 'users');
   for (const id of [ADA, BO, VI, CY]) await insertUser(id);
   const team = await teams.create(db, { userId: ADA, name: 'Team' });
   await testEnv.DB.prepare(`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?1, ?2, 'member', 2), (?1, ?3, 'member', 3), (?1, ?4, 'admin', 4)`).bind(team, BO, VI, CY).run();
@@ -177,4 +177,32 @@ describe('a project page', () => {
     expect((await patch(before, { name: 'General', about: 'Older' })).status).toBe(200);
     expect((await patch(before, { name: 'Renamed' })).status).toBe(200);
   });
+});
+
+it('puts a person’s own items on a ticket, from the website or from their Mac, which may only add', async () => {
+  // The device belongs to a helper user until it is handed to Ada.
+  const token = await insertDeviceActor('user_mac', 'mac');
+  await testEnv.DB.prepare(`UPDATE device_tokens SET user_id = ?`).bind(ADA).run();
+  const mac = (body: object, bearer = token) =>
+    (handler(TasksRoute as never, 'POST') as Handler)({ request: new Request(`${ORIGIN}/api/agent-tasks`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), params: {} });
+  const shot = await createNote({ userId: ADA, text: 'Login page', title: 'Login page', folderId: null });
+  const theirs = await createNote({ userId: BO, text: 'Private', title: 'Private', folderId: null });
+  if (!shot.ok || !theirs.ok) throw new Error('not saved');
+
+  // Nobody is signed in on the website: only the Mac's token says who this is.
+  as(null);
+  const made = (await (await mac({ action: 'create', title: 'Fix login', brief: 'Fix login', project: launch, refs: [shot.id] })).json()) as { id: string };
+  expect((await mac({ action: 'note', id: made.id, text: 'Attached.', refs: [theirs.id] })).status).toBe(404);
+  expect((await mac({ action: 'cancel', id: made.id })).status).toBe(403);
+  expect((await mac({ action: 'create', title: 'No', brief: 'No', kind: 'decision' })).status).toBe(403);
+  expect((await mac({ action: 'create', title: 'No', brief: 'No', replaces: made.id })).status).toBe(403);
+  expect((await mac({ action: 'delete', id: made.id })).status).toBe(403);
+  expect((await mac({ action: 'note', id: made.id, text: 'x' }, 'wrong')).status).toBe(401);
+
+  as(BO);
+  expect((await post(TasksRoute, '/api/agent-tasks', { action: 'note', id: made.id, text: 'Attached.', refs: [theirs.id] })).status).toBe(200);
+  as(ADA);
+  const read = (await (await get(TasksRoute, `/api/agent-tasks?id=${made.id}`)).json()) as { status: string; log: { refs?: { id: string }[] }[] };
+  expect(read.status).toBe('open');
+  expect(read.log.flatMap((entry) => entry.refs ?? []).map((ref) => ref.id).sort()).toEqual([shot.id, theirs.id].sort());
 });

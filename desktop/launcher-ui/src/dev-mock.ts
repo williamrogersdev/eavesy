@@ -198,6 +198,8 @@ export function installDevMock(): void {
     clipboard_delete: ({ id }: Record<string, unknown>) => { const at = clips.findIndex((clip) => clip.id === id); if (at >= 0) clips.splice(at, 1); },
     clipboard_clear: () => { clips.length = 0; },
     clipboard_use: ({ id, paste }: Record<string, unknown>) => { copiedText = clips.find((clip) => clip.id === id)?.text ?? ''; return paste ? 'pasted' : 'copied'; },
+    capture_library_id: ({ id }: Record<string, unknown>) => `cap_${id}`,
+    clipboard_save: ({ id }: Record<string, unknown>) => `cap_clip_${id}`,
     clipboard_use_capture: ({ paste }: Record<string, unknown>) => paste ? 'pasted' : 'copied',
     downloads_list: ({ query = '' }: Record<string, unknown>) => {
       const needle = String(query).toLowerCase().trim();
@@ -240,6 +242,11 @@ export function installDevMock(): void {
           return { ok: true, calendars: connection.calendars };
         }
         return { available: { google: true, outlook: false }, connections: calendars };
+      }
+      if (args.path === '/api/agent-tasks') {
+        const body = args.body as { title?: string } | null;
+        if (args.method === 'POST') return { id: 'tsk_new', title: body?.title ?? '', project: null };
+        return { tasks: [{ id: 'tsk_1', title: 'Invoice export drops the last row', project: 'Repackify' }, { id: 'tsk_2', title: 'Onboarding email has the wrong link', project: null }], more: false };
       }
       if (args.path === '/api/mcp-tokens') {
         if (args.method === 'DELETE') { mcpTokens = mcpTokens.filter((token) => token.id !== (args.body as { id?: string } | null)?.id); return { ok: true }; }

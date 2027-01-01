@@ -353,7 +353,7 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
   },
   '/api/agent-tasks': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists and reads only the signed-in account’s shared tasks. Isolation is exercised in shared-tasks.test.ts.' },
-    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin only; every change is limited to the signed-in account’s tasks. Exercised in shared-tasks.test.ts.' },
+    POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'Same-origin or a Mac’s own token, which may only add; every change is limited to the signed-in account’s tasks. Exercised in shared-tasks.test.ts and tickets.test.ts.' },
   },
   '/api/agent-room': {
     GET: { unauthenticated: SIGNED_IN, scopedToCaller: 'Lists only the signed-in account’s agents and messages. Isolation is exercised in agent-room.test.ts.' },

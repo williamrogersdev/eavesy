@@ -2,16 +2,18 @@ import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import * as usersRepo from '@/db/repo/users';
-import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, TASK_KINDS, taskOverview, updateTask } from '@/server/agent-tasks';
+import { type Actor, AgentTaskError, createTask, deleteTask, getTask, listTasks, REFS_MAX, TASK_KINDS, taskOverview, updateTask } from '@/server/agent-tasks';
 import { tellSettled } from '@/server/agent-room';
-import { resolveActor } from '@/server/auth';
+import { resolveIngestActor } from '@/server/device-auth';
 import { placeParam } from '@/server/place-param';
 import { flushOutboxEvent, webhookEnv } from '@/server/webhooks';
 
 const id = z.string().min(1).max(64);
+/** Library items to attach. The server checks they are the person's own. */
+const refs = z.array(id).max(REFS_MAX).optional();
 const input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), kind: z.enum(TASK_KINDS).optional(), replaces: z.string().max(64).optional(), title: z.string(), brief: z.string(), forAgent: z.string().optional(), project: z.string().min(1).max(64).optional() }),
-  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen', 'answer']), id, text: z.string().optional(), holder: z.string().optional() }),
+  z.object({ action: z.literal('create'), kind: z.enum(TASK_KINDS).optional(), replaces: z.string().max(64).optional(), title: z.string(), brief: z.string(), forAgent: z.string().optional(), project: z.string().min(1).max(64).optional(), refs }),
+  z.object({ action: z.enum(['note', 'release', 'cancel', 'reopen', 'answer']), id, text: z.string().optional(), holder: z.string().optional(), refs }),
   z.object({ action: z.literal('delete'), id }),
 ]);
 
@@ -26,7 +28,7 @@ export const Route = createFileRoute('/api/agent-tasks')({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        const actor = await resolveActor().catch(() => null);
+        const actor = await resolveIngestActor(request).catch(() => null);
         if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
         const query = new URL(request.url).searchParams;
         if (query.get('view') === 'overview') return Response.json(await taskOverview(getDb(), actor.userId), { headers: NO_STORE });
@@ -45,16 +47,21 @@ export const Route = createFileRoute('/api/agent-tasks')({
         }
       },
       POST: async ({ request }) => {
-        const actor = await resolveActor().catch(() => null);
+        const actor = await resolveIngestActor(request).catch(() => null);
         if (!actor) return Response.json({ error: 'unauthenticated' }, { status: 401 });
+        // The Mac app signs in with its own token, which no other site can send.
+        const device = !!actor.deviceId;
         if (
-          request.headers.get('origin') !== new URL(request.url).origin ||
+          (!device && request.headers.get('origin') !== new URL(request.url).origin) ||
           request.headers.get('content-type')?.split(';')[0] !== 'application/json'
         ) {
           return Response.json({ error: 'forbidden' }, { status: 403 });
         }
         const parsed = input.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400 });
+        // It adds to tickets. Ending or clearing one, or deciding something, is done on the website.
+        const adds = parsed.data.action === 'note' || (parsed.data.action === 'create' && !parsed.data.replaces && (parsed.data.kind ?? 'work') === 'work');
+        if (device && !adds) return Response.json({ error: 'forbidden' }, { status: 403 });
         const db = getDb();
         const user = actor.user ?? (await usersRepo.getById(db, actor.userId));
         const person: Actor = { kind: 'person', name: user?.displayName?.trim().slice(0, 60) || 'You' };
