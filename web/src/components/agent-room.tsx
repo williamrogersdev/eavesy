@@ -165,7 +165,7 @@ function Compose({ agents, answering, project, readers, onDone }: { agents: Room
       <label className="grid gap-1 text-[13px] font-medium text-ev-ink">
         {answering ? `Reply to ${answering.from}` : everyone ? 'Message your agents' : 'Message the agents here'}
         <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={4_000} autoFocus={answering !== null} className={cn(appInput, 'h-auto min-h-16 py-2 font-normal')} />
-        {readers ? <span className="text-xs font-normal text-ev-ink-2">{readers}</span> : null}
+        <span className="text-xs font-normal text-ev-ink-2">Kept for 7 days.{readers ? ` ${readers}` : ''}</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
         {answering ? (
