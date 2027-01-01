@@ -35,9 +35,31 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
 
   const turnCount = thread.turns.length;
   const cardCount = state?.cards.length ?? 0;
+  const waiting = state?.cards.at(-1)?.id;
+  const rulesShown = rulesWaitingLine(rulesWaiting) !== null;
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [turnCount, cardCount, thread.busy]);
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: waiting ? 'instant' : 'smooth' });
+  }, [turnCount, cardCount, thread.busy, waiting]);
+
+  // A card's buttons stay in sight while it waits, unless you scroll up to read: the answer above
+  // it may still be growing, and a smooth scroll doesn't run while the panel is hidden.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!waiting || !box) return;
+    let atEnd = true;
+    const scrolled = () => { atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 24; };
+    const show = () => { if (atEnd) box.scrollTo({ top: box.scrollHeight, behavior: 'instant' }); };
+    show();
+    box.addEventListener('scroll', scrolled);
+    // Every turn, and what Eavesy is doing now, is in the list, which is always here.
+    const grown = new ResizeObserver(show);
+    grown.observe(box);
+    for (const part of box.children) grown.observe(part);
+    return () => {
+      grown.disconnect();
+      box.removeEventListener('scroll', scrolled);
+    };
+  }, [waiting, rulesShown]);
 
   const dontRemember = (id: number) => {
     dontRememberTurn(id)

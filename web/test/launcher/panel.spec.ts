@@ -593,3 +593,19 @@ for (const bar of [false, true]) {
     await expect(page).toHaveTitle('library opened');
   });
 }
+
+test('a waiting card’s buttons stay in sight when the answer above it grows', async ({ page }) => {
+  await page.getByRole('button', { name: /^Ask Eavesy/ }).first().click();
+  const allow = page.locator('.ev-action-buttons').getByRole('button').last();
+  await expect(allow).toBeInViewport({ ratio: 1 });
+  await page.locator('.ev-turn-text').last().evaluate((words) => { words.textContent = 'One more line of the answer. '.repeat(60); });
+  await expect(allow).toBeInViewport({ ratio: 1 });
+  // Scrolled up to read, you stay there.
+  const box = page.locator('.ev-eavesy-scroll');
+  await box.hover();
+  await page.mouse.wheel(0, -5_000);
+  await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.locator('.ev-turn-text').last().evaluate((words) => { words.textContent += 'And one more. '.repeat(60); });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
+});
