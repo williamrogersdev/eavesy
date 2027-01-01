@@ -1425,7 +1425,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             note = "Typed at that spot. Take a picture to check it."
             did("Typed")
         case .right(let item):
-            try await MacFront.menu(at: point, anywhere: level == .full, app: app, window: source, spare: spare, still: still) { menu in note = try self.choose(item, from: menu) }
+            try await MacFront.menu(at: point, app: app, window: source, spare: spare, still: still) { menu in note = try self.choose(item, from: menu) }
             did("Clicked or pressed something")
         }
         try await lookOnceSettled(within: .milliseconds(500))
