@@ -56,9 +56,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     let isEavesy: Bool
     /// How much you let this agent do without asking. Full access from its card changes it.
     private(set) var level: MacLevel
-    /// Whether Eavesy will know this agent again after it quits, or nil if it can't tell
-    /// which program it is.
-    let lasting: Bool?
+    /// How long full access would last, or nil if Eavesy can't tell which program this is.
+    let lasts: MacLasts?
     /// You pressed Stop on this agent before, so this request asks whatever its level is.
     let stopped: Bool
     /// An app that holds secrets, runs commands or changes the Mac.
@@ -118,7 +117,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// Another agent, quiet when this one asked, has the app until you allow this.
     @Published var takesOver = false
 
-    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, cloud: Bool = false, isEavesy: Bool = false, level: MacLevel = .ask, lasting: Bool? = nil, stopped: Bool = false) throws {
+    init(app wanted: String, goal: String, id: UUID, agent: String? = nil, folder: String? = nil, cloud: Bool = false, isEavesy: Bool = false, level: MacLevel = .ask, lasts: MacLasts? = nil, stopped: Bool = false) throws {
         let shown = MacPolicy.plain(goal, limit: 400)
         guard !shown.isEmpty, goal.unicodeScalars.count <= 400 else { throw DoError("Say what you need the app for, in up to 400 characters.") }
         guard let url = appURL(wanted) else { throw DoError("No app with that name in Applications. Use its installed name.") }
@@ -132,7 +131,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard !MacPolicy.asksForMac(bundle) else { throw DoError("That's where macOS asks the person something, so only they can answer it. Tell them.") }
         isSensitive = refusal != nil
         self.level = level
-        self.lasting = lasting
+        self.lasts = lasts
         self.stopped = stopped
         self.id = id
         self.cloud = cloud
@@ -206,7 +205,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Full access from now on, starting with this app.
     func allowEverything() {
-        guard state == .proposed, lasting != nil, AXIsProcessTrusted() else { return allow(.use) }
+        guard state == .proposed, lasts != nil, AXIsProcessTrusted() else { return allow(.use) }
         level = .full
         tell(["pressed": "full"])
         allow(.use)
@@ -219,10 +218,11 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         allow(.use)
     }
 
-    /// Stop, on the bar. An agent that doesn't have to ask could just start again, so its
-    /// next request asks.
+    /// Stop, for everything this agent is doing. One that doesn't have to ask could just
+    /// start again, so its next request asks. Its level can have changed since this task
+    /// began, so Eavesy always hears of it.
     func stop() {
-        if level != .ask { tell(["pressed": "stop"]) }
+        tell(["pressed": "stop"])
         end("stopped by the person")
     }
 
@@ -249,7 +249,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     func answer(_ answer: MacGuided) {
         guard case .pointing = state else { return }
-        if answer == .stop { return end("stopped by the person") }
+        if answer == .stop { return stop() }
         guided = answer
     }
 
@@ -389,6 +389,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     /// without seeing it. Nothing leaves Eavesy until you say yes to where it goes.
     func copySecret(_ request: BridgeRequest) throws -> [String: Any] {
         let (spot, node) = try secret(request)
+        try MacGuard.checkLock()
         guard string(node, "AXSubrole") != "AXSecureTextField" else { throw DoError("macOS keeps what's in a password field to itself. Use mac_point so the person can copy it.") }
         guard var now = secret(node, role: string(node, "AXRole")) else { throw DoError("The window changed. Look at it again.") }
         now.place = Self.site(of: node)
@@ -711,7 +712,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             } else if role == "AXTextArea" {
                 // One you can't type into, such as a terminal's. What's newest is at the end.
                 let text = Self.text(node)
-                if level == .full || !hides(node), !text.isEmpty, range.wants(text) { add { view.add(text: shown(String(text.suffix(8000)), limit: 8000)) } }
+                if level == .full || !hides(node), !text.isEmpty, range.wants(text) { add { view.add(text: shown(text, limit: 8000, fromEnd: true)) } }
             }
             // Long lists hold every row they have; only the ones on screen count.
             let children = ["AXVisibleRows", "AXChildren"].lazy.compactMap { attribute(node, $0) as? [AXUIElement] }.first { !$0.isEmpty } ?? []
@@ -768,8 +769,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
 
     /// Text from an app the way an agent gets it: one plain line with no key in it, unless it
     /// has full access. What Eavesy is holding stays hidden from every agent.
-    private func shown(_ text: String, limit: Int) -> String {
-        MacPolicy.plain(MacSecrets.shared.hide(text, keys: level != .full), limit: limit)
+    private func shown(_ text: String, limit: Int, fromEnd: Bool = false) -> String {
+        // Before anything is cut: part of a key wouldn't look like one.
+        let safe = MacSecrets.shared.hide(text, keys: level != .full)
+        return MacPolicy.plain(fromEnd ? String(safe.suffix(limit)) : safe, limit: limit)
     }
 
     private static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
@@ -1111,6 +1114,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let replaces = field.filled ? " It replaces what's there." : ""
         _ = try await approve("Put \(held.name) from \(held.from) into “\(field.label)”\(site).\(replaces) \(isEavesy ? "The AI" : agent) doesn't see it.\(front)", every: nil)
         try await waitWhileYouWork()
+        try MacGuard.checkLock()
         let role = string(node, "AXRole")
         let same: Bool
         switch field {
@@ -1212,7 +1216,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(string(node, "AXRole")) && !isSecretField(node)
     }
 
-    private var unnamedClicks: String { "clicks on things Eavesy can't name in \(name)" }
+    private var unnamedClicks: String { "clicks and drags on things Eavesy can't name in \(name)" }
 
     private func paysAround(_ node: AXUIElement) async throws -> Bool {
         guard let front = Self.window(of: node) ?? source else { return true }
@@ -1320,7 +1324,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 found.holder = here
                 return found
             }
-            if found.text.isEmpty { found.text = MacPolicy.plain(["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "", limit: 100) }
+            if found.text.isEmpty { found.text = shown(["AXTitle", "AXDescription", "AXValue"].lazy.map { string(here, $0) }.first { !$0.isEmpty } ?? "", limit: 100) }
             next = element(here, "AXParent")
         }
         return found
@@ -1480,12 +1484,17 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         asked.place = from.place == onto.place ? from.place : MacStanding.unknownPlace
         guard rule(asked) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         let standing = named && !near ? MacStanding(asked) : nil
+        // What's dragged, or what it's dropped on, may say nothing, such as a bin that's only a picture.
+        let isUnnamed = level == .bigSteps && [from, onto].contains { MacPolicy.isUnclear($0.name) }
+        let unnamed = isUnnamed && !near ? unnamedClicks : nil
         if !(standing.map(allowed.contains) ?? false) {
             self.spot = spot
             defer { self.spot = nil }
             let what = from.name.isEmpty ? "Drag from the ring" : "Drag “\(from.name)”"
             let to = onto.name.isEmpty ? "to the dot" : "onto “\(onto.name)”"
-            if try await approve("\(what) \(to)\(Self.on(from.place)). \(name) comes to the front for a moment.", every: standing.map { $0.phrase + Self.on(from.place) }, isBig: near || rule(asked) == .ask) == .task, let standing { allowed.insert(standing) }
+            if try await approve("\(what) \(to)\(Self.on(from.place)). \(name) comes to the front for a moment.", every: unnamed ?? standing.map { $0.phrase + Self.on(from.place) }, isBig: near || rule(asked) == .ask || (isUnnamed && !allowsUnnamed)) == .task {
+                if unnamed != nil { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
+            }
             _ = try await nearPaying(in: front, "a drag")
         }
         guard let app else { throw DoError("\(name) quit.") }
@@ -1854,7 +1863,7 @@ extension DoWindow {
             guard macTasks.count < 4 else { throw DoError("Four app requests are open. Finish or stop one first.") }
             guard macTasks.allSatisfy({ $0.id != request.request }), closedJobs[request.request] == nil else { throw DoError("Duplicate request. Check mac_status.") }
             let task = try MacTask(app: app, goal: goal, id: request.request, agent: request.agent, folder: request.folder, cloud: request.cloud ?? false, isEavesy: request.assistant == true,
-                                   level: request.level.flatMap(MacLevel.init) ?? .ask, lasting: request.lasting, stopped: request.stopped == true)
+                                   level: request.level.flatMap(MacLevel.init) ?? .ask, lasts: request.lasts.flatMap(MacLasts.init), stopped: request.stopped == true)
             let holding = macTasks.first { $0.name == task.name && $0.isQuiet }
             guard !macTasks.contains(where: { $0.name == task.name && $0.id != holding?.id }) else {
                 throw DoError("An agent already has or asked for \(task.name). If that was you, go on with that job. If not, ask again in a minute.")
@@ -2021,10 +2030,10 @@ struct MacTaskRow: View {
                 Button("Yes, as before") { Person.confirm("let \(task.agent) carry on") { task.carryOn() } }.buttonStyle(row(0)).disabled(!armed)
             } else {
                 Button("Yes, for this task") { Person.confirm("let \(task.agent) use \(task.name)") { task.allow(.use) } }.buttonStyle(row(0)).disabled(!armed)
-                if let lasting = task.lasting {
+                if let lasts = task.lasts {
                     Button { Person.confirm("give \(task.agent) full access to your apps") { task.allowEverything() } } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: lasting ? "Full access, and never ask again" : "Full access until \(task.agent) quits")
+                            Text(verbatim: lasts.offer(task.agent))
                             Text("It can use any app without asking: read and send your mail and messages, see your passwords, run commands, change settings and spend money.")
                                 .font(.system(size: 13)).foregroundStyle(Bar.quiet).lineLimit(nil).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         }

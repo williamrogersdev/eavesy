@@ -152,8 +152,8 @@ pub(crate) fn pressed(app: &tauri::AppHandle, job: &str, choice: &str) {
     let Some((Owner::Agent(who), _)) = tasks().get(&job).cloned() else { return };
     let done = match choice {
         "full" => agent_level::choose(&who.key, Level::Full),
-        "resume" => agent_level::stop(&who.key, false),
-        "stop" => agent_level::stop(&who.key, true),
+        "resume" => agent_level::resume(&who.key),
+        "stop" => agent_level::stop(&who.key),
         _ => return,
     };
     if let Err(error) = &done {

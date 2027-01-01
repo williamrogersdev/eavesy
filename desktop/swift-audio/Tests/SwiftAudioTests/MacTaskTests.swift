@@ -54,6 +54,12 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNoThrow(try open.control(revision: open.revision, index: 0, value: "x"))
     }
 
+    func testFullAccessSaysWhenItEnds() {
+        XCTAssertEqual(MacLasts(rawValue: "eavesy")?.offer("Codex"), "Full access until Eavesy quits")
+        XCTAssertEqual(MacLasts(rawValue: "agent")?.offer("Codex"), "Full access until Codex quits")
+        XCTAssertEqual(MacLasts.always.offer("Codex"), "Full access, and never ask again")
+    }
+
     func testNoLevelReachesEavesy() {
         XCTAssertTrue(MacPolicy.isEavesy("com.eavesy.desktop"))
         XCTAssertFalse(MacPolicy.isEavesy("com.apple.Terminal"))

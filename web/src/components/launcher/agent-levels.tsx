@@ -15,10 +15,11 @@ const about: Record<AgentLevel, string> = {
 };
 
 /** What an agent may do at this level, and anything that changes how long that holds. */
-export function levelHint(agent: Pick<AgentAccess, 'lasting' | 'stopped'>, level: AgentLevel): string {
+export function levelHint(agent: Pick<AgentAccess, 'lasts' | 'stopped'>, level: AgentLevel): string {
   if (level === 'ask') return about.ask;
   if (agent.stopped) return 'You stopped it, so its next request asks first.';
-  return agent.lasting ? about[level] : `${about[level]} This lasts until it or Eavesy quits.`;
+  if (agent.lasts === 'always') return about[level];
+  return `${about[level]} This lasts until ${agent.lasts === 'eavesy' ? 'Eavesy' : 'it or Eavesy'} quits.`;
 }
 
 /** How much each agent may do in your apps without asking, one row per agent. */

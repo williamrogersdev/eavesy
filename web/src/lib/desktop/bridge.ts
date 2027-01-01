@@ -1710,8 +1710,8 @@ export interface AgentAccess {
   id: string;
   name: string;
   level: AgentLevel;
-  /** False when the choice can't be kept, so it ends when the agent or Eavesy quits. */
-  lasting: boolean;
+  /** When the choice ends by itself: never, when Eavesy quits, or when the agent or Eavesy quits. */
+  lasts: 'always' | 'eavesy' | 'agent';
   /** You pressed Stop, so its next request asks whatever its level is. */
   stopped: boolean;
 }

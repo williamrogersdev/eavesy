@@ -39,11 +39,33 @@ pub struct Who {
     pub lasting: bool,
 }
 
+/// When a choice for an agent ends by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lasts {
+    /// It doesn't.
+    Always,
+    /// When Eavesy quits: this build has nowhere safe to keep it.
+    Eavesy,
+    /// When the agent quits, since Eavesy won't know it again, or when Eavesy does.
+    Agent,
+}
+
+impl Lasts {
+    fn new(known_again: bool) -> Self {
+        if known_again { Self::Always } else { Self::Agent }
+    }
+
+    fn kept(self, keeps: bool) -> Self {
+        if self == Self::Always && !keeps { Self::Eavesy } else { self }
+    }
+}
+
 /// What Do is told about who's asking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {
     pub level: Level,
-    pub lasting: bool,
+    pub lasts: Lasts,
     /// You pressed Stop, so its next request asks whatever its level is.
     pub stopped: bool,
 }
@@ -56,13 +78,20 @@ struct Choice {
     stopped: bool,
 }
 
+impl Choice {
+    /// Its next request asks. One that always asks has nothing to remember.
+    fn stop(&mut self) {
+        self.stopped |= self.level > Level::Ask;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLevel {
     id: String,
     name: String,
     level: Level,
-    lasting: bool,
+    lasts: Lasts,
     stopped: bool,
 }
 
@@ -84,7 +113,7 @@ impl Choices {
 
     fn trust(&self, who: &Who) -> Trust {
         let choice = self.0.get(&who.key);
-        Trust { level: choice.map(|choice| choice.level).unwrap_or_default(), lasting: who.lasting, stopped: choice.is_some_and(|choice| choice.stopped) }
+        Trust { level: choice.map(|choice| choice.level).unwrap_or_default(), lasts: Lasts::new(who.lasting), stopped: choice.is_some_and(|choice| choice.stopped) }
     }
 
     /// Whether this is new, so Settings can list it.
@@ -121,7 +150,7 @@ impl Choices {
     fn list(&self) -> Vec<AgentLevel> {
         self.0
             .iter()
-            .map(|(id, choice)| AgentLevel { id: id.clone(), name: choice.name.clone(), level: choice.level, lasting: !id.starts_with(RUNNING), stopped: choice.stopped })
+            .map(|(id, choice)| AgentLevel { id: id.clone(), name: choice.name.clone(), level: choice.level, lasts: Lasts::new(!id.starts_with(RUNNING)), stopped: choice.stopped })
             .collect()
     }
 }
@@ -346,10 +375,10 @@ mod mac {
             choices.meet(who);
             Ok(choices.trust(who))
         })
-        .map(|trust| Trust { lasting: trust.lasting && KEEPS.load(Ordering::Relaxed), ..trust })
+        .map(|trust| Trust { lasts: trust.lasts.kept(KEEPS.load(Ordering::Relaxed)), ..trust })
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "agent levels unavailable");
-            Trust { level: Level::Ask, lasting: who.lasting, stopped: false }
+            Trust { level: Level::Ask, lasts: Lasts::new(who.lasting).kept(KEEPS.load(Ordering::Relaxed)), stopped: false }
         })
     }
 
@@ -362,8 +391,12 @@ mod mac {
         with(|choices| choices.change(key, |choice| (choice.level, choice.stopped) = (level, false)))
     }
 
-    pub fn stop(key: &str, stopped: bool) -> Result<(), String> {
-        with(|choices| choices.change(key, |choice| choice.stopped = stopped))
+    pub fn stop(key: &str) -> Result<(), String> {
+        with(|choices| choices.change(key, Choice::stop))
+    }
+
+    pub fn resume(key: &str) -> Result<(), String> {
+        with(|choices| choices.change(key, |choice| choice.stopped = false))
     }
 
     /// Every agent that has asked for an app, with what you chose for it.
@@ -376,7 +409,7 @@ mod mac {
             });
             Ok(choices.list())
         })
-        .map(|list| list.into_iter().map(|agent| AgentLevel { lasting: agent.lasting && KEEPS.load(Ordering::Relaxed), ..agent }).collect())
+        .map(|list| list.into_iter().map(|agent| AgentLevel { lasts: agent.lasts.kept(KEEPS.load(Ordering::Relaxed)), ..agent }).collect())
     }
 
     /// Changes one from Settings. Giving an agent more asks for your fingerprint or
@@ -463,15 +496,24 @@ mod tests {
     fn an_agent_asks_until_you_choose_and_again_after_stop() {
         let mut choices = Choices::default();
         let claude = signed("Q6L2SF6YDW", "com.anthropic.claude-code");
-        assert_eq!(choices.trust(&claude), Trust { level: Level::Ask, lasting: true, stopped: false });
+        assert_eq!(choices.trust(&claude), Trust { level: Level::Ask, lasts: Lasts::Always, stopped: false });
         assert!(choices.change(&claude.key, |choice| choice.level = Level::Full).is_err());
         assert!(choices.meet(&claude) && !choices.meet(&claude));
+        choices.change(&claude.key, Choice::stop).unwrap();
+        assert!(!choices.trust(&claude).stopped);
         choices.change(&claude.key, |choice| choice.level = Level::Full).unwrap();
         assert_eq!(choices.trust(&claude).level, Level::Full);
         assert_eq!(choices.trust(&signed("ABCDE12345", "com.anthropic.claude-code")).level, Level::Ask);
-        choices.change(&claude.key, |choice| choice.stopped = true).unwrap();
+        choices.change(&claude.key, Choice::stop).unwrap();
         // It holds after a restart too.
         assert!(Choices::read(Some(&choices.saved())).trust(&claude).stopped);
+    }
+
+    #[test]
+    fn a_choice_says_when_it_ends() {
+        assert_eq!([Lasts::new(true).kept(true), Lasts::new(true).kept(false)], [Lasts::Always, Lasts::Eavesy]);
+        assert_eq!([Lasts::new(false).kept(true), Lasts::new(false).kept(false)], [Lasts::Agent, Lasts::Agent]);
+        assert_eq!(serde_json::to_string(&Lasts::Eavesy).unwrap(), "\"eavesy\"");
     }
 
     #[test]

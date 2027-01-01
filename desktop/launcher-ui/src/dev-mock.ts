@@ -434,9 +434,9 @@ function mockAgentSetup(): Record<string, (args: Record<string, unknown>) => Pro
   ];
   if (mode === 'connected') for (const agent of agents) agent.configured = agent.ready = true;
   const levels = [
-    { id: 'T/claude', name: 'Claude Code', level: 'big_steps', lasting: true, stopped: false },
-    { id: 'T/codex', name: 'Codex', level: 'full', lasting: true, stopped: true },
-    { id: 'run:7:99', name: '“node” from A Rather Long Developer Name Incorporated, LLC', level: 'ask', lasting: false, stopped: false },
+    { id: 'T/claude', name: 'Claude Code', level: 'big_steps', lasts: 'always', stopped: false },
+    { id: 'T/codex', name: 'Codex', level: 'full', lasts: 'always', stopped: true },
+    { id: 'run:7:99', name: '“node” from A Rather Long Developer Name Incorporated, LLC', level: 'ask', lasts: 'agent', stopped: false },
   ];
   return {
     get_local_mcp_info: () => Promise.resolve({ ...info }),

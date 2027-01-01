@@ -81,7 +81,7 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 if let Some(folder) = &agent.folder { message["folder"] = json!(folder); }
                 if agent.cloud { message["cloud"] = json!(true); }
                 if let Some(trust) = agent.trust {
-                    (message["level"], message["lasting"], message["stopped"]) = (json!(trust.level), json!(trust.lasting), json!(trust.stopped));
+                    (message["level"], message["lasts"], message["stopped"]) = (json!(trust.level), json!(trust.lasts), json!(trust.stopped));
                 }
             }
         }
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(own(Some("look")), json!({"request":id,"operation":"mac_propose","app":"Linear","goal":"Read","assistant":true,"grant":"look"}));
         assert!(own(None).get("grant").is_none());
         // Who's asking comes from its process, never from what it sends.
-        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true,"level":"full","lasting":true});
+        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true,"level":"full","lasts":"always"});
         let sent = |agent: Option<&Caller>| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
         assert!(sent(None).get("agent").is_none());
         assert!(sent(None).get("folder").is_none() && sent(None).get("cloud").is_none() && sent(None).get("level").is_none());
@@ -526,8 +526,9 @@ mod tests {
         assert_eq!(sent(Some(&claude))["cloud"], json!(true));
         assert_eq!((&codex["agent"], &codex["folder"]), (&json!("Codex"), &json!("eavesy")));
         assert!(codex.get("level").is_none());
-        let trust = crate::agent_level::Trust { level: crate::agent_level::Level::BigSteps, lasting: true, stopped: false };
+        let trust = crate::agent_level::Trust { level: crate::agent_level::Level::BigSteps, lasts: crate::agent_level::Lasts::Eavesy, stopped: false };
         assert_eq!(sent(Some(&Caller { name: "Codex".into(), folder: None, cloud: false, trust: Some(trust) }))["level"], "big_steps");
+        assert_eq!(sent(Some(&Caller { name: "Codex".into(), folder: None, cloud: false, trust: Some(trust) }))["lasts"], "eavesy");
         let look = json!({"job":id,"part":2,"find":" Invoices ","menus":false,"access":"use"});
         let message: Value = serde_json::from_str(&request("mac_look", &look, id, false, None).unwrap()).unwrap();
         assert_eq!(message, json!({"request":id,"operation":"mac_look","job":id,"part":2,"find":"Invoices","menus":false}));

@@ -82,14 +82,14 @@ You choose this once for each agent, on its first request or in **Settings → A
 | Full access | Everything, in every app: mail, messages, browsers, Terminal, System Settings, password managers and payments | Nothing |
 
 - Eavesy knows an agent by the code signature of the program that connects, so an update keeps your choice and another program can't use its name. An agent that runs through Node, Python, a shell or an editor's extensions has no signature of its own, so its choice lasts until it quits. The bar uses an agent's name only when its maker signed it; for anything else it shows the program's file name and who signed it. A signature doesn't say who started the program: anything on your Mac that can run that agent with its own instructions gets the same access.
-- Your choices are kept in the part of Keychain that only Eavesy's signed app can open. No agent's tools can read or change them. A build without access to it, such as one you make yourself, forgets them when it quits. Giving an agent more takes your own click, or your fingerprint or password.
+- Your choices are kept in the part of Keychain that only Eavesy's signed app can open. No agent's tools can read or change them. A build without access to it forgets them when Eavesy quits, and the button then says “Full access until Eavesy quits”. For now that is every build, released ones too. Giving an agent more takes your own click, or your fingerprint or password.
 - **Stop** ends everything that agent is doing in your apps. Its next request asks first, whatever its level.
 - Programs that connect with the local address and token can't be told apart, so they always ask first, and **Stop** ends the one task on the bar.
 - No agent can use Eavesy itself, at any level. That would let it press its own yes, or keep you from pressing Stop. The same goes for macOS's own questions, such as whether an app may use your files: a yes there lets other programs in.
 - **Ask before big steps** goes by names. It also asks about clicks on things with no name, or a name in a script it can't check, which you can allow for the task, and about OK, Confirm and the like when something in the window pays.
 - Nothing is read or done while the Mac is locked. If macOS asks for a password, Touch ID or a permission, the bar says it needs you.
 - Activity lists which agent did what kind of step in which app, never what was on screen.
-- With full access an agent sees password fields, keys and pictures without anything blacked out. A password already in a field shows as dots, and a key Eavesy is moving for an agent stays hidden from it.
+- With full access an agent sees password fields, keys and pictures without anything blacked out. A password already in a field shows as dots, and a key it asked Eavesy to move stays hidden from it while Eavesy is holding it.
 
 The rest of this section is about **Ask first**.
 

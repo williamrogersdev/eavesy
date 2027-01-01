@@ -11,6 +11,19 @@ enum MacLevel: String {
     case full
 }
 
+/// When full access ends by itself, as agent_level.rs spells it.
+enum MacLasts: String {
+    case always, eavesy, agent
+
+    func offer(_ agent: String) -> String {
+        switch self {
+        case .always: return "Full access, and never ask again"
+        case .eavesy: return "Full access until Eavesy quits"
+        case .agent: return "Full access until \(agent) quits"
+        }
+    }
+}
+
 extension MacPolicy {
     static func step(_ control: MacControl, at level: MacLevel) -> MacStep {
         switch level {
