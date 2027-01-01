@@ -127,6 +127,7 @@ export const API_ROUTES: ApiRoute[] = [
   { method: 'GET', path: '/me', scope: 'read', handle: ({ ctx }) => ctx.call('get_account_info', {}) },
   { method: 'GET', path: '/projects', scope: 'read', handle: ({ ctx }) => ctx.call('list_projects', {}) },
   { method: 'POST', path: '/projects', scope: 'write', handle: async ({ ctx, body }) => apiJson(await ctx.call('create_project', await body()), 201) },
+  { method: 'POST', path: '/projects/share', scope: 'write', handle: async ({ ctx, body }) => ctx.call('share_project', await body()) },
   { method: 'GET', path: '/items', scope: 'read', handle: ({ ctx, query }) => ctx.call('recent', itemFilters(query)) },
   {
     method: 'GET',

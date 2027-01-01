@@ -73,7 +73,8 @@ and need write access.
 | `open_vault` | See the vault your agents share: projects, their notes and files, and what was done. |
 | `vault_log`, `log_work` | Read the log by project, note or agent, or add what was done to it. Logging needs write access. |
 | `attach_file` | Keep a file with a note. Write access. |
-| `create_project` | Make a project for notes and a log of its own, or share it with the team. Write access. |
+| `create_project` | Make a project for notes and a log of its own. Write access. |
+| `share_project` | Share a project with the whole team, when you ask for it. Write access. |
 | `check_in`, `message_agents` | See what your other agents are working on, on any computer, and send and get messages. Write access. |
 | `open_ticket`, `claim_ticket`, `update_ticket` | Give work to another agent, take it, log progress, hand it off or finish it. Write access. |
 | `send_to_my_devices` | Put text in your Drop inbox on your other devices. Write access. |
