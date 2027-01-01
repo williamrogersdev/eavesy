@@ -78,6 +78,8 @@ struct Talk {
     quiet_since: bool,
     /// When its recording was first seen to be over.
     over: Option<Instant>,
+    /// The cards that were up before Eavesy started on it.
+    cards: Vec<String>,
 }
 
 static TALK: Mutex<Option<Talk>> = Mutex::new(None);
@@ -142,6 +144,7 @@ pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
         return;
     }
     let cut = super::listening::before_stop(session_id);
+    let cards = super::conversation_cards(app);
     let more = {
         let mut talk = talk();
         if let Some(talk) = talk.as_mut().filter(|talk| talk.session_id == session_id && talk.quiet_since) {
@@ -152,7 +155,8 @@ pub fn hear(app: &AppHandle, session_id: &str, so_far: &str) {
         }
         let (before, stopped) = talk.as_ref().filter(|talk| talk.session_id == session_id).map_or(("", false), |talk| (talk.sent.as_str(), talk.stopped));
         let Some(more) = news(before, stopped, cut.as_deref(), so_far) else { return };
-        *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, quiet_since: false, over: None });
+        let cards = talk.as_ref().filter(|talk| talk.session_id == session_id).map_or(cards, |talk| talk.cards.clone());
+        *talk = Some(Talk { session_id: session_id.into(), sent: so_far.into(), stopped, quiet_since: false, over: None, cards });
         more
     };
     if super::thread::add(app, &more) {
@@ -252,7 +256,7 @@ fn prompt_request(text: &str) -> bool {
 }
 
 pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
-    let early = talk().as_ref().filter(|talk| talk.session_id == session_id).map(|talk| (talk.sent.clone(), talk.stopped));
+    let early = talk().as_ref().filter(|talk| talk.session_id == session_id).map(|talk| (talk.sent.clone(), talk.stopped, talk.cards.clone()));
     if text.trim().is_empty() && early.is_none() {
         fail(app, session_id, "Didn't hear anything, so nothing was sent to Eavesy.".into());
         return;
@@ -276,12 +280,13 @@ pub fn deliver(app: &AppHandle, session_id: &str, text: &str) {
         notice: None,
     };
     hud::advance_from(app, session_id, &[Phase::Recording, Phase::Transcribing], thinking);
-    let existing_cards = super::conversation_cards(app);
+    // It may have put a card up while you were still talking.
+    let existing_cards = early.as_ref().map_or_else(|| super::conversation_cards(app), |(_, _, cards)| cards.clone());
     let rest = match &early {
         None => text.to_string(),
         Some(_) if text.trim().is_empty() => String::new(),
         // The words settled differently from what it started on.
-        Some((sent, stopped)) => news(sent, *stopped, super::listening::before_stop(session_id).as_deref(), text).unwrap_or_default(),
+        Some((sent, stopped, _)) => news(sent, *stopped, super::listening::before_stop(session_id).as_deref(), text).unwrap_or_default(),
     };
     // Added before the talk is closed, so an answer being held for you doesn't go out without it.
     let sent = rest.is_empty() || super::thread::add(app, &rest);
