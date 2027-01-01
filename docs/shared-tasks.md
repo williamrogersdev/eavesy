@@ -68,7 +68,9 @@ project, someone who manages it adds teammates one by one. Each person has a lev
 
 - The project's owner always manages it. Team owners and admins manage the
   projects shared with the team, and get no access to others from their role.
-- Only a signed-in person changes who is in a project. No agent tool does.
+- An agent with write access can share a project with the whole team
+  (`create_project` with `share_with_team`), when its user may edit that project.
+  Only a signed-in person adds or removes single people, or ends the sharing.
 - A row is marked `shared` when it is filed in a project that has other people,
   by someone who may work there. Earlier rows are never marked, so adding
   someone doesn't open older work. A message to one of the sender's own agents
