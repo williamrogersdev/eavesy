@@ -288,9 +288,9 @@ enum MacKey: String, CaseIterable {
         }
     }
 
-    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, still: () async throws -> Void) async throws {
+    static func press(_ shortcut: MacShortcut, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?, focusing field: AXUIElement? = nil, still: () async throws -> Void) async throws {
         guard shortcut.worksInPages, let code = code(for: shortcut.key) else { throw DoError("That shortcut isn't available here.") }
-        try await with(app, window, spare: spare) {
+        try await with(app, window, focusing: field, spare: spare) {
             guard !IsSecureEventInputEnabled() else { throw DoError(secureInput) }
             try await still()
             guard app.isActive, !IsSecureEventInputEnabled() else { throw DoError("Another app came forward, so no key was pressed.") }

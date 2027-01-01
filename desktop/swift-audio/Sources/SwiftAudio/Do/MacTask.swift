@@ -79,6 +79,8 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private var secretNodes: [AXUIElement] = []
     /// The fields this agent typed in, with what it left there.
     private var written: [(node: AXUIElement, text: String)] = []
+    /// The text last selected, and the step that did it.
+    private var selected: (node: AXUIElement, text: String, step: Int)?
     private let pointer = MacPointer()
     private var asksForACopy = false
     /// What you answered to the step it's showing you.
@@ -765,6 +767,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             throw DoError("\(name) didn't let Eavesy select text there.")
         }
         wentWell = try await settles { string(node, "AXSelectedText") == text }
+        selected = wentWell ? (node, text, steps) : nil
         note = wentWell ? "Selected that text in “\(field.name)”. The next press is for it." : "Selected something in “\(field.name)”, but \(name) doesn't confirm it. Check it."
         try await look(self.range)
     }
@@ -1389,13 +1392,16 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard let app, let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.5)
-        var cursor = shortcut.worksInPages ? element(root, "AXFocusedUIElement") : nil
+        // What was just selected is what it's for, and the cursor can still be elsewhere,
+        // such as in the list of notes. Going to a one-line field would select all of it.
+        let chosen = selected.flatMap { shortcut.worksInPages && $0.step == steps - 1 && string($0.node, "AXRole") == "AXTextArea" ? $0 : nil }
+        var cursor = chosen?.node ?? (shortcut.worksInPages ? element(root, "AXFocusedUIElement") : nil)
         if cursor == nil {
             // Behind another app, commands such as Undo say they're off, and some apps
-            // don't say what has their cursor. Both can take a moment in front.
+            // don't say what has their cursor. In front it takes up to a second or so.
             var found: (MacControl, AXUIElement)?
             try await MacFront.glance(app, front, spare: try await spareField(in: front)) {
-                for _ in 0..<5 {
+                for _ in 0..<15 {
                     found = try await self.command(shortcut)
                     if shortcut.worksInPages { cursor = element(root, "AXFocusedUIElement") }
                     if found != nil || cursor != nil { return }
@@ -1424,12 +1430,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if sends { _ = try await nearPaying(in: front, shortcut.name) }
         }
         try await readBefore()
-        try await MacFront.press(shortcut, app: app, window: front, spare: try await spareField(in: front)) {
+        try await MacFront.press(shortcut, app: app, window: front, spare: try await spareField(in: front), focusing: chosen?.node) {
             var now = element(root, "AXFocusedUIElement")
-            for _ in 0..<5 where now == nil {
+            for _ in 0..<5 where now == nil || (chosen != nil && !CFEqual(now, cursor)) {
                 try await Task.sleep(for: .milliseconds(100))
                 now = element(root, "AXFocusedUIElement")
             }
+            if let chosen, string(chosen.node, "AXSelectedText") != chosen.text { throw DoError("The text isn't selected any more, so nothing was pressed. Select it again.") }
             guard CFEqual(try self.currentWindow(), front), let now, CFEqual(now, cursor), Self.site(of: now) == control.place else {
                 throw DoError("The cursor moved, so nothing was pressed. Look at the new view.")
             }
@@ -1451,7 +1458,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         try await readBefore()
         let status = try await MacFront.press(node, app: app, window: front, spare: try await spareField(in: front)) {
             // It takes a moment to say that it works, and its name has to be the one you saw.
-            for _ in 0..<5 {
+            for _ in 0..<15 {
                 guard CFEqual(try self.currentWindow(), front) else { break }
                 if var now = Self.control(node, role: "AXMenuItem") {
                     now.place = control.place
