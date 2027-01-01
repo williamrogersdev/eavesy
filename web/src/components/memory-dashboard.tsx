@@ -96,7 +96,7 @@ function Connections({ tokens }: { tokens: McpToken[] }) {
       <details className="text-sm">
         <summary className="cursor-pointer font-semibold">Optional Chrome companion</summary>
         <p className="my-2">
-          Counts the chats you open on these three sites, on this computer only. Right-click selected text to save it.
+          Counts the chats you open on these three sites, for seven days and on this computer only. Right-click selected text to open a draft, and check the account before you save.
           To install, unzip it, open chrome://extensions, turn on Developer mode and choose Load unpacked.
         </p>
         <button className={small} onClick={() => void companion().catch(() => setFailed(true))}>
@@ -352,7 +352,7 @@ export function MemoryDashboard() {
           disabled={!shared.length || data?.more}
           onClick={() => void download(shared).catch(() => setMessage('Export failed.'))}
         >
-          Export
+          Export shared
         </button>
       </div>
       {data?.more && (
@@ -382,7 +382,7 @@ export function MemoryDashboard() {
               checked={enabled}
               onChange={() => void run({ op: 'nightly', enabled: !enabled })}
             />{' '}
-            Every night
+            Every night at 02:00 UTC
           </label>
         </div>
         {data?.review?.reviewed && <p className={muted}>Last reviewed {date(data.review.reviewed)}</p>}
@@ -436,7 +436,7 @@ export function MemoryDashboard() {
               max)
             </label>
             <p className={muted}>
-              Leave out anything sensitive. Up to 12 suggestions are kept.
+              Send only what you can share with Eavesy, and leave out anything sensitive. Up to 12 suggestions are kept.
             </p>
             <button className={small}>Create proposals</button>
           </form>
@@ -444,7 +444,7 @@ export function MemoryDashboard() {
       </AppSection>
       <AppSection
         title="Memories"
-        description="Your assistants can read shared ones."
+        description="Your assistants can read shared ones. Making one private does not take back copies, or hide the item it came from."
       >
         <div className="flex flex-wrap gap-2">
           <input
@@ -474,7 +474,7 @@ export function MemoryDashboard() {
         {!list.length && (
           <p className={muted}>
             {data
-              ? 'No memories.'
+              ? (all.length ? 'No memories match.' : 'No memories yet.')
               : loading
                 ? 'Loading…'
                 : 'Refresh to load memories.'}
