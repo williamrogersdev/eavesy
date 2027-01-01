@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/) for the macOS app.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-31 - desktop
+
 After updating, restart Claude Code, Codex and any other agent connected to Eavesy, so that they see the new tools.
 
 ### Added
