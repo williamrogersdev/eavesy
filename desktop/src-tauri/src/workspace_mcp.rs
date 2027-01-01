@@ -84,7 +84,27 @@ pub async fn answer(app: &tauri::AppHandle, mut stream: tokio::net::UnixStream, 
 }
 
 /// Who asked for each task in your apps, and at what level.
-type Tasks = HashMap<String, (Option<Who>, Level)>;
+type Tasks = HashMap<String, (Owner, Level)>;
+
+/// The agent, or only the process it connects through when Eavesy can't tell which one it is.
+#[derive(Clone, Debug, PartialEq)]
+enum Owner {
+    Agent(Who),
+    Process(u32),
+}
+
+impl Owner {
+    fn new(who: Option<Who>, peer: u32) -> Self {
+        who.map_or(Self::Process(peer), Self::Agent)
+    }
+
+    fn agent(&self) -> Option<&Who> {
+        match self {
+            Self::Agent(who) => Some(who),
+            Self::Process(_) => None,
+        }
+    }
+}
 static TASKS: LazyLock<Mutex<Tasks>> = LazyLock::new(Default::default);
 
 fn tasks() -> std::sync::MutexGuard<'static, Tasks> {
@@ -104,19 +124,19 @@ async fn on_apps(app: &tauri::AppHandle, call: &Call, peer: Option<u32>) -> Repl
         agent.trust = who.as_ref().map(agent_level::trust);
         let level = agent.trust.filter(|trust| !trust.stopped).map(|trust| trust.level).unwrap_or_default();
         let reply = desktop_control::browser_for(app, &call.name, &call.arguments, Some(agent)).await?;
-        // One Eavesy can't identify has an owner too: another it can't identify.
+        // A process's tasks end with it, so its number can't pass to another.
         if let Some(job) = reply["job"].as_str() {
-            tasks().insert(job.to_lowercase(), (who, level));
+            tasks().insert(job.to_lowercase(), (Owner::new(who, peer), level));
         }
         return Ok(reply);
     }
     let job = call.arguments["job"].as_str().unwrap_or_default().to_lowercase();
     let (owner, level) = tasks().get(&job).cloned().ok_or("That task has ended, or belongs to another agent.")?;
-    if who != owner {
+    if Owner::new(who, peer) != owner {
         return Err("That task has ended, or belongs to another agent.".into());
     }
-    if let Some(owner) = owner {
-        let now = agent_level::current(&owner);
+    if let Some(agent) = owner.agent() {
+        let now = agent_level::current(agent);
         if now < level && call.name != "mac_stop" {
             tasks().remove(&job);
             let _ = desktop_control::browser(app, "mac_stop", &json!({"job": job})).await;
@@ -129,7 +149,7 @@ async fn on_apps(app: &tauri::AppHandle, call: &Call, peer: Option<u32>) -> Repl
 /// What you pressed on the bar for a task's agent.
 pub(crate) fn pressed(app: &tauri::AppHandle, job: &str, choice: &str) {
     let job = job.to_lowercase();
-    let Some((Some(who), _)) = tasks().get(&job).cloned() else { return };
+    let Some((Owner::Agent(who), _)) = tasks().get(&job).cloned() else { return };
     let done = match choice {
         "full" => agent_level::choose(&who.key, Level::Full),
         "resume" => agent_level::stop(&who.key, false),
@@ -143,7 +163,7 @@ pub(crate) fn pressed(app: &tauri::AppHandle, job: &str, choice: &str) {
         // From here on the task runs at the new level.
         Ok(()) if choice != "stop" => {
             let level = agent_level::current(&who);
-            tasks().insert(job, (Some(who), level));
+            tasks().insert(job, (Owner::Agent(who), level));
         }
         // Stop is for the agent, so what it has in other apps ends too. On its own
         // thread: the caller is the one that hears Do's replies.
@@ -157,7 +177,7 @@ pub(crate) fn pressed(app: &tauri::AppHandle, job: &str, choice: &str) {
 
 /// Ends everything an agent is doing in your apps.
 pub(crate) fn end_tasks(app: &tauri::AppHandle, key: &str) {
-    let jobs: Vec<String> = tasks().iter().filter(|(_, (who, _))| who.as_ref().is_some_and(|who| who.key == key)).map(|(job, _)| job.clone()).collect();
+    let jobs: Vec<String> = tasks().iter().filter(|(_, (owner, _))| owner.agent().is_some_and(|who| who.key == key)).map(|(job, _)| job.clone()).collect();
     for job in jobs {
         tasks().remove(&job);
         if desktop_control::running() {
@@ -341,6 +361,16 @@ fn serve(mut input: impl BufRead, mut out: impl Write) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_task_of_an_unknown_program_is_only_for_the_process_that_asked() {
+        let who = Who { key: "TEAM/codex".into(), name: "Codex".into(), lasting: true };
+        assert_eq!(Owner::new(None, 30), Owner::new(None, 30));
+        assert_ne!(Owner::new(None, 30), Owner::new(None, 31));
+        assert_ne!(Owner::new(Some(who.clone()), 30), Owner::new(None, 30));
+        // One Eavesy knows can come back through another process.
+        assert_eq!(Owner::new(Some(who.clone()), 30), Owner::new(Some(who), 31));
+    }
+
     #[test]
     fn narrow_connection_is_opt_in_and_has_no_host_tools() {
         assert!(!settings::Settings::default().workspace_stdio);

@@ -636,6 +636,8 @@ async fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Result<Value, S
             let reply = crate::assistant::desktop_control::browser(app, name, args).await?;
             if let Some(job) = reply["job"].as_str().filter(|_| name == "mac_propose") {
                 started().push(job.to_owned());
+            } else if name == "mac_stop" {
+                started().retain(|known| !args["job"].as_str().is_some_and(|job| known.eq_ignore_ascii_case(job)));
             }
             Ok(reply)
         }
