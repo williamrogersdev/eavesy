@@ -24,6 +24,7 @@ After updating, restart Claude Code, Codex and any other agent connected to Eave
 
 ### Fixed
 
+- Mac app: the question Eavesy asks before a step always comes up, also when it opened another app first ([#705](https://github.com/williamrogersdev/eavesy/pull/705))
 - Mac app: start when a script installed it ([#644](https://github.com/williamrogersdev/eavesy/pull/644))
 - Mac app: a long note now says where it was cut, so an agent reads on ([#670](https://github.com/williamrogersdev/eavesy/pull/670))
 
