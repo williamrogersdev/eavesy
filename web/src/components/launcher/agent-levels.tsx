@@ -65,7 +65,9 @@ export function AgentLevels({ active }: { active: boolean }) {
       setProblem({ id, text: typeof error === 'string' ? error : 'Couldn’t change that. Try again.' });
       // It can fail after the level has already gone down for this run.
       const turn = ++latest.current;
-      await agentLevels().then((found) => { if (turn === latest.current) setAgents(found); }).catch(() => {});
+      await agentLevels().then((found) => { if (turn === latest.current) setAgents(found); }).catch(() => {
+        if (turn === latest.current) setProblem({ id, text: 'Couldn’t change that, and what’s shown may be out of date. Reopen Settings to check.' });
+      });
     } finally {
       setPending(null);
     }

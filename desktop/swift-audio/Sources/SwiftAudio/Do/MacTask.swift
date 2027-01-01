@@ -891,7 +891,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard near || rule(control) == .ask || (isUnread && !allowsUnnamed), !MacStanding.covers(control, in: allowed) else { return false }
         let standing = near || isUnread ? nil : MacStanding(control)
         let place = Self.on(control.place)
-        let every = isUnread && !near ? unnamedClicks : standing.map { _ in "“\(control.name)”" + place }
+        let every = isUnread ? (near || rule(control) == .ask ? nil : unnamedClicks) : standing.map { _ in "“\(control.name)”" + place }
         if try await approve(step ?? "Press “\(control.name)”\(place)", every: every) == .task {
             if isUnread { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
         }
@@ -1402,12 +1402,13 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         case .type, .right: break
         }
         if isUnnamed, !allowsUnnamed { isBig = true }
-        let unnamed = isUnnamed && !near ? unnamedClicks : nil
+        // Offered only where a yes to it would have saved this question.
+        let unnamed = isUnnamed && !near && rule(asked) != .ask ? unnamedClicks : nil
         if !(standing.map(allowed.contains) ?? false) {
             self.spot = spot
             defer { self.spot = nil }
-            if try await approve("\(step)\(name) comes to the front for a moment.", every: unnamed ?? standing.map { $0.phrase + Self.on(there.place) }, isBig: isBig) == .task {
-                if unnamed != nil { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
+            if try await approve("\(step)\(name) comes to the front for a moment.", every: isUnnamed ? unnamed : standing.map { $0.phrase + Self.on(there.place) }, isBig: isBig) == .task {
+                if isUnnamed { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
             }
             // The window may have changed while you decided.
             if there.control == nil { _ = try await nearPaying(in: front, what) }
@@ -1486,14 +1487,15 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let standing = named && !near ? MacStanding(asked) : nil
         // What's dragged, or what it's dropped on, may say nothing, such as a bin that's only a picture.
         let isUnnamed = level == .bigSteps && [from, onto].contains { MacPolicy.isUnclear($0.name) }
-        let unnamed = isUnnamed && !near ? unnamedClicks : nil
+        // Offered only where a yes to it would have saved this question.
+        let unnamed = isUnnamed && !near && rule(asked) != .ask ? unnamedClicks : nil
         if !(standing.map(allowed.contains) ?? false) {
             self.spot = spot
             defer { self.spot = nil }
             let what = from.name.isEmpty ? "Drag from the ring" : "Drag “\(from.name)”"
             let to = onto.name.isEmpty ? "to the dot" : "onto “\(onto.name)”"
-            if try await approve("\(what) \(to)\(Self.on(from.place)). \(name) comes to the front for a moment.", every: unnamed ?? standing.map { $0.phrase + Self.on(from.place) }, isBig: near || rule(asked) == .ask || (isUnnamed && !allowsUnnamed)) == .task {
-                if unnamed != nil { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
+            if try await approve("\(what) \(to)\(Self.on(from.place)). \(name) comes to the front for a moment.", every: isUnnamed ? unnamed : standing.map { $0.phrase + Self.on(from.place) }, isBig: near || rule(asked) == .ask || (isUnnamed && !allowsUnnamed)) == .task {
+                if isUnnamed { allowsUnnamed = true } else if let standing { allowed.insert(standing) }
             }
             _ = try await nearPaying(in: front, "a drag")
         }

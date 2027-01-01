@@ -124,7 +124,8 @@ async fn on_apps(app: &tauri::AppHandle, call: &Call, peer: Option<u32>) -> Repl
         agent.trust = who.as_ref().map(agent_level::trust);
         let level = agent.trust.filter(|trust| !trust.stopped).map(|trust| trust.level).unwrap_or_default();
         let reply = desktop_control::browser_for(app, &call.name, &call.arguments, Some(agent)).await?;
-        // A process's tasks end with it, so its number can't pass to another.
+        // A process's tasks end with it (see `track`), so its number doesn't pass to another.
+        // One that can't be watched keeps them until Do ends them for going quiet.
         if let Some(job) = reply["job"].as_str() {
             tasks().insert(job.to_lowercase(), (Owner::new(who, peer), level));
         }
