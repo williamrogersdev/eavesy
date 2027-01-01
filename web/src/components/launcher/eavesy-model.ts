@@ -48,6 +48,8 @@ const TOOL_LABELS: Record<string, string> = {
   app_point: 'Showed you a step',
   app_secret_copy: 'Held a password or key',
   app_secret_paste: 'Put in a password or key',
+  app_type: 'Typed',
+  app_drag: 'Dragged',
   app_done: 'Gave it back',
   // The names the action core logs to Activity.
   'machine.overview': 'Looked at this Mac',

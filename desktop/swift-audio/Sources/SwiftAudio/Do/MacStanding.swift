@@ -24,6 +24,17 @@ struct MacStanding: Hashable {
         place = control.place
     }
 
+    /// For the card.
+    var phrase: String {
+        switch role {
+        case "key": return name
+        case "double-click": return "double-clicking “\(name)”"
+        case "right-click": return "the right-click menu on “\(name)”"
+        case "drag": return "dragging “\(name)”"
+        default: return "“\(name)”"
+        }
+    }
+
     static func covers(_ control: MacControl, in allowed: Set<MacStanding>) -> Bool {
         MacStanding(control).map(allowed.contains) ?? false
     }

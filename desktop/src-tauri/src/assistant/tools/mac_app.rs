@@ -14,7 +14,7 @@ use tauri::AppHandle;
 use super::{Action, Check, Facts, Ran, Requester, Row, Tier};
 use crate::assistant::{desktop_control, thread};
 
-pub(in crate::assistant) const NAMES: [&str; 11] = ["use_app", "app_look", "app_act", "app_scroll", "app_key", "app_picture", "app_click", "app_point", "app_secret_copy", "app_secret_paste", "app_done"];
+pub(in crate::assistant) const NAMES: [&str; 13] = ["use_app", "app_look", "app_act", "app_scroll", "app_key", "app_picture", "app_click", "app_type", "app_drag", "app_point", "app_secret_copy", "app_secret_paste", "app_done"];
 
 /// Views the model still sees. Older ones go, so a long task stays affordable.
 const KEPT_VIEWS: usize = 3;
@@ -263,7 +263,7 @@ fn own_words(text: &str) -> String {
     if text.contains("uncertain") || text.contains("timed out") {
         return LOST.into();
     }
-    [("mac_point", "app_point"), ("mac_secret_", "app_secret_"), ("mac_act", "app_act"), ("mac_picture", "app_picture"), (" Use mac_wait.", ""), ("Read mac_status again", "Use app_look again"), ("mac_look", "app_look")]
+    [("mac_point", "app_point"), ("mac_secret_", "app_secret_"), ("mac_act", "app_act"), ("mac_click", "app_click"), ("mac_picture", "app_picture"), (" Use mac_wait.", ""), ("Read mac_status again", "Use app_look again"), ("mac_look", "app_look")]
         .iter()
         .fold(text.to_string(), |text, (theirs, ours)| text.replace(theirs, ours))
 }
@@ -407,7 +407,7 @@ fn aimed(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
         return Err(HALTED.into());
     }
     // The model hasn't seen a picture taken since, nor which secret is which now.
-    if held.moved && (name == "app_click" || ["x", "secret"].iter().any(|key| !input[*key].is_null())) {
+    if held.moved && (matches!(name, "app_click" | "app_type" | "app_drag") || ["x", "secret"].iter().any(|key| !input[*key].is_null())) {
         return Err(MOVED_ON.into());
     }
     let mut input = input.clone();
@@ -423,8 +423,10 @@ fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
     let keys: &[&str] = match name {
         "app_look" => &["part", "find", "menus"],
         "app_scroll" => &["direction", "index"],
-        "app_key" => &["key", "index"],
-        "app_click" => &["x", "y"],
+        "app_key" => &["key", "with", "index"],
+        "app_click" => &["x", "y", "how", "item"],
+        "app_type" => &["x", "y", "text"],
+        "app_drag" => &["x", "y", "to_x", "to_y"],
         "app_act" => &["index", "select"],
         "app_point" => &["index", "secret", "x", "y", "note", "until"],
         "app_secret_copy" => &["secret"],
@@ -439,7 +441,7 @@ fn step(name: &str, input: &Value, held: &Held) -> Result<Value, String> {
     if let Some(text) = input.get("text").filter(|text| name == "app_act" && !text.is_null()) {
         args["value"] = text.clone();
     }
-    if matches!(name, "app_scroll" | "app_key" | "app_click" | "app_act" | "app_point" | "app_secret_copy" | "app_secret_paste") {
+    if matches!(name, "app_scroll" | "app_key" | "app_click" | "app_type" | "app_drag" | "app_act" | "app_point" | "app_secret_copy" | "app_secret_paste") {
         args["revision"] = json!(held.revision.as_deref().ok_or("Look at the app first, with app_look.")?);
     }
     Ok(args)
@@ -457,9 +459,14 @@ fn doing(name: &str, input: &Value, held: &Held) -> String {
         ("app_look", _) if input["menus"] == true => "Read the menus".into(),
         ("app_look", _) => "Read the window".into(),
         ("app_scroll", _) => format!("Scroll {}", if input["direction"] == "up" { "up" } else { "down" }),
+        ("app_key", _) if input["with"].as_array().is_some_and(|with| !with.is_empty()) => "Use a shortcut".into(),
         ("app_key", _) => format!("Press the {} key", input["key"].as_str().unwrap_or_default().replace('_', " ").chars().take(20).collect::<String>()),
         ("app_picture", _) => "Take a picture of the window".into(),
+        ("app_click", _) if input["how"] == "double" => "Double-click in the window".into(),
+        ("app_click", _) if input["how"] == "right" => "Right-click in the window".into(),
         ("app_click", _) => "Click in the window".into(),
+        ("app_type", _) => "Type in the window".into(),
+        ("app_drag", _) => "Drag in the window".into(),
         ("app_point", _) => input["note"].as_str().unwrap_or("Your turn").chars().take(desktop_control::NOTE_CHARS).collect(),
         ("app_secret_copy", _) => "Hold a password or key, unseen".into(),
         ("app_secret_paste", _) => "Put a password or key in".into(),
@@ -652,6 +659,8 @@ impl Action for Step {
         let kind = match self.name {
             "app_act" if self.args.get("value").is_some() => "Type in",
             "app_act" | "app_click" => "Click in",
+            "app_type" => "Type in",
+            "app_drag" => "Drag in",
             "app_key" => "Press a key in",
             "app_scroll" => "Scroll in",
             "app_picture" => "Take a picture of",
@@ -861,7 +870,9 @@ mod tests {
             assert_eq!(aimed("app_act", &act(1), &held), Err(MOVED_ON.to_string()), "{held:?}");
         }
         assert!(aimed("app_scroll", &json!({"direction":"down"}), &moved(&["Save"], &[])).is_ok());
-        assert!(aimed("app_click", &json!({"x":1,"y":1}), &moved(&["Save"], &["Save"])).is_err());
+        for name in ["app_click", "app_type", "app_drag"] {
+            assert!(aimed(name, &json!({"x":1,"y":1}), &moved(&["Save"], &["Save"])).is_err());
+        }
     }
 
     #[test]
@@ -913,6 +924,8 @@ mod tests {
         assert_eq!(doing("app_act", &json!({"index":0,"text":"bug"}), &held()), "Type into “Search”");
         assert_eq!(doing("app_act", &json!({"index":9}), &held()), "Work in the window");
         assert_eq!(doing("app_key", &json!({"key":"page_down"}), &held()), "Press the page down key");
+        assert_eq!(doing("app_key", &json!({"key":"page_down","with":null}), &held()), "Press the page down key");
+        assert_eq!(doing("app_key", &json!({"key":"z","with":["command"]}), &held()), "Use a shortcut");
     }
 
     #[test]

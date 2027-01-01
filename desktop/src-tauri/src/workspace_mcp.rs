@@ -262,7 +262,7 @@ mod tests {
     fn narrow_connection_is_opt_in_and_has_no_host_tools() {
         assert!(!settings::Settings::default().workspace_stdio);
         let list = rpc(json!({"id":1,"method":"tools/list"}), |_| panic!()).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 24);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 26);
         for name in [
             "open_app",
             "open_file",
