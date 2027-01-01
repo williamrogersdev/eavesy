@@ -17,6 +17,10 @@ test('review, share, export, restrict and forget a conversation handoff', async 
   await page.getByRole('button', { name: 'Create proposals' }).click();
   const card = page.getByRole('article').filter({ hasText: key });
   await expect(card).toContainText('proposed');
+  await expect(page.getByText('Making one private does not take back copies')).toBeVisible();
+  await page.getByLabel('Search memories').fill(key + ' nothing');
+  await expect(page.getByText('No memories match.')).toBeVisible();
+  await page.getByLabel('Search memories').fill('');
   await card.getByText('Share with agents').click();
   await expect(card).toContainText('shared');
   await page.reload({ waitUntil: 'networkidle' });
