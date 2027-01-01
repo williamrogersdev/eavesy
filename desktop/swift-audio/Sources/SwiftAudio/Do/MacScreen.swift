@@ -316,9 +316,9 @@ enum MacKey: String, CaseIterable {
     }
 
     /// Presses a control with its app in front, for one that does nothing behind others.
-    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement) async throws -> AXError {
+    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement, spare: AXUIElement?) async throws -> AXError {
         var status = AXError.failure
-        try await with(app, window) { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
+        try await with(app, window, spare: spare) { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
         return status
     }
 
@@ -385,7 +385,7 @@ enum MacKey: String, CaseIterable {
     /// accessibility fills one, so the page would save it as empty. They go to
     /// this app alone, and the cursor leaves the field afterwards.
     static func type(_ text: String, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement, spare: AXUIElement?) async throws {
-        try await with(app, window) {
+        try await with(app, window, spare: spare) {
             AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
             usleep(80_000)
             func ready() -> Bool {

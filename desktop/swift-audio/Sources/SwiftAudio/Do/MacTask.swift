@@ -841,7 +841,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         } else {
             let status: AXError
             if MacPolicy.restyles(control), !Self.isInPage(node), let app {
-                status = try await MacFront.press(node, app: app, window: source)
+                status = try await MacFront.press(node, app: app, window: source, spare: try await spareField(in: source))
             } else { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
