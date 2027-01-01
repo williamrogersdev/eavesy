@@ -118,6 +118,30 @@ export function openApiDocument(origin: string) {
           },
         },
       },
+      '/projects/share': {
+        post: {
+          tags: ['Vault'],
+          operationId: 'shareProject',
+          summary: 'Share a project with your whole team',
+          description: 'Everyone in your team, and who joins later, can work in it. What was filed in it before stays private.',
+          requestBody: body({
+            type: 'object',
+            properties: {
+              project: { type: 'string', maxLength: 80 },
+              agent: { type: 'string', maxLength: 60, description: 'The agent’s own name, for the log.' },
+            },
+            required: ['project'],
+          }),
+          responses: {
+            '200': json({
+              type: 'object',
+              properties: { name: { type: 'string' }, shared_with_team: { type: 'boolean' }, already_shared: { type: 'boolean' } },
+              required: ['name', 'shared_with_team', 'already_shared'],
+            }),
+            ...COMMON_ERRORS,
+          },
+        },
+      },
       '/items': {
         get: {
           tags: ['Library'],

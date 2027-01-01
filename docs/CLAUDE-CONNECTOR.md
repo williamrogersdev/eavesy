@@ -38,7 +38,7 @@ Listed (29): `search`, `recent`, `get`, `search_transcripts`, `ask_library`,
 `ask_human`, `report_feedback`, `sign_out`, with Mac access `mac_check`, `mac_propose`,
 `mac_status`, `mac_wait`, `mac_look`, `mac_scroll`, `mac_act`, `mac_picture`, `mac_click`, `mac_key`, `mac_point`
 and `mac_stop`, and with write access
-`send_to_my_devices`, `save_note`, `update_note`, `update_action_item`, `set_project`,
+`send_to_my_devices`, `save_note`, `update_note`, `update_action_item`, `set_project`, `share_project`,
 `rename`.
 
 `search` and `recent` take two optional arguments beyond the filters they

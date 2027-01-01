@@ -23,6 +23,7 @@ places are the person's projects.
 | Keep a file | `attach_file` | `eavesy vault attach` | `POST /v1/notes/{id}/files` |
 | Say what was done | `log_work` | `eavesy vault did` | `POST /v1/vault/log` |
 | See what happened | `vault_log` | `eavesy vault log` | `GET /v1/vault/log` |
+| Share a project with the team | `share_project` | `eavesy vault project --team` | `POST /v1/projects/share` |
 | Make a project | `create_project` | `eavesy vault project` | `POST /v1/projects` |
 
 Eavesy's own assistant on the Mac has `open_vault` and `keep_note`, and is told

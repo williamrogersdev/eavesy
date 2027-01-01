@@ -19,7 +19,7 @@ import { circle, projectAccess, readable, readableCaptures, teammateNames, VIEW_
 import { logChange } from '../db/repo/captures';
 import * as projectsRepo from '../db/repo/projects';
 import * as schema from '../db/schema';
-import { projectsNamedIn, PROJECT_LIMITS } from '../lib/projects';
+import { projectsNamedIn, PROJECT_LIMITS, type Project } from '../lib/projects';
 import { AGENT_MAX, iso, line, text, unfinishedTasks } from './agent-tasks';
 
 type Db = DrizzleD1Database<typeof schema>;
@@ -576,7 +576,8 @@ export async function ensureProject(db: Db, by: Author, input: { name: unknown; 
   if (name.toLowerCase() === GENERAL.toLowerCase()) throw new VaultError(`"${GENERAL}" is where things without a project are. Pick another name.`);
   const about = text(input.about, 'about', PROJECT_LIMITS.about) || null;
   if (input.match !== undefined && !(Array.isArray(input.match) && input.match.every((term) => typeof term === 'string'))) throw new VaultError('match must be a list of words');
-  const shown = (project: { name: string; about: string | null; match: string[] }, created: boolean) => ({ name: project.name, about: project.about, match: project.match, created });
+  const shown = (project: Pick<Project, 'name' | 'about' | 'match' | 'shared'>, created: boolean) =>
+    ({ name: project.name, about: project.about, match: project.match, created, shared_with_team: project.shared });
   const find = async () => (await projectsRepo.listForUser(db, userId)).filter((project) => project.name.toLowerCase() === name.toLowerCase());
   const [existing] = await find();
   if (existing) return shown(existing, false);
@@ -589,5 +590,24 @@ export async function ensureProject(db: Db, by: Author, input: { name: unknown; 
     return shown(first, false);
   }
   await placeLine(db, by, { folderId: id, shared: false }, 'Made this project.').catch((error) => console.error('[vault] a project was made, but not logged', id, error));
-  return shown(first ?? { name, about, match: [] }, true);
+  return shown(first ?? { name, about, match: [], shared: false }, true);
+}
+
+/**
+ * Lets the user's whole team work in a project they may edit. What is in it already stays its author's alone.
+ * Of several with the name, the one the team already has comes first, then one this user may share.
+ */
+export async function shareProject(db: Db, by: Author, value: unknown) {
+  const name = line(value, 'project', PROJECT_LIMITS.name);
+  if (!name) throw new VaultError('project is required');
+  const named = (await projectsRepo.listForUser(db, by.userId)).filter((project) => project.name.toLowerCase() === name.toLowerCase());
+  const project = named.find((one) => one.shared) ?? named.find((one) => one.canEdit) ?? named[0];
+  if (!project) throw new VaultError(`No project is named "${name}". See list_projects, or make it with create_project.`, 404);
+  if (!project.shared) {
+    const result = await projectsRepo.update(db, { id: project.id, userId: by.userId, shared: true });
+    if (result === 'no_team') throw new VaultError('This user is not in a team, so there is nobody to share with and nothing was changed. They can make a team or accept an invite at https://eavesy.com/app/team.', 409);
+    if (result !== 'ok') throw new VaultError(`"${project.name}" belongs to someone else, so only they can share it with the team. Nothing was changed.`, 403);
+    await placeLine(db, by, { folderId: project.id, shared: true }, 'Shared this project with the team.').catch((error) => console.error('[vault] a project was shared, but not logged', project.id, error));
+  }
+  return { name: project.name, shared_with_team: true, already_shared: project.shared };
 }

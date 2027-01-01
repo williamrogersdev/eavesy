@@ -60,6 +60,7 @@ All paths are under `https://mcp.eavesy.com/v1`.
 | `GET /vault/log` | What happened, by `project`, `note_id`, `agent`, `since` and `before`. | read |
 | `POST /vault/log` | Add what was done (`text`, optional `project`) to the log. | write |
 | `POST /projects` | Make a project (`name`, optional `about`). | write |
+| `POST /projects/share` | Let your whole team work in a `project`. What was filed in it before stays private. | write |
 | `GET /action-items` | Action items from your recordings (`status`: `open`, `completed` or `all`; `owner`, `project`, `meeting_id`, `since`, `limit`). | read |
 | `PATCH /meetings/{id}/action-items/{index}` | Mark one done or open (`completed`, and `text` to guard against a list that changed). | write |
 | `GET /projects` | Your projects. | read |

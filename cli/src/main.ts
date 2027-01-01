@@ -32,7 +32,7 @@ The vault your agents share: each project's notes, files and log (also EAVESY_AP
   eavesy vault history <note> [n] A note's changes, or its text before change n
   eavesy vault attach <note> <file>  Keep a file with a note
   eavesy vault fetch <file> [path]   Download a file kept with a note
-  eavesy vault project <name>     Make a project
+  eavesy vault project <name>     Make a project, or share one with --team
 
 Your other agents, on any computer signed in to the same account (also EAVESY_API_KEY):
   eavesy agents check-in          Who is working on what, and messages for you
@@ -53,6 +53,7 @@ Options:
   --agent <name>   vault log: only what this agent did
   --before <time>  vault log: only before this time, for the next page
   --about <text>   vault project: what it is
+  --team           vault project: let everyone in your team work in it
   --as <name>      agents, vault: the agent's name (default: EAVESY_AGENT, then "CLI")
   --computer <c>   agents: this computer (default: its host name)
   --doing <text>   agents check-in: what you are working on
@@ -89,7 +90,7 @@ interface Parsed {
 }
 
 const VALUE_FLAGS = new Set(['root', 'kind', 'limit', 'recording-type', 'title', 'project', 'context', 'as', 'computer', 'doing', 'wait', 'to', 'reply-to', 'name', 'query', 'agent', 'before', 'about']);
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'remove', 'no-context', 'running']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'version', 'mine', 'remove', 'no-context', 'running', 'team']);
 
 export function parseArgs(argv: string[]): Parsed {
   const positionals: string[] = [];

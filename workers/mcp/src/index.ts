@@ -972,7 +972,7 @@ const TOOL_DEFS: ToolDef[] = [
     description:
       'List the user\'s projects (the codebases, clients or topics they file recordings under), each with what it is about, its ' +
       'key terms and people, and how many of the user\'s recordings it holds. Projects their team shares are marked ' +
-      'shared_with_team. access (view, work or manage) means other people are in the project: with work or manage, tasks and messages you file there are read by them. Only the user can add people, on eavesy.com. Use a name from here as the project argument of other tools. Returns {projects}.',
+      'shared_with_team. access (view, work or manage) means other people are in the project: with work or manage, tasks and messages you file there are read by them. share_project opens one to the whole team; only the user can add single people, on eavesy.com. Use a name from here as the project argument of other tools. Returns {projects}.',
     inputSchema: { type: 'object', properties: {} },
     outputSchema: PROJECTS_OUTPUT,
     annotations: READ_ONLY,
