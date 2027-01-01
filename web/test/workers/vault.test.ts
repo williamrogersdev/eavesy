@@ -155,7 +155,7 @@ describe('finding the way around', () => {
     expect((await mate.open()).projects).toHaveLength(1);
     // Making one never shares it, whatever is asked for.
     expect(await mate.call('create_project', { name: 'Site', share_with_team: true })).toMatchObject({ created: true, shared_with_team: false });
-    await share(mate, 'Site');
+    expect(await share(mate, 'Site')).toMatchObject({ name: 'Site', already_shared: false });
     expect((await claude.open()).projects).toHaveLength(2);
 
     // Added to one project by name, even to manage it, is not enough to open it to everyone.
@@ -164,8 +164,10 @@ describe('finding the way around', () => {
     await expect(share(mate, 'Mine')).rejects.toThrow('belongs to someone else');
     // With one of their own by that name, theirs is the one shared.
     await testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, sort_order) VALUES ('proj_theirs', ?, 'Mine', 9)`).bind(OTHER).run();
-    await share(mate, 'Mine');
+    expect(await share(mate, 'Mine')).toMatchObject({ already_shared: false });
     expect(await testEnv.DB.prepare(`SELECT user_id FROM folders WHERE name = 'Mine' AND team_id IS NOT NULL`).all()).toMatchObject({ results: [{ user_id: OTHER }] });
+    // The team has one now, and the first user their own: neither passes for the other.
+    await expect(share(claude, 'Mine')).rejects.toThrow('another of their own by that name');
 
     const reader = await Client.connect('Reader', ['read']);
     await expect(share(reader, 'Acme')).rejects.toThrow('write access');

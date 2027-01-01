@@ -595,13 +595,16 @@ export async function ensureProject(db: Db, by: Author, input: { name: unknown; 
 
 /**
  * Lets the user's whole team work in a project they may edit. What is in it already stays its author's alone.
- * Of several with the name, the one the team already has comes first, then one this user may share.
  */
 export async function shareProject(db: Db, by: Author, value: unknown) {
   const name = line(value, 'project', PROJECT_LIMITS.name);
   if (!name) throw new VaultError('project is required');
   const named = (await projectsRepo.listForUser(db, by.userId)).filter((project) => project.name.toLowerCase() === name.toLowerCase());
-  const project = named.find((one) => one.shared) ?? named.find((one) => one.canEdit) ?? named[0];
+  const own = named.find((one) => !one.shared && one.canEdit);
+  const team = named.find((one) => one.shared);
+  // What is filed under the name goes to the user's own, so calling the team's one shared would mislead.
+  if (own && team) throw new VaultError(`The team already has a project named "${team.name}", and this user has another of their own by that name. Nothing was changed. Ask them to rename theirs on eavesy.com first.`, 409);
+  const project = own ?? team ?? named[0];
   if (!project) throw new VaultError(`No project is named "${name}". See list_projects, or make it with create_project.`, 404);
   if (!project.shared) {
     const result = await projectsRepo.update(db, { id: project.id, userId: by.userId, shared: true });
