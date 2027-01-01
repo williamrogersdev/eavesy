@@ -41,6 +41,17 @@ describe('eavesy vault', () => {
     expect((await cli(['vault', 'history', 'cap_1', '7'], { 'GET /v1/vault/log?note_id=cap_1&version=7': { text: 'old text' } })).out).toBe('old text\n');
   });
 
+  test('makes a project and shares it, and says when only the sharing was refused', async () => {
+    const made = { 'POST /v1/projects': { name: 'Acme', created: true } };
+    const shared = await cli(['vault', 'project', 'Acme', '--team'], { ...made, 'POST /v1/projects/share': { name: 'Acme', shared_with_team: true } });
+    expect(shared.out).toBe('Made the project "Acme". Your whole team can work in it.\n');
+    expect(shared.calls[1].body).toEqual({ project: 'Acme' });
+    const refused = await cli(['vault', 'project', 'Acme', '--team'], { ...made, 'POST /v1/projects/share': Response.json({ error: { message: 'Not in a team.' } }, { status: 409 }) });
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain('Made the project "Acme", but did not share it.');
+    expect(refused.err).toContain('Not in a team.');
+  });
+
   test('logs a line under the agent’s name with the folder as context', async () => {
     const did = await cli(['vault', 'did', 'Released', '1.2', '--as', 'Codex'], { 'POST /v1/vault/log': { logged: true, project: 'Acme' } });
     expect(did.out).toBe('Logged in Acme.\n');
