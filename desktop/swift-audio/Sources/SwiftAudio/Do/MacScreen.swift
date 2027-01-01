@@ -140,9 +140,10 @@ enum MacKey: String, CaseIterable {
 
     private static func tap(_ point: CGPoint, times: Int, app: NSRunningApplication, still: () throws -> Void) throws {
         try mouse(.mouseMoved, at: point)
+        let shown = number(at: point, in: app)
         for click in 1...times {
-            // The first click can open something over the spot.
-            guard owner(of: point) == app.processIdentifier else {
+            // The first click can open something over the spot, also a window of the same app.
+            guard owner(of: point) == app.processIdentifier, number(at: point, in: app) == shown else {
                 throw DoError(click == 1 ? "Something else is in front of that spot, so nothing was clicked." : "Something came up over that spot after the first click, so the second wasn't made.")
             }
             if click == 1 { try still() }
@@ -174,6 +175,7 @@ enum MacKey: String, CaseIterable {
             try mouse(.mouseMoved, at: start)
             guard owner(of: start) == app.processIdentifier, owner(of: end) == app.processIdentifier else { throw DoError("Something else is in front of one of those spots, so nothing was dragged.") }
             try still()
+            let under = number(at: end, in: app)
             let letGo = try event(.leftMouseUp, at: end, click: 1)
             let goBack = [try event(.leftMouseDragged, at: start, click: 1), try event(.leftMouseUp, at: start, click: 1)]
             try mouse(.leftMouseDown, at: start, click: 1)
@@ -188,7 +190,7 @@ enum MacKey: String, CaseIterable {
             }
             // What takes a drop needs a moment to notice.
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, app.isActive, owner(of: end) == app.processIdentifier else {
+            guard !Task.isCancelled, app.isActive, owner(of: end) == app.processIdentifier, number(at: end, in: app) == under else {
                 goBack.forEach(post)
                 throw DoError("Something came up over the spot to drop it on, so it was let go where it began. Check the view.")
             }
@@ -519,6 +521,16 @@ enum MacKey: String, CaseIterable {
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return frontOwner(of: point) }
         var pid: pid_t = 0
         return AXUIElementGetPid(hit, &pid) == .success ? pid : nil
+    }
+
+    /// Which of an app's windows is on top there. What follows the pointer in a drag doesn't count.
+    private static func number(at point: CGPoint, in app: NSRunningApplication) -> Int? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.first { window in
+            guard window[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier, (window[kCGWindowLayer as String] as? Int ?? 0) < Int(CGWindowLevelForKey(.draggingWindow)),
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.contains(point)
+        }?[kCGWindowNumber as String] as? Int
     }
 
     /// Whose window is on top there. Asking accessibility about the whole
