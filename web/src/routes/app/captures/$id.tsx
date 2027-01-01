@@ -10,6 +10,7 @@ import { NoteAroundPanel, useNoteAround } from '@/components/vault/note-around';
 import { shareNote, useCapture } from '@/lib/api/use-captures';
 import { buildCaptureContextMd } from '@/lib/captures/context-md';
 import { cn, formatBytes, formatDuration } from '@/lib/utils';
+import { AddToTicket } from '@/components/add-to-ticket';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { refreshLibrary } from '@/lib/api/use-library';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
@@ -119,7 +120,7 @@ function CaptureDetailPage({ id }: { id: string }) {
         <p className="text-sm text-ev-ink-2">Loading…</p>
       ) : (
         <>
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <h1 className="truncate text-lg font-semibold tracking-tight">{data.title}</h1>
               <p className="mt-0.5 text-xs text-ev-ink-2">
@@ -159,6 +160,7 @@ function CaptureDetailPage({ id }: { id: string }) {
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {mine ? <AddToTicket itemId={id} title={data.title} projectId={projectId} /> : null}
               {(data.captureMode === 'context_snapshot' || data.contextMd || data.transcript) ? (
                 <button
                   type="button"

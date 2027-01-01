@@ -5,7 +5,8 @@
 //! files, newest first, each once however often it is copied. Anything a
 //! password manager marks private (nspasteboard.org) is never read, and the
 //! words Eavesy puts on the clipboard for a moment to paste a dictation are
-//! not history either. Nothing here syncs.
+//! not history either. Nothing here syncs: an item leaves this Mac only when
+//! you add it to a ticket.
 //!
 //! The panel opens from its shortcuts (`hotkeys::Action::Clipboard`,
 //! `Action::Screenshots`) and from the pill. Return puts the chosen item on
@@ -693,6 +694,35 @@ pub fn clipboard_use(app: AppHandle, id: i64, paste: bool) -> Result<&'static st
 pub async fn clipboard_use_capture(app: AppHandle, id: String, paste: bool) -> Result<&'static str, String> {
     crate::visual::copy_capture_media(app.clone(), id).await?;
     tauri::async_runtime::spawn_blocking(move || deliver(&app, paste)).await.map_err(|e| e.to_string())
+}
+
+/// The library id of a screenshot, so it can be attached to a ticket.
+#[tauri::command]
+pub async fn capture_library_id(app: AppHandle, id: String) -> Result<String, String> {
+    crate::capture_sync::library_id(&app, &id).await
+}
+
+/// Saves one item of the history to the library, text as a note and an image
+/// as itself, and returns its library id, so it can be attached to a ticket.
+#[tauri::command]
+pub async fn clipboard_save(app: AppHandle, id: i64) -> Result<String, String> {
+    let stored = with_db(&app, |conn, images| get(conn, images, id))?.ok_or("That is no longer in your clipboard history.")?;
+    let detail = stored.detail;
+    if let Some(image) = &detail.image {
+        return crate::capture_sync::save_to_library(&app, "Copied image", Path::new(image), true).await;
+    }
+    if detail.kind == Kind::File.name() || detail.text.trim().is_empty() {
+        return Err("Only text, links and images can be added to a ticket.".into());
+    }
+    let name = title(Kind::Text, &detail.text, 0, 0);
+    let file = std::env::temp_dir().join(format!("eavesy-clip-{}.md", uuid::Uuid::new_v4()));
+    let written = std::fs::write(&file, &detail.text).map_err(|error| error.to_string());
+    let saved = match written {
+        Ok(()) => crate::capture_sync::save_to_library(&app, &name, &file, false).await,
+        Err(error) => Err(error),
+    };
+    let _ = std::fs::remove_file(&file);
+    saved
 }
 
 #[tauri::command(async)]
