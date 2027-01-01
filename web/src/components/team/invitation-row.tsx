@@ -7,7 +7,7 @@ export function InvitationRow({ invitation, busy, inTeam = false, onAnswer }: { 
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="break-words text-sm text-ev-ink">
-          Join <span className="font-round font-bold">{invitation.teamName}</span>
+          Join <span className="font-semibold">{invitation.teamName}</span>
           {invitation.role === 'admin' ? ' as an admin' : ''}
         </p>
         <p className="break-words text-[13px] text-ev-ink-2">

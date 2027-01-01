@@ -2,13 +2,14 @@ import { ArrowLeft, FileText, Paperclip, Pencil, Plus, Search, Users } from 'luc
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { RoomAgents, RoomMessages, useRoom } from '@/components/agent-room';
-import { api, NewTask, TaskList } from '@/components/agent-tasks';
+import { api, NewTask } from '@/components/agent-tasks';
 import { KindIcon } from '@/components/library/kind';
 import { NoteComposer } from '@/components/notes/note-composer';
 import { ProjectEditor } from '@/components/settings/project-editor';
 import { ProjectPeople } from '@/components/settings/project-people';
+import { TicketList } from '@/components/tickets/ticket-list';
 import { Link } from '@/components/ui/app-link';
-import { AppAlert, AppPage, AppPageHeader, appButton, appInput } from '@/components/ui/app-page';
+import { AppAlert, AppPage, AppPageHeader, appButton, appHeading as heading, appInput } from '@/components/ui/app-page';
 import { LogList } from '@/components/vault/log-list';
 import { LogPages } from '@/components/vault/log-pages';
 import { NoteRows } from '@/components/vault/note-rows';
@@ -23,8 +24,7 @@ import type { TaskSummary } from '@/server/agent-tasks';
 const REFRESH_MS = 5_000;
 const NOTES = 6;
 const FEW = 5;
-const heading = 'font-round text-[15px] font-bold text-ev-ink';
-const more = 'w-fit text-sm font-semibold text-ev-coat hover:text-ev-coat-hover';
+const more = 'w-fit text-[13px] text-ev-ink-2 hover:text-ev-ink';
 
 /** A project's page, or with `view` its whole log. `project` is null for General. */
 export function ProjectPage({ view, ...page }: { id: string; project: ProjectSummary | null; projects: ProjectSummary[]; view?: 'log' }) {
@@ -34,7 +34,7 @@ export function ProjectPage({ view, ...page }: { id: string; project: ProjectSum
   return (
     <AppPage>
       <Back href={`/app/projects/${encodeURIComponent(id)}`}>{name}</Back>
-      <AppPageHeader title={`${name} log`} description="What you and the agents did here, newest first." />
+      <AppPageHeader title={`${name} activity`} />
       <LogPages project={id} />
     </AppPage>
   );
@@ -57,7 +57,7 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
   const viewOnly = project?.access === 'view';
   const searching = Boolean(query.trim());
   const notes = data ? (searching || allNotes ? data.notes : data.notes.slice(0, NOTES)) : null;
-  const libraryHref = `/app?project=${project ? encodeURIComponent(id) : 'none'}`;
+  const libraryHref = `/app/library?project=${project ? encodeURIComponent(id) : 'none'}`;
 
   const save = async (fields: Parameters<typeof updateProject>[1]) => {
     setError('');
@@ -76,15 +76,15 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
       <Back href="/app/projects">Projects</Back>
       <AppPageHeader
         title={name}
-        description={project ? (project.about ?? undefined) : 'What has no project yet. Move a note into one whenever you know where it belongs.'}
+        description={project?.about ?? undefined}
         action={
           <div className="flex flex-wrap gap-2">
             {project && project.canEdit !== false ? <button type="button" className={appButton('ghost')} onClick={() => setOpen('edit')}><Pencil className="h-4 w-4" /> Edit</button> : null}
-            <button type="button" className={appButton('primary')} onClick={() => setOpen('note')}><Plus className="h-4 w-4" /> New note</button>
+            <button type="button" className={appButton('secondary')} onClick={() => setOpen('note')}><Plus className="h-4 w-4" /> New note</button>
           </div>
         }
       />
-      {viewOnly ? <AppAlert tone="info">You can view this project. What you add here is seen only by you.</AppAlert> : null}
+      {viewOnly ? <AppAlert tone="info">View only. What you add here is seen only by you.</AppAlert> : null}
       {error || vaultError ? <AppAlert>{error || vaultError}</AppAlert> : null}
       {open === 'note' ? <NoteComposer projects={projects} defaultProjectId={project ? id : null} onSaved={() => { refreshLibrary(); void reload(); }} onClose={() => setOpen(null)} /> : null}
       {open === 'edit' && project ? <ProjectEditor project={project} onCancel={() => setOpen(null)} onSave={(fields) => void save(fields).then((saved) => { if (saved) setOpen(null); })} /> : null}
@@ -96,35 +96,35 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
           onLeft={() => { void projectList.refresh(); void navigate({ to: '/app/projects' }); }}
         />
       ) : null}
-      <div className="grid items-start gap-x-8 gap-y-7 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="flex min-w-0 flex-col gap-7">
+      <div className="grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
+        <div className="flex min-w-0 flex-col gap-8">
           <ProjectTasks id={id} canAdd={!viewOnly} />
           <section aria-label="Notes" className="flex min-w-0 flex-col gap-2">
             <h2 className={heading}>Notes</h2>
             {data && (data.notes.length || searching) ? (
               <label className="relative block">
                 <span className="sr-only">Search notes in {name}</span>
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ev-ink-3" />
-                <input type="search" value={query} maxLength={200} onChange={(event) => setQuery(event.target.value)} placeholder={`Search notes in ${name}`} className={cn(appInput, 'pl-9')} />
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-ev-ink-3" />
+                <input type="search" value={query} maxLength={200} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" className={cn(appInput, 'pl-8')} />
               </label>
             ) : null}
             {!notes ? <p role="status" className="text-sm text-ev-ink-2">Loading…</p> : notes.length ? (
               <NoteRows notes={notes} projects={projects} hideProject onMove={(note, to) => void move(note, to)} />
-            ) : <p className="text-sm text-ev-ink-2">{searching ? 'No note here has all of those words.' : 'No notes yet. Your agents keep theirs here as they work, and you can write one too.'}</p>}
+            ) : <p className="text-sm text-ev-ink-2">{searching ? 'No notes match.' : 'No notes yet.'}</p>}
             {data && !searching && data.notes.length > NOTES ? <button type="button" className={more} onClick={() => setAllNotes(!allNotes)}>{allNotes ? 'Show fewer' : 'Show more notes'}</button> : null}
-            {data?.more_notes && (allNotes || searching) ? <p className="text-xs text-ev-ink-2">These are the latest. Search to find older ones.</p> : null}
+            {data?.more_notes && (allNotes || searching) ? <p className="text-xs text-ev-ink-2">Only the latest are shown.</p> : null}
           </section>
           {room ? (
             <RoomMessages
               room={room}
               refresh={refresh}
               project={id}
-              readers={project?.access ? (viewOnly ? 'Only your own agents read this.' : 'The others in this project and their agents read it too.') : undefined}
+              readers={project?.access ? (viewOnly ? 'Only your own agents read this.' : 'Everyone in this project can read this.') : undefined}
             />
           ) : failed ? <AppAlert>Could not load the messages. Trying again.</AppAlert> : null}
         </div>
-        <aside className="flex min-w-0 flex-col gap-7">
-          {room ? <RoomAgents agents={room.agents} beside empty={project ? 'No agent has worked here this week.' : 'No agent is working outside a project.'} /> : null}
+        <aside className="flex min-w-0 flex-col gap-8">
+          {room ? <RoomAgents agents={room.agents} beside empty="None this week." /> : null}
           {project && (project.canEdit !== false || project.access) ? <People project={project} onOpen={() => setOpen('people')} /> : null}
           {data?.files?.length ? (
             <section aria-label="Files">
@@ -146,9 +146,9 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
           <Recordings id={project ? id : null} href={libraryHref} alone={!project?.access} />
           {data?.log.length ? (
             <section aria-label="Latest log">
-              <h2 className={heading}>Log</h2>
+              <h2 className={heading}>Activity</h2>
               <LogList entries={data.log.slice(0, FEW)} hideProject />
-              <Link href={`/app/projects/${encodeURIComponent(id)}?view=log`} className={more}>See the whole log</Link>
+              <Link href={`/app/projects/${encodeURIComponent(id)}?view=log`} className={more}>See all</Link>
             </section>
           ) : null}
         </aside>
@@ -181,17 +181,17 @@ function ProjectTasks({ id, canAdd }: { id: string; canAdd: boolean }) {
   }, [load]);
   const open = (task: string) => void navigate({ to: '/app/agents', hash: task });
   return (
-    <section aria-label="Tasks" className="flex min-w-0 flex-col gap-2">
+    <section aria-label="Tickets" className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 className={heading}>{finished ? 'Finished tasks' : 'Tasks'}</h2>
+        <h2 className={heading}>{finished ? 'Closed tickets' : 'Tickets'}</h2>
         <div className="flex gap-1">
-          <button type="button" className={appButton('ghost', 'sm')} onClick={() => { setTasks(null); setFinished(!finished); }}>{finished ? 'Show unfinished' : 'Show finished'}</button>
-          {canAdd && !creating ? <button type="button" className={appButton('secondary', 'sm')} onClick={() => setCreating(true)}><Plus className="h-3.5 w-3.5" /> New task</button> : null}
+          <button type="button" className={appButton('ghost', 'sm')} onClick={() => { setTasks(null); setFinished(!finished); }}>{finished ? 'Show open' : 'Show closed'}</button>
+          {canAdd && !creating ? <button type="button" className={appButton('secondary', 'sm')} onClick={() => setCreating(true)}><Plus className="h-3.5 w-3.5" /> New ticket</button> : null}
         </div>
       </div>
       {creating ? <NewTask project={id} onClose={() => setCreating(false)} onCreated={open} /> : null}
-      {failed ? <AppAlert>Could not load the tasks. Trying again.</AppAlert> : null}
-      {tasks?.length ? <TaskList tasks={tasks} label="Tasks" onOpen={open} hideProject /> : tasks ? <p className="text-sm text-ev-ink-2">{finished ? 'Nothing finished yet.' : 'No open tasks. Agents add them when they split up or hand on work.'}</p> : failed ? null : <p role="status" className="text-sm text-ev-ink-2">Loading…</p>}
+      {failed ? <AppAlert>Could not load the tickets. Trying again.</AppAlert> : null}
+      {tasks?.length ? <TicketList tickets={tasks} label="Tickets" hideProject /> : tasks ? <p className="text-sm text-ev-ink-2">{finished ? 'Nothing closed yet.' : 'No open tickets.'}</p> : failed ? null : <p role="status" className="text-sm text-ev-ink-2">Loading…</p>}
     </section>
   );
 }
@@ -227,7 +227,7 @@ function People({ project, onOpen }: { project: ProjectSummary; onOpen: () => vo
         </ul>
       ) : project.access ? (
         <p className="text-sm text-ev-ink-2">{failed ? 'Other people are in this project. Their names could not be loaded.' : 'Loading…'}</p>
-      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Everyone in your team.' : 'Only you. Nobody else sees anything here.'}</p>}
+      ) : <p className="text-sm text-ev-ink-2">{project.shared ? 'Everyone in your team' : 'Only you'}</p>}
     </section>
   );
 }
@@ -248,7 +248,7 @@ function Recordings({ id, href, alone }: { id: string | null; href: string; alon
           </li>
         ))}
       </ul>
-      <Link href={href} className={more}>See them in the library</Link>
+      <Link href={href} className={more}>See all</Link>
     </section>
   );
 }

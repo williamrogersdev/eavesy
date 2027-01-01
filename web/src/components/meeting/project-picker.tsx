@@ -37,7 +37,7 @@ export function ProjectPicker({
 
   if (state.kind === 'unavailable') {
     return (
-      <span className="inline-flex h-6 items-center gap-1 rounded-full bg-ev-well px-2.5 text-ev-ink-3" title="Your projects couldn't be loaded. Reload the page to try again.">
+      <span className="inline-flex items-center gap-1 text-ev-ink-3" title="Your projects couldn't be loaded. Reload the page to try again.">
         <FolderOpen className="h-3.5 w-3.5" aria-hidden />
         {state.label}
       </span>
@@ -46,7 +46,7 @@ export function ProjectPicker({
   if (state.kind === 'loading') return null;
 
   return (
-    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-ev-well px-2.5">
+    <span className="inline-flex items-center gap-1">
       <FolderOpen className="h-3.5 w-3.5" aria-hidden />
       <select
         value={projectId ?? ''}
@@ -80,7 +80,7 @@ export function ProjectPicker({
             })
             .catch(() => setError('Could not change the project.'));
         }}
-        className="max-w-[12rem] cursor-pointer truncate rounded bg-transparent font-round text-[12.5px] font-semibold text-ev-ink-2 outline-none hover:text-ev-ink focus-visible:shadow-[var(--ev-focus)]"
+        className="max-w-[12rem] cursor-pointer truncate rounded bg-transparent text-[13px] text-ev-ink-2 outline-none hover:text-ev-ink focus-visible:shadow-[var(--ev-focus)]"
       >
         {projectOptions(state.projects, projectId).map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>

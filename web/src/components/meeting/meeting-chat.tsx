@@ -3,7 +3,6 @@
 import { Loader2, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { Mascot } from '@/components/launcher/ui';
 import { Section } from './layout';
 
 interface ChatMsg {
@@ -56,21 +55,18 @@ export function MeetingChat({ meetingId, ready }: { meetingId: string; ready: bo
   );
 
   return (
-    <Section title="Ask Eavesy" icon={<Mascot size={20} state={busy ? 'thinking' : 'idle'} />} flush>
+    <Section title="Ask Eavesy" flush>
       <div>
         {messages.length === 0 ? (
-          <div className="px-4 pb-3">
-            <p className="text-sm text-ev-ink-2">
-              Ask anything about this recording. Answers come from its transcript.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="pb-3">
+            <div className="mt-1 flex flex-wrap gap-1.5">
               {CHAT_SUGGESTIONS.map((s) => (
                 <button
                   key={s}
                   type="button"
                   disabled={!ready || busy}
                   onClick={() => void send(s)}
-                  className="h-7 rounded-full bg-ev-well px-3 font-round text-xs font-semibold text-ev-ink transition hover:bg-ev-coat-soft hover:text-ev-coat disabled:opacity-50"
+                  className="h-7 rounded-[var(--ev-r-ctl)] border border-ev-line px-2.5 text-xs text-ev-ink transition hover:bg-[var(--ev-hover)] disabled:opacity-50"
                 >
                   {s}
                 </button>
@@ -78,7 +74,7 @@ export function MeetingChat({ meetingId, ready }: { meetingId: string; ready: bo
             </div>
           </div>
         ) : (
-          <div ref={scrollRef} className="max-h-[28rem] space-y-2.5 overflow-y-auto px-4 pb-3">
+          <div ref={scrollRef} className="max-h-[28rem] space-y-2.5 overflow-y-auto pb-3">
             {messages.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'flex justify-end' : 'flex justify-start'}>
                 <div
@@ -101,14 +97,14 @@ export function MeetingChat({ meetingId, ready }: { meetingId: string; ready: bo
           </div>
         )}
 
-        {error ? <p className="px-4 pb-2 text-xs text-ev-warn-ink">{error}</p> : null}
+        {error ? <p className="pb-2 text-xs text-ev-warn-ink">{error}</p> : null}
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void send(input);
           }}
-          className="m-2 mt-0 flex items-center gap-1.5 rounded-full bg-ev-well p-1 pl-2"
+          className="flex items-center gap-1.5 rounded-[var(--ev-r-ctl)] bg-ev-well p-1 pl-2"
         >
           <input
             value={input}
@@ -121,7 +117,7 @@ export function MeetingChat({ meetingId, ready }: { meetingId: string; ready: bo
           <button
             type="submit"
             disabled={!ready || busy || !input.trim()}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action font-round font-bold text-ev-on-brand transition hover:bg-action-hover disabled:opacity-50"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--ev-r-ctl)] bg-action text-ev-on-brand transition hover:bg-action-hover disabled:opacity-50"
             aria-label="Send"
           >
             <Send className="h-3.5 w-3.5" />

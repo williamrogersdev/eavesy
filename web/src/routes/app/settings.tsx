@@ -3,9 +3,9 @@ import { SnippetsSettings } from '@/components/snippets/snippets-settings';
 import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { isRecord, optionalString } from '@/lib/json';
-import { AppAlert, AppPage, AppRow as Row, AppSection, appButton, appInput as input } from '@/components/ui/app-page';
+import { AppAlert, AppRow as Row, AppSection, appButton, appInput as input } from '@/components/ui/app-page';
 import { AccountData } from '@/components/settings/account-data';
-import { SettingsTabs } from '@/components/settings/settings-tabs';
+import { SettingsLayout } from '@/components/settings/settings-tabs';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { refreshMe } from '@/lib/api/use-me';
 import { NOTES_LANGUAGES } from '@/lib/transcription/language';
@@ -211,22 +211,18 @@ function SettingsPage() {
   };
 
   if (!me && error) {
-    return <AppPage width="reading"><AppAlert>{error}</AppAlert></AppPage>;
+    return <SettingsLayout><AppAlert>{error}</AppAlert></SettingsLayout>;
   }
   if (!me) {
-    return <AppPage width="reading"><p role="status" className="text-sm text-ev-ink-2">Loading settings…</p></AppPage>;
+    return <SettingsLayout><p role="status" className="text-sm text-ev-ink-2">Loading…</p></SettingsLayout>;
   }
 
   const nameChanged = displayName.trim() !== (me.displayName ?? '');
 
   return (
-    <AppPage width="reading">
-      <SettingsTabs />
-      <h1 className="sr-only">Settings</h1>
-
+    <SettingsLayout>
       {error ? <AppAlert>{error}</AppAlert> : null}
 
-      <div className="flex max-w-2xl flex-col gap-5">
         {tab === 'general' ? (
           <>
             <AppSection title="Account">
@@ -260,14 +256,14 @@ function SettingsPage() {
         {tab === 'transcription' ? (
           <>
             <AppSection title="Languages">
-              <Row label="Languages you speak" hint="Empty detects any language." htmlFor="settings-language">
+              <Row label="Languages you speak" htmlFor="settings-language">
                 <SpokenLanguages
                   id="settings-language"
                   value={me.spokenLanguages}
                   onChange={(spokenLanguages) => void saveLanguage({ spokenLanguages, defaultLanguage: 'auto' })}
                 />
               </Row>
-              <Row label="Notes language" hint="Transcripts in another language get a Translate button." htmlFor="settings-notes-language">
+              <Row label="Notes language" htmlFor="settings-notes-language">
                 <select
                   id="settings-notes-language"
                   value={me.notesLanguage ?? ''}
@@ -311,6 +307,7 @@ function SettingsPage() {
                   <input
                     id="settings-dictation-attach"
                     type="checkbox"
+                  className="ev-switch"
                     checked={me.dictationAttachTranscript}
                     onChange={(e) => void saveLanguage({ dictationAttachTranscript: e.target.checked })}
                   />
@@ -432,7 +429,6 @@ function SettingsPage() {
                     {activeInfo.supportsThinking ? (
                       <Row
                         label="Thinking depth"
-                        hint="How deeply Eavesy reasons across transcripts before answering."
                         htmlFor="settings-assistant-effort"
                       >
                         <select
@@ -461,12 +457,15 @@ function SettingsPage() {
             <AppSection
               id="email"
               title="Email"
-              description={me.emailRecapsAvailable ? `Notes go to ${me.email ?? 'your address'} after each meeting.` : 'Email is not set up on this server.'}
+              description={me.emailRecapsAvailable ? undefined : 'Eavesy doesn’t send email yet.'}
             >
+              {me.emailRecapsAvailable ? (
+                <>
               <Row label="Email me notes after every meeting" htmlFor="settings-email-recaps">
                 <input
                   id="settings-email-recaps"
                   type="checkbox"
+                  className="ev-switch"
                   checked={me.emailRecaps}
                   disabled={!me.emailRecapsAvailable || me.isAnonymous || !me.email}
                   onChange={(e) => void saveRecaps({ emailRecaps: e.target.checked })}
@@ -476,17 +475,22 @@ function SettingsPage() {
                 <input
                   id="settings-email-recap-transcript"
                   type="checkbox"
+                  className="ev-switch"
                   checked={me.emailRecapTranscript}
                   disabled={!me.emailRecapsAvailable}
                   onChange={(e) => void saveRecaps({ emailRecapTranscript: e.target.checked })}
                 />
               </Row>
+                </>
+              ) : null}
             </AppSection>
+            {me.emailRecapsAvailable ? (
             <AppSection title="Sharing notes with attendees">
-              <Row label="Offer “Send to everyone”" hint="You review the list before anything is sent." htmlFor="settings-share-notes-offer">
+              <Row label="Offer “Send to everyone”" htmlFor="settings-share-notes-offer">
                 <input
                   id="settings-share-notes-offer"
                   type="checkbox"
+                  className="ev-switch"
                   checked={me.shareNotesOffer}
                   disabled={!me.emailRecapsAvailable}
                   onChange={(e) => void saveRecaps({ shareNotesOffer: e.target.checked })}
@@ -508,16 +512,18 @@ function SettingsPage() {
                   <option value="domain">{me.companyDomain ? `Only people at ${me.companyDomain}` : 'Only my company’s domain'}</option>
                 </select>
               </Row>
-              <Row label="Send to attendees automatically" hint="Without asking you first." htmlFor="settings-share-notes-auto">
+              <Row label="Send to attendees automatically" htmlFor="settings-share-notes-auto">
                 <input
                   id="settings-share-notes-auto"
                   type="checkbox"
+                  className="ev-switch"
                   checked={me.shareNotesAuto}
                   disabled={!me.emailRecapsAvailable || !me.emailRecaps}
                   onChange={(e) => void saveRecaps({ shareNotesAuto: e.target.checked })}
                 />
               </Row>
             </AppSection>
+            ) : null}
           </>
         ) : null}
 
@@ -526,10 +532,9 @@ function SettingsPage() {
             <AccountData email={me.email} />
           </AppSection>
         ) : null}
-      </div>
 
       <SaveToast text={toast.text} />
-    </AppPage>
+    </SettingsLayout>
   );
 }
 

@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { Users } from 'lucide-react';
 import { Link } from '@/components/ui/app-link';
 import { formatDuration } from '@/lib/utils';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
@@ -62,8 +61,8 @@ function TeamPage() {
   }, [load]);
 
   return (
-    <AppPage width="reading">
-      <AppPageHeader title="Team" description={state?.team ? undefined : 'One account for your company or team.'} />
+    <AppPage>
+      <AppPageHeader title={state?.team?.name ?? 'Team'} />
       {error ? <AppAlert>{error}</AppAlert> : null}
       {state ? <Invitations state={state} busy={busy} change={change} /> : null}
       {!state ? (
@@ -84,7 +83,7 @@ function NoTeam({ email, invitations, busy, change }: { email: string | null; in
     void change(() => call('POST', '/api/team', { name }));
   };
   return (
-    <div className="flex max-w-2xl flex-col gap-5">
+    <div className="flex max-w-2xl flex-col gap-8">
       <AppSection title="Start a team">
         <form onSubmit={create} className="flex gap-2">
           <input
@@ -100,11 +99,8 @@ function NoTeam({ email, invitations, busy, change }: { email: string | null; in
       </AppSection>
       {invitations.length === 0 ? (
         <AppEmptyState
-          icon={<Users />}
           title="Joining someone else’s team?"
-          description={email
-            ? `Ask them to invite ${email}, the address you’re signed in with. The invitation shows up here.`
-            : 'Ask them to invite the email address you sign in with. The invitation shows up here.'}
+          description={`Ask them to invite ${email ?? 'the address you sign in with'}.`}
         />
       ) : null}
     </div>
@@ -119,7 +115,7 @@ function Team({ state, busy, change }: { state: InTeam; busy: boolean; change: C
   useEffect(() => setName(team.name), [team.name]);
 
   return (
-    <div className="flex max-w-2xl flex-col gap-5">
+    <div className="flex max-w-2xl flex-col gap-8">
       <TeamPeople state={state} busy={busy} change={change} />
 
       <AppSection title="Name">
@@ -144,11 +140,10 @@ function Team({ state, busy, change }: { state: InTeam; busy: boolean; change: C
       <TeamContextSection team={team} manages={manages} busy={busy} change={change} />
 
       <AppSection title="Your recordings">
-        <label className="flex items-start gap-2 text-sm text-ev-ink">
-          <input type="checkbox" className="mt-1" checked={team.sharesRecordings} disabled={busy} onChange={(event) => { const sharesRecordings = event.target.checked; void change(() => call('PATCH', '/api/team', { sharesRecordings })); }} />
-          <span>Let the team’s owners and admins see recordings I made since I joined. Off unless you turn it on.</span>
+        <label className="flex items-center justify-between gap-6 text-sm text-ev-ink">
+          <span>Let owners and admins see what I record</span>
+          <input type="checkbox" className="ev-switch" checked={team.sharesRecordings} disabled={busy} onChange={(event) => { const sharesRecordings = event.target.checked; void change(() => call('PATCH', '/api/team', { sharesRecordings })); }} />
         </label>
-        <p className="text-[13px] text-ev-ink-2">To work on something together, open <Link href="/app/projects" className="underline">Projects</Link> and add people to one.</p>
       </AppSection>
 
       {manages ? <TeamRecordings /> : null}
@@ -230,20 +225,20 @@ function TeamRecordings() {
   };
 
   return (
-    <AppSection title="Team recordings" description="What teammates who chose to share recorded since they joined. You can read and play them; only the person who recorded one can change or delete it.">
+    <AppSection title="Team recordings">
       {failed ? (
         <p className="text-sm text-ev-ink-2">Couldn’t load the team’s recordings. Refresh to retry.</p>
       ) : !items ? (
         <p role="status" className="text-sm text-ev-ink-2">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-ev-ink-2">Nothing here. Recordings show up once a teammate chooses to share theirs, on this page.</p>
+        <p className="text-sm text-ev-ink-2">No teammate shares recordings yet.</p>
       ) : (
-        <ul className="divide-y divide-ev-line rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
+        <ul className="divide-y divide-ev-line border-y border-ev-line">
           {items.map((item) => (
             <li key={item.id}>
-              <Link href={`/app/meetings/${encodeURIComponent(item.id)}`} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-ev-well">
+              <Link href={`/app/meetings/${encodeURIComponent(item.id)}`} className="flex items-center justify-between gap-3 py-2.5 hover:bg-[var(--ev-hover)]">
                 <span className="min-w-0">
-                  <span className="block truncate font-round text-sm font-bold text-ev-ink">{item.title}</span>
+                  <span className="block truncate text-sm text-ev-ink">{item.title}</span>
                   <span className="block truncate text-[13px] text-ev-ink-2">
                     {item.ownerName || item.ownerEmail || 'A teammate'} · {new Date(item.startedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
                     {item.durationSec ? ` · ${formatDuration(item.durationSec * 1000)}` : ''}
@@ -273,7 +268,7 @@ function TeamContextSection({ team, manages, busy, change }: { team: InTeam['tea
   useEffect(() => setAbout(savedAbout), [savedAbout]);
   useEffect(() => setTerms(savedTerms), [savedTerms]);
   const dirty = about !== savedAbout || terms !== savedTerms;
-  const description = 'Every teammate’s transcripts and notes use this, in any project. Share a project from Projects to give the team its words too.';
+  const description = 'Used in every teammate’s transcripts and notes.';
 
   if (!manages) {
     return (
@@ -305,7 +300,7 @@ function TeamContextSection({ team, manages, busy, change }: { team: InTeam['tea
           maxLength={600}
           rows={3}
           onChange={(event) => setAbout(event.target.value)}
-          placeholder="What the company does, its products and customers. e.g. Acme makes billing software for dentists."
+          placeholder="What the company does, its products and customers"
           className={`${appInput} h-auto py-2`}
         />
         <input

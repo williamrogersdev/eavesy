@@ -21,11 +21,11 @@ function RecordPage() {
         title={first ? 'Your first brief' : 'Record'}
         description={first
           ? 'Talk for a minute about something you’re working on. Eavesy turns it into context you can hand to an AI.'
-          : 'Voice notes or whole meetings. Your transcript and brief are ready shortly after you stop.'}
+          : undefined}
       />
       {first ? null : (
         <p className="text-sm text-ev-ink-2">
-          Meeting on Google Meet or Teams? <Link href="/app/notetaker" className="font-semibold text-ev-coat hover:text-ev-coat-hover">Send the notetaker</Link> and it records for you.
+          On Google Meet or Teams? <Link href="/app/notetaker" className="text-ev-ink underline underline-offset-2">Send the notetaker</Link>
         </p>
       )}
       <Recorder

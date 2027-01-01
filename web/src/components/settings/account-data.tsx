@@ -38,8 +38,7 @@ export function AccountData({ email }: { email?: string }) {
         <div className="min-w-0">
           <p className="text-sm">Export everything</p>
           <p className="text-xs text-ev-ink-2">
-            Transcripts, briefs, notes, dictations and templates as one zip. Audio and video download from
-            each recording.
+            One zip, without audio and video.
           </p>
         </div>
         <a
@@ -55,8 +54,7 @@ export function AccountData({ email }: { email?: string }) {
         <div className="min-w-0">
           <p className="text-sm">Delete account</p>
           <p className="text-xs text-ev-ink-2">
-            Permanently deletes your recordings, transcripts and settings from Eavesy and signs out your Mac.
-            Files on your Mac stay where they are.
+            Permanent. Files on your Mac stay.
           </p>
         </div>
         {!confirming ? (
@@ -73,7 +71,7 @@ export function AccountData({ email }: { email?: string }) {
       {confirming ? (
         <div className="flex flex-col gap-2 rounded-[var(--ev-r-pop)] border border-ev-warn-ink bg-ev-warn-soft p-3">
           <label htmlFor="confirm-delete" className="text-xs text-ev-ink">
-            This can’t be undone. Type <span className="font-round font-semibold">{expected}</span> to confirm.
+            This can’t be undone. Type <span className="font-semibold">{expected}</span> to confirm.
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
