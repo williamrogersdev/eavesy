@@ -143,7 +143,7 @@ enum MacKey: String, CaseIterable {
         let shown = number(at: point, in: app)
         for click in 1...times {
             // The first click can open something over the spot, also a window of the same app.
-            guard owner(of: point) == app.processIdentifier, number(at: point, in: app) == shown else {
+            guard let shown, owner(of: point) == app.processIdentifier, number(at: point, in: app) == shown else {
                 throw DoError(click == 1 ? "Something else is in front of that spot, so nothing was clicked." : "Something came up over that spot after the first click, so the second wasn't made.")
             }
             if click == 1 { try still() }
@@ -175,7 +175,7 @@ enum MacKey: String, CaseIterable {
             try mouse(.mouseMoved, at: start)
             guard owner(of: start) == app.processIdentifier, owner(of: end) == app.processIdentifier else { throw DoError("Something else is in front of one of those spots, so nothing was dragged.") }
             try still()
-            let under = number(at: end, in: app)
+            guard let under = number(at: end, in: app), number(at: start, in: app) == under else { throw DoError("Another window is in front of one of those spots, so nothing was dragged.") }
             let letGo = try event(.leftMouseUp, at: end, click: 1)
             let goBack = [try event(.leftMouseDragged, at: start, click: 1), try event(.leftMouseUp, at: start, click: 1)]
             try mouse(.leftMouseDown, at: start, click: 1)
