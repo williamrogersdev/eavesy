@@ -56,5 +56,29 @@
       "Bash(bunx wrangler secret:*)",
       "Bash(bunx wrangler d1 migrations apply eavesy --remote:*)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x \"$HOME/.local/bin/eavesy\" ] || \"$HOME/.local/bin/eavesy\" agents hook claude --computer Cloud",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x \"$HOME/.local/bin/eavesy\" ] || \"$HOME/.local/bin/eavesy\" agents hook claude --computer Cloud",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
