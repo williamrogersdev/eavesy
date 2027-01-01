@@ -39,6 +39,24 @@ export function EavesyConversation({ eavesy, flash, onBack }: { eavesy: Eavesy; 
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [turnCount, cardCount, thread.busy]);
 
+  // A card's buttons stay in sight while it waits: the answer above it may still be growing, and
+  // a smooth scroll doesn't run while the panel is hidden.
+  const waiting = state?.cards.at(-1)?.id;
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!waiting || !box) return;
+    const show = () => box.scrollTo({ top: box.scrollHeight, behavior: 'instant' });
+    show();
+    const grown = new ResizeObserver(show);
+    grown.observe(box);
+    for (const part of box.children) grown.observe(part);
+    document.addEventListener('visibilitychange', show);
+    return () => {
+      grown.disconnect();
+      document.removeEventListener('visibilitychange', show);
+    };
+  }, [waiting]);
+
   const dontRemember = (id: number) => {
     dontRememberTurn(id)
       .then((line) => flash(line, 4000))
