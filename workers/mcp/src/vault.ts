@@ -151,16 +151,17 @@ export const VAULT_TOOLS: ToolDef[] = [
   },
   {
     name: 'create_project',
-    title: 'Make a project',
+    title: 'Make a project or share it with the team',
     description:
       'Make a project: a place for the notes, log, tasks and recordings of one client, product or codebase. Look at open_vault first and use the project that is there if one fits. Make one when work that will go on has none, not for a single task. ' +
-      'If a project already has the name, that one is returned with created false. It is the user\'s alone until they add people to it on the website.',
+      'If a project already has the name, that one is returned with created false. It is the user\'s alone unless share_with_team is true, which also works on a project that is there already. Share only when the user asked for it. Adding one person, or ending the sharing, is done on eavesy.com.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', minLength: 1, maxLength: PROJECT_LIMITS.name, description: 'What the user calls it.' },
         about: { type: 'string', maxLength: PROJECT_LIMITS.about, description: 'What it is, in a sentence or two.' },
         match: { type: 'array', maxItems: PROJECT_LIMITS.match, items: { type: 'string', maxLength: PROJECT_LIMITS.term }, description: 'Words that show something belongs here, such as the repository\'s name. Without any, the project\'s name is the word.' },
+        share_with_team: { type: 'boolean', description: 'true lets everyone in the user\'s team, and their agents, work in it. What was filed in it before stays private.' },
         agent: agentArg,
       },
       required: ['name'],
@@ -242,7 +243,7 @@ async function run(context: Context, name: string, args: Record<string, unknown>
     });
   }
   const by = authorOf(args, connection);
-  if (name === 'create_project') return ensureProject(db, by, { name: args.name, about: args.about, match: args.match });
+  if (name === 'create_project') return ensureProject(db, by, { name: args.name, about: args.about, match: args.match, shareWithTeam: args.share_with_team });
   if (name === 'log_work') {
     const agent = agentName(args.agent);
     if (args.request_id !== undefined && (typeof args.request_id !== 'string' || !/^[A-Za-z0-9._:-]{8,128}$/.test(args.request_id))) {
