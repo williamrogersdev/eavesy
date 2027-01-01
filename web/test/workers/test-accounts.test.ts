@@ -89,6 +89,17 @@ describe('test accounts', () => {
     ]);
   });
 
+  it('allows a computer by its name, only while no other waits under it', async () => {
+    const db = drizzle(testEnv.DB, { schema });
+    const start = () => startLink(db, { computerId: crypto.randomUUID(), name: 'Test Mac 42', platform: 'macos', apps: ['cli'] });
+    await start();
+    expect(await run('approve-computer', 'name=Test Mac 42', 'mate')).toEqual({ approved: 'Test Mac 42', account: 'user_test_mate', access: 'notes' });
+    await expect(run('approve-computer', 'name=Test Mac 42', 'mate')).rejects.toThrow('no computer waiting');
+    await start();
+    await start();
+    await expect(run('approve-computer', 'name=Test Mac 42', 'mate')).rejects.toThrow('more than one');
+  });
+
   it('lets the same code be tried again when an approval breaks off', async () => {
     const deviceId = crypto.randomUUID();
     const { code } = await startMac(deviceId);

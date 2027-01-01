@@ -58,14 +58,14 @@ class Client {
     return (await response.json<{ result: { tools: { name: string }[]; instructions: string; isError?: boolean; content: { text: string }[] } }>()).result;
   }
   async call<T = Task>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-    const result = await this.rpc('tools/call', { name, arguments: name.includes('shared_task') && !/^(list|get)/.test(name) ? { agent: this.name, ...args } : args });
+    const result = await this.rpc('tools/call', { name, arguments: /^(open|claim|update)_ticket$/.test(name) ? { agent: this.name, ...args } : args });
     if (result.isError) throw new Error(result.content[0].text);
     return JSON.parse(result.content[0].text) as T;
   }
-  create = (args: Record<string, unknown> = {}) => this.call('create_shared_task', { title: 'Migrate billing', brief: 'Move invoices to the new table.', ...args });
-  claim = (id: string, args: Record<string, unknown> = {}) => this.call('claim_shared_task', { id, ...args });
-  update = (id: string, action: string, text: string, args: Record<string, unknown> = {}) => this.call('update_shared_task', { id, action, text, ...args });
-  read = (id: string, args: Record<string, unknown> = {}) => this.call('get_shared_task', { id, ...args });
+  create = (args: Record<string, unknown> = {}) => this.call('open_ticket', { title: 'Migrate billing', brief: 'Move invoices to the new table.', ...args });
+  claim = (id: string, args: Record<string, unknown> = {}) => this.call('claim_ticket', { id, ...args });
+  update = (id: string, action: string, text: string, args: Record<string, unknown> = {}) => this.call('update_ticket', { id, action, text, ...args });
+  read = (id: string, args: Record<string, unknown> = {}) => this.call('get_ticket', { id, ...args });
 }
 
 const kinds = (task: Task) => task.log.map((entry) => entry.kind);
@@ -100,8 +100,8 @@ describe('two agents on one piece of work', () => {
     expect(task.claim_id).toBeUndefined();
 
     // Codex comes looking, in a session that has seen nothing of the first.
-    const found = await builder.call<{ tasks: Task[] }>('list_shared_tasks', { status: 'claimable', for_agent: 'codex' });
-    expect(found.tasks.map((t) => t.id)).toEqual([task.id]);
+    const found = await builder.call<{ tickets: Task[] }>('find_tickets', { status: 'claimable', for_agent: 'codex' });
+    expect(found.tickets.map((t) => t.id)).toEqual([task.id]);
     const mine = await builder.claim(task.id);
     expect(mine).toMatchObject({ status: 'working', holder: 'Codex', claimable: false, brief: 'Move invoices to the new table.' });
     expect(mine.log[0].refs).toEqual([{ id: note.id, title: 'Billing findings', kind: 'note' }]);
@@ -124,7 +124,7 @@ describe('two agents on one piece of work', () => {
       [1, 'created', 'Claude Code'], [2, 'claimed', 'Codex'], [3, 'progress', 'Codex'],
       [4, 'handoff', 'Codex'], [5, 'claimed', 'Claude Code'], [6, 'done', 'Claude Code'],
     ]);
-    expect((await builder.call<{ tasks: Task[] }>('list_shared_tasks')).tasks).toEqual([]);
+    expect((await builder.call<{ tickets: Task[] }>('find_tickets')).tickets).toEqual([]);
 
     // Not good enough after all.
     await builder.update(task.id, 'reopen', 'Refunds still use the old table.');
@@ -189,8 +189,8 @@ describe('claims', () => {
     await expect(planner.claim(task.id)).rejects.toThrow('Codex has this task until');
 
     await goQuiet(task.id);
-    const free = await planner.call<{ tasks: Task[] }>('list_shared_tasks', { status: 'claimable' });
-    expect(free.tasks).toMatchObject([{ id: task.id, holder: 'Codex', claimable: true }]);
+    const free = await planner.call<{ tickets: Task[] }>('find_tickets', { status: 'claimable' });
+    expect(free.tickets).toMatchObject([{ id: task.id, holder: 'Codex', claimable: true }]);
     const rescued = await planner.claim(task.id);
     // What the dead session knew is still there for the next one.
     expect(rescued.log.map((entry) => entry.text)).toContain('Half way: table A is moved.');
@@ -296,7 +296,7 @@ describe('lost replies', () => {
     expect(await limit()).toBeNull();
     const first = await planner.create({ request_id: 'last-one-allowed' });
     await testEnv.DB.prepare("UPDATE rate_limits SET count = 60 WHERE key LIKE '%mcp-task:%'").run();
-    await expect(planner.create()).rejects.toThrow('too many shared tasks');
+    await expect(planner.create()).rejects.toThrow('too many tickets');
     expect(await planner.create({ request_id: 'last-one-allowed' })).toMatchObject({ id: first.id, replayed: true });
   });
 
@@ -408,28 +408,28 @@ describe('limits on what a connection can do', () => {
       expect(bytes((await planner.rpc('initialize')).instructions), mode).toBeLessThanOrEqual(2048);
     }
     const tools = (await planner.rpc('tools/list')).tools as { name: string; description: string }[];
-    for (const tool of tools.filter(({ name }) => ['resume_work', 'check_in', 'message_agents'].includes(name) || name.includes('shared_task'))) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
+    for (const tool of tools.filter(({ name }) => ['resume_work', 'check_in', 'message_agents'].includes(name) || name.endsWith('_ticket') || name === 'find_tickets')) expect(bytes(tool.description), tool.name).toBeLessThanOrEqual(2048);
   });
 
   it('show a read-only connection the work but never let it change any', async () => {
     const reader = await Client.connect('Viewer', ['read']);
-    const names = (await reader.rpc('tools/list')).tools.map((tool) => tool.name).filter((name) => name.includes('shared_task'));
-    expect(names).toEqual(['list_shared_tasks', 'get_shared_task']);
+    const names = (await reader.rpc('tools/list')).tools.map((tool) => tool.name).filter((name) => name.includes('_ticket'));
+    expect(names).toEqual(['find_tickets', 'get_ticket']);
     const task = await planner.create();
     const mine = await builder.claim(task.id);
     // The claim id is the holder's alone.
-    expect(JSON.stringify([await reader.read(task.id), await reader.call('list_shared_tasks')])).not.toContain(mine.claim_id);
+    expect(JSON.stringify([await reader.read(task.id), await reader.call('find_tickets')])).not.toContain(mine.claim_id);
     await expect(reader.claim(task.id)).rejects.toThrow('needs write access');
   });
 
   it('keep accounts apart', async () => {
     const stranger = await Client.connect('Claude Code', ['read', 'write'], OTHER);
     const task = await planner.create();
-    expect((await stranger.call<{ tasks: Task[] }>('list_shared_tasks', { status: 'all' })).tasks).toEqual([]);
-    await expect(stranger.read(task.id)).rejects.toThrow('No shared task has the id');
-    await expect(stranger.claim(task.id)).rejects.toThrow('No shared task has the id');
-    await expect(stranger.update(task.id, 'note', 'Hello')).rejects.toThrow('No shared task has the id');
-    await expect(stranger.create({ parent_id: task.id })).rejects.toThrow('No shared task has the id');
+    expect((await stranger.call<{ tickets: Task[] }>('find_tickets', { status: 'all' })).tickets).toEqual([]);
+    await expect(stranger.read(task.id)).rejects.toThrow('No ticket has the id');
+    await expect(stranger.claim(task.id)).rejects.toThrow('No ticket has the id');
+    await expect(stranger.update(task.id, 'note', 'Hello')).rejects.toThrow('No ticket has the id');
+    await expect(stranger.create({ parent_id: task.id })).rejects.toThrow('No ticket has the id');
   });
 
   it('refuse secrets, empty handoffs, unknown projects and endless tasks', async () => {
@@ -439,7 +439,7 @@ describe('limits on what a connection can do', () => {
     await expect(planner.update(task.id, 'handoff', ' ', { claim_id: task.claim_id })).rejects.toThrow('what is done, what is left');
     const row = `INSERT INTO agent_tasks (id, user_id, title, brief, status, created_by, seq, last_entry_id, created_at, updated_at) VALUES (?, ?, 't', 'b', 'open', 'x', 1, 'x', 0, 0)`;
     await testEnv.DB.batch(Array.from({ length: OPEN_TASKS_MAX }, (_, i) => testEnv.DB.prepare(row).bind(`tsk_${i}`, USER)));
-    await expect(planner.create()).rejects.toThrow('unfinished shared tasks');
+    await expect(planner.create()).rejects.toThrow('unfinished tickets');
   });
 });
 
@@ -456,7 +456,7 @@ describe('the person', () => {
 
   it('finds a task by a name or word that is not plain ASCII', async () => {
     const task = await planner.create({ title: 'Über Änderung', for_agent: 'Élan' });
-    for (const filter of [{ for_agent: 'Élan' }, { query: 'Über' }]) expect((await planner.call<{ tasks: Task[] }>('list_shared_tasks', filter)).tasks.map((found) => found.id)).toEqual([task.id]);
+    for (const filter of [{ for_agent: 'Élan' }, { query: 'Über' }]) expect((await planner.call<{ tickets: Task[] }>('find_tickets', filter)).tickets.map((found) => found.id)).toEqual([task.id]);
   });
 
   it('can release, cancel and reopen without a claim, and the agent finds out', async () => {

@@ -35,6 +35,11 @@ export function emailConfigured(env: EmailEnv): env is ConfiguredEmailEnv {
   return Boolean(env.RESEND_API_KEY && env.RESEND_WEBHOOK_SECRET && env.EMAIL_FROM);
 }
 
+/** Whether anything can be sent at all. Recaps also need the webhook: see `emailConfigured`. */
+export function sendingConfigured<E extends EmailEnv>(env: E): env is E & SendingEmailEnv {
+  return Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
+}
+
 export function appUrl(env: EmailEnv) {
   return (env.APP_URL || DEFAULT_APP_URL).replace(/\/+$/, '');
 }

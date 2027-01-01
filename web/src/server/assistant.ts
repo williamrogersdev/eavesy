@@ -688,8 +688,8 @@ export const assistantClock = z.object({
 
 export type AssistantClock = z.infer<typeof assistantClock>;
 
-function clockSection(clock?: AssistantClock, device = 'Mac'): string {
-  if (!clock) return '';
+/** Such as "Thursday, 2026-12-31 14:05 (UTC-08:00)". */
+function localTime(clock: AssistantClock): string {
   const local = new Date(clock.nowMs + clock.tzOffsetMin * 60_000);
   const yyyy = local.getUTCFullYear();
   const mm = String(local.getUTCMonth() + 1).padStart(2, '0');
@@ -701,7 +701,12 @@ function clockSection(clock?: AssistantClock, device = 'Mac'): string {
   const absOff = Math.abs(clock.tzOffsetMin);
   const offStr = `${sign}${String(Math.floor(absOff / 60)).padStart(2, '0')}:${String(absOff % 60).padStart(2, '0')}`;
   const zone = clock.tzName ? ` (${fence(clock.tzName)}, UTC${offStr})` : ` (UTC${offStr})`;
-  return `\n\nCurrent local time on this ${device}: ${day}, ${yyyy}-${mm}-${dd} ${hh}:${min}${zone}. Use this to resolve relative dates like "today", "yesterday", or "this week" when calling recording tools (compute ISO date/time ranges in the user's local offset).`;
+  return `${day}, ${yyyy}-${mm}-${dd} ${hh}:${min}${zone}`;
+}
+
+function clockSection(clock?: AssistantClock, device = 'Mac'): string {
+  if (!clock) return '';
+  return `\n\nCurrent local time on this ${device}: ${localTime(clock)}. Use this to resolve relative dates like "today", "yesterday", or "this week" when calling recording tools (compute ISO date/time ranges in the user's local offset).`;
 }
 
 const VAULT = `\n\nYour notes: the Eavesy vault is where you write things down, and where the user's other agents look. When the user asks you to note, write down, collect or keep track of something, or a task leaves findings worth keeping, use keep_note with one title per task. Never keep notes in TextEdit, Notes, a file or the clipboard unless the user asks for that place. For earlier work or what other agents did, open_vault first. Say which note you wrote in.`;
@@ -834,6 +839,8 @@ export const checkInput = z.object({
     title: z.string().min(1).max(300),
     rows: z.array(z.string().max(500)).max(100),
   }),
+  /** So that "tomorrow" can be compared with a date. */
+  clock: assistantClock.optional(),
 });
 
 export type CheckInput = z.infer<typeof checkInput>;
@@ -1198,7 +1205,7 @@ function unfence(value: string): string {
 
 export function checkUserMessage(input: CheckInput): string {
   const rows = input.action.rows.map((row) => `- ${fence(row)}`).join('\n');
-  return `<user_request>\n${fence(input.request)}\n</user_request>\n\n<action>\nTool: ${fence(input.action.tool)}\n${fence(input.action.title)}\n${rows}\n</action>`;
+  return `${input.clock ? `The user's local time is ${localTime(input.clock)}.\n\n` : ''}<user_request>\n${fence(input.request)}\n</user_request>\n\n<action>\nTool: ${fence(input.action.tool)}\n${fence(input.action.title)}\n${rows}\n</action>`;
 }
 
 /** An unreadable answer is a flag: the check fails closed. Throws only when the call fails. */

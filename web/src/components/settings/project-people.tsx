@@ -27,7 +27,7 @@ const LEVELS: { value: Role | ''; label: string }[] = [
 const labelOf = (role: Role | null) => LEVELS.find((level) => level.value === (role ?? ''))?.label;
 
 /** Who is in a project and what each may do there. */
-export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project: ProjectSummary; onDone: () => void; onTeamUse: () => void; onLeft: () => void }) {
+export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project: ProjectSummary; onDone: () => void; onTeamUse: () => Promise<unknown>; onLeft: () => void }) {
   const url = `/api/projects/${encodeURIComponent(project.id)}/people`;
   const [state, setState] = useState<People | null>(null);
   const [error, setError] = useState('');
@@ -65,8 +65,8 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
     <section aria-label={`People in ${project.name}`} className="grid gap-3 rounded-[var(--ev-r-panel)] bg-ev-raised px-4 py-3 shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-round text-[15px] font-bold text-ev-ink">People in {project.name}</h2>
-          <p className="text-[13px] text-ev-ink-2">They and their agents see the tasks, messages and check-ins added here from when you add the first person. Everything earlier, and your recordings, stay private.</p>
+          <h2 className="text-[15px] font-semibold text-ev-ink">People in {project.name}</h2>
+          <p className="text-[13px] text-ev-ink-2">They see what is added once the first person is in. Earlier items and your recordings stay private.</p>
         </div>
         <button type="button" onClick={onDone} className={appButton('ghost', 'sm')}>Done</button>
       </div>
@@ -80,7 +80,7 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
               return (
                 <li key={person.userId} className="flex items-center justify-between gap-3 py-2">
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-bold text-ev-ink">{name}{me ? <span className="ml-1.5 text-xs font-normal text-ev-ink-2">you</span> : null}</span>
+                    <span className="block truncate text-sm font-semibold text-ev-ink">{name}{me ? <span className="ml-1.5 text-xs font-normal text-ev-ink-2">you</span> : null}</span>
                     {person.name && person.email ? <span className="block truncate text-[13px] text-ev-ink-2">{person.email}</span> : null}
                   </span>
                   {person.owner ? (
@@ -112,8 +112,8 @@ export function ProjectPeople({ project, onDone, onTeamUse, onLeft }: { project:
               </p>
               {project.canEdit !== false ? (
                 <label className="flex items-start gap-2 text-[13px] text-ev-ink">
-                  <input type="checkbox" checked={project.shared === true} onChange={onTeamUse} className="mt-0.5" />
-                  <span>Let the whole team use this project’s name, words and context for their own recordings, whatever is chosen above. This shows them nothing else.</span>
+                  <input type="checkbox" checked={project.shared === true} disabled={busy} onChange={() => { setBusy(true); void onTeamUse().finally(() => { setBusy(false); setAttempt((n) => n + 1); }); }} className="mt-0.5" />
+                  <span>Everyone in my team can work here</span>
                 </label>
               ) : null}
             </>

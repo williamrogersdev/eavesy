@@ -477,7 +477,7 @@ function ToastAction({ drop }: { drop: Drop }) {
       <a
         href={downloadUrl(drop)}
         download={drop.filename ?? true}
-        className="flex items-center gap-1 rounded-full bg-action font-round font-bold px-2 py-1 text-xs text-ev-on-brand hover:bg-action-hover"
+        className="flex items-center gap-1 rounded-full bg-action font-semibold px-2 py-1 text-xs text-ev-on-brand hover:bg-action-hover"
       >
         <Download className="h-3.5 w-3.5" /> Download
       </a>
@@ -492,7 +492,7 @@ function ToastAction({ drop }: { drop: Drop }) {
           .catch(() => setCopyState('failed'))
           .finally(() => window.setTimeout(() => setCopyState('idle'), 2000));
       }}
-      className="flex items-center gap-1 rounded-full bg-action font-round font-bold px-2 py-1 text-xs text-ev-on-brand hover:bg-action-hover"
+      className="flex items-center gap-1 rounded-full bg-action font-semibold px-2 py-1 text-xs text-ev-on-brand hover:bg-action-hover"
     >
       {copyState === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
       {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy'}

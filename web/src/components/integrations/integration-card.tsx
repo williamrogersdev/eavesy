@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils';
 export function IntegrationGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="font-round text-[13px] font-bold text-ev-ink-2">{title}</h2>
-      <div className="divide-y divide-ev-line overflow-hidden rounded-[var(--ev-r-panel)] bg-ev-raised shadow-[0_0_0_0.5px_var(--ev-line-strong)]">
+      <h2 className="text-sm font-semibold text-ev-ink">{title}</h2>
+      <div className="divide-y divide-ev-line border-y border-ev-line">
         {children}
       </div>
     </section>
@@ -32,19 +32,19 @@ export function IntegrationCard({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 px-4 py-3.5">
+    <div className="flex flex-col gap-3 py-3">
       <div className="flex items-center gap-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--ev-r-ctl)] bg-ev-well text-ev-ink-2 [&_svg]:h-[18px] [&_svg]:w-[18px] [&_svg]:stroke-[1.75]">
+        <span className="grid h-5 w-5 shrink-0 place-items-center text-ev-ink-2 [&_svg]:h-[18px] [&_svg]:w-[18px] [&_svg]:stroke-[1.75]">
           {icon}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 font-round text-sm font-bold text-ev-ink">
+          <p className="flex items-center gap-2 text-sm text-ev-ink">
             <span className="truncate">{name}</span>
             {status ? (
               <span
                 className={cn(
-                  'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold',
-                  status.tone === 'on' ? 'bg-ev-leaf-soft text-ev-leaf' : 'bg-ev-warn-soft text-ev-warn-ink',
+                  'shrink-0 text-[13px]',
+                  status.tone === 'on' ? 'text-ev-leaf' : 'text-ev-warn-ink',
                 )}
               >
                 {status.text}

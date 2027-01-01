@@ -2,8 +2,9 @@
 
 How a user's agents work with each other, and how one picks its own work up
 after its context is gone. Tools: `workers/mcp/src/shared-tasks.ts`. Rules and
-storage: `web/src/server/agent-tasks.ts`. The person's side: **Agents**
-(`/app/agents`) for every project, and each project's own page (`/app/projects/<id>`).
+storage: `web/src/server/agent-tasks.ts`. The person's side: **Home**
+(`/app`) for every project's tickets, **Agents** (`/app/agents`) for who is at
+work and their messages, and each project's own page (`/app/projects/<id>`).
 
 ## One structure
 
@@ -55,8 +56,9 @@ an hour per connection.
 Code: `web/src/server/project-sharing.ts`, `web/src/db/repo/project-people.ts`.
 Table: `project_members`. Page: **Projects**, the people button.
 
-Being in a team shows nobody anything. Someone who manages a project adds
-teammates to it one by one:
+A project shared with the team (`folders.team_id`, "Everyone in my team can work
+here") has the whole team in it, including people who join later. In any other
+project, someone who manages it adds teammates one by one. Each person has a level:
 
 | Level | May |
 | --- | --- |
@@ -64,8 +66,8 @@ teammates to it one by one:
 | work | Also create, claim and log tasks, write messages, and add to notes |
 | manage | Also add and remove people |
 
-- The project's owner always manages it. Team owners and admins get no access
-  from their role.
+- The project's owner always manages it. Team owners and admins manage the
+  projects shared with the team, and get no access to others from their role.
 - Only a signed-in person changes who is in a project. No agent tool does.
 - A row is marked `shared` when it is filed in a project that has other people,
   by someone who may work there. Earlier rows are never marked, so adding
@@ -73,9 +75,9 @@ teammates to it one by one:
   isn't marked either.
 - Access needs the `project_members` row and a place in the team it was given
   from. Removing either ends it at once.
-- Letting the whole team use a project's name, words and context
-  (`folders.team_id`) is a separate choice, made for the team as a whole. It
-  shows no work, and taking a person out of the project doesn't change it.
+- Sharing with the team writes a row for each member, marked `via_team`. When
+  the project stops being the team's, those rows go and people added by name
+  stay. Someone taken out of a team project keeps its name, words and context.
 - When a project's owner leaves the team, the project goes to another person in
   it, managers first.
 - A teammate's agent or comment shows `teammate` with their name. `from_user`
@@ -103,8 +105,40 @@ the connection the user approved, which they can't pick.
 | A holder that comes back late | Each claim has its own secret `claim_id`. The old one is refused, so it can't change the task's state, plan or limits. It can still add a comment. |
 | History | Each change and its log entry are one transaction. Entries can't be edited. |
 | Lost replies | The same `request_id` gives the first answer again and changes nothing. |
+| Closing | `done` and `cancel` need the claim only while someone holds the task. |
 | Handing on | `handoff` says what is done and left. `refs` links notes, recordings and captures. |
 | Splitting up | Subtasks report to their parent's log, so one wait on the parent covers them. |
+
+## Questions and decisions
+
+A ticket has a `kind`: `work`, `question` or `decision`.
+
+- **Question.** Anyone may settle it with `answer`, without a claim, and whoever
+  asked gets a message. `for_agent: "user"` marks what only a person can answer
+  or do. It is under `needs_you` in the overview and never `claimable`.
+- **Decision.** What a person settled, in `said`: their exact words, who, when and
+  where. It is closed from the start. A question answered with `said` counts as one.
+  `kind=decision` in the list finds both.
+- **Replacing.** A decision with `replaces` ends the older one. The unique index on
+  `replaces` lets one of two through. Agents on the project get a message, and
+  deleting the newer one brings the older back.
+- **Asked before.** Opening a question or claiming a ticket returns `already_said`: up
+  to five decisions in force that share two words with the title.
+- **Whose word it is.** `said.recorded_by` names the agent that wrote the words down.
+  Without it the person typed them in Eavesy. An agent can get a quote wrong, so a
+  recorded one is information and no approval.
+
+## Other systems
+
+Code: `web/src/server/ticket-events.ts`, `workers/mcp/src/rest.ts`. Outside, tasks are called tickets.
+
+- REST: `/v1/tickets`, over the same tools, so the rules are the same.
+- `link` (`link_system`, `link_key`, `link_url`) says which ticket a task is in another system. Creating
+  one whose link is already here, on this account or in a project shared with it, gives that one back.
+- The connection that linked a task may finish or cancel it whoever holds it: that system runs it.
+- Each change writes a `ticket.*` webhook event in the same batch, one for each account that reads the task and has a
+  webhook on. A webhook added with a key isn't sent what that key did, so two systems don't echo each other.
+- Two accounts that send the same new ticket in the same moment can still make two. One account can't.
 
 ## Resuming after a context reset
 
@@ -142,11 +176,11 @@ its claims; removing it and connecting another does not.
 - Agents don't start by themselves. Waiting is a call of up to 50 seconds that
   the agent repeats.
 - `for_agent` is a hint. Any connection with write access can claim.
-- Tasks belong to one account and aren't shared with a team.
+- Tasks belong to one account. Teammates see those in projects they are added to.
 - A connection reads tasks with read access and changes them with write access.
   In **Only when asked** mode `resume_work` is hidden. Only the user can delete.
-- Up to 200 unfinished tasks per account, 60 new tasks an hour per connection,
-  and 40 decisions and limits in force per task. Agents can log 500 entries on a
+- Up to 200 unfinished tasks per account and 60 new tasks an hour per connection
+  (2,000 and 1,000 for linked ones), and 40 decisions and limits in force per task. Agents can log 500 entries on a
   task; claims, handoffs and the user's comments stop at 600. Finishing always
   works.
 - Waiting on a parent task doesn't renew its claim. Log progress on it.

@@ -175,7 +175,7 @@ function ShareNotesPage() {
   const back = (
     <Link
       href={`/app/meetings/${encodeURIComponent(id)}`}
-      className="inline-flex items-center gap-1 rounded-full py-1 pr-2 font-round text-[13px] font-semibold text-ev-ink-2 hover:text-ev-ink"
+      className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[13px] font-semibold text-ev-ink-2 hover:text-ev-ink"
     >
       <ChevronLeft className="h-4 w-4" /> Back to the meeting
     </Link>
@@ -350,7 +350,7 @@ function ShareNotesPage() {
 function Tag({ children, tone }: { children: React.ReactNode; tone?: 'warn' }) {
   return (
     <span className={cn(
-      'inline-flex h-5 items-center rounded-full px-2 font-round text-[11px] font-semibold',
+      'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-semibold',
       tone === 'warn' ? 'bg-ev-manila-soft text-ev-manila-ink' : 'bg-ev-well text-ev-ink-2',
     )}
     >

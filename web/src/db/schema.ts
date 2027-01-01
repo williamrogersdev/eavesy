@@ -1325,6 +1325,8 @@ export const projectMembers = sqliteTable(
       .references(() => teams.id, { onDelete: 'cascade' }),
     /** `view` reads, `work` also files and logs, `manage` also adds people. */
     role: text('role', { enum: ['view', 'work', 'manage'] }).notNull(),
+    /** Here because the project is the whole team's (`folders.team_id`). It ends when the project stops being so. */
+    viaTeam: integer('via_team', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.folderId, t.userId] }), index('project_members_user_idx').on(t.userId)],
@@ -1401,8 +1403,20 @@ export const agentTasks = sqliteTable(
     lastEntryId: text('last_entry_id').notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    /** The same ticket in another system: which one, its key there and its address. One task for each key. */
+    linkSystem: text('link_system'),
+    linkKey: text('link_key'),
+    linkUrl: text('link_url'),
+    /** The connection that linked it. That system runs the ticket, so it may finish or cancel it whoever holds it. */
+    linkConnectionId: text('link_connection_id'),
+    /** A question is closed by its answer. A decision is a record from the start, closed until another replaces it. */
+    kind: text('kind', { enum: ['work', 'question', 'decision'] }).notNull().default('work'),
+    /** A person's exact words, which settled it: who said them, where and when, and the agent that wrote them down, if one did. */
+    saidJson: text('said_json'),
+    /** The decision this one takes the place of. Unique, so of two at once only one does. */
+    replaces: text('replaces'),
   },
-  (t) => [index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
+  (t) => [uniqueIndex('agent_tasks_replaces_uq').on(t.replaces), uniqueIndex('agent_tasks_link_uq').on(t.userId, t.linkSystem, t.linkKey), index('agent_tasks_user_status_idx').on(t.userId, t.status, t.updatedAt), index('agent_tasks_parent_idx').on(t.parentId), index('agent_tasks_folder_idx').on(t.folderId)],
 );
 
 /** A shared task's log, oldest first by `seq`. Entries are never edited. */
@@ -1418,7 +1432,7 @@ export const agentTaskEntries = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     kind: text('kind', {
-      enum: ['created', 'claimed', 'note', 'progress', 'blocked', 'handoff', 'released', 'done', 'cancelled', 'reopened', 'subtask'],
+      enum: ['created', 'claimed', 'note', 'progress', 'blocked', 'handoff', 'released', 'done', 'cancelled', 'reopened', 'subtask', 'answered'],
     }).notNull(),
     /** Whose agent, or who, wrote it, when the task is shared. `user_id` is the task's owner. */
     authorId: text('author_id'),

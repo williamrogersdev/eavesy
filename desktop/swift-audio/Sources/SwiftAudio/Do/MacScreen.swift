@@ -313,6 +313,13 @@ enum MacKey: String, CaseIterable {
         }
     }
 
+    /// Presses a control with its app in front, for one that does nothing behind others.
+    static func press(_ node: AXUIElement, app: NSRunningApplication, window: AXUIElement) async throws -> AXError {
+        var status = AXError.failure
+        try await with(app, window) { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
+        return status
+    }
+
     /// How long since you touched the keyboard or the pointer.
     static var idle: TimeInterval {
         CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0
@@ -340,7 +347,7 @@ enum MacKey: String, CaseIterable {
     /// True when the key led into a field for a secret, which was left again.
     /// macOS keeps the keyboard with such a field: your app couldn't come back,
     /// and the next keys would go nowhere.
-    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, spare: AXUIElement?) async throws -> Bool {
+    static func press(_ key: MacKey, app: NSRunningApplication, window: AXUIElement, into field: AXUIElement?, holding text: String? = nil, spare: AXUIElement?) async throws -> Bool {
         var secret = false
         // Named fields get the cursor before the app comes forward: with a password field
         // focused, macOS would keep the keyboard there from that moment.
@@ -352,6 +359,7 @@ enum MacKey: String, CaseIterable {
                 var focused: CFTypeRef?
                 AXUIElementCopyAttributeValue(field, "AXFocused" as CFString, &focused)
                 guard focused as? Bool == true else { throw DoError("The cursor didn't go into that field, so no key was pressed.") }
+                if let text { try retype(text, in: field, app: app) }
             }
             guard app.isActive else { throw DoError("Another app came forward, so no key was pressed.") }
             let start = focus(in: app)
@@ -388,17 +396,54 @@ enum MacKey: String, CaseIterable {
             defer { leave(field, for: [spare]) }
             for part in MacPolicy.keystrokes(text) {
                 guard ready() else { throw DoError("The cursor left that field while Eavesy typed, so it may hold only part of it. Ask the person to check.") }
-                for down in [true, false] {
-                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw DoError("The keys couldn't be pressed.") }
-                    event.flags = []
-                    event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
-                    event.postToPid(app.processIdentifier)
-                    usleep(8_000)
-                }
+                try send(part, to: app)
             }
             // The page has to take the last of it before the cursor goes.
             usleep(150_000)
         }
+    }
+
+    /// Writes an address again with real keys. Over a page that's already open, Safari
+    /// forgets one that accessibility wrote and Return loads the old page once more.
+    private static func retype(_ text: String, in field: AXUIElement, app: NSRunningApplication) throws {
+        func ready() -> Bool {
+            var focused: CFTypeRef?
+            AXUIElementCopyAttributeValue(field, "AXFocused" as CFString, &focused)
+            return app.isActive && focused as? Bool == true
+        }
+        var all = CFRange(location: 0, length: (value(of: field) ?? "").utf16.count)
+        if let range = AXValueCreate(.cfRange, &all) { AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, range) }
+        for part in MacPolicy.keystrokes(text) {
+            guard ready() else { throw DoError("The cursor left the address bar while Eavesy typed, so no key was pressed.") }
+            try send(part, to: app)
+        }
+        usleep(80_000)
+        guard ready() else { throw DoError("The cursor left the address bar while Eavesy typed, so no key was pressed.") }
+        // Forward Delete drops what the browser added to finish the address. With nothing added it does nothing.
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 117, keyDown: down) else { throw DoError("The key couldn't be pressed.") }
+            event.flags = []
+            event.postToPid(app.processIdentifier)
+            usleep(30_000)
+        }
+        usleep(80_000)
+        guard ready(), value(of: field) == text else { throw DoError("The address didn't stay in the address bar, so no key was pressed.") }
+    }
+
+    private static func send(_ part: [UniChar], to app: NSRunningApplication) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw DoError("The keys couldn't be pressed.") }
+            event.flags = []
+            event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+            event.postToPid(app.processIdentifier)
+            usleep(8_000)
+        }
+    }
+
+    private static func value(of field: AXUIElement) -> String? {
+        var held: CFTypeRef?
+        AXUIElementCopyAttributeValue(field, "AXValue" as CFString, &held)
+        return held as? String
     }
 
     private static func focus(in app: NSRunningApplication) -> AXUIElement? {

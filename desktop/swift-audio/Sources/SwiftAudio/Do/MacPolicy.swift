@@ -24,6 +24,10 @@ struct MacControl: Equatable {
     var ownText = false
     /// It's in the Mac's Calculator, where a button only works out a sum.
     var calculates = false
+    /// It's in Reminders or Notes, where a name such as "Buy stamps" is something you wrote.
+    var jotted = false
+    /// The browser's own address bar, showing the address of the page. Nothing you wrote is there to lose.
+    var showsAddress = false
 
     var name: String { menu.isEmpty ? label : menu + " → " + label }
 }
@@ -73,10 +77,11 @@ enum MacPolicy {
     }
 
     static func step(_ control: MacControl) -> MacStep {
-        if matches(control.label, paying) || matches(control.label, payingElsewhere) { return .never }
+        // In Reminders and Notes a row, or a key pressed in one, goes by what you wrote there.
+        if namesPaying(control.label), !control.jotted || !["AXCell", "AXCheckBox", "key", "spot"].contains(control.role) { return .never }
         if control.kind == .fill {
             // Replacing what's there can lose it.
-            return control.value.isEmpty || control.ownText || control.subrole == "AXSearchField" ? .run : .ask
+            return control.value.isEmpty || control.ownText || control.showsAddress || control.subrole == "AXSearchField" ? .run : .ask
         }
         if matches(control.label, committing) || matches(control.label, committingElsewhere) { return .ask }
         if control.calculates, control.role == "AXButton" { return .run }
@@ -86,6 +91,32 @@ enum MacPolicy {
         case ("AXDisclosureTriangle", _), ("AXPopUpButton", _), ("AXRadioButton", "AXTabButton"), ("AXTab", _): return .run
         default: return navigating.contains(control.label.lowercased()) || starting.contains(control.label.lowercased()) ? .run : .ask
         }
+    }
+
+    static let jotters: Set<String> = ["com.apple.reminders", "com.apple.notes"]
+
+    static func namesPaying(_ label: String) -> Bool { matches(label, paying) || matches(label, payingElsewhere) }
+
+    /// Whether this press changes how the selected text looks. Many apps show the button
+    /// as pressed and leave the text alone unless they're in front.
+    static func restyles(_ control: MacControl) -> Bool {
+        control.kind == .press && ["bold", "italic", "underline"].contains(control.label.lowercased())
+    }
+
+    static func isAddressBar(identifier: String, label: String) -> Bool {
+        identifier == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" || label.lowercased() == "address and search bar"
+    }
+
+    /// Whether this is the address of the page the window shows, whole or only its site, as
+    /// browsers shorten it. Anything else in an address bar may be yours.
+    static func isAddress(_ held: String, of page: URL?) -> Bool {
+        guard let page, ["http", "https"].contains(page.scheme?.lowercased() ?? ""), let site = page.host else { return false }
+        func bare(_ address: String) -> String {
+            var text = Substring(address)
+            for start in ["https://", "http://", "www."] where text.lowercased().hasPrefix(start) { text = text.dropFirst(start.count) }
+            return String(text.hasSuffix("/") && !text.contains(where: { "?#".contains($0) }) ? text.dropLast() : text)
+        }
+        return !held.isEmpty && [page.absoluteString, page.port.map { "\(site):\($0)" } ?? site].contains { bare($0) == bare(held) }
     }
 
     static let calculator = "com.apple.calculator"
@@ -201,10 +232,25 @@ enum MacPolicy {
 
 enum MacField {
     /// Whether this text is what a field holds with more after it.
-    static func adds(_ value: String, to held: String) -> Bool {
+    static func adds(_ value: String, to held: String) -> Bool { addition(of: value, to: held) != nil }
+
+    /// What this text adds to a field, and where, when all the field holds stays. Some apps
+    /// end what they hold with line breaks of their own, as Notes does, and those can differ.
+    static func addition(of value: String, to held: String) -> (place: Int, text: String)? {
         // Unit by unit: Swift calls some texts equal that a field doesn't.
-        !held.isEmpty && value.utf16.count > held.utf16.count && value.utf16.starts(with: held.utf16)
+        let value = Array(value.utf16), held = Array(held.utf16)
+        let same = zip(value, held).prefix { $0 == $1 }.count
+        guard same > 0, value.count > same, held[same...].allSatisfy(breaks.contains) else { return nil }
+        return (same, String(decoding: value[same...], as: UTF16.self))
     }
+
+    /// Whether a field holds this text, but for line breaks at the end.
+    static func holds(_ value: String, _ held: String) -> Bool {
+        func trimmed(_ text: String) -> [UInt16] { Array(text.utf16.reversed().drop(while: breaks.contains)) }
+        return trimmed(value) == trimmed(held)
+    }
+
+    private static let breaks: Set<UInt16> = [0x0A, 0x0D]
 
     /// Where this text is in a field, as accessibility counts. Nil when it's not there, or
     /// more than once, since then it isn't clear which one was meant.

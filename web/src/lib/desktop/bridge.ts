@@ -755,6 +755,8 @@ export interface AssistantThread {
   off_record?: boolean;
   /** The recording you're still talking in, once Eavesy has started on its words. */
   hearing?: string | null;
+  /** How the cards you decided since your last words ended, oldest first. Absent before 0.28. */
+  settled?: string[];
   /**
    * Your apps Eavesy is working in right now. `asking`: a card asks for the app; `waiting`: a card asks about one step;
    * `pointing`: an arrow shows you a step that's yours, and `doing` says what; `ready`: it's deciding what's next. Missing from older builds.

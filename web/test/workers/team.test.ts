@@ -70,6 +70,7 @@ describe('teams', () => {
     const id = await teamWithInvite();
     const waiting = await as(BO, TeamRoute, 'GET', '/api/team');
     expect(waiting.body).toMatchObject({ team: null, invitations: [{ id, teamName: 'Acme', role: 'member' }] });
+    expect((await as(BO, TeamRoute, 'GET', '/api/team?waiting=1')).body).toMatchObject({ invitations: [{ id, teamName: 'Acme' }] });
 
     expect((await as(BO, AnswerRoute, 'POST', '/api/team/invites/answer', { id, accept: true })).status).toBe(200);
     expect(await roleOf(BO)).toBe('member');
@@ -80,9 +81,20 @@ describe('teams', () => {
     expect((team.body.members as unknown[]).length).toBe(2);
   });
 
+  it('shows an invitation to someone already in a team, with who sent it', async () => {
+    const id = await teamWithInvite();
+    await as(BO, TeamRoute, 'POST', '/api/team', { name: 'Bo Inc' });
+    const team = await as(BO, TeamRoute, 'GET', '/api/team');
+    // The banner on every page only offers what they can accept now.
+    expect((await as(BO, TeamRoute, 'GET', '/api/team?waiting=1')).body).toEqual({ invitations: [] });
+    expect(team.body).toMatchObject({ team: { name: 'Bo Inc' }, invitations: [{ id, teamName: 'Acme', inviterEmail: 'ada@example.com' }], emailsInvites: false });
+    expect((await as(CY, TeamRoute, 'GET', '/api/team')).body.invitations).toEqual([]);
+  });
+
   it('does not let another address see or accept the invitation', async () => {
     const id = await teamWithInvite();
     expect((await as(CY, TeamRoute, 'GET', '/api/team')).body).toMatchObject({ team: null, invitations: [] });
+    expect((await as(CY, TeamRoute, 'GET', '/api/team?waiting=1')).body).toEqual({ invitations: [] });
     expect((await as(CY, AnswerRoute, 'POST', '/api/team/invites/answer', { id, accept: true })).status).toBe(404);
     expect(await roleOf(CY)).toBeNull();
     expect(await row('SELECT id FROM team_invites WHERE id = ?', id)).not.toBeNull();

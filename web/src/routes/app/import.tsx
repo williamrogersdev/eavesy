@@ -99,7 +99,7 @@ function Imports() {
     <AppPage width="reading">
       <AppPageHeader
         title="Import recordings"
-        description="Choose audio files up to 60 minutes and 100 MiB each. Keep this page open while they upload; transcription then continues in the cloud. To resume an interrupted upload, select the same file again."
+        description="Audio up to 60 minutes and 100 MB each. Keep this page open while they upload."
         action={
           busy ? (
             <button type="button" className={appButton('secondary')} onClick={() => controller.current?.abort()}>
@@ -132,7 +132,7 @@ function Imports() {
           {jobs.map((job) => (
             <li key={job.meetingId} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <Link href={`/app/meetings/${job.meetingId}`} className="block truncate font-round text-[14.5px] font-bold text-ev-ink hover:text-ev-coat">
+                <Link href={`/app/meetings/${job.meetingId}`} className="block truncate text-[14.5px] font-semibold text-ev-ink hover:text-ev-coat">
                   {job.title}
                 </Link>
                 <p className="text-[13px] text-ev-ink-2">{statusLabel(job)}</p>

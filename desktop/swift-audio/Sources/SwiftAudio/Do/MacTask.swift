@@ -769,11 +769,31 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         try await look(self.range)
     }
 
+    private var jots: Bool { MacPolicy.jotters.contains(bundle.lowercased()) }
+
+    /// The address of the page a browser's window shows.
+    private static func shownPage(in window: AXUIElement) -> URL? {
+        var queue = [window]
+        var seen = 0
+        while seen < queue.count, seen < 400 {
+            let here = queue[seen]
+            seen += 1
+            if string(here, "AXRole") == "AXWebArea" { return attribute(here, "AXURL") as? URL }
+            queue.append(contentsOf: attribute(here, "AXChildren") as? [AXUIElement] ?? [])
+        }
+        return nil
+    }
+
     /// Adds what only this task can tell about a control.
     private func mark(_ control: inout MacControl, _ node: AXUIElement) {
         control.calculates = bundle == MacPolicy.calculator
-        guard control.kind == .fill, !control.value.isEmpty, let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
-        control.ownText = Self.text(node) == mine.text
+        control.jotted = jots
+        guard control.kind == .fill, !control.value.isEmpty else { return }
+        if opensPages, control.role == "AXTextField", MacPolicy.isAddressBar(identifier: string(node, "AXIdentifier"), label: control.label), !Self.isInPage(node) {
+            control.showsAddress = MacPolicy.isAddress(Self.text(node), of: element(node, "AXWindow").flatMap(Self.shownPage))
+        }
+        guard let mine = written.last(where: { CFEqual($0.node, node) }) else { return }
+        control.ownText = MacField.holds(mine.text, Self.text(node))
     }
 
     private func perform(_ shown: MacControl, _ node: AXUIElement, value: String?) async throws {
@@ -819,7 +839,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
                 : "Typed into “\(control.name)”, but the field shows something else. Check it."
             log("typed")
         } else {
-            let status = AXUIElementPerformAction(node, kAXPressAction as CFString)
+            let status: AXError
+            if MacPolicy.restyles(control), !Self.isInPage(node), let app {
+                status = try await MacFront.press(node, app: app, window: source)
+            } else { status = AXUIElementPerformAction(node, kAXPressAction as CFString) }
             // A press that opens a dialog can answer late.
             guard status == .success || status == .cannotComplete else { throw DoError("\(name) didn't take the press.") }
             wentWell = status == .success
@@ -1101,9 +1124,10 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
     private func nearPaying(in front: AXUIElement, _ step: String) async throws -> Bool {
         var near = false
         try await walk(front, tooBig: "This window is too big for Eavesy to check for payments, so \(step) isn't possible here. Press a control by its index with mac_act instead, or ask the person to do this step.") { node in
-            guard let control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
+            guard var control = Self.control(node, role: string(node, "AXRole")), control.kind == .press else { return true }
+            control.jotted = jots
             guard MacPolicy.step(control) != .never else { throw DoError("Something in this window pays, so \(step) stays with the person.") }
-            if MacStanding.leadsToPaying(control.label) { near = true }
+            if MacPolicy.namesPaying(control.label) || MacStanding.leadsToPaying(control.label) { near = true }
             return true
         }
         return near
@@ -1180,6 +1204,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             if ["AXWindow", "AXWebArea"].contains(role) { break }
             if var control = Self.control(here, role: role) {
                 control.place = found.place
+                mark(&control, here)
                 guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
                 found.control = control
                 found.holder = here
@@ -1247,6 +1272,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
             asked = MacControl(kind: .press, role: "AXMenuItem", subrole: "", label: item, value: "", menu: "Right-click " + on)
         }
         asked.place = there.place
+        asked.jotted = jots
         guard MacPolicy.step(asked) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         if case .type = gesture { step += "\n\n" } else { step += Self.on(there.place) + ". " }
         let standing = repeats ? MacStanding(asked) : nil
@@ -1425,11 +1451,15 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         let what = "the " + key.name + (field.map { " in “\($0.control.name)”" } ?? "")
         var control = MacControl(kind: .press, role: "key", subrole: "", label: what, value: "")
         control.place = place
+        control.jotted = jots
         guard MacPolicy.step(control) != .never else { throw DoError("Paying stays with the person. Show them where with mac_point.") }
         // Return with no field presses whatever button is ready, a different one each time.
         guard let front = source else { throw DoError("The window changed, so nothing was done. Look at the new view.") }
         // The address bar is the browser's own, whatever the page under it sells.
         let opens = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && MacPolicy.looksUp(address: Self.text($0.node), named: sites) } ?? false)
+        // What stands in the address bar and isn't the page's own address has to be typed there for Return to open it.
+        let typed = key == .enter && (field.map { opensPages && $0.control.role == "AXTextField" && !Self.isInPage($0.node) && !$0.control.showsAddress
+            && MacPolicy.isAddressBar(identifier: string($0.node, "AXIdentifier"), label: $0.control.label) } ?? false)
         let near = key == .enter && !opens ? try await nearPaying(in: front, "Return") : false
         let free = key.onlyMoves || opens || (key == .enter && !near && field.map { MacPolicy.searches($0.control) } ?? false)
         // Delete can take away whatever is selected.
@@ -1450,7 +1480,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         let fields = try await cursor(in: source)
         guard field != nil || !fields.inSecret else { throw Self.inSecret }
-        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, spare: fields.spare)
+        let secret = try await MacFront.press(key, app: app, window: source, into: field?.node, holding: typed ? field.map { Self.text($0.node) } : nil, spare: fields.spare)
         wentWell = !secret
         note = "Pressed \(what). " + (secret ? "It led to a field for a secret, so Eavesy moved out of it. Use mac_point so the person can fill it in." : "Check the view for what it did.")
         log("pressed")
@@ -1534,13 +1564,12 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         }
         let before = Self.text(node)
         // Setting all of the text again would lose its formatting, such as a checklist in Notes.
-        if !Self.isInPage(node), MacField.adds(value, to: before) {
-            var end = CFRange(location: before.utf16.count, length: 0)
-            let rest = String(decoding: Array(value.utf16.dropFirst(before.utf16.count)), as: UTF16.self)
+        if !Self.isInPage(node), let more = MacField.addition(of: value, to: before) {
+            var end = CFRange(location: more.place, length: 0)
             if let place = AXValueCreate(.cfRange, &end), AXUIElementSetAttributeValue(node, "AXSelectedTextRange" as CFString, place) == .success,
-               AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, rest as CFString) == .success,
+               AXUIElementSetAttributeValue(node, "AXSelectedText" as CFString, more.text as CFString) == .success,
                try await settles({ Self.text(node) != before }) {
-                return try await settles { Self.text(node) == value }
+                return try await settles { MacField.holds(value, Self.text(node)) }
             }
             guard Self.text(node) == before else { return false }
         }
@@ -1560,7 +1589,7 @@ private func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         guard AXUIElementSetAttributeValue(node, "AXValue" as CFString, value as CFString) == .success else {
             throw DoError("\(name) didn't take the text.")
         }
-        if try await settles({ Self.text(node) == value }) { return true }
+        if try await settles({ MacField.holds(value, Self.text(node)) }) { return true }
         guard Self.text(node) != before else { throw DoError("\(name) didn't take the text. The field is as it was.") }
         return false
     }

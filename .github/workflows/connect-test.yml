@@ -1,0 +1,149 @@
+name: Connect a computer
+
+# Runs the one command on a clean Mac and a clean Linux computer, with the real agents, and checks what
+# they can then do. No account or key is used. See docs/connect-computer.md.
+on:
+  pull_request:
+    paths:
+      - 'web/public/connect.sh'
+      - 'web/vite.config.ts'
+      - 'web/src/server/computers.ts'
+      - 'web/src/routes/api/computers/**'
+      - 'workers/mcp/wrangler.toml'
+      - 'web/src/routes/connect/**'
+      - 'web/src/routes/app/agents*'
+      - 'web/src/components/computers.tsx'
+      - 'cli/src/**'
+      - 'workers/mcp/src/**'
+      - 'desktop/src-tauri/src/agents/**'
+      - 'web/src/components/launcher/connections-settings.tsx'
+      - 'scripts/connect-test/**'
+      - '.github/workflows/connect-test.yml'
+  # The agents change on their own: a new version of one can break this with no change here.
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+    inputs:
+      live:
+        description: 'Connect a clean Mac to the live eavesy.com instead, for a test account (docs/connect-computer.md)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connect-test-${{ github.ref }}-${{ inputs.live }}
+  cancel-in-progress: true
+
+jobs:
+  connect:
+    name: Connect on ${{ matrix.os }}
+    if: ${{ !inputs.live }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd workers/processing && bun install --frozen-lockfile)
+          (cd workers/mcp && bun install --frozen-lockfile)
+          (cd cli && bun install --frozen-lockfile)
+      - name: Connect, and try it
+        run: bun scripts/connect-test/run.ts
+        env:
+          CONNECT_TEST_LOGS: ${{ runner.temp }}/connect-test
+      - name: Keep what it saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connect-test-${{ matrix.os }}
+          path: ${{ runner.temp }}/connect-test
+      - name: What it saw
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/connect-test/*.{log,err} || true
+
+  app:
+    name: Connect this Mac, from the app
+    if: ${{ !inputs.live }}
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop
+          workspaces: desktop/src-tauri
+          save-if: false
+      - name: Install
+        run: |
+          (cd web && bun install --frozen-lockfile)
+          (cd workers/processing && bun install --frozen-lockfile)
+          (cd workers/mcp && bun install --frozen-lockfile)
+          (cd cli && bun install --frozen-lockfile)
+          npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+          npm ls -g --depth 0
+      - name: Build the app
+        run: |
+          desktop/scripts/prebuild.sh
+          cd desktop/src-tauri
+          bunx @tauri-apps/cli build --debug --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          ditto target/debug/bundle/macos/Eavesy.app /Applications/Eavesy.app
+      - name: Press the button
+        run: bun scripts/connect-test/run.ts --app /Applications/Eavesy.app
+        env:
+          CONNECT_TEST_LOGS: ${{ runner.temp }}/connect-test
+      - name: Keep what it saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connect-test-app
+          path: ${{ runner.temp }}/connect-test
+
+  # Someone with access to the test accounts allows it by its name within 10 minutes. The link is never
+  # shown while it works, since anyone can read this repository's runs.
+  live:
+    name: Connect to the live site
+    if: ${{ inputs.live }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      COMPUTER: Test Mac ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Install the agents
+        run: |
+          npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
+          npm ls -g --depth 0
+      - name: Run the command, and wait to be allowed
+        run: |
+          curl -fsSL https://eavesy.com/connect.sh | EAVESY_NO_BROWSER=1 sh -s -- --name "$COMPUTER" > "$RUNNER_TEMP/out.txt" 2>&1 || failed=1
+          sed 's/[A-Z0-9]\{4\}-[A-Z0-9]\{4\}/<code>/g' "$RUNNER_TEMP/out.txt"
+          [ -z "${failed:-}" ]
+          for app in 'Claude Code' 'Codex' 'Gemini CLI' 'The eavesy command'; do grep -q "✓ $app" "$RUNNER_TEMP/out.txt"; done
+      - name: Claude Code and Codex have it
+        run: |
+          claude mcp get eavesy | tee "$RUNNER_TEMP/claude.txt"
+          grep -q Connected "$RUNNER_TEMP/claude.txt"
+          codex mcp list | grep eavesy
+      - name: A message arrives with the next prompt
+        run: |
+          eavesy="$HOME/.local/bin/eavesy"
+          hook() { printf '{"hook_event_name":"%s","session_id":"test","cwd":"%s"}' "$2" "$HOME" | "$eavesy" agents hook "$1" --computer "$COMPUTER"; }
+          for app in claude codex; do
+            hook "$app" SessionStart
+            [ "$app" = claude ] && to='Claude Code' || to=Codex
+            "$eavesy" agents send --as Tester --to "$to" "The word is orchid-$app"
+            hook "$app" UserPromptSubmit | tee "$RUNNER_TEMP/hook.txt"
+            grep -q "orchid-$app" "$RUNNER_TEMP/hook.txt"
+          done
+      - name: Take it off again
+        if: always()
+        run: curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove

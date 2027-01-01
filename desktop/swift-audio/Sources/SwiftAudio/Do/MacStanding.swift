@@ -15,7 +15,7 @@ struct MacStanding: Hashable {
     /// and a control whose name doesn't say what it does.
     init?(_ control: MacControl) {
         guard control.kind == .press, MacPolicy.step(control) == .ask, control.place != Self.unknownPlace,
-              !MacPolicy.acts(control.address),
+              !MacPolicy.acts(control.address), !MacPolicy.namesPaying(control.name),
               !Self.matches(control.name, Self.eachTime), !Self.matches(control.name, Self.eachTimeElsewhere),
               !Self.leadsToPaying(control.name), !Self.matches(control.name, Self.unread),
               !Self.vague.contains(control.label.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)) else { return nil }

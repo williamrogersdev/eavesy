@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, Check, ChevronLeft, Clock, Download, FolderOpen, Laptop, Send, Sparkles } from 'lucide-react';
+import { Check, ChevronLeft, Download, FolderOpen, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLiveTranscript, useMeeting } from '@/lib/api/use-meeting';
 import { useMe } from '@/lib/api/use-me';
@@ -10,7 +10,7 @@ import { cn, formatDuration } from '@/lib/utils';
 import { CALL_PLATFORMS, SOURCE_LABELS } from '@/lib/api/use-library';
 import { Link } from '@/components/ui/app-link';
 import { Mascot } from '@/components/launcher/ui';
-import { KindIcon, kindOf } from '@/components/library/kind';
+import { kindOf } from '@/components/library/kind';
 import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { ItemFlagsPanel } from '@/components/agent-feedback/item-flags-panel';
 import { TranscriptPlayer } from './transcript-player';
@@ -93,6 +93,15 @@ function Loaded({
   const kind = kindOf(variant);
   const device = meeting.deviceName || (meeting.source ? SOURCE_LABELS[meeting.source] : undefined);
   const started = new Date(meeting.startedAt);
+  const facts = [
+    call ?? kind.label,
+    Number.isFinite(started.getTime())
+      ? `${started.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: started.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}, ${started.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+      : null,
+    meeting.durationSec ? formatDuration(meeting.durationSec * 1000) : null,
+    device,
+    data.access?.kind === 'team' ? `Recorded by ${data.access.ownerName}` : null,
+  ].filter(Boolean);
   const hasBrief = Boolean(summary || meeting.summaryOverrideMd);
   const me = useMe();
   // A teammate's recording, opened by the team's owner or admin: read and play only.
@@ -103,50 +112,21 @@ function Loaded({
     <AppPage width="wide" className="gap-6">
       <div>
         <Link
-          href="/app"
-          className="inline-flex items-center gap-1 rounded-full py-1 pr-2 font-round text-[13px] font-semibold text-ev-ink-2 hover:text-ev-ink"
+          href="/app/library"
+          className="inline-flex items-center gap-1 py-1 pr-2 text-[13px] text-ev-ink-2 hover:text-ev-ink"
         >
           <ChevronLeft className="h-4 w-4" /> Library
         </Link>
         <header className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <span className="mt-0.5 grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ev-coat-soft text-ev-coat">
-              <KindIcon item={{ variant }} size={20} />
-            </span>
-            <div className="min-w-0 flex-1">
-              {teamView ? (
-                <h1 className="min-w-0 break-words font-round text-2xl font-extrabold leading-tight text-ev-ink">{meeting.title}</h1>
-              ) : (
-                <EditableTitle meetingId={meetingId} initial={meeting.title} onSaved={onSaved} />
-              )}
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 font-round text-[12.5px] font-semibold text-ev-ink-2">
-                <MetaChip>{call ?? kind.label}</MetaChip>
-                {Number.isFinite(started.getTime()) ? (
-                <MetaChip>
-                  <CalendarDays className="h-3.5 w-3.5" />
-                  {started.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: started.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}
-                  {' · '}
-                  {started.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                </MetaChip>
-                ) : null}
-                {meeting.durationSec ? (
-                  <MetaChip>
-                    <Clock className="h-3.5 w-3.5" />
-                    {formatDuration(meeting.durationSec * 1000)}
-                  </MetaChip>
-                ) : null}
-                {device ? (
-                  <MetaChip>
-                    <Laptop className="h-3.5 w-3.5" />
-                    {device}
-                  </MetaChip>
-                ) : null}
-                {teamView ? (
-                  <MetaChip>Recorded by {teamView.ownerName}</MetaChip>
-                ) : (
-                  <ProjectPicker meetingId={meetingId} projectId={meeting.folderId ?? null} onSaved={onSaved} />
-                )}
-              </div>
+          <div className="min-w-0 flex-1">
+            {teamView ? (
+              <h1 className="min-w-0 break-words text-xl font-semibold leading-tight text-ev-ink">{meeting.title}</h1>
+            ) : (
+              <EditableTitle meetingId={meetingId} initial={meeting.title} onSaved={onSaved} />
+            )}
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ev-ink-2">
+              <span>{facts.join(' · ')}</span>
+              {teamView ? null : <ProjectPicker meetingId={meetingId} projectId={meeting.folderId ?? null} onSaved={onSaved} />}
             </div>
           </div>
 
@@ -233,7 +213,7 @@ function Loaded({
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-5">
           {hasBrief || segments.length > 0 ? (
-            <Section title="Brief" icon={<Sparkles className="h-4 w-4 text-ev-coat" />}>
+            <Section title="Brief">
               {meeting.summaryOverrideMd ? (
                 <div className="whitespace-pre-wrap text-[15px] leading-relaxed text-ev-ink">
                   {meeting.summaryOverrideMd}
@@ -332,18 +312,12 @@ function Loaded({
   );
 }
 
-function MetaChip({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-ev-well px-2.5">{children}</span>
-  );
-}
-
 function Bullets({ items }: { items: string[] }) {
   return (
     <ul className="space-y-1.5 text-sm text-ev-ink">
       {items.map((text, i) => (
         <li key={i} className="flex gap-2.5">
-          <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-ev-coat" />
+          <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-ev-ink-3" />
           {text}
         </li>
       ))}

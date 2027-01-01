@@ -17,17 +17,17 @@ export function NoteRows({ notes, projects, hideProject, onMove }: {
         const unfiled = !projects.some((one) => one.name === note.project);
         const others = projects.filter((one) => one !== fits);
         return (
-          <li key={note.id} className="flex flex-col gap-1 py-3">
-            <Link href={`/app/captures/${note.id}`} className="flex min-w-0 items-center gap-2 font-round text-[15px] font-bold text-ev-ink hover:text-ev-coat">
+          <li key={note.id} className="flex flex-col gap-0.5 py-2.5">
+            <Link href={`/app/captures/${note.id}`} className="flex min-w-0 items-center gap-2 text-sm font-medium text-ev-ink hover:underline">
               <FileText className="h-4 w-4 shrink-0 text-ev-ink-3" /> <span className="truncate">{note.title}</span>
             </Link>
-            <p className="line-clamp-2 break-words text-sm text-ev-ink-2">{note.excerpt}</p>
+            <p className="line-clamp-1 break-words text-[13px] text-ev-ink-2">{note.excerpt}</p>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ev-ink-2">
               {hideProject ? null : <span>{note.project} ·</span>}
               <span>{note.saved_by === 'the user' ? 'You' : note.saved_by}{note.teammate && note.teammate !== note.saved_by ? ` for ${note.teammate}` : ''} · {vaultWhen(note.updated_at)}</span>
-              {note.only_you ? <span>· Only you see this</span> : null}
+              {note.only_you ? <span>· Only you</span> : null}
               {note.files ? <span className="inline-flex items-center gap-0.5">· <Paperclip className="h-3 w-3" /> {note.files} {note.files === 1 ? 'file' : 'files'}</span> : null}
-              {fits ? <button type="button" className="font-semibold text-ev-coat hover:text-ev-coat-hover" onClick={() => onMove(note.id, fits.id)}>Move to {fits.name}{fits.access ? ' (others will read it)' : ''}</button> : null}
+              {fits ? <button type="button" className="font-medium text-ev-ink underline underline-offset-2" onClick={() => onMove(note.id, fits.id)}>Move to {fits.name}{fits.access ? ' (others will read it)' : ''}</button> : null}
               {unfiled && !note.teammate && others.length ? (
                 <select aria-label={`Move ${note.title} to a project`} value="" onChange={(event) => onMove(note.id, event.target.value)} className="max-w-40 cursor-pointer rounded-[6px] bg-transparent font-semibold text-ev-ink-2 hover:text-ev-ink">
                   <option value="" disabled>{fits ? 'Another project…' : 'Move to…'}</option>

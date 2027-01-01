@@ -8,6 +8,7 @@ import { aiRunner } from '../../../web/src/lib/ai/workers-ai';
 import { librarySearch, askLibrary, NARROWED_WARNING } from '../../../web/src/server/library-memory';
 import { LibraryVerificationError } from '../../../web/src/lib/ai/library-answer';
 import { searchItems, type SearchHit, type SearchResult } from '../../../web/src/server/search/library';
+import { SEARCH_KINDS } from '../../../web/src/server/search/query';
 import { validTimeZone, type RecordingType } from '../../../web/src/server/search/query';
 import { drizzle, type DrizzleD1Database } from 'drizzle-orm/d1';
 import { and, desc, eq, exists, gte, inArray, isNotNull, isNull, lt, lte, ne, notExists, or, type SQL, sql } from 'drizzle-orm';
@@ -1406,6 +1407,9 @@ const MEETING_LISTING = {
   durationSec: schema.meetings.durationSec,
   folderId: schema.meetings.folderId,
 };
+/** How many items a claimed ticket names, and how many are looked at to find them. */
+const RELATED_MAX = 5;
+const RELATED_LOOK = 15;
 /** Vectorize returns at most 50 matches when metadata is asked for. */
 const VECTOR_TOP_K_MAX = 50;
 /**
@@ -1863,6 +1867,18 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
       connection: token,
       folderId: async () => (await projectArg(db, userId, args.project)).project?.id,
       placeFolderId,
+      notify: (event) => flushOutboxEvent(env, event),
+      related: async (title) => {
+        const words = [...new Set(title.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])];
+        if (!words.length) return [];
+        // Words only: no model is called, and since: 0 keeps a time in the title from becoming a filter.
+        const { hits } = await searchItems(db, { userId, sharedNotes: true, query: words.join(' '), since: 0, kinds: [...SEARCH_KINDS], limit: RELATED_LOOK });
+        const shares = (hit: (typeof hits)[number]) => {
+          const text = `${hit.title} ${hit.summary ?? ''} ${hit.excerpt ?? ''}`.toLowerCase();
+          return words.filter((word) => text.includes(word)).length >= Math.min(2, words.length);
+        };
+        return hits.filter(shares).slice(0, RELATED_MAX).map((hit) => ({ id: hit.id, kind: hit.kind, title: hit.title, at: iso(hit.at) }));
+      },
       background: async (topic) => withoutRecordings(await callTool(env, userId, 'agent_context', { query: topic, ...(args.project ? { project: args.project } : {}) }, token)),
     }, name, args);
   }
@@ -1934,7 +1950,7 @@ async function callTool(env: Env, userId: string, name: string, args: ToolArgs, 
             ...(saved_by && latestOf(id) ? { latest:latestOf(id) } : {})})),
         actions: summaries.flatMap(row=>parseActionItems(row.data).filter(a=>!a.completed)
           .map(a=>({meeting_id:row.id,index:a.index,text:a.text.slice(0,200),owner:a.owner?.slice(0,80),due:a.due?.slice(0,80)}))).slice(0,5),
-        // Work other agents have open on this: read one with get_shared_task before starting the same thing.
+        // Work other agents have open on this: read one with get_ticket before starting the same thing.
         ...(sharedTasks.length ? { shared_tasks:sharedTasks } : {}),
         ...(result.note ? { note:result.note } : {}),
       };

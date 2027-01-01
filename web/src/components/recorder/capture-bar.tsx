@@ -1,16 +1,23 @@
 'use client';
 
 import {
+  AudioLines,
   Camera,
+  CircleDot,
   Download,
+  FileText,
   Loader2,
   Mic,
   Monitor,
+  Plus,
   Square,
   Trash2,
+  Upload,
   Video,
   X,
 } from 'lucide-react';
+import { Menu } from '@/components/launcher/ui';
+import { appButton } from '@/components/ui/app-page';
 import { useRouter } from '@/lib/next-compat/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserAudioCapture } from '@/lib/audio/browser-recorder';
@@ -270,18 +277,30 @@ export function CaptureBar() {
   return (
     <div className="flex shrink-0 items-center">
       {!recording && phase === 'idle' ? (
-        <div className="flex items-center gap-1">
-          <CaptureButton icon={Mic} label="Mic" onClick={() => void startAudio()} />
-          <CaptureButton icon={Video} label="Video" onClick={() => void startVisual('webcam')} />
-          <CaptureButton icon={Camera} label="Screenshot" onClick={() => void takeScreenshot()} />
-          <CaptureButton icon={Monitor} label="Screen" onClick={() => void startVisual('screen')} />
-        </div>
+        <Menu
+          trigger={
+            <button type="button" className={appButton('primary')}>
+              <Plus className="h-4 w-4" /> New
+            </button>
+          }
+          items={[
+            { label: 'Recording', icon: AudioLines, onSelect: () => void router.push('/app/record') },
+            { label: 'Voice note', icon: Mic, onSelect: () => void startAudio() },
+            { label: 'Video', icon: Video, onSelect: () => void startVisual('webcam') },
+            { label: 'Screen recording', icon: Monitor, onSelect: () => void startVisual('screen') },
+            { label: 'Screenshot', icon: Camera, onSelect: () => void takeScreenshot() },
+            'separator',
+            { label: 'Ticket', icon: CircleDot, onSelect: () => void router.push('/app?new=ticket') },
+            { label: 'Note', icon: FileText, onSelect: () => void router.push('/app/library?new=note') },
+            { label: 'Import audio', icon: Upload, onSelect: () => void router.push('/app/import') },
+          ]}
+        />
       ) : null}
 
       {recording ? (
-        <div className="flex h-9 items-center gap-2 rounded-full bg-ev-rec pl-3 pr-1 text-white">
+        <div className="flex h-8 items-center gap-2 rounded-[var(--ev-r-ctl)] bg-ev-rec pl-3 pr-1 text-white">
           <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-          <span className="font-round text-sm font-semibold tabular-nums">{formatDuration(elapsed)}</span>
+          <span className="text-sm font-semibold tabular-nums">{formatDuration(elapsed)}</span>
           <span className="hidden sm:inline-flex"><Waveform /></span>
           <span className="hidden text-xs font-medium opacity-90 min-[440px]:inline">
             Recording {mode === 'audio' ? 'audio' : mode === 'webcam' ? 'video' : 'screen'}
@@ -290,7 +309,7 @@ export function CaptureBar() {
             <button
               type="button"
               onClick={() => void stopRecording()}
-              className="flex h-7 items-center gap-1.5 rounded-full bg-white/20 px-3 text-xs font-medium text-white hover:bg-white/30"
+              className="flex h-6 items-center gap-1.5 rounded-[4px] bg-white/20 px-3 text-xs font-medium text-white hover:bg-white/30"
             >
               <Square className="h-3.5 w-3.5" fill="currentColor" />
               Stop
@@ -342,7 +361,7 @@ export function CaptureBar() {
                     type="button"
                     onClick={() => void save()}
                     disabled={phase === 'saving'}
-                    className="flex h-8 items-center gap-1.5 rounded-full bg-action font-round font-bold px-3 text-[13px] text-ev-on-brand hover:bg-action-hover disabled:opacity-60"
+                    className="flex h-8 items-center gap-1.5 rounded-[var(--ev-r-ctl)] bg-action px-3 text-[13px] font-medium text-ev-on-brand hover:bg-action-hover disabled:opacity-60"
                   >
                     {phase === 'saving' ? (
                       <>
@@ -372,11 +391,6 @@ export function CaptureBar() {
                   >
                     <Trash2 className="h-4 w-4" /> Discard
                   </button>
-                  <span className="w-full text-xs leading-relaxed text-ev-ink-2 sm:ml-auto sm:w-auto">
-                    {captured.kind === 'audio'
-                      ? 'Saves to your meetings with a transcript + summary after Stop.'
-                      : 'Saves to your Captures library.'}
-                  </span>
                 </div>
               </div>
             ) : null}
@@ -388,29 +402,6 @@ export function CaptureBar() {
         <p role="alert" className="absolute right-3 top-[calc(100%+0.5rem)] z-50 max-w-sm rounded-[var(--ev-r-pop)] border border-ev-line bg-ev-paper px-3 py-2 text-xs text-ev-warn-ink shadow-[var(--ev-e-3)] sm:right-4">{error}</p>
       ) : null}
     </div>
-  );
-}
-
-function CaptureButton({
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  icon: typeof Mic;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      className="flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--ev-r-pop)] px-2.5 text-xs font-medium text-ev-ink-2 transition hover:bg-[var(--ev-hover)] hover:text-ev-ink"
-    >
-      <Icon className="h-4 w-4" />
-      <span className="hidden xl:inline">{label}</span>
-    </button>
   );
 }
 

@@ -75,6 +75,50 @@ final class MacTaskTests: XCTestCase {
         XCTAssertNil(MacField.range(of: "Tea", in: "Tea, Tea") ?? MacField.range(of: "Jam", in: "Tea"))
         // The same to Swift, and not to the field.
         XCTAssertFalse(MacField.adds("cafe\u{301} au lait", to: "caf\u{e9}"))
+        // Notes ends its text with line breaks of its own. What's added goes on the line it left ready.
+        let more = MacField.addition(of: "Trip\nmilk\neggs", to: "Trip\n\n")
+        XCTAssertEqual(more?.place, 5)
+        XCTAssertEqual(more?.text, "milk\neggs")
+        XCTAssertNil(MacField.addition(of: "Trip\nmilk", to: "Trip\n\neggs"))
+        XCTAssertNil(MacField.addition(of: "Trip", to: "Trip\n"))
+        XCTAssertTrue(MacField.holds("Trip\nmilk", "Trip\nmilk\n"))
+        XCTAssertFalse(MacField.holds("Trip\nmilk", "Trip\n\nmilk"))
+    }
+
+    func testAnAddressIsReplacedWithoutAskingAndYourWordsAreNot() {
+        XCTAssertTrue(MacPolicy.isAddressBar(identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD", label: "") && MacPolicy.isAddressBar(identifier: "", label: "Address and search bar"))
+        XCTAssertFalse(MacPolicy.isAddressBar(identifier: "", label: "Bookmark address"))
+        let page = URL(string: "https://www.example.com/a?b=c")
+        for address in ["https://www.example.com/a?b=c", "example.com/a?b=c", "example.com", "www.example.com/"] { XCTAssertTrue(MacPolicy.isAddress(address, of: page), address) }
+        for words in ["", "my half written question", "cats", "notes.txt", "v1.2", "other.com", "example.com cats", "example.com/b", "example.com/a"] { XCTAssertFalse(MacPolicy.isAddress(words, of: page), words) }
+        XCTAssertFalse(MacPolicy.isAddress("example.com", of: nil))
+        XCTAssertFalse(MacPolicy.isAddress("example.com/a?b=c/", of: page))
+        let local = URL(string: "http://127.0.0.1:8787/page/form")
+        for address in ["127.0.0.1:8787", "127.0.0.1:8787/page/form"] { XCTAssertTrue(MacPolicy.isAddress(address, of: local), address) }
+        XCTAssertFalse(MacPolicy.isAddress("127.0.0.1", of: local))
+        var bar = field("Address and search bar", value: "example.com")
+        XCTAssertEqual(MacPolicy.step(bar), .ask)
+        bar.showsAddress = true
+        XCTAssertEqual(MacPolicy.step(bar), .run)
+    }
+
+    func testAThingToBuyOnAListIsNotAPayment() {
+        var stamps = press("Buy stamps", role: "AXCheckBox")
+        XCTAssertEqual(MacPolicy.step(stamps), .never)
+        stamps.jotted = true
+        XCTAssertEqual(MacPolicy.step(stamps), .ask)
+        XCTAssertNil(MacStanding(stamps))
+        for role in ["AXCheckBox", "AXCell", "AXButton"] { XCTAssertEqual(MacPolicy.step(press("Pay now", role: role)), .never, role) }
+        for role in ["AXLink", "AXButton"] {
+            var buy = press("Buy now", role: role, to: "https://example.com/page")
+            buy.jotted = true
+            XCTAssertEqual(MacPolicy.step(buy), .never, role)
+        }
+    }
+
+    func testOnlyAChangeOfStyleNeedsItsAppInFront() {
+        XCTAssertTrue(MacPolicy.restyles(press("Bold", role: "AXCheckBox")))
+        XCTAssertFalse(MacPolicy.restyles(press("Checklist")) || MacPolicy.restyles(field("Bold")))
     }
 
     func testReturnOnlyLooksThingsUpByItself() {

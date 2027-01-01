@@ -61,21 +61,21 @@ export function FirstProject({ onMade, onFound }: { onMade: (project: ProjectSum
   return (
     <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5 rounded-[var(--ev-r-panel)] bg-ev-well p-5">
       <div>
-        <h2 id={`${ids}-title`} className="font-round text-lg font-bold text-ev-ink">Make your first project</h2>
+        <h2 id={`${ids}-title`} className="text-lg font-semibold text-ev-ink">Make your first project</h2>
         <p className="mt-1 max-w-prose text-sm text-ev-ink-2">
-          One for each repo, client or product. Its notes, files, tasks and log stay on one page, so an agent on any computer can pick up where the last one stopped. You can add people to it later.
+          One for each repo, client or product.
         </p>
       </div>
       {error ? <AppAlert>{error}</AppAlert> : null}
       <form onSubmit={(event) => { event.preventDefault(); void create(); }}>
-        <label htmlFor={`${ids}-name`} className="font-round text-[13px] font-bold text-ev-ink">Name it yourself</label>
+        <label htmlFor={`${ids}-name`} className="text-[13px] font-semibold text-ev-ink">Name it yourself</label>
         <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
           <input id={`${ids}-name`} value={name} maxLength={PROJECT_LIMITS.name} autoComplete="off" onChange={(event) => setName(event.target.value)} placeholder="Website redesign" className={cn(appInput, 'min-w-0 shrink-0 sm:shrink sm:flex-1')} />
           <button type="submit" disabled={busy || !name.trim()} className={appButton('primary')}>{busy ? 'Creating…' : 'Create project'}</button>
         </div>
       </form>
       <div>
-        <h3 className="font-round text-[13px] font-bold text-ev-ink">Or ask an agent, in the folder it works in</h3>
+        <h3 className="text-[13px] font-semibold text-ev-ink">Or ask an agent, in the folder it works in</h3>
         <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-center">
           <p className="min-w-0 flex-1 rounded-[var(--ev-r-ctl)] bg-ev-raised px-3 py-2 text-sm text-ev-ink">{ASK}</p>
           <button type="button" onClick={() => void copy()} className={appButton('secondary')}>{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{copied ? 'Copied' : 'Copy'}</button>

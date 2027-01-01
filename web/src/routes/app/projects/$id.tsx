@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { FolderOpen } from 'lucide-react';
 import { ProjectPage } from '@/components/projects/project-page';
 import { Link } from '@/components/ui/app-link';
 import { AppAlert, AppEmptyState, AppPage, appButton } from '@/components/ui/app-page';
@@ -22,9 +21,8 @@ function ProjectRoute() {
     <AppPage>
       {projects ? (
         <AppEmptyState
-          icon={<FolderOpen />}
           title="This project isn’t here"
-          description="It was deleted, or you are not in it. Someone who manages it can add you."
+          description="It was deleted, or you aren’t in it."
           action={<Link href="/app/projects" className={appButton('secondary', 'sm')}>All projects</Link>}
         />
       ) : error ? <AppAlert>Could not load your projects. Reload the page to try again.</AppAlert> : <p role="status" className="text-sm text-ev-ink-2">Loading…</p>}

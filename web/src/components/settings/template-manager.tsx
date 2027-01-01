@@ -107,7 +107,7 @@ export function TemplateManager() {
   return (
     <AppSection
       title="Brief templates"
-      description="Reusable instructions for Regenerate on any recording. Coding, research, customer and meeting formats are built in."
+      description="Your own formats for Regenerate."
       action={formOpen ? null : (
         <button type="button" onClick={() => { reset(); setFormOpen(true); setMessage(null); }} className={appButton('secondary', 'sm')}>
           <Plus className="h-3.5 w-3.5" /> New

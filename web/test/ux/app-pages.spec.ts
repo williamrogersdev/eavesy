@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 const appRoutes = [
-  ['library', '/app'],
+  ['home', '/app'],
+  ['home-new-ticket', '/app?new=ticket'],
+  ['library', '/app/library'],
   ['library-captures', '/app?tab=captures'],
   ['meeting', '/app/meetings/mtg_local_complete'],
   ['meeting-processing', '/app/meetings/mtg_local_processing'],
@@ -47,7 +49,9 @@ for (const { name: size, width, height } of [
 }
 
 test('library shows the seeded recordings and captures', async ({ page }) => {
-  await page.goto('/app', { waitUntil: 'networkidle' });
+  // The library's old address, as saved links have it.
+  await page.goto('/app?filter=voice', { waitUntil: 'networkidle' });
+  await expect(page).toHaveURL(/\/app\/library\?filter=voice$/);
   await expect(page.getByRole('link', { name: /^Launch review with Sarah/ })).toBeVisible();
   await page.getByRole('group', { name: 'Narrow the library' }).getByRole('button', { name: 'Screens' }).click();
   await expect(page.getByRole('link', { name: /Checkout error/ })).toBeVisible();
@@ -60,8 +64,8 @@ test('an unknown address under /app keeps the sidebar, and asks to sign in first
   expect(response?.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
-  await page.getByRole('link', { name: 'Back to Library' }).click();
-  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
   const signedOut = await browser.newContext({ baseURL });
   const visitor = await signedOut.newPage();

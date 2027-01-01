@@ -21,6 +21,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import { cleanText } from './agent-inbox';
 import { projectAccess, readable, teammateNames } from './project-sharing';
+import { reportError } from './observability';
 import { AGENT_MAX, AgentTaskError, iso, libraryItems, line, parseRefs, placeName, readTask, refsArg, requestId, sqlLower, type TaskSummary, text, unfinishedTasks, WORKSPACE_MAX } from './agent-tasks';
 
 type Db = DrizzleD1Database<typeof schema>;
@@ -460,6 +461,30 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
   const landed = await earlier();
   if (!landed) throw new AgentTaskError('The message was not sent. Try again.', 409);
   return { ...(await answer(landed)), replayed: true };
+}
+
+const SETTLED_CHARS = 1_500;
+
+/**
+ * Tells the agents it matters to that a question was answered, or that a decision took another's place. The change is
+ * saved already, so a message that can't be sent is only reported.
+ */
+export async function tellSettled(db: Db, userId: string, from: Presence | { person: string }, ticketId: string, now = Date.now()): Promise<void> {
+  try {
+    const ticket = await readTask(db, userId, ticketId);
+    const said = ticket.saidJson ? (JSON.parse(ticket.saidJson) as { words: string; by: string; recorded_by?: string }) : null;
+    const quote = said ? `${said.by} said${said.recorded_by ? `, as ${said.recorded_by} wrote it down` : ''}:\n\n> ${said.words.slice(0, SETTLED_CHARS).replace(/\n/g, '\n> ')}` : 'The answer is in its log.';
+    const place = { ...from, folderId: ticket.folderId, workspace: null };
+    if (ticket.kind === 'question') {
+      const [asked] = await db.select({ agent: schema.agentTaskEntries.agent, connectionId: schema.agentTaskEntries.connectionId }).from(schema.agentTaskEntries).where(and(eq(schema.agentTaskEntries.taskId, ticketId), eq(schema.agentTaskEntries.seq, 1))).limit(1);
+      if (!asked?.connectionId || ('agentKey' in from && from.agentKey === sqlLower(asked.agent))) return;
+      await sendMessage(db, userId, place, { to: asked.agent, taskId: ticketId, text: `Your question was answered: "${ticket.title}". ${quote}` }, now);
+    } else if (ticket.replaces) {
+      await sendMessage(db, userId, place, { ...(ticket.folderId ? {} : { to: EVERYONE }), taskId: ticketId, text: `A decision changed: "${ticket.title}" replaces ${ticket.replaces}. ${quote}` }, now);
+    }
+  } catch (error) {
+    reportError('settled ticket not announced', error);
+  }
 }
 
 /**

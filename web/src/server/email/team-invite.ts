@@ -1,5 +1,17 @@
 import { escapeHtml } from './recaps';
-import { appUrl, EmailError, sendEmail, type EmailEnv } from './resend';
+import { teamInvitePath } from '@/lib/team-invite';
+import { appUrl, EmailError, sendEmail, sendingConfigured, type EmailEnv } from './resend';
+
+export interface InviteEmailEnv extends EmailEnv {
+  /** Cloudflare Email Sending, limited to INVITE_FROM. Set by scripts/render-wrangler.mjs from EAVESY_INVITE_FROM. */
+  INVITE_EMAIL?: SendEmail;
+  INVITE_FROM?: string;
+}
+
+/** Whether an invitation is emailed at all, through Cloudflare or Resend. */
+export function invitesAreEmailed(env: InviteEmailEnv): boolean {
+  return Boolean(env.INVITE_EMAIL && env.INVITE_FROM) || sendingConfigured(env);
+}
 
 export interface TeamInviteContent {
   inviterName: string;
@@ -60,10 +72,11 @@ export type InviteEmailResult = 'sent' | 'failed' | 'unknown' | 'off';
  * the inviter is told to let the person know when it isn't certain it went out.
  */
 export async function sendTeamInvite(
-  env: EmailEnv,
+  env: InviteEmailEnv,
   invite: TeamInviteContent & { id: string; email: string; sentAt: number },
 ): Promise<InviteEmailResult> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return 'off';
+  if (env.INVITE_EMAIL && env.INVITE_FROM) return await sendThroughCloudflare(env.INVITE_EMAIL, env.INVITE_FROM, invite);
+  if (!sendingConfigured(env)) return 'off';
   try {
     await sendEmail(
       { RESEND_API_KEY: env.RESEND_API_KEY, EMAIL_FROM: env.EMAIL_FROM },
@@ -83,7 +96,23 @@ export async function sendTeamInvite(
   }
 }
 
+/** Never retried: Cloudflare can't tell a repeat from a second email. */
+async function sendThroughCloudflare(binding: SendEmail, from: string, invite: TeamInviteContent & { id: string; email: string }): Promise<InviteEmailResult> {
+  try {
+    await binding.send({ from: { email: from, name: 'Eavesy' }, to: invite.email, ...renderTeamInvite(invite) });
+    return 'sent';
+  } catch (error) {
+    // An E_ code is Cloudflare refusing the email; anything else, or its own failure, may have gone out.
+    const thrown = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
+    const code = typeof thrown === 'string' && /^E_[A-Z_]+$/.test(thrown) ? thrown : null;
+    const uncertain = !code || code === 'E_INTERNAL_SERVER_ERROR';
+    // The code alone: a message can hold the recipient's address.
+    console.warn('team invite email failed', { invite: invite.id, code, uncertain });
+    return uncertain ? 'unknown' : 'failed';
+  }
+}
+
 /** Where the invitation link points: the Team page, which shows open invitations for the signed-in address. */
-export function teamInviteLink(env: EmailEnv) {
-  return `${appUrl(env)}/app/team`;
+export function teamInviteLink(env: EmailEnv, id: string) {
+  return `${appUrl(env)}${teamInvitePath(id)}`;
 }

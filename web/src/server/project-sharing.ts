@@ -1,7 +1,8 @@
 /**
  * Who reads and works on what in a project with other people in it (docs/shared-tasks.md, "Working with other people").
  *
- * Being in a team gives nobody anything here. Someone with `manage` adds teammates to a project one by one:
+ * A project shared with the team has everyone in it, those who join later too. Any other shows a team nothing:
+ * someone with `manage` adds teammates to it one by one.
  * - `view` reads what is shared in it.
  * - `work` also files, claims, writes messages and logs.
  * - `manage` also adds and removes people.
@@ -21,7 +22,7 @@ type Db = DrizzleD1Database<typeof schema>;
 export type ProjectRole = (typeof schema.projectMembers.$inferSelect)['role'];
 
 /** Ids of the projects someone added `userId` to, while they are still in the team they were added from. */
-export const joinedProjects = (userId: string): SQL =>
+export const joinedProjects = (userId: string | AnyColumn): SQL =>
   sql`(SELECT pm.folder_id FROM project_members pm INNER JOIN team_members tm ON tm.team_id = pm.team_id AND tm.user_id = pm.user_id WHERE pm.user_id = ${userId})`;
 
 /** Rows `userId` may read: their own, and what is shared in projects they were added to. */

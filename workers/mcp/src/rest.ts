@@ -14,6 +14,7 @@ import {
   testWebhookEndpoint,
   updateWebhookEndpoint,
 } from '../../../web/src/server/webhooks';
+import { LIST_MAX as TASKS_PAGE_MAX, taskOverview } from '../../../web/src/server/agent-tasks';
 import { UserFacingError } from './errors';
 import { fileResponse, LOG_PAGE_MAX, readFile, VaultError } from '../../../web/src/server/vault';
 import { ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
@@ -255,6 +256,58 @@ export const API_ROUTES: ApiRoute[] = [
     path: '/agents/messages',
     scope: 'write',
     handle: async ({ ctx, body }) => apiJson(await ctx.call('message_agents', await body()), 201),
+  },
+  // Tickets are what agents know as shared tasks (docs/shared-tasks.md).
+  {
+    method: 'GET',
+    path: '/tickets',
+    scope: 'read',
+    handle: async ({ ctx, query }) => {
+      return ctx.call('find_tickets', {
+        ...textParams(query, { kind: 'kind', status: 'status', query: 'query', project: 'project', for_agent: 'for_agent', link_system: 'link_system', link_key: 'link_key' }),
+        limit: parseLimit(query, TASKS_PAGE_MAX),
+      });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/tickets',
+    scope: 'write',
+    handle: async ({ ctx, body }) => {
+      const ticket = (await ctx.call('open_ticket', await body())) as { existing?: true };
+      return apiJson(ticket, ticket.existing ? 200 : 201);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/tickets/overview',
+    scope: 'read',
+    handle: ({ ctx }) => taskOverview(drizzle(ctx.env.DB, { schema }), ctx.userId),
+  },
+  {
+    method: 'GET',
+    path: '/tickets/{id}',
+    scope: 'read',
+    handle: ({ ctx, params, query }) =>
+      ctx.call('get_ticket', { id: params.id, ...Object.fromEntries(['after', 'before', 'wait_sec'].flatMap((name) => (query.get(name) ? [[name, Number(query.get(name))]] : []))) }),
+  },
+  {
+    method: 'POST',
+    path: '/tickets/{id}/comments',
+    scope: 'write',
+    handle: async ({ ctx, params, body }) => apiJson(await ctx.call('update_ticket', { ...(await body()), id: params.id, action: 'note' }), 201),
+  },
+  {
+    method: 'POST',
+    path: '/tickets/{id}/claim',
+    scope: 'write',
+    handle: async ({ ctx, params, body }) => ctx.call('claim_ticket', { ...(await body()), id: params.id }),
+  },
+  {
+    method: 'POST',
+    path: '/tickets/{id}/updates',
+    scope: 'write',
+    handle: async ({ ctx, params, body }) => ctx.call('update_ticket', { ...(await body()), id: params.id }),
   },
   {
     method: 'GET',

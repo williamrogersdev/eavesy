@@ -30,8 +30,8 @@ What the user asked for: $ARGUMENTS
      text and `title`. Drops are kept for 7 days.
    - For an agent at work now, on this or another computer: `message_agents`,
      with `to` set to its name or computer. Link a longer handoff with `refs`.
-   - For another agent, or a later session, to carry on the work: a shared task
-     (`create_shared_task`, or `update_shared_task` with `handoff` on the one
+   - For another agent, or a later session, to carry on the work: a ticket
+     (`open_ticket`, or `update_ticket` with `handoff` on the one
      you hold), with `decisions`, `constraints` and `next_steps` filled in.
      The next agent finds it with `resume_work`.
    - If no destination was requested, leave the draft in chat and ask where it should go.
