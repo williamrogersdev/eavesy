@@ -50,7 +50,8 @@ export function useTicketPick(item: AttachItem, onAdded: (ticket: Ticket) => voi
     let live = true;
     void call<{ tasks: Ticket[] }>('GET').then(
       (body) => { if (live) setTickets(body.tasks); },
-      (cause: unknown) => { if (live) { setTickets([]); setError(errMsg(cause)); } },
+      // Nothing is offered without the list. Opening the picker again asks for it again.
+      (cause: unknown) => { if (live) setError(errMsg(cause)); },
     );
     return () => { live = false; };
   }, []);
