@@ -474,7 +474,7 @@ export function MemoryDashboard() {
         {!list.length && (
           <p className={muted}>
             {data
-              ? 'No memories match.'
+              ? (all.length ? 'No memories match.' : 'No memories yet.')
               : loading
                 ? 'Loading…'
                 : 'Refresh to load memories.'}
