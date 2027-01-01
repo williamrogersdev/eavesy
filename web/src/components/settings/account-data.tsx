@@ -54,7 +54,7 @@ export function AccountData({ email }: { email?: string }) {
         <div className="min-w-0">
           <p className="text-sm">Delete account</p>
           <p className="text-xs text-ev-ink-2">
-            Permanently deletes your recordings, transcripts and settings, and signs out your Mac. Files on your Mac stay.
+            Permanently deletes everything in your account, including recordings, notes, tickets and projects, and signs out your Mac. Files on your Mac stay.
           </p>
         </div>
         {!confirming ? (
