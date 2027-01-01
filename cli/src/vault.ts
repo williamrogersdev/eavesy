@@ -69,8 +69,9 @@ export async function runVault(args: string[], flags: Flags, io: NoteIo): Promis
     case 'project': {
       const name = rest.join(' ');
       if (!name) throw new NoteError('vault project needs a name.', 2);
-      const made = await api<{ name: string; created: boolean; shared_with_team?: boolean }>('POST', '/projects', { name, ...(flags.team === true ? { share_with_team: true } : {}), ...(flag(flags, 'about') ? { about: flag(flags, 'about') } : {}) });
-      return print(made, `${made.created ? `Made the project "${made.name}".` : `There already is a project "${made.name}".`}${made.shared_with_team ? ' Your whole team can work in it.' : ''}\n`);
+      const made = await api<{ name: string; created: boolean }>('POST', '/projects', { name, ...(flag(flags, 'about') ? { about: flag(flags, 'about') } : {}) });
+      const shared = flags.team === true ? await api<{ shared_with_team: boolean }>('POST', '/projects/share', { project: made.name }) : {};
+      return print({ ...made, ...shared }, `${made.created ? `Made the project "${made.name}".` : `There already is a project "${made.name}".`}${flags.team === true ? ' Your whole team can work in it.' : ''}\n`);
     }
     case 'attach': {
       const [id, path] = rest;

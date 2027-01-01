@@ -278,6 +278,7 @@ describe('MCP scopes', () => {
       'log_work',
       'attach_file',
       'create_project',
+      'share_project',
     ]);
     const refused = (await rpc(token, 'tools/call', { name: 'recent_meetings', arguments: {} })).result;
     expect(refused?.isError).toBe(true);

@@ -136,32 +136,41 @@ describe('finding the way around', () => {
   });
 
   it('shares a project with the team only when its user may, and keeps what was there private', async () => {
-    const share = (client: Client, name: string) => client.call('create_project', { name, share_with_team: true });
+    const share = (client: Client, name: string) => client.call('share_project', { project: name });
+    await claude.call('create_project', { name: 'Acme' });
     await expect(share(claude, 'Acme')).rejects.toThrow('not in a team');
-    expect((await claude.open()).projects).toEqual([]);
 
     await testEnv.DB.prepare(`INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES ('team_v', 'Team', ?, 1, 1)`).bind(USER).run();
     await testEnv.DB.prepare(`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ('team_v', ?, 'owner', 1), ('team_v', ?, 'admin', 2)`).bind(USER, OTHER).run();
     const mate = await Client.connect('Claude', undefined, OTHER);
-    await claude.save({ title: 'Before', text: 'x', project: (await claude.call<{ name: string }>('create_project', { name: 'Acme' })).name });
+    await claude.save({ title: 'Before', text: 'x', project: 'Acme' });
     await expect(mate.open({ project: 'Acme' })).rejects.toThrow('No project is named');
 
-    expect(await share(claude, 'acme')).toMatchObject({ name: 'Acme', created: false, shared_with_team: true });
+    expect(await share(claude, 'acme')).toMatchObject({ name: 'Acme', already_shared: false });
     await claude.save({ title: 'After', text: 'y', project: 'Acme' });
     expect((await mate.open({ project: 'Acme' })).notes.map(({ title }) => title)).toEqual(['After']);
     // The other account asking for the same name gets this one, not a second.
-    expect(await share(mate, 'Acme')).toMatchObject({ created: false, shared_with_team: true });
+    expect(await mate.call('create_project', { name: 'Acme' })).toMatchObject({ created: false, shared_with_team: true });
+    expect(await share(mate, 'Acme')).toMatchObject({ already_shared: true });
     expect((await mate.open()).projects).toHaveLength(1);
-    expect(await share(mate, 'Site')).toMatchObject({ created: true, shared_with_team: true });
+    // Making one never shares it, whatever is asked for.
+    expect(await mate.call('create_project', { name: 'Site', share_with_team: true })).toMatchObject({ created: true, shared_with_team: false });
+    await share(mate, 'Site');
     expect((await claude.open()).projects).toHaveLength(2);
 
     // Added to one project by name, even to manage it, is not enough to open it to everyone.
     await claude.call('create_project', { name: 'Mine' });
     await testEnv.DB.prepare(`INSERT INTO project_members (folder_id, user_id, team_id, role, created_at) SELECT f.id, u.id, 'team_v', 'manage', 1 FROM folders f, users u WHERE f.name = 'Mine' AND u.id IN (?, ?)`).bind(USER, OTHER).run();
     await expect(share(mate, 'Mine')).rejects.toThrow('belongs to someone else');
+    // With one of their own by that name, theirs is the one shared.
+    await testEnv.DB.prepare(`INSERT INTO folders (id, user_id, name, sort_order) VALUES ('proj_theirs', ?, 'Mine', 9)`).bind(OTHER).run();
+    await share(mate, 'Mine');
+    expect(await testEnv.DB.prepare(`SELECT user_id FROM folders WHERE name = 'Mine' AND team_id IS NOT NULL`).all()).toMatchObject({ results: [{ user_id: OTHER }] });
 
     const reader = await Client.connect('Reader', ['read']);
     await expect(share(reader, 'Acme')).rejects.toThrow('write access');
+    const [tool] = (await claude.rpc('tools/list')).tools.filter(({ name }) => name === 'share_project');
+    expect(tool).toMatchObject({ annotations: { readOnlyHint: false, destructiveHint: true } });
   });
 });
 
