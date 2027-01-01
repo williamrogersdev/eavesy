@@ -259,7 +259,7 @@ const TOOLS: ToolDef[] = [
     name: 'claim_ticket',
     title: 'Take a ticket',
     description:
-      'Take a ticket before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_ticket needs, with the brief and the log so far: read the last handoff and its refs before you start. related lists up to five of the user\'s items that share its words, by title only: open one with get if it looks useful. already_said is what the user settled on the subject. superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished, replaced or dropped with its task. ' +
+      'Take a ticket before working on it, so no two agents do the same work: if several claim at once, exactly one gets it. Returns a claim_id, which update_ticket needs, with the brief and the log so far: read the last handoff and its refs before you start. related lists up to five of the user\'s items, and notes shared in their projects, that share its words, by title only: open one with get if it looks useful. already_said is what the user settled on the subject. superseded marks decisions and limits that no longer hold, past_next_steps a plan that was finished, replaced or dropped with its task. ' +
       `The claim lasts ${LEASE_MIN} minutes from your last update with it, so log progress at least that often. After that another agent may take the task. ` +
       'resume gives you back a claim you made yourself, under the same agent name on this connection, and lost with your context: a new claim_id, what is in force, and news logged since your last entry, but not the brief and log, which resume_work or get_ticket give. ' +
       'take_over takes it from a holder whose claim still runs: only when the user says so, or you know that session has ended.',
@@ -348,7 +348,7 @@ interface Context {
   placeFolderId: (workspace: string) => Promise<string | undefined>;
   /** What the library knows about a topic, for when no task fits. */
   background: (topic: string) => Promise<unknown>;
-  /** The user's own items that share words with a ticket, by title. */
+  /** The user's own items, and teammates' notes in projects they share, that share words with a ticket, by title. */
   related: (title: string) => Promise<{ id: string }[]>;
   /** Sends other systems the event a change wrote. */
   notify: (event: TicketEventRow) => Promise<unknown>;

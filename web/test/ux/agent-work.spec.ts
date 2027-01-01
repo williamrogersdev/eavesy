@@ -394,3 +394,29 @@ test('a person answers an agent’s question, and their words stand on it', asyn
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await context.request.post('/api/agent-tasks', { headers, data: { action: 'delete', id } });
 });
+
+test('a note is put on a ticket from its own page', async ({ page, context }) => {
+  const headers = { origin: 'http://127.0.0.1:4173' };
+  const title = `Fix the export ${Date.now()}`;
+  await context.request.post('/api/agent-tasks', { headers, data: { action: 'create', title, brief: 'Last row is missing.' } });
+  const { id } = (await (await context.request.post('/api/captures', { headers, data: { text: 'The CSV stops at row 99.', title: 'Export notes' } })).json()) as { id: string };
+  await page.goto(`/app/captures/${id}`, { waitUntil: 'networkidle' });
+  const open = page.getByRole('button', { name: 'Add to ticket' });
+  await open.click();
+  const picker = page.getByRole('dialog', { name: 'Add to ticket' });
+  await picker.getByRole('textbox').fill(title);
+  await picker.getByRole('textbox').press('Enter');
+  await page.getByRole('status').getByRole('link', { name: title }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Export notes' }).first()).toBeVisible();
+
+  // The same at a phone's width, naming a new ticket.
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto(`/app/captures/${id}`, { waitUntil: 'networkidle' });
+  await open.click();
+  await picker.getByRole('textbox').fill('Say why the export stopped');
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await picker.getByRole('button', { name: /New ticket/ }).click();
+  await expect(page.getByRole('status').getByRole('link', { name: 'Say why the export stopped' })).toBeVisible();
+});

@@ -184,6 +184,45 @@ test('the clipboard, screenshots and downloads window leads back to the library'
   await expect(page).toHaveTitle('show_launcher,hide_clipboard,show_launcher,hide_clipboard');
 });
 
+test('a screenshot or a clip goes on a ticket without leaving the panel', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 500 });
+  await page.goto('/clipboard.html?mock&view=screenshots');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (name: string, args?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const invoke = core.invoke;
+    const calls: unknown[] = [];
+    core.invoke = (name, args) => {
+      const call = args as { method?: string; body?: unknown };
+      if (name === 'hide_clipboard' || name === 'clipboard_save') calls.push(name);
+      if (call?.method === 'POST') calls.push(call.body);
+      (window as unknown as { calls: unknown[] }).calls = calls;
+      return invoke(name, args);
+    };
+  });
+  const calls = () => page.evaluate(() => (window as unknown as { calls: unknown[] }).calls);
+  await page.keyboard.press('ControlOrMeta+t');
+  const picker = page.getByRole('dialog', { name: 'Add to ticket' });
+  await expect(picker.getByRole('option')).toHaveCount(2);
+  await page.keyboard.type('invoice');
+  await expect(picker.getByRole('option')).toHaveCount(2);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toHaveText('Added to “Invoice export drops the last row”');
+  expect(await calls()).toMatchObject([{ action: 'note', id: 'tsk_1', refs: [expect.stringMatching(/^cap_/)] }]);
+
+  // Escape closes the picker, not the panel.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ControlOrMeta+t');
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await press(page, page.getByRole('button', { name: 'Add to ticket' }));
+  await page.keyboard.type('Dark mode');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toHaveText('Added to “Dark mode”');
+  expect((await calls()).slice(1)).toMatchObject(['clipboard_save', { action: 'create', title: 'Dark mode', refs: [expect.stringMatching(/^cap_clip_/)] }]);
+});
+
 test('search waits for a pick before Enter opens anything, and says what it is doing', async ({ page }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('onboarding');

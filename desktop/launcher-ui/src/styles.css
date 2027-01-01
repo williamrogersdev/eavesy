@@ -1133,8 +1133,9 @@ html:has(.ag-card), html:has(.ag-card) body { margin: 0; overflow: hidden; }
    Paper like the launcher, one window-sized sheet. No coral here. */
 html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 0; height: 100%; overflow: hidden; }
 .ev-clip {
+  position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   height: 100%;
   border-radius: var(--ev-r-panel);
   background: var(--ev-paper);
@@ -1261,9 +1262,14 @@ html:has(.ev-clip), html:has(.ev-clip) body, html:has(.ev-clip) #root { margin: 
 .ev-clip-empty p { margin: 0; }
 .ev-clip-empty-title { color: var(--ev-ink); font: var(--ev-t-head); overflow-wrap: anywhere; }
 .ev-clip-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 40px; padding: 0 8px 0 16px; border-top: 1px solid var(--ev-line); background: var(--ev-well); color: var(--ev-ink-2); font: var(--ev-t-small); }
-.ev-clip-hints { display: flex; align-items: center; gap: 14px; min-width: 0; white-space: nowrap; }
+.ev-clip-hints { display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .ev-clip-hints > span { display: inline-flex; align-items: center; gap: 6px; }
 .ev-clip-notice { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ev-warn-ink); }
+.ev-clip-added { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-clip-cover { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding-top: 84px; background: rgb(0 0 0 / 0.22); }
+.ev-clip-tickets { display: grid; gap: 6px; width: 420px; max-width: calc(100% - 32px); padding: 10px; border-radius: var(--ev-r-panel); background: var(--ev-raised); box-shadow: 0 0 0 0.5px var(--ev-line-strong), 0 16px 40px rgb(0 0 0 / 0.28); }
+.ev-clip-tickets .ev-clip-search { width: 100%; padding: 4px 6px; }
+.ev-clip-tickets .ev-clip-notice { margin: 0; padding: 0 6px; font: var(--ev-t-small); white-space: normal; }
 .ev-clip-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .ev-clip-act {
   display: inline-flex;

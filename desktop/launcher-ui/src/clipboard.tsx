@@ -14,8 +14,10 @@ import {
   ImageOff,
   Link2,
   Package,
+  Plus,
   Search,
   Text,
+  Ticket as TicketIcon,
   X,
 } from 'lucide-react';
 import { Kbd } from '@/components/launcher/ui/kbd';
@@ -51,6 +53,7 @@ import {
 import { invoke, tauri, useEvent } from './marking';
 import './styles.css';
 import { AS_TYPED } from '@/lib/as-typed';
+import { type AttachItem, useTicketPick } from '@/lib/api/tickets';
 
 if (import.meta.env.DEV) {
   const { installDevMock } = await import('./dev-mock');
@@ -252,6 +255,7 @@ function ClipboardPanel() {
       });
     }).catch(() => {});
     if (opened?.fresh) {
+      setAttaching(null);
       setPicked([]);
       setFormat('plain');
       setOpens((count) => count + 1);
@@ -312,6 +316,28 @@ function ClipboardPanel() {
     void sent?.catch((error) => setNotice(errMsg(error)));
   }, [view, format, picked]);
 
+  // What is being put on a ticket: its picker covers the panel until it is done or dismissed.
+  const [attaching, setAttaching] = useState<AttachItem | null>(null);
+  const [addedTo, setAddedTo] = useState<string | null>(null);
+  const canAttach = view === 'screenshots' ? shotId !== null : view === 'clipboard' && !picked.length && clips.some((clip) => clip.id === clipId && clip.kind !== 'file');
+  const attach = useCallback(() => {
+    const { clipId: clip, shotId: shot, clips: clipRows, shots: shotRows } = selection.current;
+    setAddedTo(null);
+    if (view === 'screenshots') {
+      const row = shotRows.find((one) => one.id === shot);
+      if (row) setAttaching({ title: row.title, id: async () => String(await invoke('capture_library_id', { id: row.id })) });
+    } else {
+      const row = clipRows.find((one) => one.id === clip);
+      if (row) setAttaching({ title: row.kind === 'image' ? 'Copied image' : row.title, id: async () => String(await invoke('clipboard_save', { id: row.id })) });
+    }
+  }, [view]);
+  const detach = useCallback(() => { setAttaching(null); input.current?.focus(); }, []);
+  useEffect(() => {
+    if (addedTo === null) return;
+    const timer = window.setTimeout(() => setAddedTo(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [addedTo]);
+
   const [removed, setRemoved] = useState<number | null>(null);
   useEffect(() => {
     if (removed === null) return;
@@ -371,7 +397,7 @@ function ClipboardPanel() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || attaching) return;
       // After a click in the preview (to select some of it), typing goes back to the search field.
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && document.activeElement !== input.current) input.current?.focus();
       const { clips: clipRows, shots: shotRows, downloads: downloadRows, clipId: clip, shotId: shot, downloadPath: dl } = selection.current;
@@ -384,6 +410,9 @@ function ClipboardPanel() {
       } else if (view === 'clipboard' && picked.length && event.key === 'Escape') {
         event.preventDefault();
         setPicked([]);
+      } else if (event.key === 't' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (canAttach) attach();
       } else if (event.key === '1' && (event.metaKey || (ON_LINUX && event.ctrlKey)) && !event.shiftKey && !event.altKey) {
         // The library's own key in the panel. Tab moves between the views here, so the button needs one.
         event.preventDefault();
@@ -431,7 +460,7 @@ function ClipboardPanel() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, query, use, remove, picked, removed, undo, toLibrary]);
+  }, [view, query, use, remove, picked, removed, undo, toLibrary, attaching, attach, canAttach]);
 
   // Clicks pick things without taking the keyboard from the search field.
   const stay = (event: React.MouseEvent) => event.preventDefault();
@@ -456,7 +485,7 @@ function ClipboardPanel() {
   return (
     <div className="ev ev-clip" onMouseDown={(event) => {
       // The search field and the preview's text take their own clicks; anywhere else keeps the keyboard in the field.
-      if (event.target instanceof HTMLInputElement || (event.target instanceof Element && event.target.closest('.ev-clip-content pre'))) return;
+      if (attaching || event.target instanceof HTMLInputElement || (event.target instanceof Element && event.target.closest('.ev-clip-content pre'))) return;
       stay(event);
       input.current?.focus();
     }}>
@@ -640,7 +669,7 @@ function ClipboardPanel() {
       </div>
 
       <footer className="ev-clip-foot">
-        {view === 'clipboard' && removed !== null ? <button className="ev-clip-act" onClick={undo}>Undo removal {!query && <Kbd keys="⌘Z" />}</button> : notice ? <span className="ev-clip-notice" role="alert">{notice}</span> : (
+        {view === 'clipboard' && removed !== null ? <button className="ev-clip-act" onClick={undo}>Undo removal {!query && <Kbd keys="⌘Z" />}</button> : notice ? <span className="ev-clip-notice" role="alert">{notice}</span> : addedTo !== null ? <span className="ev-clip-added" role="status">Added to “{addedTo}”</span> : (
           view === 'clipboard' && picked.length ? <div className="ev-clip-compose">
             <button className="ev-clip-act" onClick={() => setPicked([])}>Clear {picked.length} ×</button>
             {['plain', 'markdown', 'formatted'].map(mode => <button key={mode} className="ev-clip-act" aria-pressed={format === mode} onClick={() => setFormat(mode)}>{mode === 'markdown' ? 'Markdown' : mode === 'plain' ? 'Plain text' : 'Formatted'}</button>)}
@@ -653,12 +682,52 @@ function ClipboardPanel() {
           </span>
         )}
         <span className="ev-clip-actions">
+          {view !== 'downloads' && <button type="button" className="ev-clip-act" disabled={!canAttach} onMouseDown={stay} onClick={attach}>Add to ticket <Kbd keys="⌘T" /></button>}
           <button type="button" className="ev-clip-act" disabled={!chosen} onMouseDown={stay} onClick={() => use(false)}>Copy <Kbd keys="⌘↵" /></button>
           <button type="button" className="ev-clip-act ev-clip-main" disabled={!chosen} onMouseDown={stay} onClick={() => use(true)}>
             {view === 'clipboard' && picked.length ? 'Paste ' + picked.length + ' selected' : pasteLabel(target)} <CornerDownLeft size={13} strokeWidth={2} aria-hidden />
           </button>
         </span>
       </footer>
+      {attaching && <TicketPicker item={attaching} onClose={detach} onAdded={(title) => { setAddedTo(title); detach(); }} />}
+    </div>
+  );
+}
+
+/** Which ticket the chosen item goes on. Typing finds an open one or names a new one. */
+function TicketPicker({ item, onClose, onAdded }: { item: AttachItem; onClose: () => void; onAdded: (title: string) => void }) {
+  const { loading, typed, setTyped, choices, busy, error, pick } = useTicketPick(item, (ticket) => onAdded(ticket.title));
+  const [at, setAt] = useState(0);
+  const on = Math.min(at, choices.length - 1);
+  const onKey = (event: React.KeyboardEvent) => {
+    // The panel's own keys would act on the same press: Escape here closes only the picker.
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+    else if (event.key === 'Tab') event.preventDefault();
+    else if (event.key === 'Enter' && choices[on]) { event.preventDefault(); void pick(choices[on]); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setAt(Math.max(0, Math.min(choices.length - 1, on + (event.key === 'ArrowDown' ? 1 : -1))));
+    }
+  };
+  return (
+    <div className="ev-clip-cover" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="ev-clip-tickets" role="dialog" aria-label="Add to ticket" onKeyDown={onKey}>
+        <input {...AS_TYPED} autoFocus className="ev-clip-search" value={typed} onChange={(event) => { setTyped(event.target.value); setAt(0); }} placeholder="Find or name a ticket" aria-label="Find or name a ticket" autoComplete="off" />
+        {error && <p className="ev-clip-notice" role="alert">{error}</p>}
+        {!loading && choices.length > 0 && (
+          <div role="listbox" aria-label="Tickets" aria-busy={busy}>
+            {choices.map((choice, index) => (
+              <button key={choice.kind === 'open' ? choice.ticket.id : 'new'} type="button" role="option" aria-selected={index === on} tabIndex={-1} disabled={busy} className="ev-clip-row" onMouseDown={(event) => event.preventDefault()} onClick={() => void pick(choice)}>
+                {choice.kind === 'open' ? <TicketIcon size={16} strokeWidth={1.75} aria-hidden /> : <Plus size={16} strokeWidth={1.75} aria-hidden />}
+                <span className="ev-clip-row-title">{choice.kind === 'open' ? choice.ticket.title : `New ticket “${choice.title}”`}</span>
+                {choice.kind === 'open' && choice.ticket.project && <span className="ev-clip-row-meta">{choice.ticket.project}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

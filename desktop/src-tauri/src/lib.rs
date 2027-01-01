@@ -287,6 +287,8 @@ pub fn run() {
             clipboard::clipboard_item,
             clipboard::clipboard_use,
             clipboard::clipboard_use_capture,
+            clipboard::capture_library_id,
+            clipboard::clipboard_save,
             clipboard::downloads_list,
             clipboard::download_item,
             clipboard::clipboard_use_download,

@@ -948,8 +948,8 @@ fn retry_delay_ms(attempts: u32) -> i64 {
 }
 
 enum Sent {
-    /// Uploaded, with its size.
-    Uploaded(u64),
+    /// Uploaded, or there already: its size, and its id in the cloud library.
+    Uploaded { bytes: u64, id: Option<String> },
     /// The server will never take it.
     Unsendable,
 }
@@ -1008,7 +1008,7 @@ async fn upload<R: Runtime>(app: &AppHandle<R>, api: &Api, token: &str) -> Resul
         // Marked before it is sent: an upload cut short is not first in line again.
         FAILED.mark(&recording.id);
         let outcome = match upload_one(api, token, recording).await {
-            Ok(Sent::Uploaded(size)) => {
+            Ok(Sent::Uploaded { bytes: size, .. }) => {
                 bytes += size;
                 Outcome::Uploaded
             }
@@ -1178,7 +1178,12 @@ fn shared_file(recording: &StoredRecording, folder: &Path) -> Option<(PathBuf, &
 async fn upload_one(api: &Api, token: &str, recording: &StoredRecording) -> Result<Sent> {
     let Some(folder) = recording.folder_path.as_deref().map(Path::new) else { return Ok(Sent::Unsendable) };
     let Some((path, kind, max_bytes)) = shared_file(recording, folder) else { return Ok(Sent::Unsendable) };
-    let file = tokio::fs::File::open(&path).await.with_context(|| format!("open {}", path.display()))?;
+    send_file(api, token, &recording.id, &recording.title, recording.started_at_ms, &path, kind, max_bytes).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_file(api: &Api, token: &str, id: &str, title: &str, at_ms: i64, path: &Path, kind: &'static str, max_bytes: u64) -> Result<Sent> {
+    let file = tokio::fs::File::open(path).await.with_context(|| format!("open {}", path.display()))?;
     let size = file.metadata().await.with_context(|| format!("stat {}", path.display()))?.len();
     if size == 0 || size > max_bytes {
         return Ok(Sent::Unsendable);
@@ -1191,16 +1196,17 @@ async fn upload_one(api: &Api, token: &str, recording: &StoredRecording) -> Resu
         .header("content-type", kind)
         // The server needs the size up front (411 without it); a streamed body has none of its own.
         .header("content-length", size)
-        .header("x-client-capture-id", &recording.id)
-        .header("x-title", percent_encode(&recording.title))
-        .header("x-captured-at", recording.started_at_ms.to_string())
+        .header("x-client-capture-id", id)
+        .header("x-title", percent_encode(title))
+        .header("x-captured-at", at_ms.to_string())
         .body(reqwest::Body::from(file))
         .send()
         .await
         .context("upload capture")?;
     let status = response.status();
     if status.is_success() {
-        return Ok(Sent::Uploaded(size));
+        let stored: Option<StoredCapture> = response.json().await.ok();
+        return Ok(Sent::Uploaded { bytes: size, id: stored.map(|stored| stored.id) });
     }
     match status.as_u16() {
         413 | 415 => Ok(Sent::Unsendable),
@@ -1214,6 +1220,53 @@ async fn upload_one(api: &Api, token: &str, recording: &StoredRecording) -> Resu
             } else {
                 Err(error)
             }
+        }
+    }
+}
+
+/// What the server answers an upload with.
+#[derive(Deserialize)]
+struct StoredCapture {
+    id: String,
+}
+
+const NOT_SENT: &str = "Could not reach eavesy.com. Try again.";
+
+/// The cloud id of a screenshot, image or note in this Mac's history, sent now if it was still waiting to go.
+pub(crate) async fn library_id(app: &AppHandle, id: &str) -> Result<String, String> {
+    // Brought in from the web or an agent: it is filed here under its cloud id.
+    if id.starts_with("cap_") {
+        return Ok(id.to_string());
+    }
+    let recording = {
+        let (app, id) = (app.clone(), id.to_string());
+        crate::sync::blocking(move || store::get(&app, &id)).await.map_err(|error| error.to_string())?
+    }
+    .ok_or("That is no longer in your library.")?;
+    let credential = crate::settings::device_credential(app).ok_or("Sign in to use tickets.")?;
+    let api = Api::new(credential.base.clone()).map_err(|_| NOT_SENT.to_string())?;
+    stored_id(upload_one(&api, &credential.token, &recording).await)
+}
+
+/// Saves something from the clipboard history to the user's library, and returns its cloud id. Only ever
+/// called for the one item the user picked: the history itself never leaves this Mac.
+pub(crate) async fn save_to_library(app: &AppHandle, title: &str, path: &Path, image: bool) -> Result<String, String> {
+    let credential = crate::settings::device_credential(app).ok_or("Sign in to use tickets.")?;
+    let api = Api::new(credential.base.clone()).map_err(|_| NOT_SENT.to_string())?;
+    let (kind, max_bytes) = if image { ("image/png", MAX_IMAGE_BYTES) } else { (NOTE_TYPE, MAX_NOTE_BYTES) };
+    let id = uuid::Uuid::new_v4().to_string();
+    stored_id(send_file(&api, &credential.token, &id, title, now_ms(), path, kind, max_bytes).await)
+}
+
+fn stored_id(sent: Result<Sent>) -> Result<String, String> {
+    match sent {
+        Ok(Sent::Uploaded { id: Some(id), .. }) => Ok(id),
+        Ok(Sent::Unsendable) => Err("This can’t be added to a ticket.".into()),
+        Ok(Sent::Uploaded { id: None, .. }) => Err(NOT_SENT.into()),
+        Err(error) if error.downcast_ref::<RateLimited>().is_some() => Err("You have saved a lot today. Try again later.".into()),
+        Err(error) => {
+            tracing::warn!("ticket item: could not upload: {error:#}");
+            Err(NOT_SENT.into())
         }
     }
 }
@@ -2015,6 +2068,24 @@ mod tests {
 
         assert_eq!(upload(handle, &api, "token").await.unwrap(), 0);
         assert!(load_state(handle).unwrap().unsendable.contains(&id));
+    }
+
+    #[tokio::test]
+    async fn an_upload_answers_with_the_library_id_whether_or_not_it_was_there() {
+        let (_app, scratch) = app();
+        let file = scratch.0.join("clip.md");
+        std::fs::write(&file, "https://example.com").unwrap();
+        for (status, body) in [(201, serde_json::json!({ "id": "cap_1" })), (200, serde_json::json!({ "id": "cap_1", "idempotent": true }))] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST")).and(path("/api/devices/captures")).respond_with(ResponseTemplate::new(status).set_body_json(body)).mount(&server).await;
+            let api = Api::new(server.uri()).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            assert_eq!(stored_id(send_file(&api, "token", &id, "Link", 1, &file, NOTE_TYPE, MAX_NOTE_BYTES).await), Ok("cap_1".into()));
+        }
+        // An empty file is never sent.
+        std::fs::write(&file, "").unwrap();
+        let api = Api::new("http://127.0.0.1:9".to_string()).unwrap();
+        assert!(stored_id(send_file(&api, "token", "id", "Link", 1, &file, NOTE_TYPE, MAX_NOTE_BYTES).await).is_err());
     }
 
     #[tokio::test]
