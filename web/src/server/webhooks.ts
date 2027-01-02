@@ -224,8 +224,18 @@ export async function createWebhookEndpoint(
   return { ...webhookView(row), secret: row.secret };
 }
 
-/** Changes the url, events, description, or turns the endpoint on (`enabled: true`, which also clears its failures) or off. */
-export async function updateWebhookEndpoint(db: Db, userId: string, id: string, input: unknown): Promise<WebhookView | null> {
+/**
+ * Changes the url, events, description, or turns the endpoint on (`enabled: true`, which also clears its failures) or off.
+ * A new url makes the endpoint belong to whoever set it, as if they had added it: the key `byTokenId`, or the person in
+ * settings (null). So revoking a key also stops what it pointed elsewhere.
+ */
+export async function updateWebhookEndpoint(
+  db: Db,
+  userId: string,
+  id: string,
+  input: unknown,
+  byTokenId: string | null = null,
+): Promise<WebhookView | null> {
   const body = isRecord(input) ? input : {};
   const changes: Partial<typeof webhookEndpoints.$inferInsert> = {};
   if (body.url !== undefined) changes.url = urlArg(body.url);
@@ -243,7 +253,13 @@ export async function updateWebhookEndpoint(db: Db, userId: string, id: string, 
   if (Object.keys(changes).length === 0) throw new WebhookInputError('nothing to change: send url, events, description or enabled');
   const [row] = await db
     .update(webhookEndpoints)
-    .set({ ...changes, updatedAt: Date.now() })
+    .set({
+      ...changes,
+      ...(changes.url === undefined
+        ? {}
+        : { createdByTokenId: sql`CASE WHEN ${webhookEndpoints.url} = ${changes.url} THEN ${webhookEndpoints.createdByTokenId} ELSE ${byTokenId} END` }),
+      updatedAt: Date.now(),
+    })
     .where(and(eq(webhookEndpoints.id, id), eq(webhookEndpoints.userId, userId)))
     .returning();
   return row ? webhookView(row) : null;

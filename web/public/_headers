@@ -1,0 +1,4 @@
+# Files served straight from the assets, which the Worker's page headers don't reach.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY

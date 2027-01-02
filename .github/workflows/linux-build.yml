@@ -50,6 +50,10 @@ jobs:
       - name: Test the signature check
         working-directory: desktop/verify-updater
         run: cargo test --release --locked
+      # The Tauri CLI runs with the signing key, so it comes from the lockfile.
+      - name: Install the Tauri CLI
+        working-directory: desktop/launcher-ui
+        run: bun install --frozen-lockfile
       - name: Build
         working-directory: desktop/src-tauri
         env:
@@ -63,7 +67,7 @@ jobs:
           if [[ "$SIGNED" != "true" ]]; then
             args=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
           fi
-          bunx @tauri-apps/cli@2 build "${args[@]}"
+          ../launcher-ui/node_modules/.bin/tauri build "${args[@]}"
       - name: Check the updater signatures
         if: ${{ inputs.signed }}
         working-directory: desktop/src-tauri

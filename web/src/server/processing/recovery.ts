@@ -1,7 +1,7 @@
-import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, notLike, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '@/db/schema';
-import { meetings, meetingSegments, users } from '@/db/schema';
+import { calendarConnections, meetings, meetingSegments, users } from '@/db/schema';
 import { reportError } from '@/server/observability';
 import { isSealed, sealSecret } from '@/server/secret-box';
 import { chunked, D1_IN_LIST_SIZE, sendAll } from './queue-batch';
@@ -98,6 +98,7 @@ export async function recoverStaleSegments(env: ProcessingEnv, now = Date.now())
   );
 }
 
+/** Encrypts the provider keys and Google connections saved before `BYO_KEY_SECRET` was set. */
 export async function sealLegacyKeys(env: ProcessingEnv) {
   const db = drizzle(env.DB, { schema });
   const rows = await db
@@ -132,6 +133,21 @@ export async function sealLegacyKeys(env: ProcessingEnv) {
     };
     if (![patch.byoAnthropicKey, patch.byoOpenAiKey, patch.byoGeminiKey, patch.byoDeepgramKey, patch.byoOpenRouterKey].some(isSealed)) continue;
     await db.update(users).set(patch).where(eq(users.id, row.id));
+    sealed += 1;
+  }
+  const connections = await db
+    .select({ id: calendarConnections.id, token: calendarConnections.refreshTokenEncrypted })
+    .from(calendarConnections)
+    .where(notLike(calendarConnections.refreshTokenEncrypted, 'enc:%'))
+    .limit(200);
+  for (const { id, token } of connections) {
+    const next = await sealSecret(token);
+    if (!next || !isSealed(next)) continue;
+    // Only the token just read: connecting again meanwhile saves a newer one.
+    await db
+      .update(calendarConnections)
+      .set({ refreshTokenEncrypted: next })
+      .where(and(eq(calendarConnections.id, id), eq(calendarConnections.refreshTokenEncrypted, token)));
     sealed += 1;
   }
   return sealed;

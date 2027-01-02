@@ -87,6 +87,7 @@ bunx wrangler secret put CLERK_PUBLISHABLE_KEY
 bunx wrangler secret put NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 bunx wrangler secret put ANTHROPIC_API_KEY
 bunx wrangler secret put OPS_METRICS_TOKEN
+bunx wrangler secret put BYO_KEY_SECRET
 ```
 
 Processing Worker:
@@ -94,7 +95,15 @@ Processing Worker:
 ```bash
 cd workers/processing
 bunx wrangler secret put ANTHROPIC_API_KEY
+bunx wrangler secret put BYO_KEY_SECRET
 ```
+
+`BYO_KEY_SECRET` (random, 32 characters or more, and the same value on both
+Workers) encrypts the provider keys and Google Calendar connections people
+save. Without it they are stored as they are. Once it is set, an hourly job on
+the processing Worker encrypts what was saved before. Keep a copy: a
+different value can't open what the first one encrypted. The deploy workflow
+warns when either Worker lacks it.
 
 Notetaker bots: `workers/meeting-bot` deploys first (`bun run
 deploy:meeting-bot`), because the web and processing Workers bind to it. It

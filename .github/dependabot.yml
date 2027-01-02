@@ -28,7 +28,25 @@ updates:
           - minor
           - patch
   - package-ecosystem: npm
+    directory: "/workers/meeting-bot"
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
     directory: "/desktop/launcher-ui"
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
+    directory: "/cli"
     schedule:
       interval: weekly
     groups:
@@ -46,7 +64,25 @@ updates:
           - minor
           - patch
   - package-ecosystem: cargo
+    directory: "/desktop/linux-audio"
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: cargo
     directory: "/desktop/verify-updater"
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: cargo
+    directory: "/workers/meeting-bot/bot"
     schedule:
       interval: weekly
     groups:

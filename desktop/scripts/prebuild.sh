@@ -5,7 +5,7 @@ DESKTOP="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "▸ Building launcher UI → frontend-shell"
 cd "$DESKTOP/launcher-ui"
-bun install
+bun install --frozen-lockfile
 bun run build
 
 RUSTC_BIN="$(command -v rustc || true)"
