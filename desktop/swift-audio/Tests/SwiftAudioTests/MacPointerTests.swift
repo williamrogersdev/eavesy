@@ -30,6 +30,8 @@ final class MacPointerTests: XCTestCase {
         XCTAssertNil(secrets.find(held.id, agent: "Claude", folder: "site"))
         XCTAssertNil(secrets.find(held.id, agent: "Codex", folder: nil))
         XCTAssertEqual(secrets.hide("Value hunter2 rocks, \(anthropic)"), "Value [hidden], [hidden]")
+        // With full access an agent sees keys, but still not what Eavesy is holding for it.
+        XCTAssertEqual(secrets.hide("Value hunter2 rocks, \(anthropic)", keys: false), "Value [hidden], \(anthropic)")
         // Once its task ends it can't be used, and still isn't shown.
         secrets.end(job)
         XCTAssertNil(secrets.find(held.id, agent: "Codex", folder: "site"))

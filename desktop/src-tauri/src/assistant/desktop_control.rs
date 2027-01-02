@@ -80,6 +80,9 @@ fn request(name: &str, args: &Value, request_id: Uuid, assistant: bool, agent: O
                 message["agent"] = json!(agent.name);
                 if let Some(folder) = &agent.folder { message["folder"] = json!(folder); }
                 if agent.cloud { message["cloud"] = json!(true); }
+                if let Some(trust) = agent.trust {
+                    (message["level"], message["lasts"], message["stopped"]) = (json!(trust.level), json!(trust.lasts), json!(trust.stopped));
+                }
             }
         }
         "mac_status" | "mac_wait" | "mac_look" | "mac_scroll" | "mac_picture" | "mac_click" | "mac_type" | "mac_drag" | "mac_key" | "mac_act" | "mac_stop" | "mac_point" | "mac_secret_copy" | "mac_secret_paste" => {
@@ -228,7 +231,7 @@ pub async fn browser(app: &AppHandle, name: &str, args: &Value) -> Result<Value,
 
 /// One of the app tools, for an agent in the cloud. `id` becomes the job's.
 pub async fn cloud(app: &AppHandle, name: &str, args: &Value, id: Uuid, source: String) -> Result<Value, String> {
-    let agent = Caller { name: source, folder: None, cloud: true };
+    let agent = Caller { name: source, folder: None, cloud: true, trust: None };
     match dispatch(app, name, args, id, false, Some(agent)).await {
         // Its card may be up all the same, so the agent gets the job to ask about.
         Err(error) if error.starts_with(UNCERTAIN) => Ok(json!({"job": id, "state": "uncertain", "next": "Do not ask again. Use mac_status."})),
@@ -385,15 +388,20 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
         let mut asking: Vec<String> = Vec::new();
         if let Some(events) = child.stdout.take() {
             for event in BufReader::new(events).lines().map_while(Result::ok) {
-                // No app names, button contents or spoken instructions in Activity.
+                // Which app an agent used goes in Activity, never what was in it.
                 let (actor, event) = if let Some(event) = event.strip_prefix("agent.") {
                     ("Local agent", event)
-                } else if let Some(event) = event.strip_prefix("cloud.") {
-                    ("Cloud agent", event)
                 } else {
                     ("You", event.as_str())
                 };
                 if let Ok(reply) = serde_json::from_str::<Value>(event) {
+                    #[cfg(target_os = "macos")]
+                    if let (Some(job), Some(choice)) = (reply["job"].as_str(), reply["pressed"].as_str()) {
+                        crate::workspace_mcp::pressed(&app, job, choice);
+                    }
+                    if let (Some(agent), Some(app), Some(step)) = (reply["agent"].as_str(), reply["app"].as_str(), reply["did"].as_str()) {
+                        super::log(agent, "desktop.app", &format!("{step} in {app}"), "ran", None);
+                    }
                     if let Some(id) = reply["request"]
                         .as_str()
                         .and_then(|s| Uuid::parse_str(s).ok())
@@ -421,22 +429,6 @@ fn open(app: &AppHandle, line: &str) -> Result<(), String> {
                         actor,
                         "desktop.type",
                         "Entered text in Eavesy Do",
-                        "accepted",
-                        None,
-                    );
-                } else if event == "secret" {
-                    super::log(
-                        actor,
-                        "desktop.secret",
-                        "Put a password or key in a field in Eavesy Do",
-                        "accepted",
-                        None,
-                    );
-                } else if event == "pointed" {
-                    super::log(
-                        actor,
-                        "desktop.point",
-                        "Showed you a step to do yourself",
                         "accepted",
                         None,
                     );
@@ -523,17 +515,20 @@ mod tests {
         assert_eq!(own(Some("look")), json!({"request":id,"operation":"mac_propose","app":"Linear","goal":"Read","assistant":true,"grant":"look"}));
         assert!(own(None).get("grant").is_none());
         // Who's asking comes from its process, never from what it sends.
-        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true});
+        let named = json!({"app":"Linear","goal":"Read","agent":"Eavesy","folder":"work","cloud":true,"level":"full","lasts":"always"});
         let sent = |agent: Option<&Caller>| serde_json::from_str::<Value>(&request("mac_propose", &named, id, false, agent).unwrap()).unwrap();
         assert!(sent(None).get("agent").is_none());
-        assert!(sent(None).get("folder").is_none());
-        assert!(sent(None).get("cloud").is_none());
-        let codex = Caller { name: "Codex".into(), folder: Some("eavesy".into()), cloud: false };
+        assert!(sent(None).get("folder").is_none() && sent(None).get("cloud").is_none() && sent(None).get("level").is_none());
+        let codex = Caller { name: "Codex".into(), folder: Some("eavesy".into()), cloud: false, trust: None };
         let codex = sent(Some(&codex));
         assert!(codex.get("cloud").is_none());
-        let claude = Caller { name: "Claude".into(), folder: None, cloud: true };
+        let claude = Caller { name: "Claude".into(), folder: None, cloud: true, trust: None };
         assert_eq!(sent(Some(&claude))["cloud"], json!(true));
         assert_eq!((&codex["agent"], &codex["folder"]), (&json!("Codex"), &json!("eavesy")));
+        assert!(codex.get("level").is_none());
+        let trust = crate::agent_level::Trust { level: crate::agent_level::Level::BigSteps, lasts: crate::agent_level::Lasts::Eavesy, stopped: false };
+        assert_eq!(sent(Some(&Caller { name: "Codex".into(), folder: None, cloud: false, trust: Some(trust) }))["level"], "big_steps");
+        assert_eq!(sent(Some(&Caller { name: "Codex".into(), folder: None, cloud: false, trust: Some(trust) }))["lasts"], "eavesy");
         let look = json!({"job":id,"part":2,"find":" Invoices ","menus":false,"access":"use"});
         let message: Value = serde_json::from_str(&request("mac_look", &look, id, false, None).unwrap()).unwrap();
         assert_eq!(message, json!({"request":id,"operation":"mac_look","job":id,"part":2,"find":"Invoices","menus":false}));

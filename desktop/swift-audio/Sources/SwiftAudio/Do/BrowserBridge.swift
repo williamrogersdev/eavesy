@@ -78,6 +78,11 @@ struct BridgeRequest: Decodable {
     /// How to click, and the item to choose from a right-click menu.
     var how: String?
     var item: String?
+    /// How much you let this agent do, how long that lasts,
+    /// and whether you pressed Stop on it. Set by Eavesy, like `agent`.
+    var level: String?
+    var lasts: String?
+    var stopped: Bool?
 }
 
 struct ClosedJobs {

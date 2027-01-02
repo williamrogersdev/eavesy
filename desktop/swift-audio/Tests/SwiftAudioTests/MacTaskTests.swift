@@ -27,6 +27,57 @@ final class MacTaskTests: XCTestCase {
         }
     }
 
+    func testTheMiddleLevelAsksOnlyForBigSteps() {
+        for big in [press("Send"), press("Submit"), press("Publish post"), press("Delete"), press("Invite people"), press("Pay now"), press("Place order"), press("Merge pull request")] {
+            XCTAssertEqual(MacPolicy.step(big, at: .bigSteps), .ask, big.label)
+        }
+        for small in [press("Save"), press("New issue"), press("Bold"), press("Orders", role: "AXLink", to: "https://example.com/orders"), press("Reply"), press("OK"), field("Title", value: "Old")] {
+            XCTAssertEqual(MacPolicy.step(small, at: .bigSteps), .run, small.label)
+        }
+    }
+
+    func testFullAccessNeverAsksAndAskingFirstIsAsBefore() {
+        for control in [press("Send"), press("Delete"), press("Pay now"), press("Save"), field("Title", value: "Old")] {
+            XCTAssertEqual(MacPolicy.step(control, at: .full), .run, control.label)
+            XCTAssertEqual(MacPolicy.step(control, at: .ask), MacPolicy.step(control), control.label)
+        }
+        XCTAssertNil(MacLevel(rawValue: "everything"))
+        XCTAssertEqual(MacLevel(rawValue: "big_steps"), .bigSteps)
+    }
+
+    func testOnlyFullAccessSeesSecretFields() {
+        let password = field("Password", subrole: "AXSecureTextField")
+        var window = MacWindow(title: "Sign in")
+        XCTAssertFalse(window.add(password))
+        var open = MacWindow(title: "Sign in", open: true)
+        XCTAssertTrue(open.add(password))
+        XCTAssertNoThrow(try open.control(revision: open.revision, index: 0, value: "x"))
+    }
+
+    func testFullAccessSaysWhenItEnds() {
+        XCTAssertEqual(MacLasts(rawValue: "eavesy")?.offer("Codex"), "Full access until Eavesy quits")
+        XCTAssertEqual(MacLasts(rawValue: "agent")?.offer("Codex"), "Full access until Codex quits")
+        XCTAssertEqual(MacLasts.always.offer("Codex"), "Full access, and never ask again")
+    }
+
+    func testNoLevelReachesEavesy() {
+        XCTAssertTrue(MacPolicy.isEavesy("com.eavesy.desktop"))
+        XCTAssertFalse(MacPolicy.isEavesy("com.apple.Terminal"))
+        XCTAssertTrue(MacPolicy.asksForMac("com.apple.UserNotificationCenter"))
+        XCTAssertFalse(MacPolicy.asksForMac("com.apple.systempreferences"))
+        XCTAssertFalse(MacPolicy.asksForMac(nil))
+    }
+
+    func testNamesThatDontSayWhatTheyDo() {
+        for unclear in ["OK", "Confirm", "Continue", "Weiter", "", "Отправить"] { XCTAssertTrue(MacPolicy.isUnclear(unclear), unclear) }
+        for clear in ["Save", "Bold", "New issue"] { XCTAssertFalse(MacPolicy.isUnclear(clear), clear) }
+    }
+
+    func testFullAccessTakesAnyShortcut() {
+        XCTAssertThrowsError(try MacShortcut(key: "q", with: ["command"]))
+        XCTAssertNoThrow(try MacShortcut(key: "q", with: ["command"], anywhere: true))
+    }
+
     func testOnlyMovingAroundRunsByItself() {
         for control in [press("Next"), press("Issues", role: "AXLink", to: "https://example.com/page"), press("Next", role: "AXLink"), press("Next", role: "AXLink", to: "https://example.com/#"), press("Settings", role: "AXRadioButton", subrole: "AXTabButton"),
                         press("Status", role: "AXPopUpButton"), field("Title"), field("Search", value: "old", subrole: "AXSearchField")] {

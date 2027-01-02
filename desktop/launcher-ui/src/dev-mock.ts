@@ -433,8 +433,20 @@ function mockAgentSetup(): Record<string, (args: Record<string, unknown>) => Pro
     { id: 'claude-app', configured: false, ready: false, problem: null },
   ];
   if (mode === 'connected') for (const agent of agents) agent.configured = agent.ready = true;
+  const levels = [
+    { id: 'T/claude', name: 'Claude Code', level: 'big_steps', lasts: 'always', stopped: false },
+    { id: 'T/codex', name: 'Codex', level: 'full', lasts: 'always', stopped: true },
+    { id: 'run:7:99', name: '“node” from A Rather Long Developer Name Incorporated, LLC', level: 'ask', lasts: 'agent', stopped: false },
+  ];
   return {
     get_local_mcp_info: () => Promise.resolve({ ...info }),
+    agent_levels: () => Promise.resolve(levels.map((agent) => ({ ...agent }))),
+    set_agent_level: async ({ id, level }) => {
+      // The Mac asks for a fingerprint here.
+      await later(600, null);
+      for (const agent of levels) if (agent.id === id) Object.assign(agent, { level, stopped: false });
+      return levels.map((agent) => ({ ...agent }));
+    },
     set_workspace_stdio: ({ enabled }) => { if (mode === 'no-switch') return Promise.reject(new Error('no switch')); info.workspaceEnabled = enabled === true; return Promise.resolve(null); },
     agent_defaults: ({ action, clients }) => {
       if (mode === 'unread') return Promise.reject(new Error('unread'));

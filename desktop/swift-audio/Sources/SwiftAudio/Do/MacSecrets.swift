@@ -62,11 +62,11 @@ enum MacSecretField {
         held.first { $0.id == id && !$0.ended && $0.agent == agent && $0.folder == folder }
     }
 
-    /// Takes out everything it holds, and anything shaped like a key. A page can
-    /// show a secret again after it's been put there.
-    func hide(_ text: String) -> String {
+    /// Takes out everything it holds, and anything shaped like a key unless `keys` is
+    /// false. A page can show a secret again after it's been put there.
+    func hide(_ text: String, keys: Bool = true) -> String {
         // The longest first, so one can't break up another it's part of.
-        (held.map(\.value) + MacPolicy.keys(in: text)).sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: MacPolicy.hidden) }
+        (held.map(\.value) + (keys ? MacPolicy.keys(in: text) : [])).sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: MacPolicy.hidden) }
     }
 
     func end(_ job: UUID) {

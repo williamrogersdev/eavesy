@@ -1069,6 +1069,7 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "chrono",
+ "core-foundation 0.10.1",
  "dirs",
  "futures-util",
  "gdkx11",

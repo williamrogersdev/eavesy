@@ -37,6 +37,9 @@ if CommandLine.arguments.count == 2, ["--do", "--do-service"].contains(CommandLi
     MainActor.assumeIsolated { DoWindow.run(showInitially: CommandLine.arguments[1] == "--do") }
 }
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--confirm-person" {
+    Person.run(CommandLine.arguments[2])
+}
 if CommandLine.arguments.contains("--preflight") {
     Preflight.run(arguments: CommandLine.arguments)
 }

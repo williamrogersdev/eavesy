@@ -316,9 +316,13 @@ struct MacWindow {
     private(set) var cut = false
     private var bytes = 0
 
-    init(title: String, part: Int = 1) {
+    /// Whether fields for secrets are in it, for an agent with full access.
+    private let open: Bool
+
+    init(title: String, part: Int = 1, open: Bool = false) {
         self.title = title
         self.part = part
+        self.open = open
     }
 
     /// False once there's no room, and says so to the agent.
@@ -336,7 +340,7 @@ struct MacWindow {
     /// Whether it was added, so the caller can keep its element at the same index.
     mutating func add(_ control: MacControl) -> Bool {
         // The scan skips these too. A secret field never gets a place in a view.
-        guard control.kind != .fill || !(control.subrole == "AXSecureTextField" || MacPolicy.isSecret(control.label)) else { return false }
+        guard open || control.kind != .fill || !(control.subrole == "AXSecureTextField" || MacPolicy.isSecret(control.label)) else { return false }
         guard controls.count < Self.maxControls else { cut = true; return false }
         guard fits(control.label.utf8.count + control.value.utf8.count + 120) else { return false }
         controls.append(control)
@@ -365,7 +369,7 @@ struct MacWindow {
         case (.press, .some): throw DoError("Only fill controls take a value.")
         case (.fill, .none): throw DoError("Supply the text to type.")
         case (.fill, .some(let value)):
-            guard value.unicodeScalars.count <= 2000, !value.isEmpty, !MacPolicy.isSecret(control.label) else { throw DoError("Supply up to 2,000 characters of text without secrets.") }
+            guard value.unicodeScalars.count <= 2000, !value.isEmpty, open || !MacPolicy.isSecret(control.label) else { throw DoError("Supply up to 2,000 characters of text without secrets.") }
             // What you approve on the card has to be what gets typed.
             guard !value.unicodeScalars.contains(where: { ($0 != "\n" && CharacterSet.controlCharacters.contains($0)) || $0.properties.isBidiControl }) else {
                 throw DoError("Use plain text.")
@@ -375,7 +379,7 @@ struct MacWindow {
         return control
     }
 
-    func result(_ access: MacAccess, allowed: Set<MacStanding> = []) -> [String: Any] {
+    func result(_ access: MacAccess, allowed: Set<MacStanding> = [], at level: MacLevel = .ask) -> [String: Any] {
         var out: [String: Any] = ["revision": revision.uuidString, "title": title, "text": text.joined(separator: "\n"), "truncated": cut]
         if part > 1 { out["part"] = part }
         if !secrets.isEmpty {
@@ -391,7 +395,7 @@ struct MacWindow {
         out["controls"] = controls.enumerated().map { index, control -> [String: Any] in
             var row: [String: Any] = ["index": index, "kind": control.kind.rawValue, "role": control.role, "label": control.name]
             if !control.value.isEmpty { row["value"] = control.value }
-            switch MacPolicy.step(control) {
+            switch MacPolicy.step(control, at: level) {
             case .run: break
             case .ask: if !MacStanding.covers(control, in: allowed) { row["needsApproval"] = true }
             case .never: row["personOnly"] = true
