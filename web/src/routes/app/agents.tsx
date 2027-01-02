@@ -1,14 +1,13 @@
 import { createFileRoute, Link as RouterLink, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AgentRoom } from '@/components/agent-room';
+import { AgentsView } from '@/components/agents/agents-view';
 import { api, area, Field, RequestError, when } from '@/components/agent-tasks';
-import { Computers } from '@/components/computers';
 import { NoteMarkdown } from '@/components/notes/note-markdown';
 import { Status, TicketList } from '@/components/tickets/ticket-list';
 import { Link } from '@/components/ui/app-link';
 import { KeepPlace } from '@/components/shell/keep-place';
-import { AppAlert, AppPage, AppPageHeader, appButton } from '@/components/ui/app-page';
+import { AppAlert, AppPage, appButton } from '@/components/ui/app-page';
 import { visitKey } from '@/lib/scroll-places';
 import { cn } from '@/lib/utils';
 import type { TaskDetail, TaskEntry } from '@/server/agent-tasks';
@@ -35,8 +34,6 @@ const KIND_LABEL: Record<TaskEntry['kind'], string> = {
 function AgentsPage() {
   // What is open, and by which visit: null until mounted, since the server knows neither.
   const [{ selected, visit }, setShown] = useState<{ selected: string; visit: string | null }>({ selected: '', visit: null });
-  const [roomLoaded, setRoomLoaded] = useState(false);
-  const [computersLoaded, setComputersLoaded] = useState(false);
 
   // The open ticket is in the address, so a link an agent gives opens it and Back closes it. It is asked of
   // the router, since following a link inside the app fires no hashchange, and only once mounted, since
@@ -58,14 +55,7 @@ function AgentsPage() {
       </AppPage>
     );
   }
-  return (
-    <AppPage width="reading" className="gap-8">
-      <KeepPlace key={visit} visit={visit} ready={roomLoaded && computersLoaded} />
-      <AppPageHeader title="Agents" />
-      <AgentRoom onLoaded={setRoomLoaded} />
-      <Computers onLoaded={setComputersLoaded} />
-    </AppPage>
-  );
+  return <AgentsView visit={visit} />;
 }
 
 function TaskView({ id, visit, onDeleted }: { id: string; visit: string | null; onDeleted: () => void }) {

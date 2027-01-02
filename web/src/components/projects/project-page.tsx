@@ -124,7 +124,7 @@ function Everything({ id, project, projects }: { id: string; project: ProjectSum
           ) : failed ? <AppAlert>Could not load the messages. Trying again.</AppAlert> : null}
         </div>
         <aside className="flex min-w-0 flex-col gap-8">
-          {room ? <RoomAgents agents={room.agents} beside empty="None this week." /> : null}
+          {room ? <RoomAgents agents={room.agents} /> : null}
           {project && (project.canEdit !== false || project.access) ? <People project={project} onOpen={() => setOpen('people')} /> : null}
           {data?.files?.length ? (
             <section aria-label="Files">

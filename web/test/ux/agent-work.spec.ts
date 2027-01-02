@@ -335,15 +335,67 @@ test('a person sees who is at work and can write to them', async ({ page }) => {
   await page.goto('/app/agents', { waitUntil: 'networkidle' });
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
   const text = `Freeze deploys ${Date.now()}`;
+  // On a phone the messages take the list's place.
+  await page.getByRole('button', { name: 'Messages' }).first().click();
   await page.getByLabel('Message your agents').fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const message = page.getByRole('list', { name: 'Messages' }).getByRole('listitem').filter({ hasText: text });
-  await expect(message).toContainText('(you) to everyone');
+  await expect(message).toContainText('You to everyone');
   await expect(message).toContainText('Not read yet');
+  await expect(message).toBeInViewport();
   await expect(page.getByLabel('Message your agents')).toHaveValue('');
+  await expect(page.getByLabel('Message your agents')).toBeInViewport({ ratio: 1 });
   page.once('dialog', (dialog) => void dialog.accept());
+  await message.hover();
   await message.getByRole('button', { name: 'Delete' }).click();
   await expect(message).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to agents' }).click();
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();
+});
+
+test('agents are listed on their computers, and choosing one shows and sends only its messages', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const now = new Date().toISOString();
+  const agent = (name: string, more: object = {}) => ({ agent: name, label: name, connection: 'Claude', computer: null, computer_id: null, doing: null, project: null, workspace: null, active: false, last_seen: now, tasks: [], unread: 0, ...more });
+  const message = (id: number, from: string, to: string, text: string, more: object = {}) => ({ id, from, to, text, at: now, connection: 'Claude', read_by: [], waiting_for: [to], ...more });
+  const mini = 'Claude Code · billing · Mac mini';
+  const codex = 'Codex · Linux laptop';
+  const sent: unknown[] = [];
+  await page.route('**/api/agent-room', async (route) => {
+    if (route.request().method() === 'POST') { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 201, json: {} }); }
+    return route.fulfill({ json: {
+      agents: [agent(mini, { computer: 'Mac mini', active: true, doing: 'Moving invoices', tasks: [{ id: 'tsk_1', title: 'Migrate billing' }] }), agent(codex, { computer: 'Linux laptop', computer_id: 'c2', doing: 'Writing tests', unread: 1 }), agent('Claude · cloud', { computer: 'cloud' })],
+      messages: [message(2, mini, codex, 'Test two writers.'), message(1, mini, 'Claude · cloud', 'Publish the notes.')],
+    } });
+  });
+  const computer = (id: string, name: string, connected = true) => ({ id, name, connected, last_used: null, agents: [{ agent: 'Codex', connected, can_write: true }], eavesy_app: false });
+  await page.route('**/api/computers', (route) => route.fulfill({ json: [computer('c1', 'Will’s Mac mini'), computer('c2', 'Linux laptop'), computer('c3', 'MacBook Pro', false)] }));
+  await page.goto('/app/agents', { waitUntil: 'networkidle' });
+
+  await expect(page.getByText('1 at work · 2 computers connected')).toBeVisible();
+  const billing = page.getByRole('list', { name: 'Agents on Will’s Mac mini' }).getByRole('button');
+  await expect(billing).toContainText('Moving invoices');
+  await expect(billing).toContainText('Migrate billing');
+  const messages = page.getByRole('list', { name: 'Messages' }).getByRole('listitem');
+  await expect(messages).toHaveText([/Publish the notes/, /Test two writers/]);
+
+  const linux = page.getByRole('list', { name: 'Agents on Linux laptop' }).getByRole('button');
+  await linux.click();
+  await expect(linux).toHaveAttribute('aria-pressed', 'true');
+  await expect(messages).toHaveText([/Test two writers/]);
+  await expect(page.getByText('Not at work now. It reads this when it next starts.')).toBeVisible();
+  const field = page.getByLabel(`Message ${codex}`);
+  await field.fill('Start with refunds.');
+  await field.press('Enter');
+  await expect(field).toHaveValue('');
+  expect(sent).toEqual([{ action: 'send', text: 'Start with refunds.', to: codex }]);
+  await page.keyboard.press('Escape');
+  await expect(messages).toHaveCount(2);
+
+  const gone = page.getByRole('region', { name: 'MacBook Pro' });
+  await expect(gone).toContainText('Not connected');
+  await gone.getByRole('button', { name: 'Reconnect' }).click();
+  await expect(gone).toContainText('connect.sh');
 });
 
 test('people are added to one project with a level each, and taken out again', async ({ page, context }) => {
