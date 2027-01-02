@@ -192,7 +192,7 @@ function Compose({ agents, agent, answering, project, readers, onCancel, onSent 
   async function send() {
     if (!text.trim() || busy) return;
     setBusy(true);
-    const problem = await post({ action: 'send', text, ...(answering ? { replyTo: answering.id } : { to: (agent ? agent.agent : to) || undefined }), project });
+    const problem = await post({ action: 'send', text, ...(answering ? { replyTo: answering.id } : { to: (agent?.label ?? to) || undefined }), project });
     setBusy(false);
     setError(problem?.error ?? '');
     if (problem) return;
@@ -207,10 +207,10 @@ function Compose({ agents, agent, answering, project, readers, onCancel, onSent 
     }
     if (event.key === 'Escape' && answering) { event.stopPropagation(); onCancel(); }
   };
-  const names = [...new Set(agents.map((one) => one.agent))];
-  const label = answering ? `Reply to ${answering.from}` : agent ? `Message ${agent.agent}` : everyone ? 'Message your agents' : 'Message the agents here';
+  const names = [...new Set(agents.map((one) => one.label))];
+  const label = answering ? `Reply to ${answering.from}` : agent ? `Message ${agent.label}` : everyone ? 'Message your agents' : 'Message the agents here';
   // An agent that isn't running can't be started from here, so it is said before it is waited for.
-  const target = answering ? agents.find((one) => one.label === sender(answering)) : (agent ?? agents.find((one) => one.agent === to));
+  const target = answering ? agents.find((one) => one.label === sender(answering)) : (agent ?? agents.find((one) => one.label === to));
   const hint = [target ? (target.active ? 'It gets this the next time it uses Eavesy.' : 'Not at work now. It reads this when it next starts.') : 'Kept for 7 days.', readers].filter(Boolean).join(' ');
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(); }} className="flex flex-col gap-1.5 border-t border-ev-line p-3">
