@@ -13,6 +13,7 @@ on:
       - 'web/src/routes/connect/**'
       - 'web/src/routes/app/agents*'
       - 'web/src/components/computers.tsx'
+      - 'web/src/components/agents/**'
       - 'cli/src/**'
       - 'workers/mcp/src/**'
       - 'desktop/src-tauri/src/agents/**'
