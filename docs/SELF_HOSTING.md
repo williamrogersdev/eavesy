@@ -102,7 +102,7 @@ bunx wrangler secret put CLERK_PUBLISHABLE_KEY
 bunx wrangler secret put NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 bunx wrangler secret put ANTHROPIC_API_KEY
 bunx wrangler secret put OPS_METRICS_TOKEN     # random string, protects /api/ops/metrics
-bunx wrangler secret put BYO_KEY_SECRET        # random 32+ chars; encrypts users' own provider keys
+bunx wrangler secret put BYO_KEY_SECRET        # random 32+ chars; encrypts users' own provider keys and Google connections
 bunx wrangler secret put GOOGLE_CLIENT_ID      # optional: Settings → Recording → Meetings → Google Calendar
 bunx wrangler secret put GOOGLE_CLIENT_SECRET
 # Optional: let people pick which of their Google calendars to sync (not just the
@@ -121,6 +121,7 @@ Processing Worker (`cd workers/processing`):
 
 ```bash
 bunx wrangler secret put ANTHROPIC_API_KEY
+bunx wrangler secret put BYO_KEY_SECRET        # the same value as on the web Worker
 ```
 
 The MCP Worker needs no secrets. If your web app isn't at `https://eavesy.com`,

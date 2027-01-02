@@ -171,7 +171,6 @@ const POLICIES: Record<string, Partial<Record<Method, Policy>>> = {
       crossUser: { call: { path: `/api/audio/${AUDIO_KEY}`, params: { _splat: AUDIO_KEY } }, status: 403 },
     },
   },
-  '/api/authcheck': { GET: { public: 'Sign-in diagnostic: reports only whether the caller’s own session is valid' } },
   '/api/captures': {
     GET: { unauthenticated: SIGNED_IN, crossUser: { call: { path: '/api/captures' }, excludes: [CAPTURE] } },
     POST: { unauthenticated: SIGNED_IN, scopedToCaller: 'creates a capture owned by the caller' },

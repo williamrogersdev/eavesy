@@ -4,12 +4,10 @@ import { encode } from '../codec';
 import { pid } from '../ids';
 import { mcpTokens } from '../schema';
 import { sha256Hex } from '@/lib/sha256';
-import { type McpScope, parseMcpScopes } from '@/server/mcp-scopes';
-import { MCP_TOKEN_TTL_MS, mcpTokenExpiresAt, renewedMcpTokenExpiry } from '@/server/mcp-token-policy';
+import type { McpScope } from '@/server/mcp-scopes';
+import { MCP_TOKEN_TTL_MS } from '@/server/mcp-token-policy';
 
 export type Scope = McpScope;
-
-const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000;
 
 export async function mintToken(
   db: AppDb,
@@ -51,29 +49,4 @@ export async function revoke(db: AppDb, args: { userId: string; id: string }) {
     .update(mcpTokens)
     .set({ revokedAt: Date.now() })
     .where(and(eq(mcpTokens.id, args.id), eq(mcpTokens.userId, args.userId)));
-}
-
-export async function resolveToken(db: AppDb, rawToken: string) {
-  const tokenHash = await sha256Hex(rawToken);
-  const rows = await db
-    .select()
-    .from(mcpTokens)
-    .where(eq(mcpTokens.tokenHash, tokenHash))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return null;
-  if (row.revokedAt || mcpTokenExpiresAt(row) <= Date.now()) return null;
-  const now = Date.now();
-  const expiresAt = renewedMcpTokenExpiry(row, now);
-  if (!row.lastUsedAt || now - row.lastUsedAt > LAST_USED_RESOLUTION_MS || expiresAt) {
-    await db
-      .update(mcpTokens)
-      .set(expiresAt ? { lastUsedAt: now, expiresAt } : { lastUsedAt: now })
-      .where(eq(mcpTokens.id, row.id));
-  }
-  return {
-    tokenId: row.id,
-    userId: row.userId,
-    scopes: parseMcpScopes(row.scopesJson),
-  };
 }

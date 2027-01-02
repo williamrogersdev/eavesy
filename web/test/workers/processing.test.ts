@@ -12,7 +12,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { worker, type Env } from '../../../workers/processing/src/index';
 import * as templatesRepo from '../../src/db/repo/templates';
 import * as dbSchema from '../../src/db/schema';
-import { claimRollingNotes, type ProcessingMessage } from '../../src/server/processing-worker';
+import { claimRollingNotes, type ProcessingMessage, sealLegacyKeys } from '../../src/server/processing-worker';
+import { openSecret } from '../../src/server/secret-box';
 import { Route as MetricsRoute } from '../../src/routes/api/ops/metrics';
 import { Route as TranscribeRoute } from '../../src/routes/api/transcribe';
 import { Route as SegmentRoute } from '../../src/routes/api/sessions/$id/segments/$idx';
@@ -48,6 +49,33 @@ beforeEach(async () => {
   ]);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('saved keys', () => {
+  it('are encrypted once the secret is set, Google connections included', async () => {
+    await testEnv.DB.batch([
+      testEnv.DB.prepare("INSERT INTO users (id, email, created_at, updated_at, byo_anthropic_key) VALUES ('user_seal', 'seal@example.com', 1, 1, 'plain-key')"),
+      testEnv.DB.prepare("INSERT INTO calendar_connections (id, user_id, provider, account_email, refresh_token_encrypted) VALUES ('cal_seal', 'user_seal', 'google', 'seal@example.com', 'plain-refresh')"),
+    ]);
+    const saved = () =>
+      testEnv.DB.prepare(
+        "SELECT byo_anthropic_key AS key, (SELECT refresh_token_encrypted FROM calendar_connections WHERE id = 'cal_seal') AS refresh FROM users WHERE id = 'user_seal'",
+      ).first<{ key: string; refresh: string }>();
+    try {
+      await sealLegacyKeys(testEnv as never);
+      expect(await saved()).toEqual({ key: 'plain-key', refresh: 'plain-refresh' });
+
+      vi.stubEnv('BYO_KEY_SECRET', 's'.repeat(32));
+      expect(await sealLegacyKeys(testEnv as never)).toBe(2);
+      const row = (await saved())!;
+      expect([row.key, row.refresh].every((value) => value.startsWith('enc:v1:'))).toBe(true);
+      expect([await openSecret(row.key), await openSecret(row.refresh)]).toEqual(['plain-key', 'plain-refresh']);
+      expect(await sealLegacyKeys(testEnv as never)).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+      await testEnv.DB.prepare("DELETE FROM calendar_connections WHERE id = 'cal_seal'").run();
+    }
+  });
 });
 
 describe('desktop transcription authentication', () => {

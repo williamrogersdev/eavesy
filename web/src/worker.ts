@@ -1,6 +1,7 @@
 import { reportError, withErrorReporting, type ObservabilityEnv } from '@/server/observability';
 import { withRequestTiming } from '@/server/perf';
 import { hubNamespace } from '@/server/drops-hub';
+import { withPageHeaders } from '@/server/page-headers';
 import handler from '@tanstack/react-start/server-entry';
 import { runArchivist } from '@/server/memory-vault';
 import { getDb, getD1 } from '@/db/client';
@@ -34,14 +35,7 @@ const worker = {
       )(request, env, ctx);
     if (url.pathname.startsWith('/api/')) return withRequestTiming(request, handle);
     const response = await handle();
-    if (url.pathname.startsWith('/connect/') || url.pathname.startsWith('/app/browser')) {
-      // Consent pages grant access with one click: never inside someone else's frame.
-      const framed = new Response(response.body, response);
-      framed.headers.set('x-frame-options', 'DENY');
-      framed.headers.append('content-security-policy', "frame-ancestors 'none'");
-      return framed;
-    }
-    return response;
+    return withPageHeaders(response, url);
   },
 
   /** Every five minutes: refresh connected calendars, so upcoming meetings are known without the app open; also drop lapsed team invitations. */

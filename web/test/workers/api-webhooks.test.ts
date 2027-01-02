@@ -17,6 +17,7 @@ import {
   WEBHOOK_RETRY_DELAYS_SEC,
   deliverWebhook,
   emitWebhookEvent,
+  updateWebhookEndpoint,
   webhookUrlProblem,
 } from '../../src/server/webhooks';
 
@@ -388,6 +389,33 @@ describe('Webhooks', () => {
       event: { id: 'evt_1', type: 'capture.created', timestamp: '', data: {} },
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('belong to whoever last chose their address', async () => {
+    const key = await mint(['read', 'write']);
+    await testEnv.DB.prepare(
+      `INSERT INTO webhook_endpoints (id, user_id, url, secret, events_json, created_at, updated_at)
+       VALUES ('whk_settings', 'user_api', 'https://hooks.example.com/settings', 'whsec_c2V0dGluZ3M=', '["capture.created"]', ?, ?)`,
+    ).bind(T0, T0).run();
+    const owner = async () => (await row(`SELECT created_by_token_id AS id FROM webhook_endpoints WHERE id = 'whk_settings'`)) as { id: string | null };
+
+    // Everything but a new address leaves it with the person who set it up.
+    await apiJson(key, 'PATCH', '/webhooks/whk_settings', { url: 'https://hooks.example.com/settings', description: 'Same place', enabled: true });
+    expect((await owner()).id).toBeNull();
+
+    const moved = (await apiJson(key, 'PATCH', '/webhooks/whk_settings', { url: 'https://hooks.example.com/moved' })).body;
+    expect(moved.created_by_key_id).toMatch(/^mcp_/);
+    await testEnv.DB.prepare('UPDATE mcp_tokens SET revoked_at = ?').bind(T0).run();
+    queue.send.mockClear();
+    const emit = () => emitWebhookEvent({ DB: testEnv.DB, PROCESSING_QUEUE: queue }, 'user_api', 'capture.created', { id: 'cap_x', kind: 'note', title: 'x', created_at: '', url: null });
+    await emit();
+    expect(queue.send).not.toHaveBeenCalled();
+
+    // The person sets the address again in settings: it is theirs, and sends.
+    await updateWebhookEndpoint(db(), 'user_api', 'whk_settings', { url: 'https://hooks.example.com/settings' });
+    expect((await owner()).id).toBeNull();
+    await emit();
+    expect(queue.send).toHaveBeenCalledTimes(1);
   });
 
   it('fire capture.created when an agent saves a note', async () => {

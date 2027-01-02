@@ -387,7 +387,7 @@ export const API_ROUTES: ApiRoute[] = [
     path: '/webhooks/{id}',
     scope: 'write',
     handle: async ({ ctx, params, body }) =>
-      (await updateWebhookEndpoint(drizzle(ctx.env.DB, { schema }), ctx.userId, params.id, await body())) ?? notFound(),
+      (await updateWebhookEndpoint(drizzle(ctx.env.DB, { schema }), ctx.userId, params.id, await body(), ctx.tokenId)) ?? notFound(),
   },
   {
     method: 'DELETE',
