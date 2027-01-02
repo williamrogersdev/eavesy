@@ -167,6 +167,12 @@ and System Events automation in the guest instead. Use it when a test isn't
 about onboarding. It writes the guest's TCC database, which only works because
 SIP is off in Cirrus Labs images. It never touches the host.
 
+**One Eavesy VM at a time.** macOS runs at most two macOS VMs on a Mac, and
+another project's CI can share that Mac (Mulchie's does on the Mac mini), so one
+place stays free. `vm-test.sh` refuses to start a VM while another `eavesy-*` one
+runs. Stop yours (`down`) as soon as its check ends, and never stop or change a
+VM you didn't start.
+
 `EAVESY_APP=/path/to/Eavesy.app` installs a different build, such as a
 notarized release candidate, instead of the debug one.
 

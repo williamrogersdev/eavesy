@@ -47,8 +47,11 @@ gsh() { tart exec "$RUN" /bin/zsh -lc "$1"; }
 # Boots $1 headless. No audio pass-through: the VM never hears your mic or
 # plays through your speakers; BlackHole is its microphone instead.
 boot() {
-  local vm="$1"; shift
+  local vm="$1" other; shift
   mkdir -p "$OUT"
+  # A Mac runs two macOS VMs at most, and another project's CI may need the second.
+  other="$(tart list 2>/dev/null | awk -v n="$vm" '$1=="local" && $2 ~ /^eavesy-/ && $2!=n && $NF=="running" {print $2}')"
+  [[ -z "$other" ]] || die "$(echo $other) is already running. Only one Eavesy VM at a time: stop it first if it's yours."
   tart run "$vm" --no-graphics --no-audio --no-clipboard "$@" >"$OUT/$vm.console.log" 2>&1 &
   for _ in $(seq 100); do
     tart exec "$vm" true 2>/dev/null && return 0
