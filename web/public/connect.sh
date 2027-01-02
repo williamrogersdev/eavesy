@@ -227,7 +227,9 @@ connect_claude() {
 
 # The `eavesy` command where there is no Node: only `agents hook`, as cli/src/agent-hook.ts does it. Like that, it
 # never holds a prompt up, and says nothing when something is wrong. The prompt itself is not sent.
-FETCH=$(cat <<'EAVESY_FETCH'
+# Not in $( ): the shell of a Mac can't read a case there.
+fetch_script() {
+  cat <<'EAVESY_FETCH'
 if [ "${1:-} ${2:-}" != 'agents hook' ]; then
   echo 'eavesy: this command needs Node 18 or newer. Install it, then run: curl -fsSL https://eavesy.com/connect.sh | sh' >&2
   exit 1
@@ -269,7 +271,7 @@ case $last in '' | *[!0-9]*) exit 0 ;; esac
 [ "$last" -eq 0 ] || ask 1 "$last" >/dev/null
 exit 0
 EAVESY_FETCH
-)
+}
 
 connect_cli() {
   if [ -e "$COMMAND" ] && ! grep -q "$COMMAND_JS" "$COMMAND" 2>/dev/null; then
@@ -279,7 +281,7 @@ connect_cli() {
   mkdir -p "$(dirname "$COMMAND")" "$(dirname "$COMMAND_JS")" || return 1
   if [ -z "$NODE" ]; then
     printf '%s\n' "$1" | put "$STATE/key" || return 1
-    { printf '#!/bin/sh\n# For a computer without Node 18, in place of %s\nKEY="%s"\nAPI="%s"\n' "$COMMAND_JS" "$STATE/key" "${EAVESY_API_URL:-$MCP/v1}" && printf '%s\n' "$FETCH"; } | put "$COMMAND" && chmod 700 "$COMMAND"
+    { printf '#!/bin/sh\n# For a computer without Node 18, in place of %s\nKEY="%s"\nAPI="%s"\n' "$COMMAND_JS" "$STATE/key" "${EAVESY_API_URL:-$MCP/v1}" && fetch_script; } | put "$COMMAND" && chmod 700 "$COMMAND"
     return
   fi
   curl -fsSL "$SITE/cli/eavesy.js" -o "$TMP/eavesy.js" && [ -s "$TMP/eavesy.js" ] || return 1
@@ -305,7 +307,7 @@ function hooks(text, kind, computer, file) {
   return JSON.stringify(doc) === had ? "" : JSON.stringify(doc, null, 2);
 }'
 HOOKS_PY='
-import json, os
+import json, os, sys
 text = open(os.environ["EV_FILE"], encoding="utf-8").read()
 kind, computer, file = os.environ["EV_KIND"], os.environ["EV_COMPUTER"], os.environ["EV_COMMAND_FILE"]
 doc = json.loads(text) if text.strip() else {}
@@ -325,7 +327,7 @@ for event, timeout in (("SessionStart", 10), ("UserPromptSubmit", 5)):
     else: every.pop(event, None)
 if every: doc["hooks"] = every
 else: doc.pop("hooks", None)
-os.sys.stdout.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8")
 if json.dumps(doc) != had: print(json.dumps(doc, indent=2, ensure_ascii=False))
 '
 
@@ -356,7 +358,7 @@ edit_hooks() {
     return 1
   fi
   if [ $? -ne 0 ]; then
-    problem "$1 is not in a form Eavesy can change safely, so it was left as it was."
+    problem "Eavesy could not change $1 safely, so it was left as it was, and messages won't show by themselves there. Check that it is valid JSON, then run this again."
     return 1
   fi
   ! grep -q . "$TMP/hooks" || put "$1" <"$TMP/hooks"
