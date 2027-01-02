@@ -53,6 +53,23 @@ export const FEATURE_PAGES: FeaturePage[] = [
     related: ['connect-a-computer', 'shared-projects', 'vault'],
   },
   {
+    slug: 'voice-control', icon: Sparkles, eyebrow: 'Do it', name: 'Ask Eavesy to do it',
+    title: 'Say what you want done, and it happens in your Mac apps',
+    description: 'Talk to Eavesy and it works in your own apps in the background. It asks before anything that matters and points to the steps that are yours.',
+    intro: 'Click Do it on the bar, or press ⌥⇧Space, and say what you want. Eavesy starts while you’re still talking and tells you what it is doing. Your pointer and the app you’re in stay where they are for nearly every step.',
+    highlights: [
+      { title: 'Change your mind as you go', body: 'What you say next changes what it does next. Say “stop”, or press Stop on the bar.' },
+      { title: 'You approve what counts', body: 'It asks before it sends, saves, deletes or shares. Paying always stays with you.' },
+      { title: 'An arrow for your part', body: 'For a sign-in or a code from your phone, it draws an arrow at the exact spot and carries on when you’re done.' },
+      { title: 'Keys moved without showing them', body: 'It can put an API key from one page into another. You say yes each time, and no agent sees the value.' },
+    ],
+    faqs: [
+      { q: 'What can’t it use?', a: 'Password managers, System Settings, code editors, terminal windows and other agents’ apps are never available to it.' },
+      { q: 'Does it work on Linux?', a: 'No, only in the Mac app.' },
+    ],
+    related: ['agents-together', 'dictation', 'privacy'],
+  },
+  {
     slug: 'shared-projects', icon: Users, eyebrow: 'Shared projects', name: 'Shared projects',
     title: 'One page for a project, for you, your team and your agents',
     description: 'A project keeps its tasks, notes, files, messages, agents, people and log on one page. You choose who sees it and what they may do.',

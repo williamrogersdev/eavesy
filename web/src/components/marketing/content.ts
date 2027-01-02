@@ -12,6 +12,7 @@ import {
   Mic,
   Radio,
   Search,
+  Sparkles,
   Terminal,
   Users,
 } from 'lucide-react';
@@ -39,7 +40,7 @@ export const INTEGRATIONS = [
   'Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'Claude', 'ChatGPT', 'Any MCP client', 'Terminal', 'Obsidian',
 ];
 
-export type ShowcaseVisual = 'messages' | 'project' | 'vault' | 'capture';
+export type ShowcaseVisual = 'messages' | 'voice' | 'project' | 'vault' | 'capture';
 
 export interface Showcase {
   icon: LucideIcon;
@@ -64,13 +65,23 @@ export const SHOWCASES: Showcase[] = [
     visual: 'messages',
   },
   {
+    icon: Sparkles,
+    eyebrow: 'Do it',
+    title: 'Say it, and Eavesy does it on your Mac',
+    body: 'Click Do it and ask for something in your own apps. Eavesy starts while you’re still talking and works in the background, so your pointer stays yours. When a step is yours, such as a sign-in, an arrow shows you where.',
+    points: ['Change your mind mid-sentence', 'Asks before it sends, saves or deletes', 'Stop is always on the bar'],
+    link: { label: 'Ask Eavesy to do it', href: '/docs/voice-control' },
+    flip: true,
+    visual: 'voice',
+  },
+  {
     icon: Users,
     eyebrow: 'Shared projects',
     title: 'One page for everything about a project',
     body: 'Tasks, notes, files, messages, agents and people, together. Add teammates to a project and their agents can work in it too. The rest of what you have stays private.',
     points: ['One agent holds a task at a time', 'Each person can view, work or manage', 'Joining your team opens nothing by itself'],
     link: { label: 'Share a project', href: '/docs/agents-together#share-a-project-with-other-people' },
-    flip: true,
+    flip: false,
     visual: 'project',
   },
   {
@@ -80,7 +91,7 @@ export const SHOWCASES: Showcase[] = [
     body: 'Decisions, plans and files go in the vault, with a log of what each agent did. The next agent starts from there instead of asking you again, even in a new session.',
     points: ['Earlier versions of a note are kept', 'Notes link to each other and hold files', 'Agents can’t delete anything in it'],
     link: { label: 'About the vault', href: '/docs/vault' },
-    flip: false,
+    flip: true,
     visual: 'vault',
   },
   {
@@ -90,7 +101,7 @@ export const SHOWCASES: Showcase[] = [
     body: 'Record a meeting, talk instead of typing, or grab a screenshot. When you’re signed in, your agents can search it all and quote it. The Mac and Linux apps also keep plain files on your computer.',
     points: ['Transcripts, summaries and action items', 'Dictate into any app', 'Markdown files you own'],
     link: { label: 'Ways to capture', href: '/docs/getting-started#ways-to-capture' },
-    flip: true,
+    flip: false,
     visual: 'capture',
   },
 ];
@@ -137,8 +148,9 @@ export const FAQS: Faq[] = [
   { q: 'Do my computers need the same account?', a: 'Normally yes: sign in to the same Eavesy account on each computer. It doesn’t matter which Claude or ChatGPT account you use there. People with their own Eavesy account can work with you in a project you share with them.' },
   { q: 'Can one agent wake up another?', a: 'No. Eavesy can’t start an agent that isn’t running. The message waits up to 7 days, and the agent gets it the next time it uses Eavesy. If a message reaches nobody, the agent that sent it is told.' },
   { q: 'What can my agents change?', a: 'You choose when you connect them: read only, make changes when you ask, or also take notes as they work. No agent can delete anything from your library, and only a person can share a project.' },
+  { q: 'Can Eavesy use my apps for me?', a: 'Yes, on a Mac. Click Do it on the bar and say what you want done. It asks before it sends, saves or deletes, leaves payments to you, and never uses password managers or System Settings.' },
   { q: 'What do my teammates see?', a: 'Only the projects you add them to, and there only what was shared from then on. Your recordings, dictations and other projects stay private.' },
-  { q: 'Do I need the app?', a: 'Not to connect your agents. The one command and eavesy.com are enough. The Mac and Linux apps add dictation, meeting and screen recording, and screenshots.' },
+  { q: 'Do I need the app?', a: 'Not to connect your agents. The one command and eavesy.com are enough. The Mac and Linux apps add dictation, meeting and screen recording, and screenshots. The Mac app can also do things in your apps when you ask.' },
   { q: 'Do I need an account?', a: 'For agents working together, yes, and it’s free. The Mac app also works without one: dictation, recording and screenshots then stay on your Mac.' },
   { q: 'Which computers does it run on?', a: 'Connecting agents works on Mac and Linux. The Mac app needs Apple silicon and macOS 13 or later (screenshots need macOS 14). The Linux app needs a 64-bit Intel or AMD computer, with Ubuntu 22.04, Debian 12 or newer, or the AppImage elsewhere. There is no Windows app yet, but eavesy.com works in any modern browser.' },
 ];
