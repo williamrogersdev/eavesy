@@ -340,6 +340,9 @@ describe('messages', () => {
     const after = await room(db, USER);
     expect(after.messages).toMatchObject([{ read_by: ['Codex'], waiting_for: [] }]);
     expect(after.agents.every((agent) => agent.unread === 0)).toBe(true);
+    // Cut off, it is still that computer's.
+    await testEnv.DB.prepare(`UPDATE mcp_tokens SET revoked_at = ? WHERE computer_id = 'cmp_mini'`).bind(Date.now()).run();
+    expect((await room(db, USER)).agents.find((agent) => agent.agent === 'Claude Code · Mac mini')?.computer_id).toBe('cmp_mini');
   });
 
   it('are not announced to a connection that acts only when asked', async () => {

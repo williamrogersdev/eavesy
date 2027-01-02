@@ -553,7 +553,7 @@ export async function room(db: Db, userId: string, { folderId }: { folderId?: st
       .orderBy(desc(m.id))
       .limit(50),
     unfinishedTasks(db, userId, now),
-    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId))).orderBy(desc(tokens.createdAt)).limit(SCAN_MAX),
+    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId), inArray(tokens.id, db.select({ id: p.connectionId }).from(p).where(eq(p.userId, userId))))),
     // More than are shown, and from every project: an agent reads them all at its next check-in.
     db.select(addressed).from(m).where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(SCAN_MAX * SCAN_PAGES),
   ]);
