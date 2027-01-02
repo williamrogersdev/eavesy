@@ -1,0 +1,60 @@
+name: Dependency audit
+
+# Looks for published vulnerabilities in every lockfile. Weekly, because one is
+# usually published without anything here changing, and when a lockfile changes.
+# ci.yml also audits the desktop app's crates on every desktop change.
+
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/bun.lock"
+      - "**/Cargo.lock"
+      - .github/workflows/dependency-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Audit
+        run: |
+          failed=0
+          for dir in web workers/processing workers/mcp workers/meeting-bot cli desktop/launcher-ui; do
+            echo "▸ $dir"
+            ignore=()
+            if [[ "$dir" == web ]]; then
+              # Build and test tools with no fixed version in their range, which only read this repository's own files:
+              # parse5 (rehype-pretty-code, over our docs) and zod 3 (the router's generator and the Workers test pool).
+              ignore=(--ignore GHSA-wp8c-jm64-5g84 --ignore GHSA-mrhx-c7xc-m3w5)
+            fi
+            (cd "$dir" && bun install --frozen-lockfile --ignore-scripts > /dev/null && bun audit --audit-level=high "${ignore[@]}") || failed=1
+          done
+          exit $failed
+
+  cargo:
+    name: Rust crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit
+      # desktop/bench is left out: a local benchmark, pinned to what it compares and never shipped.
+      - name: Audit
+        run: |
+          failed=0
+          for dir in desktop/src-tauri desktop/linux-audio desktop/verify-updater workers/meeting-bot/bot; do
+            echo "▸ $dir"
+            (cd "$dir" && cargo audit) || failed=1
+          done
+          exit $failed

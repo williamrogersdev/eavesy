@@ -19,5 +19,9 @@
     "@types/node": "20.19.43",
     "typescript": "^5.9.3",
     "wrangler": "^4.151.0"
+  },
+  "overrides": {
+    "undici": "^7.30.1",
+    "ws": "^8.23.4"
   }
 }

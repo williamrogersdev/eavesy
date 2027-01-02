@@ -144,6 +144,9 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
+# The Tauri CLI runs with the signing keys, so it comes from the lockfile and
+# never as whatever version is newest.
+(cd "$DESKTOP/launcher-ui" && bun install --frozen-lockfile)
 cd "$DESKTOP/src-tauri"
 
 terminate_process_tree() {
@@ -160,7 +163,7 @@ terminate_process_tree() {
 run_tauri_build() {
   rm -f "$TIMEOUT_MARKER"
   : > "$BUILD_MARKER"
-  bunx @tauri-apps/cli build --bundles app &
+  "$DESKTOP/launcher-ui/node_modules/.bin/tauri" build --bundles app &
   local build_pid=$!
   ACTIVE_BUILD_PID="$build_pid"
 

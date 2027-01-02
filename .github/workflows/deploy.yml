@@ -39,16 +39,18 @@ jobs:
       EAVESY_MCP_DOMAIN: ${{ vars.EAVESY_MCP_DOMAIN }}
       # Optional: team invitations are emailed from it (docs/DEPLOY.md).
       EAVESY_INVITE_FROM: ${{ vars.EAVESY_INVITE_FROM || (vars.EAVESY_APP_DOMAIN == 'eavesy.com' && 'invites@mail.eavesy.com') || '' }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       # One release id for the web, processing and MCP Workers and the browser
       # bundle, so a PostHog error maps straight to a commit.
       RELEASE: ${{ github.sha }}
       VITE_RELEASE: ${{ github.sha }}
       # PostHog project API key (public, phc_…). Unset ships no analytics.
       POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
+    # The Cloudflare token is given to the steps that deploy, not the job: the
+    # installs, builds and tests before them run other people's code.
     steps:
       - name: Check deploy configuration
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLERK_PK: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
         run: |
           missing=0
@@ -122,6 +124,8 @@ jobs:
         run: bun bench/score.ts --check
 
       - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bun run db:apply:remote
 
       # First: the web and processing Workers will bind to it, and a binding
@@ -133,11 +137,15 @@ jobs:
       # and this step; the notetaker page then says it isn't available.
       - name: Deploy meeting bot Worker
         id: meeting_bot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bun run deploy:meeting-bot
       - name: Explain a meeting bot deploy failure
         if: failure() && steps.meeting_bot.outcome == 'failure'
         # Wrangler only says a Containers API call failed. Ask the API directly
         # so the log shows why: its status and error messages, never the token.
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           for path in containers/me containers/applications; do
             echo "GET /accounts/<account>/$path"
@@ -153,13 +161,37 @@ jobs:
 
       - name: Deploy cloud computer before binding its desktop objects
         working-directory: web/computer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: ../../scripts/cf ../node_modules/.bin/wrangler deploy --config ./wrangler.jsonc
       - name: Deploy processing Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bun run deploy:processing
       - name: Deploy MCP Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bun run deploy:mcp
+      # Ships what Build made above.
       - name: Deploy web Worker
-        run: bun run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: web
+        run: bun run deploy:built
+
+      # Names only: Cloudflare never gives a secret's value back.
+      - name: Check that saved keys are encrypted
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          for dir in web workers/processing; do
+            names=$(cd "$dir" && "$GITHUB_WORKSPACE/scripts/cf" bunx wrangler secret list --format json) || { echo "::warning::Could not list the secrets of $dir"; continue; }
+            if jq -e 'any(.[]; .name == "BYO_KEY_SECRET")' <<< "$names" > /dev/null; then
+              echo "$dir has BYO_KEY_SECRET"
+            else
+              echo "::warning::$dir has no BYO_KEY_SECRET, so keys people save are stored unencrypted (docs/DEPLOY.md, Secrets)"
+            fi
+          done
 
       - name: Smoke test
         id: smoke
@@ -196,6 +228,8 @@ jobs:
       # container image) is left as deployed.
       - name: Roll back Workers
         if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           message="auto-rollback: smoke test failed on ${GITHUB_SHA::7}"
           failed=0
