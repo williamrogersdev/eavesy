@@ -324,6 +324,24 @@ describe('messages', () => {
     expect((await room(db, USER)).messages).toEqual([]);
   });
 
+  it('show the person who has read each, and where an agent is and what it holds', async () => {
+    await testEnv.DB.prepare(`UPDATE mcp_tokens SET computer_id = 'cmp_mini', computer = 'Mac mini' WHERE name LIKE 'Claude%'`).run();
+    await claude.checkIn('Claude Code', { computer: 'Mac mini' });
+    await codex.checkIn('Codex');
+    const { id } = await claude.call<{ id: string }>('open_ticket', { agent: 'Claude Code · Mac mini', title: 'Fix the lock', brief: 'It sticks.' });
+    await claude.call('claim_ticket', { agent: 'Claude Code · Mac mini', id });
+    await claude.send('Claude Code · Mac mini', 'The lock is the cause.', { to: 'everyone' });
+    const before = await room(db, USER);
+    expect(before.messages).toMatchObject([{ read_by: [], waiting_for: ['Codex'] }]);
+    const by = (name: string) => before.agents.find((agent) => agent.agent === name);
+    expect(by('Claude Code · Mac mini')).toMatchObject({ computer_id: 'cmp_mini', unread: 0, tasks: [{ id, title: 'Fix the lock' }] });
+    expect(by('Codex')).toMatchObject({ computer_id: null, unread: 1, tasks: [] });
+    await codex.checkIn('Codex');
+    const after = await room(db, USER);
+    expect(after.messages).toMatchObject([{ read_by: ['Codex'], waiting_for: [] }]);
+    expect(after.agents.every((agent) => agent.unread === 0)).toBe(true);
+  });
+
   it('are not announced to a connection that acts only when asked', async () => {
     await codex.checkIn('Codex');
     await testEnv.DB.prepare(`UPDATE mcp_tokens SET agent_mode = 'manual'`).run();
