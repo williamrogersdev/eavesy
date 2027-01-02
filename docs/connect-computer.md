@@ -34,6 +34,9 @@ Each key is an ordinary `mcp_tokens` row with `computer_id`, `computer`, `comput
   there and asks the person to run it. Don't work around that by passing the key another way.
 - The message hook (`eavesy agents hook`) is found again by the command's path and "agents hook". The Mac app's
   hooks in the same files are left alone.
+- Nothing needs Node. Without it, `~/.local/bin/eavesy` is a few lines of shell (`FETCH` in `connect.sh`) that only run
+  the hook: the server writes the text (`POST /v1/agents/hook`, `cli/src/agent-hook-text.ts`), and the prompt is not sent.
+  Settings are then changed with `osascript` on a Mac and Python on Linux. Running it again with Node puts the whole command there.
 - A settings file it can't parse is left as it was.
 - Its rules block holds at least what `desktop/src-tauri/src/agents/defaults.md` says; `cli/test/connect.test.ts` checks that.
   It is skipped where the Mac app already wrote its own, and the app takes it out when it adds its own.

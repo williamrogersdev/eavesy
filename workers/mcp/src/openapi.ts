@@ -649,6 +649,36 @@ export function openApiDocument(origin: string) {
           responses: { '200': json({ type: 'object', properties: { you: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } }, agents: { type: 'array', items: { type: 'object' } } }, required: ['you', 'messages'] }), ...WRITE_ERRORS },
         },
       },
+      '/agents/hook': {
+        post: {
+          tags: ['Agents'],
+          operationId: 'agentHook',
+          summary: 'Fetch an agent’s messages from a Claude Code or Codex hook',
+          description:
+            'For a hook written in shell. Checks the agent in and returns two lines: the id of the last message shown, and what the hook should print, which is empty when nothing waits. ' +
+            'Messages stay unread until you call it again with that id as `read_to`.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/x-www-form-urlencoded': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    app: { type: 'string', enum: ['claude', 'codex'] },
+                    event: { type: 'string', enum: ['SessionStart', 'UserPromptSubmit'] },
+                    computer: { type: 'string', maxLength: 30 },
+                    folder: { type: 'string', description: 'The name of the folder the agent is in.' },
+                    workspace: { type: 'string', maxLength: 200, description: 'The repository, such as "acme/api".' },
+                    read_to: { type: 'integer', minimum: 0 },
+                  },
+                  required: ['app', 'event'],
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'The two lines.', content: { 'text/plain': { schema: { type: 'string' } } } }, ...WRITE_ERRORS },
+        },
+      },
       '/agents/messages': {
         post: {
           tags: ['Agents'],
