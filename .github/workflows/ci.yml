@@ -30,6 +30,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       desktop: ${{ steps.filter.outputs.desktop }}
       mobile: ${{ steps.filter.outputs.mobile }}
+      connect: ${{ steps.filter.outputs.connect }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,7 +45,7 @@ jobs:
         run: |
           all() {
             echo "$1: checking everything"
-            printf '%s=true\n' web desktop mobile >> "$GITHUB_OUTPUT"
+            printf '%s=true\n' web desktop mobile connect >> "$GITHUB_OUTPUT"
             exit 0
           }
           # --no-renames: a file moved between areas counts for both.
@@ -63,9 +64,13 @@ jobs:
           web=false
           desktop=false
           mobile=false
+          connect=false
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
             [[ "$f" != */* && "$f" == *.md ]] && continue
+            case "$f" in
+              .github/workflows/ci.yml|web/public/connect.sh|cli/test/connect.test.ts) connect=true ;;
+            esac
             case "$f" in
               .github/workflows/ci.yml) web=true; desktop=true; mobile=true ;;
               # The panel's page, which the web job's panel tests run.
@@ -81,6 +86,7 @@ jobs:
           echo "web=$web" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
           echo "mobile=$mobile" | tee -a "$GITHUB_OUTPUT"
+          echo "connect=$connect" | tee -a "$GITHUB_OUTPUT"
 
   # The web checks run side by side in the jobs below. "Web + Workers", last,
   # is the required check: it passes only when all of them did.
@@ -238,6 +244,24 @@ jobs:
         working-directory: web
         run: bun run test:launcher
 
+  # A Mac's own shell and osascript read connect.sh differently from Linux, and a
+  # broken one stops every new Mac from connecting. So a change to it needs a Mac.
+  web-connect:
+    name: Connect script on a Mac
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
+    runs-on: ${{ needs.changes.outputs.connect == 'false' && 'ubuntu-latest' || 'macos-26' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.connect != 'false'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: needs.changes.outputs.connect != 'false'
+      - name: Connect script
+        if: needs.changes.outputs.connect != 'false'
+        working-directory: cli
+        run: sh -n ../web/public/connect.sh && bun test test/connect.test.ts
+
   web-computer:
     name: Cloud computer
     needs: changes
@@ -289,7 +313,7 @@ jobs:
   # above fails it: a skipped required check would count as a pass.
   web:
     name: Web + Workers
-    needs: [changes, web-build, web-lint, web-worker-tests, web-panel, web-computer, meeting-bot, meeting-bot-image]
+    needs: [changes, web-build, web-lint, web-worker-tests, web-panel, web-connect, web-computer, meeting-bot, meeting-bot-image]
     if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
