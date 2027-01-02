@@ -225,9 +225,8 @@ async function throughCommand() {
   const left = ['.claude.json', '.claude/settings.json', '.claude/CLAUDE.md', '.codex/config.toml', '.codex/hooks.json', '.codex/AGENTS.md', '.gemini/settings.json', '.gemini/GEMINI.md', '.cursor/mcp.json'].filter((path) => /nt_[0-9a-f]{64}|agents hook|Eavesy connect/.test(mini.file(path)))
     .concat((await mini.sh('ls .local/bin/eavesy; grep -rlE "nt_[0-9a-f]{64}" .config .local 2>/dev/null')).out.split('\n').filter(Boolean));
   check('removing it leaves nothing behind', gone.code === 0 && !left.length, `${gone.all}\n${left.join('\n')}`);
-  // "Not connected" comes once its agents have been quiet for a while.
   const after = await listed('Test Mini');
-  check('the page no longer says it is connected', !/\bConnected\b/.test(after), after);
+  check('the page then says not connected', /Not connected/.test(after), after);
 }
 
 /** Presses the button in the real app, which opens the real Terminal. */
