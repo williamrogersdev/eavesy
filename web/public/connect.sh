@@ -9,8 +9,8 @@
 #   curl -fsSL https://eavesy.com/connect.sh | sh -s -- --remove
 #
 # What it changes: the Eavesy entry in each agent's own settings, a marked block in its instructions
-# file, and ~/.config/eavesy. With Node 18 or newer it also adds the `eavesy` command to ~/.local/bin,
-# and a hook in Claude Code and Codex that runs it to fetch messages for the agent.
+# file, and ~/.config/eavesy. It also adds the `eavesy` command to ~/.local/bin, and a hook in Claude Code
+# and Codex that runs it to fetch messages for the agent. Without Node 18 or newer, fetching them is all it does.
 # How it works: https://eavesy.com/docs/connect-computer
 
 set -u
@@ -225,12 +225,63 @@ connect_claude() {
   edit_guide "$HOME_DIR/.claude/CLAUDE.md" add
 }
 
+# The `eavesy` command where there is no Node: only `agents hook`, as cli/src/agent-hook.ts does it. Like that, it
+# never holds a prompt up, and says nothing when something is wrong. The prompt itself is not sent.
+FETCH=$(cat <<'EAVESY_FETCH'
+if [ "${1:-} ${2:-}" != 'agents hook' ]; then
+  echo 'eavesy: this command needs Node 18 or newer. Install it, then run: curl -fsSL https://eavesy.com/connect.sh | sh' >&2
+  exit 1
+fi
+app=${3:-}
+computer=
+[ "${4:-}" != --computer ] || computer=${5:-}
+LC_ALL=C
+export LC_ALL
+input=$(tr '\n' ' ')
+# A text field of its own. In the text of a prompt the quotes are escaped, so they never match.
+field() { printf '%s\n' "$input" | sed -n 's/.*"'"$1"'" *: *"\([^"\\]*\)".*/\1/p'; }
+event=$(field hook_event_name)
+# A subagent's prompt comes from the agent that started it, which has the messages.
+[ -z "$(field agent_id)" ] || exit 0
+case $event in
+  SessionStart) seconds=4 ;;
+  UserPromptSubmit) seconds=2 ;;
+  *) exit 0 ;;
+esac
+cwd=$(field cwd)
+[ -d "$cwd" ] || cwd=$PWD
+workspace=
+# On a Mac without the developer tools, git opens a window that offers them.
+if [ "$(uname -s)" != Darwin ] || xcode-select -p >/dev/null 2>&1; then
+  workspace=$(git -C "$cwd" remote get-url origin 2>/dev/null | sed -n 's#/*$##; s#\.git$##; s#^.*[:/]\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)$#\1#p')
+fi
+ask() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat "$KEY" 2>/dev/null)" | curl -fsS --max-time "$1" -K - "$API/agents/hook" \
+    --data-urlencode "app=$app" --data-urlencode "event=$event" --data-urlencode "computer=$computer" \
+    --data-urlencode "folder=${cwd##*/}" --data-urlencode "workspace=$workspace" ${2:+--data-urlencode "read_to=$2"} 2>/dev/null
+}
+answer=$(ask "$seconds") || exit 0
+last=$(printf '%s\n' "$answer" | sed -n 1p)
+said=$(printf '%s\n' "$answer" | sed -n 2p)
+case $last in '' | *[!0-9]*) exit 0 ;; esac
+[ -z "$said" ] || printf '%s\n' "$said" || exit 0
+# Read only once they are printed, so an answer that comes too late loses none.
+[ "$last" -eq 0 ] || ask 1 "$last" >/dev/null
+exit 0
+EAVESY_FETCH
+)
+
 connect_cli() {
   if [ -e "$COMMAND" ] && ! grep -q "$COMMAND_JS" "$COMMAND" 2>/dev/null; then
     problem "$COMMAND is another program, so the eavesy command was not added."
     return 1
   fi
   mkdir -p "$(dirname "$COMMAND")" "$(dirname "$COMMAND_JS")" || return 1
+  if [ -z "$NODE" ]; then
+    printf '%s\n' "$1" | put "$STATE/key" || return 1
+    { printf '#!/bin/sh\n# For a computer without Node 18, in place of %s\nKEY="%s"\nAPI="%s"\n' "$COMMAND_JS" "$STATE/key" "${EAVESY_API_URL:-$MCP/v1}" && printf '%s\n' "$FETCH"; } | put "$COMMAND" && chmod 700 "$COMMAND"
+    return
+  fi
   curl -fsSL "$SITE/cli/eavesy.js" -o "$TMP/eavesy.js" && [ -s "$TMP/eavesy.js" ] || return 1
   put "$COMMAND_JS" <"$TMP/eavesy.js" && chmod 700 "$COMMAND_JS" || return 1
   printf '%s\n' "$1" | put "$STATE/key" || return 1
@@ -238,20 +289,44 @@ connect_cli() {
 }
 
 HOOKS='
-var fs = require("fs"), e = process.env, text = fs.readFileSync(e.EV_FILE, "utf8");
-var doc = text.trim() ? JSON.parse(text) : {}, all = doc.hooks || {}, had = JSON.stringify(doc);
-// Ours only: other hooks, those of the Mac app among them, stay.
-var ours = function (one) { return String(one && one.command).indexOf(e.EV_COMMAND_FILE) >= 0 && /agents hook /.test(one.command); };
-var quote = function (word) { return "\x27" + word.replace(/\x27/g, "\x27\\\x27\x27") + "\x27"; };
-[["SessionStart", 10], ["UserPromptSubmit", 5]].forEach(function (event) {
-  var groups = (all[event[0]] || []).map(function (group) {
-    return Array.isArray(group.hooks) && group.hooks.some(ours) ? Object.assign({}, group, { hooks: group.hooks.filter(function (one) { return !ours(one); }) }) : group;
-  }).filter(function (group) { return !Array.isArray(group.hooks) || group.hooks.length; });
-  if (e.EV_COMPUTER) groups.push({ hooks: [{ type: "command", command: [quote(e.EV_COMMAND_FILE), "agents hook", e.EV_KIND, "--computer", quote(e.EV_COMPUTER)].join(" "), timeout: event[1] }] });
-  if (groups.length) all[event[0]] = groups; else delete all[event[0]];
-});
-if (Object.keys(all).length) doc.hooks = all; else delete doc.hooks;
-if (JSON.stringify(doc) !== had) console.log(JSON.stringify(doc, null, 2));
+function hooks(text, kind, computer, file) {
+  var doc = text.trim() ? JSON.parse(text) : {}, all = doc.hooks || {}, had = JSON.stringify(doc);
+  // Ours only: other hooks, those of the Mac app among them, stay.
+  var ours = function (one) { return String(one && one.command).indexOf(file) >= 0 && /agents hook /.test(one.command); };
+  var quote = function (word) { return "\x27" + word.replace(/\x27/g, "\x27\\\x27\x27") + "\x27"; };
+  [["SessionStart", 10], ["UserPromptSubmit", 5]].forEach(function (event) {
+    var groups = (all[event[0]] || []).map(function (group) {
+      return Array.isArray(group.hooks) && group.hooks.some(ours) ? Object.assign({}, group, { hooks: group.hooks.filter(function (one) { return !ours(one); }) }) : group;
+    }).filter(function (group) { return !Array.isArray(group.hooks) || group.hooks.length; });
+    if (computer) groups.push({ hooks: [{ type: "command", command: [quote(file), "agents hook", kind, "--computer", quote(computer)].join(" "), timeout: event[1] }] });
+    if (groups.length) all[event[0]] = groups; else delete all[event[0]];
+  });
+  if (Object.keys(all).length) doc.hooks = all; else delete doc.hooks;
+  return JSON.stringify(doc) === had ? "" : JSON.stringify(doc, null, 2);
+}'
+HOOKS_PY='
+import json, os
+text = open(os.environ["EV_FILE"], encoding="utf-8").read()
+kind, computer, file = os.environ["EV_KIND"], os.environ["EV_COMPUTER"], os.environ["EV_COMMAND_FILE"]
+doc = json.loads(text) if text.strip() else {}
+had = json.dumps(doc)
+every = doc.get("hooks") or {}
+def ours(one): return file in str((one or {}).get("command")) and "agents hook " in one["command"]
+def quote(word): return "\x27" + word.replace("\x27", "\x27\\\x27\x27") + "\x27"
+for event, timeout in (("SessionStart", 10), ("UserPromptSubmit", 5)):
+    groups = []
+    for group in every.get(event) or []:
+        if isinstance(group.get("hooks"), list):
+            group = {**group, "hooks": [one for one in group["hooks"] if not ours(one)]}
+            if not group["hooks"]: continue
+        groups.append(group)
+    if computer: groups.append({"hooks": [{"type": "command", "command": " ".join([quote(file), "agents hook", kind, "--computer", quote(computer)]), "timeout": timeout}]})
+    if groups: every[event] = groups
+    else: every.pop(event, None)
+if every: doc["hooks"] = every
+else: doc.pop("hooks", None)
+os.sys.stdout.reconfigure(encoding="utf-8")
+if json.dumps(doc) != had: print(json.dumps(doc, indent=2, ensure_ascii=False))
 '
 
 # edit_hooks <file> <claude|codex> <computer, or nothing to remove>: what gives an agent its messages
@@ -262,16 +337,29 @@ edit_hooks() {
     [ -z "$3" ] || problem "$1 is a link, so messages for your agents won't show by themselves there."
     return 0
   fi
-  if [ -z "$NODE" ]; then
-    ! grep -qF "$COMMAND" "$1" 2>/dev/null || problem "Remove the lines with \"agents hook\" from $1 yourself. Changing it needs Node."
-    return 0
-  fi
   if [ ! -e "$1" ]; then mkdir -p "$(dirname "$1")" && : >"$1" || return 1; fi
-  if ! EV_FILE=$1 EV_KIND=$2 EV_COMPUTER=$3 EV_COMMAND_FILE=$COMMAND "$NODE" -e "$HOOKS" >"$TMP/hooks" 2>/dev/null; then
+  export EV_FILE="$1" EV_KIND="$2" EV_COMPUTER="$3" EV_COMMAND_FILE="$COMMAND"
+  if [ -n "$NODE" ]; then
+    "$NODE" -e "$HOOKS"'; var e = process.env; console.log(hooks(require("fs").readFileSync(e.EV_FILE, "utf8"), e.EV_KIND, e.EV_COMPUTER, e.EV_COMMAND_FILE))' >"$TMP/hooks" 2>/dev/null
+  elif [ "$PLATFORM" = macos ]; then
+    osascript -l JavaScript -e "$HOOKS"'
+      ObjC.import("Foundation");
+      var env = $.NSProcessInfo.processInfo.environment;
+      var get = function (name) { return ObjC.unwrap(env.objectForKey(name)) || ""; };
+      var text = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(get("EV_FILE"), $.NSUTF8StringEncoding, null));
+      if (typeof text !== "string") throw new Error("unreadable");
+      hooks(text, get("EV_KIND"), get("EV_COMPUTER"), get("EV_COMMAND_FILE"));' >"$TMP/hooks" 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -I -c "$HOOKS_PY" >"$TMP/hooks" 2>/dev/null
+  else
+    problem "Changing $1 needs Node or Python 3. Install one and run this again, so messages reach your agents by themselves."
+    return 1
+  fi
+  if [ $? -ne 0 ]; then
     problem "$1 is not in a form Eavesy can change safely, so it was left as it was."
     return 1
   fi
-  [ ! -s "$TMP/hooks" ] || put "$1" <"$TMP/hooks"
+  ! grep -q . "$TMP/hooks" || put "$1" <"$TMP/hooks"
 }
 
 connect_app() {
@@ -290,7 +378,7 @@ app_name() {
     codex) printf 'Codex' ;;
     gemini) printf 'Gemini CLI' ;;
     cursor) printf 'Cursor' ;;
-    cli) printf 'The eavesy command' ;;
+    cli) if [ -n "$NODE" ]; then printf 'The eavesy command'; else printf 'Messages from your other agents'; fi ;;
   esac
 }
 
@@ -346,6 +434,8 @@ main() {
 
   CLAUDE=$(find_program claude) || CLAUDE=
   NODE=$(find_program node) || NODE=
+  # For the test of a computer without it.
+  [ -z "${EAVESY_NO_NODE:-}" ] || NODE=
   if [ -n "$NODE" ] && ! "$NODE" -e 'process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)' 2>/dev/null; then NODE=; fi
   if [ -n "$REMOVE" ]; then remove; return; fi
   # Claude Code takes no key from a script that an agent runs, since its prompt can't show what is added.
@@ -366,7 +456,7 @@ main() {
     found="$found${found:+, }$(app_name "$app")"
   done
   [ -n "$apps" ] || die 'Found no Claude Code, Codex, Gemini CLI or Cursor here. Install one, open it once, and run this again.'
-  [ -z "$NODE" ] || apps="$apps cli"
+  apps="$apps cli"
 
   [ -s "$STATE/computer" ] || { uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid; } | tr 'A-F' 'a-f' >"$STATE/computer"
   [ -n "$NAME" ] || NAME=$(computer_name)
@@ -436,7 +526,8 @@ main() {
   if [ -n "$CLAUDE" ]; then
     say 'For commands such as /eavesy:recap in Claude Code, add the plugin there: /plugin marketplace add williamrogersdev/eavesy, then /plugin install eavesy@eavesy'
   fi
-  case ":$PATH:" in *":$HOME_DIR/.local/bin:"*) ;; *) [ ! -e "$COMMAND" ] || say "The eavesy command is at $COMMAND, which is not on your PATH." ;; esac
+  case "${NODE:-none}:$PATH:" in none:* | *":$HOME_DIR/.local/bin:"*) ;; *) [ ! -e "$COMMAND" ] || say "The eavesy command is at $COMMAND, which is not on your PATH." ;; esac
+  [ -n "$NODE" ] || say 'For the whole eavesy command, install Node 18 or newer and run this again.'
   [ -z "$failed" ] || exit 1
 }
 

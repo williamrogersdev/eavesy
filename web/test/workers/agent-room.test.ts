@@ -347,6 +347,31 @@ describe('messages', () => {
     expect((await codex.checkIn('Codex · Linux laptop')).messages).toMatchObject([{ from: 'CLI · mini', text: 'Hi' }]);
   });
 
+  it('reach a computer without Node through its hook, and stay unread until it has printed them', async () => {
+    const hook = async (fields: Record<string, string>) =>
+      mcpWorker.fetch(
+        new Request('https://mcp.eavesy.com/v1/agents/hook', { method: 'POST', headers: { authorization: `Bearer ${claude.token}` }, body: new URLSearchParams(fields) }),
+        { DB: testEnv.DB, AUDIO_BUCKET: testEnv.AUDIO_BUCKET } as unknown as Parameters<typeof mcpWorker.fetch>[1],
+      );
+    const me = { app: 'claude', event: 'UserPromptSubmit', computer: 'Mini', folder: 'api', workspace: '' };
+    expect(await (await hook(me)).text()).toBe('0\n\n');
+    const { id } = await codex.send('Codex', 'Lock "first".\nThen go.', { to: 'Mini' });
+    for (let i = 0; i < 2; i++) {
+      const [last, out] = (await (await hook(me)).text()).split('\n');
+      expect(last).toBe(String(id));
+      const { hookEventName, additionalContext } = JSON.parse(out).hookSpecificOutput;
+      expect(hookEventName).toBe('UserPromptSubmit');
+      expect(additionalContext).toContain('Lock "first".\nThen go.');
+      expect(additionalContext).toContain('as "Claude Code · api · Mini"');
+      // There is no command to answer with there.
+      expect(additionalContext).not.toContain('agents send');
+    }
+    await hook({ ...me, read_to: String(id) });
+    expect(await (await hook(me)).text()).toBe('0\n\n');
+    expect(await (await hook({ ...me, event: 'SessionStart' })).text()).toContain('you are checked in as');
+    expect((await hook({ ...me, app: 'other' })).status).toBe(400);
+  });
+
   it('put the way agents reach each other first in the instructions', async () => {
     const { instructions } = await claude.rpc('initialize');
     expect(instructions.slice(0, 200)).toContain('check_in');

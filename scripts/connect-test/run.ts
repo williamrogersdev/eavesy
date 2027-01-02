@@ -200,6 +200,25 @@ async function throughCommand() {
   const seen = await laptop.sh(`${eavesy} agents check-in --as Tester`);
   check('the laptop sees the agents on the first computer', (!withClaude || /Claude Code.*Test Mini/.test(seen.out)) && /Codex.*Test Mini/.test(seen.out), seen.all);
 
+  // A computer without Node. Claude Code's own files are enough for it to be set up, so it is tried here too.
+  const plain = computer('Test Plain', []);
+  plain.env.EAVESY_NO_NODE = '1';
+  mkdirSync(join(plain.home, '.codex'));
+  writeFileSync(join(plain.home, '.claude.json'), '{}');
+  const third = await connect(plain);
+  check('a computer without Node connects, messages included', third.code === 0 && !third.page && third.all.includes('✓ Messages from your other agents'), third.all);
+  for (const [path, name] of [['.claude/settings.json', 'Claude Code'], ['.codex/hooks.json', 'Codex']] as const) {
+    let hooks: Record<string, { hooks: { command: string }[] }[]> = {};
+    try { hooks = (JSON.parse(plain.file(path)) as { hooks: typeof hooks }).hooks; } catch { /* Said below. */ }
+    const fire = (event: string) => run(['sh', '-c', hooks[event]?.[0].hooks[0].command ?? 'echo no hook'], { cwd: plain.home, env: plain.env, stdin: JSON.stringify({ hook_event_name: event, cwd: plain.home, prompt: PROMPT }) });
+    const start = await fire('SessionStart');
+    check(`${name}'s hook checks it in without Node`, /checked in as .*Test Plain/.test(start.out), `${start.all}\n${plain.file(path)}`);
+    const word = `tulip-${Math.floor(Math.random() * 1e6)}`;
+    await laptop.sh(`${eavesy} agents send --as Tester --to '${name} · Test Plain · Test Plain' 'The word is ${word}'`);
+    const prompted = await fire('UserPromptSubmit');
+    check(`${name}'s hook gives it a message without Node, once`, prompted.out.includes(word) && !(await fire('UserPromptSubmit')).out.includes(word), prompted.all);
+  }
+
   const again = await connect(mini);
   check('running it again repairs, and keeps one entry', again.code === 0 && !again.page && (mini.file('.codex/config.toml').match(/\[mcp_servers\.eavesy\]/g) ?? []).length === 1 && (mini.file('.codex/hooks.json').match(/agents hook/g) ?? []).length === 2 && (!withClaude || (mini.file('.claude/settings.json').match(/agents hook/g) ?? []).length === 2), again.all);
   const gone = await mini.sh(`curl -fsSL ${SITE}/connect.sh | sh -s -- --remove`);
