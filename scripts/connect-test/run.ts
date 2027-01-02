@@ -124,7 +124,7 @@ async function allow(url: string, name: string) {
 
 async function listed(name: string) {
   await page.goto(`${SITE}/app/agents`, { waitUntil: 'networkidle' });
-  const text = await page.getByRole('list', { name: 'Computers' }).getByRole('listitem').filter({ hasText: name }).innerText();
+  const text = await page.getByRole('region', { name, exact: true }).innerText();
   await leave();
   return text;
 }

@@ -545,14 +545,14 @@ export async function room(db: Db, userId: string, { folderId }: { folderId?: st
       .orderBy(desc(m.id))
       .limit(50),
     unfinishedTasks(db, userId, now),
-    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId), isNull(tokens.revokedAt))).limit(PRESENCES_MAX),
+    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId))).orderBy(desc(tokens.createdAt)).limit(SCAN_MAX),
   ]);
   const shown = await shownMail(db, userId, mail, everyone);
   return {
     agents: here.map((agent) => ({
       ...shownAgent(agent, projects, now),
       label: label(agent),
-      /** Which of the user's computers (computers.ts) it is on, where its connection was made by connecting one. */
+      /** Which of the user's computers (computers.ts) it is on, where its connection was made by connecting one. Ended connections count: that is how a computer is known to be cut off. */
       computer_id: connections.find((one) => agent.userId === userId && comesFrom(agent, one.id))?.computerId ?? null,
       tasks: heldBy(agent, tasks),
       unread: mail.filter((one) => one.id > agent.readId && reaches(one, agent)).length,

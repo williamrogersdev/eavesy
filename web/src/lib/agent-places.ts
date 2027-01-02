@@ -81,5 +81,5 @@ export function agentPlaces(agents: RoomAgent[], computers: Computer[]): AgentPl
   return [...places.values()].sort((a, b) => rank(a) - rank(b) || seen(b).localeCompare(seen(a)));
 }
 
-/** Agents at work or heard from are reaching Eavesy, whatever their computer's own connection says. */
-export const placeMissing = (place: AgentPlace) => place.computer !== null && !place.computer.connected && !place.agents.some((agent) => agent.active || agent.computer_id === null);
+/** An agent that comes in through a hosted app reaches Eavesy, whatever its computer's own connection says. */
+export const placeMissing = (place: AgentPlace) => place.computer !== null && !place.computer.connected && !place.agents.some((agent) => agent.computer_id === null);

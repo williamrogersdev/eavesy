@@ -38,6 +38,13 @@ describe('agentPlaces', () => {
     expect(places.map(placeMissing)).toEqual([false, false, false, false, false, true]);
   });
 
+  test('a computer that was just cut off says so, unless a hosted app still reaches from it', () => {
+    const off = [computer('c1', 'Mac mini', { connected: false })];
+    const own = agent('Codex · Mac mini', { computer: 'Mac mini', computer_id: 'c1', active: true });
+    expect(agentPlaces([own], off).map(placeMissing)).toEqual([true]);
+    expect(agentPlaces([own, agent('Claude · Mac mini', { computer: 'Mac mini' })], off).map(placeMissing)).toEqual([false]);
+  });
+
   test('a teammate’s agent is not put on a computer of the user’s', () => {
     const places = agentPlaces([agent('Codex · Mac mini', { computer: 'Mac mini', teammate: 'Sam' })], [computer('c1', 'Mac mini')]);
     expect(places.find((place) => place.name === 'Mac mini')?.agents).toEqual([]);
