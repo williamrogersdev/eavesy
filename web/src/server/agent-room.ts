@@ -212,7 +212,7 @@ async function shownMail(db: Db, userId: string, rows: Mail[], everyone: Presenc
 }
 
 const label = (agent: Presence) => (agent.person ? `${agent.agent} (${agent.person})` : agent.agent);
-export type RoomMessage = Awaited<ReturnType<typeof shownMail>>[number];
+type ShownMail = Awaited<ReturnType<typeof shownMail>>[number];
 
 /** What an agent has not been given yet, oldest first, and how far that takes it. */
 async function unread(db: Db, userId: string, agent: Presence, now: number) {
@@ -242,7 +242,10 @@ function shownAgent(agent: Presence, projects: Map<string, string>, now: number)
     last_seen: iso(agent.seenAt),
   };
 }
-export type RoomAgent = ReturnType<typeof shownAgent>;
+
+/** The tickets an agent is on now: not one whose claim ran out. */
+const heldBy = (agent: Presence, tasks: Awaited<ReturnType<typeof unfinishedTasks>>) =>
+  tasks.filter(({ holderConnectionId, task }) => comesFrom(agent, holderConnectionId) && !task.claimable && sqlLower(task.holder ?? '') === agent.agentKey).map(({ task }) => ({ id: task.id, title: task.title }));
 
 export interface CheckIn {
   /** Already checked: agent-tasks.ts agentName. */
@@ -288,7 +291,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
   const everyone = await presences(db, userId, now);
   const others = everyone.filter((agent) => !sameAgent(agent, me));
   const messages = await shownMail(db, userId, fresh.rows, others);
-  let earlier: RoomMessage[] = [];
+  let earlier: ShownMail[] = [];
   if (input.includeRead) {
     const past = await db.select().from(m).where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS), sql`${m.id} <= ${me.readId}`)).orderBy(desc(m.id)).limit(SCAN_MAX);
     earlier = await shownMail(db, userId, past.filter((mail) => reaches(mail, me)).slice(0, PAGE).reverse(), others);
@@ -337,7 +340,7 @@ export async function checkIn(db: Db, userId: string, connection: Connection, in
       .sort((a, b) => near(a) - near(b) || b.seenAt - a.seenAt)
       .slice(0, PAGE)
       .map((agent) => {
-        const holds = tasks.filter(({ holderConnectionId, task }) => comesFrom(agent, holderConnectionId) && !task.claimable && sqlLower(task.holder ?? '') === agent.agentKey).map(({ task }) => ({ id: task.id, title: task.title }));
+        const holds = heldBy(agent, tasks);
         return { ...shownAgent(agent, projects, now), ...(holds.length ? { tasks: holds } : {}) };
       }),
     ...(about.connected_not_checked_in.length ? { connected_not_checked_in: about.connected_not_checked_in } : {}),
@@ -532,7 +535,8 @@ export async function notice(db: Db, userId: string, connectionId: string, start
 export async function room(db: Db, userId: string, { folderId }: { folderId?: string | null } = {}, now = Date.now()) {
   const everyone = await presences(db, userId, now);
   const here = folderId === undefined ? everyone : everyone.filter((agent) => agent.folderId === folderId);
-  const [projects, mail] = await Promise.all([
+  const tokens = schema.mcpTokens;
+  const [projects, mail, tasks, connections] = await Promise.all([
     folderNames(db, here),
     db
       .select()
@@ -540,10 +544,25 @@ export async function room(db: Db, userId: string, { folderId }: { folderId?: st
       .where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS), folderId === undefined ? undefined : folderId === null ? isNull(m.folderId) : eq(m.folderId, folderId)))
       .orderBy(desc(m.id))
       .limit(50),
+    unfinishedTasks(db, userId, now),
+    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId), isNull(tokens.revokedAt))).limit(PRESENCES_MAX),
   ]);
-  return { agents: here.map((agent) => shownAgent(agent, projects, now)), messages: await shownMail(db, userId, mail, everyone) };
+  const shown = await shownMail(db, userId, mail, everyone);
+  return {
+    agents: here.map((agent) => ({
+      ...shownAgent(agent, projects, now),
+      label: label(agent),
+      /** Which of the user's computers (computers.ts) it is on, where its connection was made by connecting one. */
+      computer_id: connections.find((one) => agent.userId === userId && comesFrom(agent, one.id))?.computerId ?? null,
+      tasks: heldBy(agent, tasks),
+      unread: mail.filter((one) => one.id > agent.readId && reaches(one, agent)).length,
+    })),
+    messages: shown.map((message, i) => ({ ...message, waiting_for: everyone.filter((agent) => agent.readId < mail[i].id && reaches(mail[i], agent)).map(label) })),
+  };
 }
 export type Room = Awaited<ReturnType<typeof room>>;
+export type RoomAgent = Room['agents'][number];
+export type RoomMessage = Room['messages'][number];
 
 /** The person's alone to do. */
 export async function deleteMessage(db: Db, userId: string, id: number): Promise<void> {
