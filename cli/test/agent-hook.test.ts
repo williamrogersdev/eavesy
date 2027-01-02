@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { repoOf } from '../src/agent-hook';
+import { repoOf } from '../src/agent-hook-text';
 import { run } from '../src/main';
 
 const seen = { you: 'Claude Code · api · Mac-mini', messages: [] as unknown[], agents: [{ agent: 'Codex · Laptop', doing: 'Tests', active: true }, { agent: 'Old', doing: null, active: false }] };

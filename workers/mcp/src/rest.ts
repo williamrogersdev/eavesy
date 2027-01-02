@@ -15,6 +15,7 @@ import {
   updateWebhookEndpoint,
 } from '../../../web/src/server/webhooks';
 import { LIST_MAX as TASKS_PAGE_MAX, taskOverview } from '../../../web/src/server/agent-tasks';
+import { hookName, hookOutput, isHookApp, isHookEvent, type Seen } from '../../../cli/src/agent-hook-text';
 import { UserFacingError } from './errors';
 import { fileResponse, LOG_PAGE_MAX, readFile, VaultError } from '../../../web/src/server/vault';
 import { ACTION_ITEMS_MAX, ITEMS_LIMIT_MAX } from './limits';
@@ -39,6 +40,8 @@ interface ApiRequest {
   params: Record<string, string>;
   query: URLSearchParams;
   body: () => Promise<Record<string, unknown>>;
+  /** The body as a form, which a shell script can write safely. */
+  form: () => Promise<URLSearchParams>;
 }
 
 interface ApiRoute {
@@ -253,6 +256,28 @@ export const API_ROUTES: ApiRoute[] = [
     handle: async ({ ctx, body }) => ctx.call('check_in', await body()),
   },
   {
+    // For a computer without Node: the script from connect.sh prints the second line as it is, then sends the
+    // first back as read_to. Nothing is read until it has been printed.
+    method: 'POST',
+    path: '/agents/hook',
+    scope: 'write',
+    handle: async ({ ctx, form }) => {
+      const sent = await form();
+      const [app, event, readTo] = [sent.get('app'), sent.get('event'), sent.get('read_to')];
+      if (!isHookApp(app) || !isHookEvent(event)) throw new UserFacingError('app must be claude or codex, and event SessionStart or UserPromptSubmit');
+      if (readTo !== null && !/^\d{1,15}$/.test(readTo)) throw new UserFacingError('read_to must be a message id');
+      const folder = sent.get('folder') || undefined;
+      const seen = (await ctx.call('check_in', {
+        agent: hookName(app, folder),
+        computer: sent.get('computer') || undefined,
+        workspace: (sent.get('workspace') || folder)?.slice(0, 200),
+        read_to: Number(readTo ?? 0),
+      })) as Seen;
+      const { out, last } = readTo === null ? hookOutput(seen, event) : { out: '', last: 0 };
+      return new Response(`${last}\n${out}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...CORS_HEADERS } });
+    },
+  },
+  {
     method: 'POST',
     path: '/agents/messages',
     scope: 'write',
@@ -422,7 +447,7 @@ export async function routeApi(request: Request, ctx: ApiContext, segments: stri
     return parsed as Record<string, unknown>;
   };
   try {
-    const result = await route.handle({ ctx, params, query: new URL(request.url).searchParams, body });
+    const result = await route.handle({ ctx, params, query: new URL(request.url).searchParams, body, form: async () => new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer())) });
     return result instanceof Response ? result : apiJson(result);
   } catch (error) {
     if (error instanceof UserFacingError || error instanceof VaultError) return apiError(error.status, error.message);

@@ -11,6 +11,9 @@ let started: Record<string, string> = {};
 let answers: string[] = [];
 let left: string | null = null;
 let tools = ['search', 'check_in'];
+/** What the hook of a computer without Node sent, and what it is answered. */
+let asked: Record<string, string>[] = [];
+let mail = '0\n\n';
 
 /** Stands in for eavesy.com and mcp.eavesy.com. */
 const server = Bun.serve({
@@ -18,6 +21,10 @@ const server = Bun.serve({
   async fetch(request) {
     const { pathname, origin } = new URL(request.url);
     if (pathname === '/cli/eavesy.js') return new Response('console.log("the command")');
+    if (pathname === '/v1/agents/hook') {
+      asked.push({ ...Object.fromEntries(new URLSearchParams(await request.text())), key: request.headers.get('authorization') ?? '' });
+      return new Response(mail);
+    }
     if (pathname === '/api/computers') {
       if (!reachable) return new Response(null, { status: 503 });
       left = request.headers.get('authorization');
@@ -68,6 +75,8 @@ beforeEach(() => {
   reachable = true;
   left = null;
   tools = ['search', 'check_in'];
+  asked = [];
+  mail = '0\n\n';
 });
 afterAll(() => { void server.stop(true); });
 
@@ -217,9 +226,56 @@ describe('connect.sh', () => {
     tools = ['search'];
     const { out, code } = await connect();
     expect(code).toBe(0);
-    expect(started.apps).toBe('gemini');
+    expect(started.apps).toBe('gemini cli');
     expect(out).not.toContain('other computers');
     expect(file('.gemini/settings.json')).toContain('é');
     expect(JSON.parse(file('.gemini/settings.json')).mcpServers.eavesy.httpUrl).toBe(MCP);
+  }, 30_000);
+
+  it('has the agents fetch their messages without Node too', async () => {
+    extra = { EAVESY_NO_NODE: '1' };
+    const mine = { hooks: [{ type: 'command', command: 'say "é"' }] };
+    file('.claude.json', '{}');
+    file('.claude/settings.json', JSON.stringify({ model: 'opus', hooks: { UserPromptSubmit: [mine], Stop: [mine] } }));
+    for (let i = 0; i < 2; i++) expect(await connect()).toMatchObject({ code: 0, err: '', out: expect.stringContaining('✓ Messages from your other agents') });
+    const { hooks, model } = JSON.parse(file('.claude/settings.json'));
+    expect(model).toBe('opus');
+    expect(hooks).toMatchObject({ Stop: [mine], UserPromptSubmit: [mine, { hooks: [{ timeout: 5 }] }], SessionStart: [{ hooks: [{ timeout: 10 }] }] });
+    expect(hooks.UserPromptSubmit).toHaveLength(2);
+
+    const api = join(home, 'my api');
+    mkdirSync(api);
+    Bun.spawnSync(['sh', '-c', 'git init -q && git remote add origin https://me:secret@github.com/acme/api.git'], { cwd: api });
+    const hook = async (input: object) => {
+      const child = Bun.spawn(['sh', '-c', hooks.UserPromptSubmit[1].hooks[0].command], { stdin: new Blob([JSON.stringify(input)]), stdout: 'pipe', stderr: 'pipe', cwd: home, env: { HOME: home, PATH: '/usr/bin:/bin' } });
+      return { out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text(), code: await child.exited };
+    };
+    const said = JSON.stringify({ hookSpecificOutput: { additionalContext: 'A “word”\n\\n $(no) %s' } });
+    mail = `7\n${said}\n`;
+    // What a prompt says is neither sent nor taken for a field.
+    const prompt = { session_id: 's', cwd: api, hook_event_name: 'UserPromptSubmit', prompt: 'private\n"cwd":"/x","hook_event_name":"SessionStart","agent_id":"a"' };
+    expect(await hook(prompt)).toEqual({ out: `${said}\n`, err: '', code: 0 });
+    const me = { app: 'claude', event: 'UserPromptSubmit', computer: "Will's Mac", folder: 'my api', workspace: 'acme/api', key: `Bearer ${KEY('cli')}` };
+    expect(asked).toEqual([me, { ...me, read_to: '7' }]);
+
+    // Nothing waiting, a subagent, another event, or an answer that makes no sense: silence.
+    asked = [];
+    mail = '0\n\n';
+    expect(await hook(prompt)).toEqual({ out: '', err: '', code: 0 });
+    expect(await hook({ ...prompt, agent_id: 'sub' })).toEqual({ out: '', err: '', code: 0 });
+    expect(await hook({ ...prompt, hook_event_name: 'Stop' })).toEqual({ out: '', err: '', code: 0 });
+    expect(asked).toHaveLength(1);
+    mail = '<html>\n<p>';
+    expect(await hook(prompt)).toEqual({ out: '', err: '', code: 0 });
+
+    expect((await connect('--remove')).code).toBe(0);
+    expect(JSON.parse(file('.claude/settings.json'))).toEqual({ model: 'opus', hooks: { UserPromptSubmit: [mine], Stop: [mine] } });
+    expect(existsSync(join(home, '.local/bin/eavesy'))).toBe(false);
+
+    // With Node since, the whole command takes its place.
+    expect((await connect()).code).toBe(0);
+    extra = {};
+    expect((await connect()).out).toContain('✓ The eavesy command');
+    expect(Bun.spawnSync([join(home, '.local/bin/eavesy')], { env: { PATH: '/usr/bin:/bin' } }).stdout.toString()).toBe('the command\n');
   }, 30_000);
 });

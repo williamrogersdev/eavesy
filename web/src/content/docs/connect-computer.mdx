@@ -49,7 +49,7 @@ computer, change the name on the page.
 - An `eavesy` entry in each agent's own settings, with a key only that agent uses.
 - A marked block in the instructions file of Claude Code, Codex and Gemini CLI
   that tells them when to use Eavesy.
-- The `eavesy` command in `~/.local/bin`, when the computer has Node 18 or newer.
+- The `eavesy` command in `~/.local/bin`. Without Node 18 or newer it only fetches messages.
 - With that command, a hook in Claude Code and Codex. It runs when a session starts
   and before each prompt, checks the agent in and gives it the messages waiting for
   it. In Codex, open `/hooks` once and trust it.
