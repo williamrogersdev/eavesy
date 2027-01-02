@@ -31,7 +31,10 @@ export function AgentsView({ visit }: { visit: string | null }) {
   useEffect(() => { refreshTickets(); }, [room, refreshTickets]);
   useEffect(() => {
     if (!chosen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setChosen(null); };
+    const close = (event: KeyboardEvent) => {
+      // What is half written would go with it.
+      if (event.key === 'Escape' && !(event.target instanceof HTMLTextAreaElement && event.target.value)) setChosen(null);
+    };
     addEventListener('keydown', close);
     return () => removeEventListener('keydown', close);
   }, [chosen]);

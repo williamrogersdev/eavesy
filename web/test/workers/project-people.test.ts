@@ -105,6 +105,10 @@ describe('a project with other people', () => {
     const me = await touch(db, ADA, link(ADA), 'Claude');
     const sent = await sendMessage(db, ADA, me, { text: 'Test two writers.', to: 'Bo' });
     expect(sent.reaches.map((one) => one.agent)).toEqual(['Claude (Bo)']);
+    // Both have a Claude. As it is shown, it is Bo's and not Ada's own.
+    const other = await sendMessage(db, ADA, { person: 'Ada' }, { text: 'For Bo’s only.', to: 'Claude (Bo)' });
+    expect(other).toMatchObject({ to: 'Claude', reaches: [{ agent: 'Claude (Bo)' }] });
+    await deleteMessage(db, ADA, other.id);
     expect(await notice(db, BO, link(BO).id, false)).toContain('1 unread message for "Claude"');
     const got = await into(BO);
     expect(got.messages).toMatchObject([{ text: 'Test two writers.', teammate: 'Ada', shared_in_project: true }]);

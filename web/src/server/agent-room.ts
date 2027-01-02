@@ -59,6 +59,8 @@ const CARDS = 5;
 const WAIT_MAX_SEC = 50;
 const WAIT_POLL_MS = 2_000;
 const EVERYONE = 'everyone';
+/** An agent's name with whose it is. */
+const LABEL_MAX = AGENT_MAX * 2;
 
 export interface Connection {
   id: string;
@@ -399,7 +401,7 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
   const before = await earlier();
   if (before) return { ...(await answer(before)), replayed: true };
 
-  let recipient: string | null = line(input.to, 'to', AGENT_MAX) || null;
+  let recipient: string | null = line(input.to, 'to', LABEL_MAX) || null;
   let recipientUserId: string | null = null;
   // Where it is said: the sender's own project, or the one a teammate is spoken to in.
   let folderId = from.folderId ?? null;
@@ -414,6 +416,12 @@ export async function sendMessage(db: Db, userId: string, from: Presence | { per
     if (asked.shared || !agent) folderId = asked.folderId;
   }
   if (recipient && /^(everyone|everybody|all|all agents|anyone)$/i.test(recipient)) recipient = EVERYONE;
+  // "Codex (Bo)" is how a teammate's agent is shown, so those words are that one and not the sender's own Codex.
+  const shownAs = recipient ? everyone.find((one) => one.person && sqlLower(label(one)) === sqlLower(recipient ?? '')) : undefined;
+  if (shownAs) {
+    recipient = shownAs.agent;
+    recipientUserId = shownAs.userId;
+  }
   // The sender's own agent of that name before a teammate's.
   const sameName = recipient ? everyone.filter((one) => one.agentKey === sqlLower(recipient ?? '') && (!recipientUserId || one.userId === recipientUserId)) : [];
   const exact = sameName.find((one) => one.userId === userId) ?? sameName[0];
@@ -536,7 +544,7 @@ export async function room(db: Db, userId: string, { folderId }: { folderId?: st
   const everyone = await presences(db, userId, now);
   const here = folderId === undefined ? everyone : everyone.filter((agent) => agent.folderId === folderId);
   const tokens = schema.mcpTokens;
-  const [projects, mail, tasks, connections] = await Promise.all([
+  const [projects, mail, tasks, connections, sent] = await Promise.all([
     folderNames(db, here),
     db
       .select()
@@ -545,17 +553,19 @@ export async function room(db: Db, userId: string, { folderId }: { folderId?: st
       .orderBy(desc(m.id))
       .limit(50),
     unfinishedTasks(db, userId, now),
-    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId), isNull(tokens.revokedAt))).limit(PRESENCES_MAX),
+    db.select({ id: tokens.id, computerId: tokens.computerId }).from(tokens).where(and(eq(tokens.userId, userId), isNotNull(tokens.computerId), inArray(tokens.id, db.select({ id: p.connectionId }).from(p).where(eq(p.userId, userId))))),
+    // More than are shown, and from every project: an agent reads them all at its next check-in.
+    db.select(addressed).from(m).where(and(readable(m, userId), gt(m.createdAt, now - KEPT_MS))).orderBy(desc(m.id)).limit(SCAN_MAX * SCAN_PAGES),
   ]);
   const shown = await shownMail(db, userId, mail, everyone);
   return {
     agents: here.map((agent) => ({
       ...shownAgent(agent, projects, now),
       label: label(agent),
-      /** Which of the user's computers (computers.ts) it is on, where its connection was made by connecting one. */
+      /** Which of the user's computers (computers.ts) it is on, where its connection was made by connecting one. Ended connections count: that is how a computer is known to be cut off. */
       computer_id: connections.find((one) => agent.userId === userId && comesFrom(agent, one.id))?.computerId ?? null,
       tasks: heldBy(agent, tasks),
-      unread: mail.filter((one) => one.id > agent.readId && reaches(one, agent)).length,
+      unread: sent.filter((one) => one.id > agent.readId && reaches(one, agent)).length,
     })),
     messages: shown.map((message, i) => ({ ...message, waiting_for: everyone.filter((agent) => agent.readId < mail[i].id && reaches(mail[i], agent)).map(label) })),
   };
